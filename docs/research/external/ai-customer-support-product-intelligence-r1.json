@@ -1,0 +1,278 @@
+{
+  "task": "OD-AI-CUSTOMER-SUPPORT-PRODUCT-INTELLIGENCE-R1",
+  "accessDate": "2026-11-30",
+  "evidenceLevels": {
+    "S": "static source or tree inspection at fixed SHA; not live",
+    "D": "vendor documentation or repository README; mirrors explicitly labeled",
+    "M": "marketing",
+    "U": "unverified",
+    "L": "independent live; none this run"
+  },
+  "sources": [
+    {
+      "name": "Jev releases",
+      "level": "D",
+      "url": "https://github.com/jev-chat/jev-chat-jarvis-mac/releases",
+      "version": "v0.6.2 / v0.6.0"
+    },
+    {
+      "name": "Jev perception",
+      "level": "S",
+      "url": "https://github.com/jev-chat/jev-chat-jarvis-mac/blob/cbf6fe45aedbe78652c46fe87357ae4761dd9a79/src/perception.py",
+      "version": "fixed SHA"
+    },
+    {
+      "name": "Jev fill",
+      "level": "S",
+      "url": "https://github.com/jev-chat/jev-chat-jarvis-mac/blob/cbf6fe45aedbe78652c46fe87357ae4761dd9a79/src/fill.py",
+      "version": "fixed SHA"
+    },
+    {
+      "name": "Jev issue",
+      "level": "D",
+      "url": "https://github.com/jev-chat/jev-chat-jarvis-mac/issues/139",
+      "version": "reported in source; issue not independently reopened"
+    },
+    {
+      "name": "UseChat current",
+      "level": "S",
+      "url": "https://github.com/CosmosShadow/usechat/blob/731b06130a916d8b4915c245642bbc127d79a9f7/README.md",
+      "version": "fixed SHA; release package described 0.5.2"
+    },
+    {
+      "name": "UseChat commands",
+      "level": "S",
+      "url": "https://github.com/CosmosShadow/usechat/blob/731b06130a916d8b4915c245642bbc127d79a9f7/scripts/wechat.mjs",
+      "version": "fixed SHA"
+    },
+    {
+      "name": "UseChat older description",
+      "level": "D",
+      "url": "https://shennian.net/blog/usechat",
+      "version": "2026-10-14; historical not current"
+    },
+    {
+      "name": "狗头军师",
+      "level": "D",
+      "url": "https://github.com/shengjidaguai-china/goutoujunshi-jev-chat",
+      "version": "README"
+    },
+    {
+      "name": "狗头军师 privacy",
+      "level": "D",
+      "url": "https://github.com/shengjidaguai-china/goutoujunshi-jev-chat/blob/main/PRIVACY.md",
+      "version": "privacy"
+    },
+    {
+      "name": "Customer-Agent and 回柚",
+      "level": "D",
+      "url": "https://github.com/JC0v0/Customer-Agent",
+      "version": "README"
+    },
+    {
+      "name": "Customer-Agent order",
+      "level": "S",
+      "url": "https://github.com/JC0v0/Customer-Agent/blob/172f67867bcf2bc2d2d41400009655fd813f001c/Agent/CustomerAgent/tools/query_order_status.py",
+      "version": "fixed SHA"
+    },
+    {
+      "name": "Customer-Agent context",
+      "level": "S",
+      "url": "https://github.com/JC0v0/Customer-Agent/blob/172f67867bcf2bc2d2d41400009655fd813f001c/bridge/context.py",
+      "version": "fixed SHA"
+    },
+    {
+      "name": "CowAgent README",
+      "level": "D",
+      "url": "https://github.com/zhayujie/CowAgent/blob/master/README.md",
+      "version": "branch README"
+    },
+    {
+      "name": "CowAgent conversation store",
+      "level": "S",
+      "url": "https://github.com/zhayujie/CowAgent/blob/817e6dc4701f12dae85c22e2929a7e7026faed1f/agent/memory/conversation_store.py",
+      "version": "fixed SHA"
+    },
+    {
+      "name": "Chatwoot",
+      "level": "D",
+      "url": "https://www.chatwoot.com/hc/user-guide/articles/1738101283-captain-_-introduction",
+      "version": "Captain"
+    },
+    {
+      "name": "Chatwoot tools",
+      "level": "D",
+      "url": "https://app.chatwoot.com/hc/user-guide/articles/1775045339-v2-_-how-to-set-up-custom-tools-for-captain",
+      "version": "2026-10-28"
+    },
+    {
+      "name": "Chatwoot pricing",
+      "level": "D",
+      "url": "https://www.chatwoot.com/pricing",
+      "version": "pricing snapshot"
+    },
+    {
+      "name": "Chatwoot tree",
+      "level": "S",
+      "url": "https://github.com/chatwoot/chatwoot/tree/06e6bf2bd041ae6e2fa5236b1c87d8ce349c92a0",
+      "version": "file paths only; enterprise license separate"
+    },
+    {
+      "name": "晓多 help",
+      "level": "D",
+      "url": "https://www.xiaoduoai.com/help-center",
+      "version": "help index"
+    },
+    {
+      "name": "晓多 product KB",
+      "level": "D",
+      "url": "https://www.xiaoduoai.com/app/detail/app_agent-cloud-pro__agent-cloud-pro_goods_base_app",
+      "version": "purchase dependency"
+    },
+    {
+      "name": "晓多 product knowledge",
+      "level": "M",
+      "url": "https://www.xiaoduoai.com/active/6409",
+      "version": "vendor description"
+    },
+    {
+      "name": "智齿",
+      "level": "M",
+      "url": "https://www.zhichi.com/",
+      "version": "marketing"
+    },
+    {
+      "name": "乐言",
+      "level": "M",
+      "url": "https://www.leyantech.com/aboutUs.html",
+      "version": "about"
+    },
+    {
+      "name": "美洽",
+      "level": "M",
+      "url": "https://www.meiqia.com/",
+      "version": "marketing"
+    },
+    {
+      "name": "美洽 robot",
+      "level": "M",
+      "url": "https://www.meiqia.com/chatbot",
+      "version": "product feature description"
+    },
+    {
+      "name": "微伴",
+      "level": "D",
+      "url": "https://weibanzhushou.com/help/2022/05/13/%E8%81%8A%E5%A4%A9%E5%A2%9E%E5%BC%BA/",
+      "version": "2022-05-13"
+    },
+    {
+      "name": "微盟",
+      "level": "D",
+      "url": "https://help.weimob.com/os/article/5171",
+      "version": "2022-02-21"
+    },
+    {
+      "name": "有赞 sidebar",
+      "level": "D",
+      "url": "https://help.youzan.com/displaylist/detail_26_26-2-80605",
+      "version": "2026-08-13"
+    },
+    {
+      "name": "有赞 identity",
+      "level": "D",
+      "url": "https://help.youzan.com/displaylist/detail_26_26-2-77011",
+      "version": "2026-05-19"
+    },
+    {
+      "name": "有赞 sidebar setup",
+      "level": "D",
+      "url": "https://help.youzan.com/displaylist/detail_26_26-2-52457",
+      "version": "2024-04-15"
+    },
+    {
+      "name": "Intercom",
+      "level": "D",
+      "url": "https://www.intercom.com/pricing",
+      "version": "pricing snapshot"
+    },
+    {
+      "name": "Intercom Copilot",
+      "level": "D",
+      "url": "https://www.intercom.com/help/en/articles/9121381-copilot-faqs",
+      "version": "2026-09-01"
+    },
+    {
+      "name": "Zendesk Copilot",
+      "level": "D",
+      "url": "https://support.zendesk.com/hc/en-us/articles/5524125586330-About-Zendesk-Copilot",
+      "version": "2026-10-28"
+    },
+    {
+      "name": "Zendesk pricing",
+      "level": "D",
+      "url": "https://www.zendesk.com/pricing/",
+      "version": "pricing snapshot"
+    },
+    {
+      "name": "Gorgias actions",
+      "level": "D",
+      "url": "https://helpcenter.gorgias.com/en-US/create-an-action-to-connect-ai-agent-to-other-apps-567325",
+      "version": "2026-07-31"
+    },
+    {
+      "name": "Gorgias billing",
+      "level": "D",
+      "url": "https://helpcenter.gorgias.com/en-US/how-youre-billed-for-using-gorgias-199385",
+      "version": "2026-11-23"
+    },
+    {
+      "name": "Gorgias cost",
+      "level": "D",
+      "url": "https://www.gorgias.com/blog/ai-agent-pricing",
+      "version": "2026-05-28"
+    },
+    {
+      "name": "Tidio Lyro",
+      "level": "D",
+      "url": "https://help.tidio.com/articles/lyro-explained/",
+      "version": "2026-11"
+    },
+    {
+      "name": "Tidio pricing",
+      "level": "D",
+      "url": "https://help.tidio.com/articles/pricing/",
+      "version": "2026-11-24"
+    },
+    {
+      "name": "Tidio data sources",
+      "level": "D",
+      "url": "https://help.tidio.com/articles/lyro-data-sources/",
+      "version": "2026-11-24"
+    },
+    {
+      "name": "微信客服 read mirror",
+      "level": "D",
+      "url": "https://s.apifox.cn/apidoc/docs-site/406014/api-10061327",
+      "version": "mirror; official developer confirmation outstanding"
+    },
+    {
+      "name": "微信客服 send mirror",
+      "level": "D",
+      "url": "https://s.apifox.cn/apidoc/docs-site/406014/api-10061678",
+      "version": "mirror; official developer confirmation outstanding"
+    },
+    {
+      "name": "微信客服 overview mirror",
+      "level": "D",
+      "url": "https://s.apifox.cn/apidoc/docs-site/406014/doc-417793",
+      "version": "mirror; official developer confirmation outstanding"
+    }
+  ],
+  "gaps": [
+    "网易七鱼 official customer support docs not verified",
+    "Domestic contract-level prices and private APIs not verified",
+    "No paid accounts or live competitor tests",
+    "JEV-CHAT-MACOS-FEASIBILITY-R1 independent result not located in baseline tree",
+    "WeChat official developer source still needs confirmation"
+  ]
+}
