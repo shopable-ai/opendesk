@@ -1,0 +1,847 @@
+{
+  "schemaVersion": 1,
+  "id": "automation-ecosystem-r1",
+  "sourceKind": "repo_reference_set",
+  "capturedAt": "2026-11-30",
+  "timezone": "Asia/Shanghai",
+  "opendeskBaseline": "b25f4321c77c51c061b8f8fc93a045045d0db142",
+  "purpose": "Pinned provenance only; decisions live in ../desktop-automation/2026-11-30-ecosystem-evolution-r1.md",
+  "policy": {
+    "externalSourcesCommitted": false,
+    "noCandidateInstalledOrExecuted": true,
+    "cacheNote": "Only explicitly listed files are cached; unpopulated paths are cache destinations, not claimed captures. Connector-read source remains linked by immutable SHA. No candidate task success inferred from supplier claims/CI."
+  },
+  "entries": [
+    {
+      "id": "windows-mcp",
+      "source": {
+        "url": "https://github.com/CursorTouch/Windows-MCP",
+        "commit": "79d2c2a3da8bf8a9630daefe7cf4d7f7fc27866d"
+      },
+      "capturedAt": "2026-11-30",
+      "timezone": "Asia/Shanghai",
+      "sourcePackageVersion": "0.9.0",
+      "releaseContext": {
+        "tag": "v0.9.0",
+        "commit": "a6ae7e1cf5998b69bd06e9d9a363f20a5f97fa93",
+        "date": "2026-11-22",
+        "sameAsStudiedCommit": false
+      },
+      "reviewedPaths": [
+        "README.md",
+        "pyproject.toml",
+        "LICENSE.md",
+        "src/windows_mcp/tools/input.py",
+        "src/windows_mcp/desktop/service.py",
+        "src/windows_mcp/tools/control_policy.py",
+        "src/windows_mcp/powershell/service.py",
+        "tests/test_labels_from_last_snapshot.py",
+        "tests/test_type_clear_readback.py",
+        "tests/test_unicode_input.py",
+        ".github/workflows/test.yml"
+      ],
+      "license": {
+        "status": "component-files-reviewed",
+        "summary": "MIT",
+        "components": []
+      },
+      "relationship": "native UIA/input overlap; bounded executor or direct user alternative",
+      "watchState": "focus",
+      "evidence": {
+        "officialClaimsReviewed": true,
+        "selectedSourceReviewed": true,
+        "upstreamControlledEvidence": [
+          {
+            "url": "https://github.com/CursorTouch/Windows-MCP/actions/runs/46224434323",
+            "reportedConclusion": "success",
+            "scope": "upstream windows-latest pytest; some reviewed tests use mocks"
+          }
+        ],
+        "testsExecutedByThisTask": false,
+        "targetTaskEvidence": "not-tested",
+        "repeatedTargetTaskEvidence": "not-tested"
+      },
+      "storage": {
+        "policy": "local-cache-only",
+        "localCache": ".runtime/cache/external/windows-mcp/79d2c2a3da8bf8a9630daefe7cf4d7f7fc27866d/source",
+        "includedInRepository": false,
+        "cachePopulated": true,
+        "cachedPaths": [
+          "pyproject.toml",
+          "README.md",
+          "tests/test_unicode_input.py",
+          "tests/test_type_clear_readback.py",
+          "tests/test_labels_from_last_snapshot.py",
+          ".github/workflows/test.yml",
+          "src/windows_mcp/tools/control_policy.py",
+          "src/windows_mcp/tools/input.py",
+          "src/windows_mcp/desktop/service.py"
+        ]
+      },
+      "sources": [
+        {
+          "path": "README.md",
+          "url": "https://github.com/CursorTouch/Windows-MCP/blob/79d2c2a3da8bf8a9630daefe7cf4d7f7fc27866d/README.md"
+        },
+        {
+          "path": "pyproject.toml",
+          "url": "https://github.com/CursorTouch/Windows-MCP/blob/79d2c2a3da8bf8a9630daefe7cf4d7f7fc27866d/pyproject.toml"
+        },
+        {
+          "path": "LICENSE.md",
+          "url": "https://github.com/CursorTouch/Windows-MCP/blob/79d2c2a3da8bf8a9630daefe7cf4d7f7fc27866d/LICENSE.md"
+        },
+        {
+          "path": "src/windows_mcp/tools/input.py",
+          "url": "https://github.com/CursorTouch/Windows-MCP/blob/79d2c2a3da8bf8a9630daefe7cf4d7f7fc27866d/src/windows_mcp/tools/input.py"
+        },
+        {
+          "path": "src/windows_mcp/desktop/service.py",
+          "url": "https://github.com/CursorTouch/Windows-MCP/blob/79d2c2a3da8bf8a9630daefe7cf4d7f7fc27866d/src/windows_mcp/desktop/service.py"
+        },
+        {
+          "path": "src/windows_mcp/tools/control_policy.py",
+          "url": "https://github.com/CursorTouch/Windows-MCP/blob/79d2c2a3da8bf8a9630daefe7cf4d7f7fc27866d/src/windows_mcp/tools/control_policy.py"
+        },
+        {
+          "path": "src/windows_mcp/powershell/service.py",
+          "url": "https://github.com/CursorTouch/Windows-MCP/blob/79d2c2a3da8bf8a9630daefe7cf4d7f7fc27866d/src/windows_mcp/powershell/service.py"
+        },
+        {
+          "path": "tests/test_labels_from_last_snapshot.py",
+          "url": "https://github.com/CursorTouch/Windows-MCP/blob/79d2c2a3da8bf8a9630daefe7cf4d7f7fc27866d/tests/test_labels_from_last_snapshot.py"
+        },
+        {
+          "path": "tests/test_type_clear_readback.py",
+          "url": "https://github.com/CursorTouch/Windows-MCP/blob/79d2c2a3da8bf8a9630daefe7cf4d7f7fc27866d/tests/test_type_clear_readback.py"
+        },
+        {
+          "path": "tests/test_unicode_input.py",
+          "url": "https://github.com/CursorTouch/Windows-MCP/blob/79d2c2a3da8bf8a9630daefe7cf4d7f7fc27866d/tests/test_unicode_input.py"
+        },
+        {
+          "path": ".github/workflows/test.yml",
+          "url": "https://github.com/CursorTouch/Windows-MCP/blob/79d2c2a3da8bf8a9630daefe7cf4d7f7fc27866d/.github/workflows/test.yml"
+        }
+      ]
+    },
+    {
+      "id": "macos-mcp",
+      "source": {
+        "url": "https://github.com/CursorTouch/MacOS-MCP",
+        "commit": "43af521b282ebaa9f7a5acb4206ccb260d68273e"
+      },
+      "capturedAt": "2026-11-30",
+      "timezone": "Asia/Shanghai",
+      "sourcePackageVersion": "0.4.7",
+      "releaseContext": {
+        "tag": "v0.4.7",
+        "sameAsStudiedCommit": true
+      },
+      "reviewedPaths": [
+        "README.md",
+        "LICENSE",
+        "pyproject.toml",
+        "src/macos_mcp/desktop/service.py",
+        "tests/test_type_text.py"
+      ],
+      "license": {
+        "status": "component-files-reviewed",
+        "summary": "MIT",
+        "components": []
+      },
+      "relationship": "native macOS overlap / direct MCP alternative",
+      "watchState": "reference",
+      "evidence": {
+        "officialClaimsReviewed": true,
+        "selectedSourceReviewed": true,
+        "testsExecutedByThisTask": false,
+        "targetTaskEvidence": "not-tested",
+        "repeatedTargetTaskEvidence": "not-tested"
+      },
+      "storage": {
+        "policy": "local-cache-only",
+        "localCache": ".runtime/cache/external/macos-mcp/43af521b282ebaa9f7a5acb4206ccb260d68273e/source",
+        "includedInRepository": false,
+        "cachePopulated": true,
+        "cachedPaths": [
+          "pyproject.toml",
+          "README.md",
+          "tests/test_type_text.py",
+          "src/macos_mcp/desktop/service.py"
+        ]
+      },
+      "sources": [
+        {
+          "path": "README.md",
+          "url": "https://github.com/CursorTouch/MacOS-MCP/blob/43af521b282ebaa9f7a5acb4206ccb260d68273e/README.md"
+        },
+        {
+          "path": "LICENSE",
+          "url": "https://github.com/CursorTouch/MacOS-MCP/blob/43af521b282ebaa9f7a5acb4206ccb260d68273e/LICENSE"
+        },
+        {
+          "path": "pyproject.toml",
+          "url": "https://github.com/CursorTouch/MacOS-MCP/blob/43af521b282ebaa9f7a5acb4206ccb260d68273e/pyproject.toml"
+        },
+        {
+          "path": "src/macos_mcp/desktop/service.py",
+          "url": "https://github.com/CursorTouch/MacOS-MCP/blob/43af521b282ebaa9f7a5acb4206ccb260d68273e/src/macos_mcp/desktop/service.py"
+        },
+        {
+          "path": "tests/test_type_text.py",
+          "url": "https://github.com/CursorTouch/MacOS-MCP/blob/43af521b282ebaa9f7a5acb4206ccb260d68273e/tests/test_type_text.py"
+        }
+      ]
+    },
+    {
+      "id": "playwright-mcp",
+      "source": {
+        "url": "https://github.com/microsoft/playwright-mcp",
+        "commit": "2337aff0213d28db41d3e3daf48cee19b3d0bd82"
+      },
+      "capturedAt": "2026-11-30",
+      "timezone": "Asia/Shanghai",
+      "sourcePackageVersion": "0.0.86",
+      "releaseContext": {
+        "tag": "v0.0.86",
+        "url": "https://github.com/microsoft/playwright-mcp/releases/tag/v0.0.86",
+        "declaredDependency": "playwright and playwright-core 1.66.0-alpha-2026-11-18",
+        "note": "wrapper source; lower-level implementation moved to microsoft/playwright, not fully audited here"
+      },
+      "reviewedPaths": [
+        "README.md",
+        "LICENSE",
+        "package.json",
+        "cli.js",
+        "src/README.md"
+      ],
+      "license": {
+        "status": "component-files-reviewed",
+        "summary": "Apache-2.0",
+        "components": []
+      },
+      "relationship": "browser execution replacement / testing infrastructure; client owns agent control",
+      "watchState": "reference",
+      "evidence": {
+        "officialClaimsReviewed": true,
+        "selectedSourceReviewed": true,
+        "testsExecutedByThisTask": false,
+        "targetTaskEvidence": "not-tested",
+        "repeatedTargetTaskEvidence": "not-tested"
+      },
+      "storage": {
+        "policy": "local-cache-only",
+        "localCache": ".runtime/cache/external/playwright-mcp/2337aff0213d28db41d3e3daf48cee19b3d0bd82/source",
+        "includedInRepository": false,
+        "cachePopulated": false
+      },
+      "sources": [
+        {
+          "path": "README.md",
+          "url": "https://github.com/microsoft/playwright-mcp/blob/2337aff0213d28db41d3e3daf48cee19b3d0bd82/README.md"
+        },
+        {
+          "path": "LICENSE",
+          "url": "https://github.com/microsoft/playwright-mcp/blob/2337aff0213d28db41d3e3daf48cee19b3d0bd82/LICENSE"
+        },
+        {
+          "path": "package.json",
+          "url": "https://github.com/microsoft/playwright-mcp/blob/2337aff0213d28db41d3e3daf48cee19b3d0bd82/package.json"
+        },
+        {
+          "path": "cli.js",
+          "url": "https://github.com/microsoft/playwright-mcp/blob/2337aff0213d28db41d3e3daf48cee19b3d0bd82/cli.js"
+        },
+        {
+          "path": "src/README.md",
+          "url": "https://github.com/microsoft/playwright-mcp/blob/2337aff0213d28db41d3e3daf48cee19b3d0bd82/src/README.md"
+        }
+      ]
+    },
+    {
+      "id": "stagehand",
+      "source": {
+        "url": "https://github.com/browserbase/stagehand",
+        "commit": "2290e72aeecea208ca9fe11c941c74b4480326f4"
+      },
+      "capturedAt": "2026-11-30",
+      "timezone": "Asia/Shanghai",
+      "sourcePackageVersion": "sdk-ts 4.5.0",
+      "releaseContext": {
+        "verifiedMatchingReleaseArtifact": false,
+        "note": "4.5.0 is studied source metadata; queried GitHub release listings still surfaced 3.7.4, not proof of matching v4 artifact"
+      },
+      "reviewedPaths": [
+        "README.md",
+        "LICENSE",
+        "packages/sdk-ts/package.json",
+        "packages/sdk-ts/src/stagehand.ts",
+        "packages/extension/services/actService.ts",
+        "packages/extension/services/cacheService.ts",
+        "packages/extension/tests/act.test.ts",
+        "packages/extension/tests/cache-service.test.ts",
+        "packages/docs/v4/migrations/v3.mdx",
+        "packages/docs/v4/best-practices/caching.mdx"
+      ],
+      "license": {
+        "status": "component-files-reviewed",
+        "summary": "MIT; optional Browserbase service/cache has separate hosting dependency",
+        "components": []
+      },
+      "relationship": "browser control / local planning / action replay replacement",
+      "watchState": "focus",
+      "evidence": {
+        "officialClaimsReviewed": true,
+        "selectedSourceReviewed": true,
+        "testsExecutedByThisTask": false,
+        "targetTaskEvidence": "not-tested",
+        "repeatedTargetTaskEvidence": "not-tested"
+      },
+      "storage": {
+        "policy": "local-cache-only",
+        "localCache": ".runtime/cache/external/stagehand/2290e72aeecea208ca9fe11c941c74b4480326f4/source",
+        "includedInRepository": false,
+        "cachePopulated": false
+      },
+      "sources": [
+        {
+          "path": "README.md",
+          "url": "https://github.com/browserbase/stagehand/blob/2290e72aeecea208ca9fe11c941c74b4480326f4/README.md"
+        },
+        {
+          "path": "LICENSE",
+          "url": "https://github.com/browserbase/stagehand/blob/2290e72aeecea208ca9fe11c941c74b4480326f4/LICENSE"
+        },
+        {
+          "path": "packages/sdk-ts/package.json",
+          "url": "https://github.com/browserbase/stagehand/blob/2290e72aeecea208ca9fe11c941c74b4480326f4/packages/sdk-ts/package.json"
+        },
+        {
+          "path": "packages/sdk-ts/src/stagehand.ts",
+          "url": "https://github.com/browserbase/stagehand/blob/2290e72aeecea208ca9fe11c941c74b4480326f4/packages/sdk-ts/src/stagehand.ts"
+        },
+        {
+          "path": "packages/extension/services/actService.ts",
+          "url": "https://github.com/browserbase/stagehand/blob/2290e72aeecea208ca9fe11c941c74b4480326f4/packages/extension/services/actService.ts"
+        },
+        {
+          "path": "packages/extension/services/cacheService.ts",
+          "url": "https://github.com/browserbase/stagehand/blob/2290e72aeecea208ca9fe11c941c74b4480326f4/packages/extension/services/cacheService.ts"
+        },
+        {
+          "path": "packages/extension/tests/act.test.ts",
+          "url": "https://github.com/browserbase/stagehand/blob/2290e72aeecea208ca9fe11c941c74b4480326f4/packages/extension/tests/act.test.ts"
+        },
+        {
+          "path": "packages/extension/tests/cache-service.test.ts",
+          "url": "https://github.com/browserbase/stagehand/blob/2290e72aeecea208ca9fe11c941c74b4480326f4/packages/extension/tests/cache-service.test.ts"
+        },
+        {
+          "path": "packages/docs/v4/migrations/v3.mdx",
+          "url": "https://github.com/browserbase/stagehand/blob/2290e72aeecea208ca9fe11c941c74b4480326f4/packages/docs/v4/migrations/v3.mdx"
+        },
+        {
+          "path": "packages/docs/v4/best-practices/caching.mdx",
+          "url": "https://github.com/browserbase/stagehand/blob/2290e72aeecea208ca9fe11c941c74b4480326f4/packages/docs/v4/best-practices/caching.mdx"
+        }
+      ]
+    },
+    {
+      "id": "browser-use",
+      "source": {
+        "url": "https://github.com/browser-use/browser-use",
+        "commit": "456ff150afb8fd09fc32db1a0d4d64bd85c505cd"
+      },
+      "capturedAt": "2026-11-30",
+      "timezone": "Asia/Shanghai",
+      "sourcePackageVersion": "1.0.9",
+      "releaseContext": {
+        "tag": "1.0.9",
+        "date": "2026-11-26",
+        "note": "studied head is later than release; default cloud/gateway does not imply mandatory hosting"
+      },
+      "reviewedPaths": [
+        "README.md",
+        "LICENSE",
+        "pyproject.toml",
+        "MIGRATING.md",
+        "browser_use/agent/judge.py"
+      ],
+      "license": {
+        "status": "component-files-reviewed",
+        "summary": "MIT; optional Cloud/model gateway separate",
+        "components": []
+      },
+      "relationship": "autonomous browser agent and direct-product alternative",
+      "watchState": "reference",
+      "evidence": {
+        "officialClaimsReviewed": true,
+        "selectedSourceReviewed": true,
+        "testsExecutedByThisTask": false,
+        "targetTaskEvidence": "not-tested",
+        "repeatedTargetTaskEvidence": "not-tested"
+      },
+      "storage": {
+        "policy": "local-cache-only",
+        "localCache": ".runtime/cache/external/browser-use/456ff150afb8fd09fc32db1a0d4d64bd85c505cd/source",
+        "includedInRepository": false,
+        "cachePopulated": false
+      },
+      "sources": [
+        {
+          "path": "README.md",
+          "url": "https://github.com/browser-use/browser-use/blob/456ff150afb8fd09fc32db1a0d4d64bd85c505cd/README.md"
+        },
+        {
+          "path": "LICENSE",
+          "url": "https://github.com/browser-use/browser-use/blob/456ff150afb8fd09fc32db1a0d4d64bd85c505cd/LICENSE"
+        },
+        {
+          "path": "pyproject.toml",
+          "url": "https://github.com/browser-use/browser-use/blob/456ff150afb8fd09fc32db1a0d4d64bd85c505cd/pyproject.toml"
+        },
+        {
+          "path": "MIGRATING.md",
+          "url": "https://github.com/browser-use/browser-use/blob/456ff150afb8fd09fc32db1a0d4d64bd85c505cd/MIGRATING.md"
+        },
+        {
+          "path": "browser_use/agent/judge.py",
+          "url": "https://github.com/browser-use/browser-use/blob/456ff150afb8fd09fc32db1a0d4d64bd85c505cd/browser_use/agent/judge.py"
+        }
+      ]
+    },
+    {
+      "id": "openadapt",
+      "source": {
+        "url": "https://github.com/OpenAdaptAI/OpenAdapt",
+        "commit": "d749779c14a23fa2a28d8a74d514f9fd769365c5"
+      },
+      "capturedAt": "2026-11-30",
+      "timezone": "Asia/Shanghai",
+      "sourcePackageVersion": "launcher 1.24.1; flow 4.0.1; capture 1.4.0; agent 2.2.4; verify 0.2.1; kernel 0.1.0",
+      "releaseContext": {
+        "launcher": {
+          "tag": "v1.24.1",
+          "commit": "6a6c1d6fbe4b9469bfced015691c34302c4f8e5e"
+        },
+        "flow": {
+          "tag": "openadapt-flow-v4.0.1",
+          "commit": "c9c5bfa6503b16f6b2bab1900bd14c6154886cd7"
+        },
+        "sameAsStudiedCommit": false
+      },
+      "reviewedPaths": [
+        "README.md",
+        "LICENSE",
+        "packages/flow/LICENSE",
+        "packages/capture/LICENSE",
+        "packages/agent/LICENSE",
+        "packages/verify/LICENSE",
+        "packages/kernel/LICENSE",
+        "packages/flow/openadapt_flow/desktop_record.py",
+        "packages/flow/openadapt_flow/compiler/compile.py",
+        "packages/flow/openadapt_flow/runtime/replayer.py",
+        "packages/flow/openadapt_flow/execution_profiles.py",
+        "packages/flow/openadapt_flow/ir.py",
+        "packages/flow/tests/e2e/test_record_compile_replay.py",
+        "packages/flow/tests/test_execution_profiles.py",
+        "packages/flow/docs/READBACK_LADDER.md",
+        "packages/flow/docs/BACKEND_PARITY.md",
+        "packages/flow/docs/VERIFICATION.md",
+        "packages/flow/docs/LIMITS.md",
+        "packages/flow/docs/HOSTED.md",
+        "packages/flow/benchmark/macos_native/README.md",
+        "packages/flow/benchmark/native_authoring/results/macos-calculator-20261103.json",
+        "packages/flow/benchmark/auto_repair/README.md",
+        "packages/flow/THIRD_PARTY_NOTICES.md",
+        "pyproject.toml",
+        "packages/flow/pyproject.toml",
+        "packages/capture/pyproject.toml",
+        "packages/agent/pyproject.toml",
+        "packages/verify/pyproject.toml",
+        "packages/kernel/pyproject.toml"
+      ],
+      "license": {
+        "status": "component-files-reviewed",
+        "summary": "Flow/Capture/Agent/Verify/Kernel MIT; optional proprietary Cloud; model and test-target notices separate",
+        "components": [
+          {
+            "scope": "flow",
+            "spdx": "MIT",
+            "evidence": "packages/flow/LICENSE"
+          },
+          {
+            "scope": "capture",
+            "spdx": "MIT",
+            "evidence": "packages/capture/LICENSE"
+          },
+          {
+            "scope": "agent",
+            "spdx": "MIT",
+            "evidence": "packages/agent/LICENSE"
+          },
+          {
+            "scope": "verify",
+            "spdx": "MIT",
+            "evidence": "packages/verify/LICENSE"
+          },
+          {
+            "scope": "kernel",
+            "spdx": "MIT",
+            "evidence": "packages/kernel/LICENSE"
+          }
+        ]
+      },
+      "relationship": "whole capture-compile-replay-verify replacement and product competitor",
+      "watchState": "focus",
+      "evidence": {
+        "officialClaimsReviewed": true,
+        "selectedSourceReviewed": true,
+        "testSourceReviewed": [
+          "packages/flow/tests/e2e/test_record_compile_replay.py",
+          "packages/flow/tests/test_execution_profiles.py"
+        ],
+        "upstreamHistoricalEvidence": [
+          {
+            "source": "packages/flow/docs/BACKEND_PARITY.md",
+            "date": "2026-11-02",
+            "sourceCommitAsReported": "e3117c14b",
+            "scope": "historical supplier audit, not current-head target-task qualification"
+          },
+          {
+            "source": "packages/flow/benchmark/native_authoring/results/macos-calculator-20261103.json",
+            "date": "2026-11-03",
+            "scope": "20-node read-only observation; explicitly no click"
+          },
+          {
+            "source": "packages/flow/benchmark/macos_native/README.md",
+            "date": "2026-11-03",
+            "scope": "supplier calibre/macOS run; first halt then second verified; not Chinese TextEdit"
+          },
+          {
+            "source": "packages/flow/benchmark/auto_repair/README.md",
+            "scope": "supplier synthetic MockMed report; not our task or current-head regression; full historical revision not independently resolved"
+          }
+        ],
+        "upstreamCI": [
+          {
+            "url": "https://github.com/OpenAdaptAI/OpenAdapt/actions/runs/46278875830",
+            "reportedConclusion": "success",
+            "scope": "workflow status only; individual JUnit and target device not verified here"
+          }
+        ],
+        "testsExecutedByThisTask": false,
+        "targetTaskEvidence": "not-tested",
+        "repeatedTargetTaskEvidence": "not-tested"
+      },
+      "storage": {
+        "policy": "local-cache-only",
+        "localCache": ".runtime/cache/external/openadapt/d749779c14a23fa2a28d8a74d514f9fd769365c5/source",
+        "includedInRepository": false,
+        "cachePopulated": false
+      },
+      "sources": [
+        {
+          "path": "README.md",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/README.md"
+        },
+        {
+          "path": "LICENSE",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/LICENSE"
+        },
+        {
+          "path": "packages/flow/LICENSE",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/flow/LICENSE"
+        },
+        {
+          "path": "packages/capture/LICENSE",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/capture/LICENSE"
+        },
+        {
+          "path": "packages/agent/LICENSE",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/agent/LICENSE"
+        },
+        {
+          "path": "packages/verify/LICENSE",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/verify/LICENSE"
+        },
+        {
+          "path": "packages/kernel/LICENSE",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/kernel/LICENSE"
+        },
+        {
+          "path": "packages/flow/openadapt_flow/desktop_record.py",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/flow/openadapt_flow/desktop_record.py"
+        },
+        {
+          "path": "packages/flow/openadapt_flow/compiler/compile.py",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/flow/openadapt_flow/compiler/compile.py"
+        },
+        {
+          "path": "packages/flow/openadapt_flow/runtime/replayer.py",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/flow/openadapt_flow/runtime/replayer.py"
+        },
+        {
+          "path": "packages/flow/openadapt_flow/execution_profiles.py",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/flow/openadapt_flow/execution_profiles.py"
+        },
+        {
+          "path": "packages/flow/openadapt_flow/ir.py",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/flow/openadapt_flow/ir.py"
+        },
+        {
+          "path": "packages/flow/tests/e2e/test_record_compile_replay.py",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/flow/tests/e2e/test_record_compile_replay.py"
+        },
+        {
+          "path": "packages/flow/tests/test_execution_profiles.py",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/flow/tests/test_execution_profiles.py"
+        },
+        {
+          "path": "packages/flow/docs/READBACK_LADDER.md",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/flow/docs/READBACK_LADDER.md"
+        },
+        {
+          "path": "packages/flow/docs/BACKEND_PARITY.md",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/flow/docs/BACKEND_PARITY.md"
+        },
+        {
+          "path": "packages/flow/docs/VERIFICATION.md",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/flow/docs/VERIFICATION.md"
+        },
+        {
+          "path": "packages/flow/docs/LIMITS.md",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/flow/docs/LIMITS.md"
+        },
+        {
+          "path": "packages/flow/docs/HOSTED.md",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/flow/docs/HOSTED.md"
+        },
+        {
+          "path": "packages/flow/benchmark/macos_native/README.md",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/flow/benchmark/macos_native/README.md"
+        },
+        {
+          "path": "packages/flow/benchmark/native_authoring/results/macos-calculator-20261103.json",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/flow/benchmark/native_authoring/results/macos-calculator-20261103.json"
+        },
+        {
+          "path": "packages/flow/benchmark/auto_repair/README.md",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/flow/benchmark/auto_repair/README.md"
+        },
+        {
+          "path": "packages/flow/THIRD_PARTY_NOTICES.md",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/flow/THIRD_PARTY_NOTICES.md"
+        },
+        {
+          "path": "pyproject.toml",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/pyproject.toml"
+        },
+        {
+          "path": "packages/flow/pyproject.toml",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/flow/pyproject.toml"
+        },
+        {
+          "path": "packages/capture/pyproject.toml",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/capture/pyproject.toml"
+        },
+        {
+          "path": "packages/agent/pyproject.toml",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/agent/pyproject.toml"
+        },
+        {
+          "path": "packages/verify/pyproject.toml",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/verify/pyproject.toml"
+        },
+        {
+          "path": "packages/kernel/pyproject.toml",
+          "url": "https://github.com/OpenAdaptAI/OpenAdapt/blob/d749779c14a23fa2a28d8a74d514f9fd769365c5/packages/kernel/pyproject.toml"
+        }
+      ]
+    },
+    {
+      "id": "midscene",
+      "source": {
+        "url": "https://github.com/web-infra-dev/midscene",
+        "commit": "0941e3adf2b682ecd88130d0305c4fb4fb93a0d8"
+      },
+      "capturedAt": "2026-11-30",
+      "timezone": "Asia/Shanghai",
+      "sourcePackageVersion": "1.18.3",
+      "releaseContext": {
+        "tag": "v1.18.3",
+        "date": "2026-11-27",
+        "url": "https://github.com/web-infra-dev/midscene/releases/tag/v1.18.3"
+      },
+      "reviewedPaths": [
+        "README.md",
+        "LICENSE",
+        "packages/web-integration/package.json",
+        "packages/core/src/agent/test-runner-nodes.ts",
+        "packages/core/src/test-runner/engine/scope-teardown.ts"
+      ],
+      "license": {
+        "status": "component-files-reviewed",
+        "summary": "MIT; model and platform dependencies separate",
+        "components": []
+      },
+      "relationship": "visual agent/test infrastructure overlap across web/mobile/desktop",
+      "watchState": "reference",
+      "evidence": {
+        "officialClaimsReviewed": true,
+        "selectedSourceReviewed": true,
+        "testsExecutedByThisTask": false,
+        "targetTaskEvidence": "not-tested",
+        "repeatedTargetTaskEvidence": "not-tested"
+      },
+      "storage": {
+        "policy": "local-cache-only",
+        "localCache": ".runtime/cache/external/midscene/0941e3adf2b682ecd88130d0305c4fb4fb93a0d8/source",
+        "includedInRepository": false,
+        "cachePopulated": false
+      },
+      "sources": [
+        {
+          "path": "README.md",
+          "url": "https://github.com/web-infra-dev/midscene/blob/0941e3adf2b682ecd88130d0305c4fb4fb93a0d8/README.md"
+        },
+        {
+          "path": "LICENSE",
+          "url": "https://github.com/web-infra-dev/midscene/blob/0941e3adf2b682ecd88130d0305c4fb4fb93a0d8/LICENSE"
+        },
+        {
+          "path": "packages/web-integration/package.json",
+          "url": "https://github.com/web-infra-dev/midscene/blob/0941e3adf2b682ecd88130d0305c4fb4fb93a0d8/packages/web-integration/package.json"
+        },
+        {
+          "path": "packages/core/src/agent/test-runner-nodes.ts",
+          "url": "https://github.com/web-infra-dev/midscene/blob/0941e3adf2b682ecd88130d0305c4fb4fb93a0d8/packages/core/src/agent/test-runner-nodes.ts"
+        },
+        {
+          "path": "packages/core/src/test-runner/engine/scope-teardown.ts",
+          "url": "https://github.com/web-infra-dev/midscene/blob/0941e3adf2b682ecd88130d0305c4fb4fb93a0d8/packages/core/src/test-runner/engine/scope-teardown.ts"
+        }
+      ]
+    },
+    {
+      "id": "cua",
+      "source": {
+        "url": "https://github.com/trycua/cua",
+        "commit": "c4cd5cef8819642f209a1f0073591eea5348d732"
+      },
+      "capturedAt": "2026-11-30",
+      "timezone": "Asia/Shanghai",
+      "sourcePackageVersion": "Driver 0.68.1 release context; Spaces v0.41.30 context",
+      "releaseContext": {
+        "tag": "cua-driver-rs-v0.68.1",
+        "commit": "6444c9a182e1373d66aa67710b6b90a5d4853270",
+        "sameAsStudiedCommit": false
+      },
+      "reviewedPaths": [
+        "README.md",
+        "legal/LICENSING.md",
+        "libs/cua-driver/README.md",
+        "libs/cua-driver/docs/action-support.md",
+        "libs/cua-driver/docs/test-matrix.md",
+        "libs/cua/README.md"
+      ],
+      "license": {
+        "status": "component-files-reviewed",
+        "summary": "component-specific; do not infer whole-repository MIT",
+        "components": [
+          {
+            "scope": "Driver, SDK, CLI, daemon, Lume",
+            "spdx": "MIT",
+            "evidence": "legal/LICENSING.md"
+          },
+          {
+            "scope": "Spaces applications, spacesd/relay and listed Spaces extensions; Driver Bench",
+            "spdx": "FSL-1.1-MIT",
+            "evidence": "legal/LICENSING.md"
+          },
+          {
+            "scope": "optional perception extensions/models",
+            "spdx": "component-specific",
+            "evidence": "legal/LICENSING.md"
+          }
+        ]
+      },
+      "relationship": "Driver replacement, environment reuse, Spaces complete product competition",
+      "watchState": "reference",
+      "evidence": {
+        "officialClaimsReviewed": true,
+        "selectedSourceReviewed": true,
+        "testsExecutedByThisTask": false,
+        "targetTaskEvidence": "not-tested",
+        "repeatedTargetTaskEvidence": "not-tested"
+      },
+      "storage": {
+        "policy": "local-cache-only",
+        "localCache": ".runtime/cache/external/cua/c4cd5cef8819642f209a1f0073591eea5348d732/source",
+        "includedInRepository": false,
+        "cachePopulated": true,
+        "cachedPaths": [
+          "README.md",
+          "legal/LICENSING.md",
+          "libs/cua-driver/docs/action-support.md",
+          "libs/cua-driver/docs/test-matrix.md"
+        ]
+      },
+      "sources": [
+        {
+          "path": "README.md",
+          "url": "https://github.com/trycua/cua/blob/c4cd5cef8819642f209a1f0073591eea5348d732/README.md"
+        },
+        {
+          "path": "legal/LICENSING.md",
+          "url": "https://github.com/trycua/cua/blob/c4cd5cef8819642f209a1f0073591eea5348d732/legal/LICENSING.md"
+        },
+        {
+          "path": "libs/cua-driver/README.md",
+          "url": "https://github.com/trycua/cua/blob/c4cd5cef8819642f209a1f0073591eea5348d732/libs/cua-driver/README.md"
+        },
+        {
+          "path": "libs/cua-driver/docs/action-support.md",
+          "url": "https://github.com/trycua/cua/blob/c4cd5cef8819642f209a1f0073591eea5348d732/libs/cua-driver/docs/action-support.md"
+        },
+        {
+          "path": "libs/cua-driver/docs/test-matrix.md",
+          "url": "https://github.com/trycua/cua/blob/c4cd5cef8819642f209a1f0073591eea5348d732/libs/cua-driver/docs/test-matrix.md"
+        },
+        {
+          "path": "libs/cua/README.md",
+          "url": "https://github.com/trycua/cua/blob/c4cd5cef8819642f209a1f0073591eea5348d732/libs/cua/README.md"
+        }
+      ]
+    }
+  ],
+  "excludedAtScreening": [
+    {
+      "id": "android-mcp",
+      "source": {
+        "url": "https://github.com/CursorTouch/Android-MCP",
+        "commit": "b5fd1b56de0eaa5b46d98361155548914b0fe6ac"
+      },
+      "capturedAt": "2026-11-30",
+      "reason": "No representative mobile task in current scope; not one of eight active screened candidates",
+      "release": {
+        "tag": "v0.3.0",
+        "commit": "81ac6bd4bff20531f7e927c44b678e7581be2125"
+      },
+      "license": "MIT; optional ADBKeyboard GPL-2.0 separately",
+      "reviewedPaths": [
+        "README.md",
+        "LICENSE",
+        "pyproject.toml"
+      ],
+      "storage": {
+        "policy": "local-cache-only",
+        "localCache": ".runtime/cache/external/android-mcp/b5fd1b56de0eaa5b46d98361155548914b0fe6ac/source",
+        "cachePopulated": false,
+        "includedInRepository": false
+      },
+      "evidence": "official source read only; not installed or tested"
+    }
+  ]
+}
