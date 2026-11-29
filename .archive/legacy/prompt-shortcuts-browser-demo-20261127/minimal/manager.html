@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>提示词编辑 Demo</title>
+<link rel="icon" href="data:,">
+<style nonce="__NONCE__">
+  :root { font: 17px/1.5 system-ui, sans-serif; color: #172033; background: #f5f7fa; }
+  main { max-width: 36rem; margin: clamp(1rem, 6vw, 4rem) auto; padding: clamp(1rem, 5vw, 2rem); background: white; border: 1px solid #d7dfeb; border-radius: 1rem; }
+  body { margin: 0 1rem; } h1 { margin: 0 0 1rem; font-size: 1.6rem; }
+  label, textarea { display: block; } label { margin-bottom: .45rem; }
+  textarea { box-sizing: border-box; width: 100%; min-height: 9rem; resize: vertical; padding: .65rem; border: 1px solid #8090a5; border-radius: .45rem; font: inherit; }
+  footer { min-height: 3rem; margin-top: .85rem; display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+  button { font: inherit; border: 0; padding: .4rem 1rem; background: #1745ad; color: white; border-radius: .4rem; cursor: pointer; }
+  button:disabled { opacity: .6; } [role=status] { color: #235637; }
+</style>
+<main>
+  <h1>合成提示词</h1>
+  <form id="editor" method="post" action="/manager">
+    <label for="body">正文</label>
+    <textarea id="body" name="body" required maxlength="4096">
+__BODY__</textarea>
+    <footer><button type="submit">保存</button><span role="status" id="status"></span></footer>
+  </form>
+</main>
+<script nonce="__NONCE__">
+  const editor = document.querySelector('#editor');
+  const body = document.querySelector('#body');
+  const status = document.querySelector('#status');
+  const save = editor.querySelector('button');
+  editor.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    save.disabled = true;
+    body.readOnly = true;
+    status.textContent = '正在保存…';
+    const submitted = body.value;
+    try {
+      const response = await fetch('/manager', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body: submitted })
+      });
+      const receipt = await response.json();
+      if (!response.ok || receipt.body !== submitted) throw new Error('save not confirmed');
+      status.textContent = '已保存（已从磁盘读回）';
+    } catch {
+      status.textContent = '未收到保存确认。刷新前请复制正文。';
+    } finally {
+      body.readOnly = false;
+      save.disabled = false;
+    }
+  });
+</script>
