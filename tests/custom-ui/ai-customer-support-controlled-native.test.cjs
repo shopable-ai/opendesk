@@ -6,11 +6,14 @@ const path=require('node:path');
 const vm=require('node:vm');
 const source=fs.readFileSync(path.join(__dirname,'ai-customer-support-controlled-native.js'),'utf8');
 
-async function attempt(value){
+async function attempt(value,focus){
   const saved=[],reads=[];
   let nativeReads=0;
   const gate=vm.runInNewContext(source,{
-    System:{getEnv:(key,fallback)=>{reads.push(key);return value===undefined?fallback:value;}},
+    System:{getEnv:(key,fallback)=>{
+      reads.push(key);const configured=key==='OPENDESK_SUPPORT_CONTROLLED_UNKNOWN_MODE'?value:focus;
+      return configured===undefined?fallback:configured;
+    }},
     File:{join:path.join,writeJSON:async(file,data)=>saved.push({file,data:JSON.parse(JSON.stringify(data))})},
     window:{get:async()=>{nativeReads++;throw Error('offline native boundary');}},
   });
@@ -19,11 +22,16 @@ async function attempt(value){
   catch(cause){error=cause;}
   assert.ok(error);assert.equal(saved.length,1);
   assert.equal(saved[0].file,'/evidence/controlled-native-results.json');
-  assert.deepEqual(reads,['OPENDESK_SUPPORT_CONTROLLED_UNKNOWN_MODE']);
+  assert.deepEqual(reads,['OPENDESK_SUPPORT_CONTROLLED_UNKNOWN_MODE','OPENDESK_SUPPORT_CONTROLLED_FOCUS']);
   assert.equal(saved[0].data.status,'FAIL','offline refusal never claims a native pass');
   assert.equal(saved[0].data.results.at(-1).status,'FAIL');
   return {error,nativeReads,result:saved[0].data};
 }
+
+test('report distinguishes the focused signed gate from the complete regression suite',async()=>{
+  const {result}=await attempt('unknown-not-delivered','unknown');
+  assert.equal(result.coverage,'focused-stop-and-unknown-not-delivered');
+});
 
 for(const value of [undefined,'unknown-delivered','unknown-not-delivered']){
   test('gate records selected fresh-run unknown variant: '+String(value),async()=>{

@@ -285,6 +285,22 @@ uintptr_t opendesk_ax_create_application(int32_t pid) {
     return (uintptr_t)(void *)element;
 }
 
+int32_t opendesk_ax_enable_renderer_accessibility(uintptr_t token, double timeout_seconds) {
+    AXUIElementRef application = opendesk_ax_element(token);
+    CFStringRef attribute = CFSTR("AXManualAccessibility");
+    int32_t status = opendesk_ax_set_timeout(application, timeout_seconds);
+    if (status != kAXErrorSuccess) return status;
+    Boolean settable = false;
+    status = (int32_t)AXUIElementIsAttributeSettable(application, attribute, &settable);
+    if (status != kAXErrorSuccess) return status;
+    if (!settable) return kAXErrorAttributeUnsupported;
+    status = opendesk_ax_refresh_timeout(application);
+    if (status != kAXErrorSuccess) return status;
+    // Electron's documented external-client opt-in. Leave AppKit's
+    // AXEnhancedUserInterface attribute and window behavior untouched.
+    return (int32_t)AXUIElementSetAttributeValue(application, attribute, kCFBooleanTrue);
+}
+
 uintptr_t opendesk_ax_retain_element(uintptr_t token) {
     AXUIElementRef element = opendesk_ax_element(token);
     if (element == NULL) return (uintptr_t)0;

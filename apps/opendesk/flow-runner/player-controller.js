@@ -182,6 +182,9 @@
     let closed = false;
     let toolbarVisible = false;
     let toolbarState = null;
+    let showingToolbar = null;
+    let resolveFirstShow;
+    const firstShow = new Promise(resolve => { resolveFirstShow = resolve; });
     let lastToolbarBounds = null;
     let panel = null;
     let panelCreating = null;
@@ -205,6 +208,7 @@
     base = BaseController.createApp(baseOptions);
 
     const toolbar = new Floating({
+      id: settings.toolbarId,
       position: {mode: 'anchor', horizontal: 'right', vertical: 'bottom', margin: 16, display: 'active'},
       title: 'OpenDesk — 自动化',
       theme: 'dark',
@@ -588,10 +592,7 @@
     async function run() {
       const baseRun = base.run();
       await Promise.resolve();
-      const shown = await toolbar.show();
-      lastToolbarBounds = shown && shown.bounds ? shown.bounds : lastToolbarBounds;
-      toolbarVisible = true;
-      await syncToolbar();
+      const shown = await (settings.showToolbarOnStart === false ? firstShow : showToolbar());
       await toolbar.waitUntilClosed();
       closed = true;
       panelDesiredVisible = false;
@@ -606,6 +607,28 @@
       }
       try { await baseRun; } catch (_) {}
       return shown;
+    }
+
+    async function showToolbar() {
+      if (showingToolbar) return showingToolbar;
+      showingToolbar = (async () => {
+        const shown = await toolbar.show();
+        lastToolbarBounds = shown && shown.bounds ? shown.bounds : lastToolbarBounds;
+        toolbarVisible = true;
+        await syncToolbar();
+        resolveFirstShow(shown);
+        return shown;
+      })();
+      try {
+        return await showingToolbar;
+      } finally {
+        showingToolbar = null;
+      }
+    }
+
+    async function toolbarHidden() {
+      toolbarVisible = false;
+      await hidePanel();
     }
 
     async function prepareList(message) { return base.prepareList(message); }
@@ -634,6 +657,8 @@
 
     return Object.freeze({
       run,
+      showToolbar,
+      toolbarHidden,
       prepareList,
       openList,
       openPanel: showPanel,

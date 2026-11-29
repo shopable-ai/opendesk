@@ -48,6 +48,8 @@ const (
 	ClipboardBackendFailed      ClipboardErrorCode = "BACKEND_FAILED"
 	ClipboardVerificationFailed ClipboardErrorCode = "VERIFICATION_FAILED"
 	ClipboardChanged            ClipboardErrorCode = "CLIPBOARD_CHANGED"
+	ClipboardRestoreFailed      ClipboardErrorCode = "RESTORE_FAILED"
+	ClipboardTemporaryBusy      ClipboardErrorCode = "TEMPORARY_BUSY"
 )
 
 // ClipboardError never includes clipboard contents. Paths, HTML, RTF, PNG,
@@ -389,6 +391,7 @@ func registerClipboard(runtimeValue *goja.Runtime, opts InitJSOptions) *Clipboar
 	_ = object.Set("getCapabilities", func(goja.FunctionCall) goja.Value {
 		return runtimeValue.ToValue(clipboard.GetCapabilities())
 	})
+	registerClipboardStaging(runtimeValue, object, clipboard)
 	_ = runtimeValue.Set("clipboard", object)
 	return clipboard
 }

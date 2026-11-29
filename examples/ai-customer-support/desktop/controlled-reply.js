@@ -10,7 +10,7 @@
       throw Error('INVALID_SCOPE');
     return Object.fromEntries(fields.map(k => [k, value[k]]));
   }
-  function create({clock, observe, propose, validateFresh, send}) {
+  function create({clock, observe, propose, validateFresh, send, tracksDelivery=false}) {
     // clock: monotonic now(), setTimeout(fn, ms), clearTimeout(id).
     // All callbacks are trusted host code. Snapshots/evidence must be plain JSON.
     // observe({scope,purpose}) returns {scope,complete:true,contextId,draft,
@@ -27,7 +27,7 @@
         [observe, propose, validateFresh, send].some(fn => typeof fn !== 'function')) throw Error('INVALID_HOST');
     let mode = 'disabled', reason = '', scope = null, generation = 0, floor = 0;
     let latest = null, queue = [], firstAt = 0, timer = null, busy = false;
-    let requests = 0, rate = [], locked = false, lastOutcome = null;
+    let requests = 0, rate = [], locked = false, lastOutcome = null, deliveryPending = false;
     const seen = new Map();
     const now = () => clock.now();
     function clear() {
@@ -35,6 +35,7 @@
       timer = null; queue = []; firstAt = 0;
     }
     function stop(next, why) { generation++; clear(); mode = next; reason = why; }
+    const canSuspend = () => !locked && ['enabling','enabled','paused'].includes(mode);
     function unknown(why) { locked = true; lastOutcome = 'unknown'; stop('locked', why); }
     function snapshot(raw) {
       const s = copy(raw);
@@ -132,12 +133,17 @@
         if (!valid()) return;
         if (!same(latest, context) || !checks || ['trigger', 'context', 'emptyDraft', 'authorized', 'knowledgeApproved'].some(k => checks[k] !== true) ||
             evidence.expiresAt <= now()) throw Error('FRESH_APPROVAL_REFUSED');
-        sending = true;
+        const beginDelivery = () => {
+          if (!valid() || sending) throw Error('SEND_AUTHORITY_CHANGED');
+          sending = true; deliveryPending = true;
+        };
+        if (!tracksDelivery) beginDelivery();
         // Host must recheck its native binding/authorization immediately before
         // input and honor isCurrent(); no async controller can undo native input.
         const receipt = await send({request: copy(request), evidence: copy(evidence),
-          observation: copy(fresh), isCurrent: valid});
+          observation: copy(fresh), isCurrent: valid,beginDelivery});
         if (locked) return;
+        if (!sending) { if (valid()) stop('paused','request-refused'); return; }
         if (!receipt || !['sent', 'failed'].includes(receipt.status)) { unknown('send-unknown'); return; }
         if (receipt.status === 'failed') { lastOutcome = 'failed'; if (valid()) stop('paused', 'send-failed'); return; }
         const after = snapshot(await observe({scope: copy(request.scope), purpose: 'confirm-send'}));
@@ -153,17 +159,17 @@
         if (sending) unknown('send-unknown');
         else if (valid()) { lastOutcome = 'failed'; stop('paused', 'request-refused'); }
       } finally {
-        clock.clearTimeout(deadline); busy = false; schedule();
+        clock.clearTimeout(deadline); busy = false; deliveryPending = false; schedule();
       }
     }
     return Object.freeze({
       enable: baseline,
       resume: () => mode === 'paused' && scope ? baseline(scope) : Promise.resolve(false),
-      pause: () => { if (!locked) stop('paused', 'paused'); },
-      revoke: () => { if (!locked) stop('revoked', 'revoked'); },
-      takeover: () => { if (!locked) stop('paused', 'takeover'); },
+      pause: () => { if (canSuspend()) stop('paused', 'paused'); },
+      revoke: () => { if (!locked) {stop('revoked', 'revoked');scope=null;latest=null;seen.clear();} },
+      takeover: () => { if (canSuspend()) stop('paused', 'takeover'); },
       ingest,
-      status: () => ({mode, reason, generation, busy, queued: queue.length, requests, lastOutcome}),
+      status: () => ({mode, reason, generation, busy, queued: queue.length, requests, lastOutcome,deliveryPending}),
     });
   }
   root.OpenDeskSupportControlledReply = Object.freeze({create});

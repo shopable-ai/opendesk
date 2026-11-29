@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "scope": "synthetic-draft-expectations-only",
+  "promptBody": " \t首行 é🧪\n第二行\n尾行 \t ",
+  "cases": [
+    {
+      "id": "empty",
+      "editorFocused": true,
+      "selectionUTF16": {
+        "location": 0,
+        "length": 0
+      },
+      "expected": {
+        "before": "",
+        "afterButton": " \t首行 é🧪\n第二行\n尾行 \t "
+      }
+    },
+    {
+      "id": "middle-caret",
+      "editorFocused": true,
+      "selectionUTF16": {
+        "location": 3,
+        "length": 0
+      },
+      "expected": {
+        "before": "草🧪稿-AZ\n尾  ",
+        "afterButton": "草🧪 \t首行 é🧪\n第二行\n尾行 \t 稿-AZ\n尾  "
+      }
+    },
+    {
+      "id": "nonempty-selection",
+      "editorFocused": true,
+      "selectionUTF16": {
+        "location": 4,
+        "length": 3
+      },
+      "expected": {
+        "before": "草🧪稿-AZ\n尾  ",
+        "afterButton": "草🧪稿-AZ\n尾  \n\n \t首行 é🧪\n第二行\n尾行 \t "
+      }
+    },
+    {
+      "id": "unfocused",
+      "editorFocused": false,
+      "selectionUTF16": null,
+      "expected": {
+        "before": "草🧪稿-AZ\n尾  ",
+        "afterButton": "草🧪稿-AZ\n尾  \n\n \t首行 é🧪\n第二行\n尾行 \t "
+      }
+    }
+  ]
+}

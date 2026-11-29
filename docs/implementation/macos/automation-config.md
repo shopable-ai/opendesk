@@ -39,8 +39,8 @@
 ### 2. 检查 app 身份是不是对的
 
 ```bash
-plutil -p dist/OpenDesk.app/Contents/Info.plist | rg CFBundleIdentifier
-codesign -dv --verbose=4 dist/OpenDesk.app 2>&1 | rg 'Identifier=|Signature='
+plutil -p "dist/OpenDesk.app/Contents/Info.plist" | rg CFBundleIdentifier
+codesign -dv --verbose=4 "dist/OpenDesk.app" 2>&1 | rg 'Identifier=|Signature='
 ```
 
 至少要看到:
@@ -73,13 +73,13 @@ codesign -dv --verbose=4 dist/OpenDesk.app 2>&1 | rg 'Identifier=|Signature='
 ### 4. 触发并验证 Automation
 
 ```bash
-open dist/OpenDesk.app --args -script examples/mac/request-macos-automation-popup.js -timeout 2
+open "dist/OpenDesk.app" --args -script examples/mac/request-macos-automation-popup.js -timeout 2
 ```
 
 如果你只想跑一个最小“判断脚本”:
 
 ```bash
-open dist/OpenDesk.app --args -script examples/mac/automation_permission_check.js -timeout 2
+open "dist/OpenDesk.app" --args -script examples/mac/automation_permission_check.js -timeout 2
 ```
 
 验收点:
@@ -108,7 +108,7 @@ log show --style compact --last 5m --predicate 'process == "tccd" OR subsystem =
 如果你的仓库路径本身在 `~/Documents/...`, 那么首次用下面这种方式启动:
 
 ```bash
-open dist/OpenDesk.app --args -script examples/mac/request-macos-automation-popup.js -timeout 2
+open "dist/OpenDesk.app" --args -script examples/mac/request-macos-automation-popup.js -timeout 2
 ```
 
 macOS 还可能先弹一个 `Documents Folder` 权限。这个权限只说明 app 正在读取位于 `Documents` 目录下的脚本文件, 不代表自动化链路本身又多了一个必需 TCC 项。
@@ -147,7 +147,7 @@ macOS 还可能先弹一个 `Documents Folder` 权限。这个权限只说明 ap
 如果目标是给 OpenDesk 本身配置权限，优先使用固定的 App 身份:
 
 ```bash
-open dist/OpenDesk.app --args -script examples/mac/request-macos-automation-popup.js -timeout 2
+open "dist/OpenDesk.app" --args -script examples/mac/request-macos-automation-popup.js -timeout 2
 ```
 
 如果只是从命令行直接执行:
@@ -168,25 +168,25 @@ open dist/OpenDesk.app --args -script examples/mac/request-macos-automation-popu
 ### 1. 先打开权限页
 
 ```bash
-open dist/OpenDesk.app --args -script examples/mac/open-permission-settings.js -timeout 2
+open "dist/OpenDesk.app" --args -script examples/mac/open-permission-settings.js -timeout 2
 ```
 
 ### 2. 触发 Automation 弹窗
 
 ```bash
-open dist/OpenDesk.app --args -script examples/mac/request-macos-automation-popup.js -timeout 2
+open "dist/OpenDesk.app" --args -script examples/mac/request-macos-automation-popup.js -timeout 2
 ```
 
 如果你想同时检查屏幕录制和辅助功能:
 
 ```bash
-open dist/OpenDesk.app --args -script examples/mac/request-macos-permissions.js -timeout 2
+open "dist/OpenDesk.app" --args -script examples/mac/request-macos-permissions.js -timeout 2
 ```
 
 ### 3. 如果弹窗一闪而过, 用向导脚本保持进程
 
 ```bash
-open dist/OpenDesk.app --args -script examples/mac/automation-permission-wizard.js -timeout 5
+open "dist/OpenDesk.app" --args -script examples/mac/automation-permission-wizard.js -timeout 5
 ```
 
 这个脚本会:

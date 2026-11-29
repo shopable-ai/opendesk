@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
+	"opendesk/pkg/appshell"
 	"opendesk/pkg/customui"
 	"sort"
 	"strings"
@@ -669,11 +671,16 @@ func (u *CustomUIRuntime) appWindowSpec(spec customui.WindowSpec) customui.Windo
 
 func (u *CustomUIRuntime) drainEvents(runtime *goja.Runtime) {
 	for _, event := range u.queue.Drain() {
+		if event.Type == "appWindowHidden" {
+			continue // Consumed by the native window visibility observer.
+		}
 		// Reserved native lifecycle intent must never become a public UI event.
 		if event.Type == "appQuit" {
 			if u.appShell != nil && !u.appShell.closing.Load() {
-				if err := u.appShell.shell.RequestQuit(); err != nil {
-					u.appShell.reportAsyncError(err)
+				if err := u.appShell.shell.RequestUserQuit("window-menu"); err != nil &&
+					!errors.Is(err, appshell.ErrNotRunning) && !errors.Is(err, appshell.ErrTornDown) {
+					// Failing to deliver a user request must not force shutdown.
+					log.Printf("native window quit request dispatch failed: %v", err)
 				}
 			}
 			continue

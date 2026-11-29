@@ -171,22 +171,25 @@ make build
 
 ### 6. macOS release staging
 
-用户明确要求 macOS desktop artifact 时，再执行/准备：
+用户明确要求 macOS desktop artifact 时，再从仓库根目录执行或准备。以下自定义 staging 示例使用单独的 `DIST_DIR`，避免改写现有官方构建的 CLI 入口和配套文件：
 
 ```bash
-APP_MODE_PACKAGE=/absolute/path/to/my-app SKIP_CODESIGN=1 VERSION="$(tr -d '[:space:]' < VERSION)" ./scripts/build_macos_app.sh
+DIST_DIR="$PWD/.runtime/build/custom-script-app-dist" APP_MODE_PACKAGE=/absolute/path/to/my-app SKIP_CODESIGN=1 VERSION="$(tr -d '[:space:]' < VERSION)" ./scripts/build_macos_app.sh
 ```
 
 上式只适合 packaging mechanism / layout 验证。`SKIP_CODESIGN=1` 不能作为最终发布签名方案。
 
 仓库官方 OpenDesk 产品构建省略 `APP_MODE_PACKAGE`，默认选择 `apps/opendesk`，并在缺少其
-`opendesk.app.json` 时失败。只有明确构建不带默认 AppMode 的通用 Runtime template 时才传显式空值
-`APP_MODE_PACKAGE=`；省略变量不再是通用模板语义。显式绝对路径仍用于自定义 App package。
+`opendesk.app.json` 时失败。默认产物为 `dist/OpenDesk.app`；安装与升级使用
+`/Applications/OpenDesk.app`。从仓库根目录运行 `bash scripts/install_macos_app.sh` 可验证并安装官方包，将同一身份的过渡包 `/Applications/OpenDesk Personal Menu.app` 移出「应用程序」作为可恢复备份。见[升级与回退](../../../../docs/maintenance/opendesk-personal-menu-local.md#升级和回退)。
 
-检查 package 是否被 staging 到：
+显式空值 `APP_MODE_PACKAGE=` 构建不含 App Mode 的通用 Runtime 模板；显式自定义包路径构建带该包的应用。
+两种构建都输出 `OpenDesk.app`；如果输出目录已有官方构建，必须另选 `DIST_DIR`。
+按选择检查带有 App Mode 的构建是否包含对应路径：
 
 ```text
-OpenDesk.app/Contents/Resources/AppMode/
+官方（默认）：dist/OpenDesk.app/Contents/Resources/AppMode/
+自定义：$DIST_DIR/OpenDesk.app/Contents/Resources/AppMode/
 ```
 
 正式交付若要求签名、notarization 或发布渠道资格，分别报告实际状态；没有对应凭据或流程时写 `not qualified`，不要伪造通过。

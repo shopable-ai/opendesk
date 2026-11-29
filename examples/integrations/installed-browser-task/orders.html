@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>OpenDesk order verification fixture</title>
+<h1>Order lookup</h1>
+<label>Order ID <input id="order-id" autocomplete="off"></label>
+<button id="lookup" type="button">Look up order</button>
+<div id="result" role="status"></div>
+<script>
+  const orders = new Map([['ORD-104', ['paid', 'USD 18.40']], ['ORD-207', ['pending', 'USD 71.25']]]);
+  const field = document.querySelector('#order-id');
+  const result = document.querySelector('#result');
+  document.querySelector('#lookup').addEventListener('click', () => {
+    result.replaceChildren();
+    const order = orders.get(field.value);
+    if (!order) { result.textContent = 'Order not found'; return; }
+    for (const [id, value] of [['matched-order', field.value], ['order-status', order[0]], ['order-total', order[1]]]) {
+      const span = document.createElement('span');
+      span.id = id;
+      span.textContent = value;
+      result.append(span, ' ');
+    }
+  });
+</script>
+</html>

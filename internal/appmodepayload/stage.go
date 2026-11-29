@@ -59,10 +59,11 @@ func Stage(sourceRoot, destinationRoot string) (Result, error) {
 		return Result{}, fmt.Errorf("App Mode package must contain regular opendesk.app.json: %s", source)
 	}
 
-	entries, policyApplied, err := readReleasePolicy(filepath.Join(source, filepath.FromSlash(ReleasePolicyPath)))
+	entries, err := readReleasePolicy(filepath.Join(source, filepath.FromSlash(ReleasePolicyPath)))
 	if err != nil {
 		return Result{}, err
 	}
+	policyApplied := entries != nil
 	if policyApplied {
 		if err := validateLiteralPackageDependencies(source, entries); err != nil {
 			return Result{}, err
@@ -225,13 +226,13 @@ func rejectSymlinks(root string) error {
 	})
 }
 
-func readReleasePolicy(filename string) ([]string, bool, error) {
+func readReleasePolicy(filename string) ([]string, error) {
 	file, err := os.Open(filename)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("open App Mode release payload policy: %w", err)
+		return nil, fmt.Errorf("open App Mode release payload policy: %w", err)
 	}
 	defer file.Close()
 
@@ -244,24 +245,24 @@ func readReleasePolicy(filename string) ([]string, bool, error) {
 			continue
 		}
 		if err := validatePolicyEntry(entry); err != nil {
-			return nil, false, fmt.Errorf("invalid %s line %d: %w", ReleasePolicyPath, line, err)
+			return nil, fmt.Errorf("invalid %s line %d: %w", ReleasePolicyPath, line, err)
 		}
 		if _, duplicate := seen[entry]; duplicate {
-			return nil, false, fmt.Errorf("duplicate %s entry: %s", ReleasePolicyPath, entry)
+			return nil, fmt.Errorf("duplicate %s entry: %s", ReleasePolicyPath, entry)
 		}
 		seen[entry] = struct{}{}
 		entries = append(entries, entry)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, false, fmt.Errorf("read App Mode release payload policy: %w", err)
+		return nil, fmt.Errorf("read App Mode release payload policy: %w", err)
 	}
 	if len(entries) == 0 {
-		return nil, false, fmt.Errorf("%s must list runtime files", ReleasePolicyPath)
+		return nil, fmt.Errorf("%s must list runtime files", ReleasePolicyPath)
 	}
 	if _, ok := seen["opendesk.app.json"]; !ok {
-		return nil, false, fmt.Errorf("%s must include opendesk.app.json", ReleasePolicyPath)
+		return nil, fmt.Errorf("%s must include opendesk.app.json", ReleasePolicyPath)
 	}
-	return entries, true, nil
+	return entries, nil
 }
 
 func validatePolicyEntry(entry string) error {
@@ -304,11 +305,15 @@ func copyRegularFile(sourceRoot, destinationRoot, relative string) error {
 	if err != nil {
 		return fmt.Errorf("read release payload source %s: %w", relative, err)
 	}
+	return writeRegularFile(destinationRoot, relative, data, info.Mode().Perm())
+}
+
+func writeRegularFile(destinationRoot, relative string, data []byte, mode fs.FileMode) error {
 	destination := filepath.Join(destinationRoot, filepath.FromSlash(relative))
 	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
 		return fmt.Errorf("create release payload directory for %s: %w", relative, err)
 	}
-	if err := os.WriteFile(destination, data, info.Mode().Perm()); err != nil {
+	if err := os.WriteFile(destination, data, mode); err != nil {
 		return fmt.Errorf("write release payload file %s: %w", relative, err)
 	}
 	return nil

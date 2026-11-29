@@ -42,6 +42,13 @@ declare global {
     changeCount: number;
   }
 
+  interface OpenDeskTemporaryClipboard {
+    /** Whether the temporary text still owns the clipboard revision. */
+    isCurrent(): boolean;
+    /** Restore once; returns false if the clipboard changed or this handle is closed. */
+    restore(): boolean;
+  }
+
   interface OpenDeskClipboardCapabilities {
     schemaVersion: 1;
     platform: string;
@@ -66,6 +73,7 @@ declare global {
     copy(text: string): void;
     paste(): string;
     clear(): void;
+    stageText(text: string): OpenDeskTemporaryClipboard;
     read(options?: OpenDeskClipboardReadOptions): OpenDeskClipboardReadResult;
     write(payload: OpenDeskClipboardPayload): OpenDeskClipboardWriteResult;
     getFormats(): OpenDeskClipboardFormat[];

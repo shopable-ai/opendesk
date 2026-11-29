@@ -115,8 +115,9 @@ needed merely to show the toolbar, but without it the global-input controls are 
 ## macOS released app
 
 With `APP_MODE_PACKAGE` unset, `scripts/build_macos_app.sh` uses the repository-owned `apps/opendesk` product package. That
-package must contain `opendesk.app.json`; the script stages its contents at
-`OpenDesk.app/Contents/Resources/AppMode/` before the bundle is signed.
+package must contain `opendesk.app.json`. The default output is `dist/OpenDesk.app`, with the package staged at
+`Contents/Resources/AppMode/` before signing. The internal display name **OpenDesk**,
+`CFBundleIdentifier` `com.opendesk.cli`, Manifest ID `com.opendesk.desktop`, and writable data paths stay the same.
 
 From the repository root, a maintainer can assemble the mechanism with:
 
@@ -124,15 +125,20 @@ From the repository root, a maintainer can assemble the mechanism with:
 SKIP_CODESIGN=1 ./scripts/build_macos_app.sh
 ```
 
-The command above is a packaging/verification example, not an end-user command. After the signed artifact is delivered, the
-user launches `OpenDesk.app` from Finder or Launchpad. Launch Services supplies no App Mode arguments; the current executable
+The command above assembles an unsigned package for inspection. Users install and upgrade the signed product in place at
+`/Applications/OpenDesk.app` and launch it from Finder or Launchpad. Quit before replacing the bundle. Move any
+transition bundle `/Applications/OpenDesk Personal Menu.app` with the same identity outside `/Applications` as a recoverable backup; keep one official
+installed copy. See the [upgrade and rollback guide](../maintenance/opendesk-personal-menu-local.md).
+
+Launch Services supplies no App Mode arguments; the current executable
 finds `Contents/Resources/AppMode/opendesk.app.json`, starts that package in the same process, and exposes the package's
 single App Shell / Menu Bar item. The user then chooses **录制自动化** from that real menu.
 
-An explicit absolute `APP_MODE_PACKAGE=/absolute/path/to/product-app` stages a custom product package. An explicit empty
-`APP_MODE_PACKAGE=` builds the generic Runtime template for framework development; its no-argument legacy behavior is not an
-official OpenDesk desktop distribution. This explicit opt-out prevents an omitted release variable from silently producing a
-legacy HTTP-only `OpenDesk.app`.
+Passing the absolute path to the repository's `apps/opendesk` selects the same official build. An explicit absolute path to
+a custom package stages it in `OpenDesk.app`. An explicit
+empty `APP_MODE_PACKAGE=` builds the generic Runtime template with the same filename and no bundled App Mode. Use a separate
+`DIST_DIR` for these builds if the official build already occupies the directory; the CLI entry and companion files use
+shared filenames. The existing launch scripts and `./dist/opendesk` remain available for the official build.
 
 ## Windows released portable directory
 

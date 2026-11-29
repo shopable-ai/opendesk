@@ -10,6 +10,10 @@ package automation
 #define OPENDESK_CLIPBOARD_UNSUPPORTED_FORMAT -72000
 #define OPENDESK_CLIPBOARD_SERIALIZATION_FAILED -72001
 #define OPENDESK_CLIPBOARD_WRITE_FAILED -72002
+#define OPENDESK_CLIPBOARD_CHANGED -72003
+#define OPENDESK_CLIPBOARD_TOO_LARGE -72004
+#define OPENDESK_CLIPBOARD_RESTORE_FAILED -72005
+#define OPENDESK_CLIPBOARD_TEMPORARY_BUSY -72006
 
 int32_t opendesk_clipboard_native_formats_json(char **json);
 int64_t opendesk_clipboard_change_count(void);
@@ -23,6 +27,9 @@ int32_t opendesk_clipboard_write_payload(
     const char *files_json, int has_files,
     int64_t *change_count);
 int32_t opendesk_clipboard_clear(int64_t *change_count);
+int32_t opendesk_clipboard_stage_text(const void *text, int64_t size, int64_t max_size,
+                                     void **snapshot, int64_t *revision);
+int32_t opendesk_clipboard_restore_staged(void *snapshot, int64_t revision);
 */
 import "C"
 
@@ -145,6 +152,29 @@ func (b *darwinClipboardBackend) Clear() (int64, error) {
 	return int64(changeCount), nil
 }
 
+func (b *darwinClipboardBackend) stageText(text string) (*clipboardTextStage, error) {
+	raw, freeText := clipboardCBytes(&text)
+	defer freeText()
+	var snapshot unsafe.Pointer
+	var revision C.int64_t
+	if status := int32(C.opendesk_clipboard_stage_text(raw, C.int64_t(len(text)), clipboardMaxPayloadBytes, &snapshot, &revision)); status != 0 {
+		return nil, darwinClipboardStatusError(status, "could not stage temporary clipboard text")
+	}
+	return &clipboardTextStage{
+		current: func() bool { return C.opendesk_clipboard_change_count() == revision },
+		restore: func() (bool, error) {
+			status := int32(C.opendesk_clipboard_restore_staged(snapshot, revision))
+			if status == C.OPENDESK_CLIPBOARD_CHANGED {
+				return false, nil
+			}
+			if status != 0 {
+				return false, darwinClipboardStatusError(status, "could not restore clipboard snapshot")
+			}
+			return true, nil
+		},
+	}, nil
+}
+
 func clipboardCBytes(value *string) (unsafe.Pointer, func()) {
 	if value == nil || len(*value) == 0 {
 		return nil, func() {}
@@ -179,6 +209,14 @@ func darwinClipboardStatusError(status int32, message string) error {
 	switch status {
 	case C.OPENDESK_CLIPBOARD_UNSUPPORTED_FORMAT:
 		return clipboardOperationError("", ClipboardUnsupportedFormat, message, nil)
+	case C.OPENDESK_CLIPBOARD_CHANGED:
+		return clipboardOperationError("", ClipboardChanged, message, nil)
+	case C.OPENDESK_CLIPBOARD_TOO_LARGE:
+		return clipboardOperationError("", ClipboardPayloadTooLarge, message, nil)
+	case C.OPENDESK_CLIPBOARD_RESTORE_FAILED:
+		return clipboardOperationError("", ClipboardRestoreFailed, message, nil)
+	case C.OPENDESK_CLIPBOARD_TEMPORARY_BUSY:
+		return clipboardOperationError("", ClipboardTemporaryBusy, message, nil)
 	default:
 		return clipboardOperationError("", ClipboardBackendFailed, message, fmt.Errorf("%s", formatClipboardStatus(status)))
 	}

@@ -8,10 +8,11 @@ set -euo pipefail
 }
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_PATH="${OPENDESK_APP:-${ROOT_DIR}/dist/OpenDesk.app}"
+source "${ROOT_DIR}/scripts/macos_app_name.sh"
+APP_PATH="${OPENDESK_APP:-${ROOT_DIR}/dist/${OPENDESK_PRODUCT_APP_NAME}}"
 
 if [[ ! -d "${APP_PATH}" ]]; then
-  echo "OpenDesk.app not found at ${APP_PATH}" >&2
+  echo "OpenDesk app not found at ${APP_PATH}" >&2
   exit 1
 fi
 

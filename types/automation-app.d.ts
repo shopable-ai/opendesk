@@ -8,6 +8,7 @@ declare global {
     packageId?: string;
     mainWindowId?: string;
     closeBehavior?: "hide" | "quit";
+    guardQuit?: boolean;
   }
 
   interface OpenDeskAppActionEvent {
@@ -23,7 +24,7 @@ declare global {
 
   interface OpenDeskAutomationApp {
     getCapabilities(): OpenDeskAppShellCapabilities;
-    onAction(handler: (event: OpenDeskAppActionEvent) => void | Promise<void>): () => void;
+    onAction(handler: (event: OpenDeskAppActionEvent) => void | Promise<void>, options?: { guardQuit?: boolean }): () => void;
     updateMenuItem(id: string, patch: OpenDeskAppMenuItemPatch): Promise<void>;
     quit(): Promise<void>;
   }

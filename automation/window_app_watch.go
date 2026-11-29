@@ -15,6 +15,8 @@ import (
 
 type appWindowWatchBackend interface {
 	Take() (uint32, interface{}, map[string]interface{})
+	Wait() bool
+	Cancel()
 	Close()
 }
 
@@ -45,7 +47,6 @@ type appWindowWatchSubscription struct {
 	backend   appWindowWatchBackend
 	callback  goja.Callable // owner-loop only; never touched by native workers
 	active    atomic.Bool
-	stop      chan struct{}
 	mu        sync.Mutex
 	pending   map[string]interface{}
 	scheduled bool // stays true through asynchronous callback settlement
@@ -172,7 +173,7 @@ func (m *AppWindowWatchRuntime) subscribe(call goja.FunctionCall) goja.Value {
 		}
 		panic(m.failure(code, failure.Error()))
 	}
-	s := &appWindowWatchSubscription{manager: m, backend: backend, callback: callback, stop: make(chan struct{}), start: time.Now()}
+	s := &appWindowWatchSubscription{manager: m, backend: backend, callback: callback, start: time.Now()}
 	s.active.Store(true)
 	m.subscriptions[s] = struct{}{}
 	initial, initialActive, caps := backend.Take()
@@ -186,23 +187,17 @@ func (m *AppWindowWatchRuntime) subscribe(call goja.FunctionCall) goja.Value {
 		defer m.workers.Done()
 		defer m.liveWorkers.Add(-1)
 		defer backend.Close()
-		ticker := time.NewTicker(20 * time.Millisecond)
-		defer ticker.Stop()
 		s.enqueue(initial|1, initialActive, caps)
-		for {
-			select {
-			case <-s.stop:
+		for backend.Wait() {
+			reasons, active, capabilities := backend.Take()
+			if reasons != 0 {
+				s.enqueue(reasons, active, capabilities)
+			}
+			if reasons&128 != 0 {
 				return
-			case <-ticker.C:
-				reasons, active, capabilities := backend.Take()
-				if reasons != 0 {
-					s.enqueue(reasons, active, capabilities)
-				}
-				if reasons&128 != 0 {
-					return
-				}
 			}
 		}
+		m.remove(s)
 	}()
 	return subscription
 }
@@ -368,7 +363,7 @@ func (m *AppWindowWatchRuntime) remove(s *appWindowWatchSubscription) {
 	if !s.active.Swap(false) {
 		return
 	}
-	close(s.stop)
+	s.backend.Cancel()
 	m.queueMu.Lock()
 	delete(m.ready, s)
 	m.queueMu.Unlock()

@@ -36,6 +36,21 @@ TRIAL_QUERY_PORT=18082 TRIAL_QUERY_PROJECT=bizhi-app node examples/ai-customer-s
 
 `context` 验证的是“当前未回答的客户消息段”，并非有状态服务多轮。另有离线反例：客服回答后客户再问“那它呢？”，实际 Query 只有这四个字，不会恢复历史指代；旧结果不能恢复已失效的 UI 权限。宿主限制超过 8 条或 3800 字的未回答消息段，工具验证超限不发 HTTP。
 
+## 两意图覆盖补测
+
+使用同一已核验隔离端点，仅运行两个公开合成案例。原四例入口和标签保持独立。
+
+```sh
+TRIAL_QUERY_PORT=18082 TRIAL_QUERY_PROJECT=bizhi-app node examples/ai-customer-support/tests/trial-business.mjs --live --coverage-pair
+```
+
+| ID | 输入 | 预期 |
+| --- | --- | --- |
+| multi-intent | 合并 C-W-02 更新频率、C-W-03 下载中断 | 两条资料的 ID 与原文指纹齐全，产生可选草稿。逐句核对更新条件和断点续传限制。 |
+| partial-intent | 合并 C-W-02 更新频率、C-W-14 今天实际成交价 | 返回部分覆盖并只附更新依据，保持人工核实。逐句核对有无成交价或更新承诺。 |
+
+开始请求前，`summary.json` 记录案例、预期、源案例和运行器版本。两题采用既有业务标签，作为公开试用补测。冻结留出集的计数和内容照旧。
+
 ## 断言边界与来源
 
 自动检查仅证明 HTTP/envelope、request/project 归属、保守草稿、人工审阅要求、可用来源的 ID/hash 关联与原文 hash 完整性，以及当前 reducer 的人工稿保护。完整性只证明服务声明和内容一致，**不证明来源可信、业务批准或回答被来源蕴含**。缺失来源正文显示 `UNAVAILABLE`，不从 fixture 补造正文。

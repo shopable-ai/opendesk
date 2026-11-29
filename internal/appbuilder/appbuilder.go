@@ -432,7 +432,9 @@ func copyRegularFile(source, destination string, mode fs.FileMode) error {
 }
 
 func skipMacOSTemplateFile(relative string) bool {
-	return relative == "Contents/_CodeSignature" || strings.HasPrefix(relative, "Contents/_CodeSignature/") || relative == "Contents/Resources/AppMode" || strings.HasPrefix(relative, "Contents/Resources/AppMode/")
+	return relative == "Contents/Helpers/opendesk-linked-app" ||
+		relative == "Contents/_CodeSignature" || strings.HasPrefix(relative, "Contents/_CodeSignature/") ||
+		relative == "Contents/Resources/AppMode" || strings.HasPrefix(relative, "Contents/Resources/AppMode/")
 }
 
 func skipWindowsTemplateFile(relative string) bool {

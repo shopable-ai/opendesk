@@ -3,13 +3,16 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
+import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, chmod } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const script = path.join(repo, 'examples/ai-customer-support/scripts/local-query.py');
-const root = path.join(repo, '.runtime/tests/ai-customer-support');
+const runtime = path.join(repo, '.runtime');
+const root = path.resolve(process.env.OPENDESK_LOCAL_QUERY_TEST_ROOT ?? path.join(runtime, 'tests/ai-customer-support'));
+assert.ok(root.startsWith(runtime + path.sep), 'fixture output must be below .runtime');
 const python = process.env.PYTHON_BIN || process.env.PYTHON || 'python3';
 const secret = 'fixture-private-token-must-not-appear';
 const env = { ...process.env, QUERY_API_HTTP_LLM_BASE_URL: 'http://127.0.0.1:1/v1',
@@ -63,6 +66,8 @@ class QueryServiceRuntime:
     def build_health_payload(self):
         return {'available_project_slugs': [self.project], 'preloaded_project_slugs': [self.project],
                 'query_context_snapshot_project_slugs': self.context_snapshot_registry}
+    def resolve_bundle(self, request):
+        return {'entries_by_id': request.get('fixture_entries', {})}, self.projects_root / self.project / 'knowledge-base'
     def close(self): pass
 
 def parse_json_body(handler):
@@ -84,6 +89,10 @@ def make_handler(runtime, **kwargs):
                 time.sleep(request.get('delay_seconds', 0))
                 llm = adapters.get_llm_for_mode(request.get('llm_mode'))
                 result = llm._request('POST', '/chat/completions', {'request': request})
+                if 'fixture_dto' in request:
+                    if not request.get('skip_fixture_bundle'):
+                        runtime.resolve_bundle(request)
+                    result = request['fixture_dto']
                 self._write_json(result)
             except ValueError: self._write_json({'error': 'scope'}, 400)
     return Handler
@@ -168,6 +177,50 @@ test('automatic actual port, exact identity/context, default hold zero, audits, 
   assert.equal(cleanup.portReleased, true);
   assert.equal(cleanup.pid, service.child.pid);
   assert.equal(await readFile(path.join(f.config.projectsRoot, 'bizhi-app/project.yaml'), 'utf8'), 'query_context_profile: ai_sales_assistant_zh\n');
+});
+
+test('only current project and request locks receive byte-exact originals from the resolved bundle', async () => {
+  const f = await fixture();
+  const service = await start(f);
+  try {
+    const original = '原文含引号 "、表情 🖼️ 和换行\n  保留空格。';
+    const hash = createHash('sha256').update(JSON.stringify(original)).digest('hex');
+    const entries = {
+      faq: { project_id: 'bizhi-app', answer: original, answer_hash: hash, canonical_question: '原始问题' },
+      wrong_project: { project_id: 'other', answer: original, answer_hash: hash },
+      wrong_text: { project_id: 'bizhi-app', answer: '被修改', answer_hash: hash },
+    };
+    const hit = (knowledge_id, answer_hash = hash) => ({ knowledge_id, answer_hash, status: 'partial' });
+    const dto = {
+      request_id: 'locked-source', product_slug: 'bizhi-app', delivery_mode_applied: 'draft',
+      delivery_status: 'draft_only', direct_reply_allowed: false, coverage_status: 'partial',
+      coverage: { status: 'partial', locked_hits: [
+        hit('wrong_project'), hit('wrong_text'), hit('missing'), hit('faq', 'a'.repeat(64)),
+        hit('faq'),
+      ] },
+      knowledge_answer: '生成文案', review_answer: '生成文案', matched_id: 'context-markdown',
+    };
+    const query = async (fixture_dto, options = {}) => {
+      const response = await fetch(`${service.ready.baseUrl}/api/query`, { method: 'POST', body: JSON.stringify({
+        request_id: 'locked-source', project_slug: 'bizhi-app', fixture_entries: entries, fixture_dto, ...options,
+      }) });
+      assert.equal(response.status, 200);
+      return (await response.json()).data;
+    };
+    const actual = await query(dto);
+    assert.deepEqual(actual, { ...dto, coverage: { ...dto.coverage, locked_hits: [
+      ...dto.coverage.locked_hits.slice(0, -1),
+      { ...hit('faq'), source_original: original, source_question: '原始问题' },
+    ] } });
+    for (const change of [{ request_id: 'different' }, { actual_product_slug: 'other' },
+      { coverage_status: 'conflict', coverage: { ...dto.coverage, status: 'conflict' } },
+      { coverage_status: 'unknown', coverage: { ...dto.coverage, status: 'unknown' } },
+      { coverage_status: 'full' }, { direct_reply_allowed: true }]) {
+      const unsafe = { ...dto, ...change };
+      assert.deepEqual(await query(unsafe), unsafe);
+    }
+    assert.deepEqual(await query(dto, { skip_fixture_bundle: true }), dto);
+  } finally { await stop(service); }
 });
 
 test('bad config/path, missing auth, reused run directory fail without readiness', async () => {

@@ -1,9 +1,6 @@
 (function installOpenDeskDeveloperTools(global) {
   'use strict';
 
-  const DEBUG_NORMAL_ID = 'opendesk.debug.normal';
-  const DEBUG_DETAILED_ID = 'opendesk.debug.detailed';
-
   function create(options) {
     const settings = options || {};
     const appRuntime = settings.appRuntime || (global.automation && global.automation.app);
@@ -13,7 +10,6 @@
     const inspectorLauncher = settings.inspectorLauncher;
     const execution = settings.execution || global.Execution;
     const runtimeUI = settings.ui || global.ui;
-    const logger = settings.logger || global.console;
     const productPaths = settings.productPaths || global.OpenDeskProductPaths;
 
     let statusWindow = null;
@@ -32,15 +28,6 @@
         lastError = String(error && error.message || error);
         return {available: false, url: ''};
       }
-    }
-
-    async function updateMenu() {
-      if (!appRuntime || typeof appRuntime.updateMenuItem !== 'function') return;
-      const detailed = runtimeLog && runtimeLog.state().detailMode === 'detailed';
-      await Promise.all([
-        appRuntime.updateMenuItem(DEBUG_NORMAL_ID, {label: detailed ? '普通' : '✓ 普通'}),
-        appRuntime.updateMenuItem(DEBUG_DETAILED_ID, {label: detailed ? '✓ 详细' : '详细'}),
-      ]);
     }
 
     function statusHTML() {
@@ -120,11 +107,7 @@
             throw new Error('Inspector launcher is unavailable');
           }
           return inspectorLauncher.open(source || actionId);
-        case 'opendesk.logs.open': return runtimeLog.openDirectory();
-        case DEBUG_NORMAL_ID:
-          await runtimeLog.setDetailMode('normal'); await updateMenu(); return runtimeLog.state();
-        case DEBUG_DETAILED_ID:
-          await runtimeLog.setDetailMode('detailed'); await updateMenu(); return runtimeLog.state();
+        case 'opendesk.logs.open': return runtimeLog.openRootDirectory();
         default: return null;
       }
     }
@@ -132,10 +115,6 @@
     async function initialize() {
       if (initialized) return state();
       initialized = true;
-      try { await updateMenu(); } catch (error) {
-        lastError = String(error && error.message || error);
-        if (logger && typeof logger.warn === 'function') logger.warn('OPENDESK_DEVELOPER_STATE_ERROR=' + lastError);
-      }
       return state();
     }
 

@@ -75,26 +75,33 @@
     if(!stat(dir,'directory'))return false;
     return ['library.json','library.lock','draft-recovery'].some(name=>File.stat(File.join(dir,name))!==null);
   }
-  // userDataDir is an explicit application-owned override, chiefly for isolated tests.
-  // Main should omit it. verified/empty use the manager's existing schema, not a second schema.
-  async function initialize({verified,empty,validateRecovery,userDataDir,migrateLegacy=true}={}){
-    if(typeof verified!=='function'||typeof empty!=='function'||!root.OpenDeskPromptStorageLock)
+  // An installed launch shares the platform library without probing a checkout.
+  // All invocations share a session lease before migration, edits or export.
+  async function initialize({verified,empty,initial=empty,validateRecovery,userDataDir,migrateLegacy=true,holdSession=false,coordinated=false,validateSelection=()=>true}={}){
+    if(typeof verified!=='function'||typeof empty!=='function'||typeof initial!=='function'||!root.OpenDeskPromptStorageLock)
       throw fail('STORAGE_CONTRACT','初始化需要 verified、empty 和现有 lock.js');
-    if(typeof migrateLegacy!=='boolean'||(!migrateLegacy&&userDataDir===undefined))
-      throw fail('STORAGE_CONTRACT','隔离存储需要显式目录');
+    if(typeof migrateLegacy!=='boolean'||typeof holdSession!=='boolean'||typeof coordinated!=='boolean'||
+        typeof validateSelection!=='function'||coordinated&&!holdSession)
+      throw fail('STORAGE_CONTRACT','存储启动选项无效');
+    if(validateSelection()!==true)throw fail('SELECTION_CHANGED','宿主未批准当前提示词库');
     const candidates=migrateLegacy?legacyDirectories():[];
     const requested=absolute(userDataDir===undefined?userDirectory():userDataDir);
     File.ensureDir(requested);
     const dir=File.realPath(requested);
     const file=File.join(dir,'library.json'),lockPath=File.join(dir,'library.lock');
     const pending=File.join(dir,'migration-intent.json'),complete=File.join(dir,'migration-complete.json');
+    const latePending=File.join(dir,'legacy-import-intent.json'),lateComplete=File.join(dir,'legacy-import-complete.json');
+    const recoveryDir=File.join(dir,'draft-recovery');
+    const emptyText=()=>JSON.stringify(verified(empty()),null,2)+'\n';
     const leases=[],lockRecovery=[];
-    function lock(target,lockFile,backupDir){
+    function takeLock(target,lockFile,backupDir){
       stat(lockFile,'file');
       stat(path.dirname(lockFile),'directory');
-      const lease=root.OpenDeskPromptStorageLock.create({file:target,lockPath:lockFile,backupDir,
+      return root.OpenDeskPromptStorageLock.create({file:target,lockPath:lockFile,backupDir,
         onRecovered:receipt=>lockRecovery.push(receipt)}).acquire();
-      leases.push(lease);
+    }
+    function lock(target,lockFile,backupDir){
+      leases.push(takeLock(target,lockFile,backupDir));
     }
     function lockSource(source){
       const lockedDrafts=new Set();
@@ -112,11 +119,11 @@
     function sourceDirectories(){
       return [...new Set(candidates.filter(present).map(value=>File.realPath(value)))].filter(value=>value!==dir);
     }
-    function checkedPlan(){
-      if(!stat(pending,'file')||!stat(complete,'file')||read(pending)!==read(complete))
+    function checkedPlan(intent,receipt,{allowEmpty=true}={}){
+      if(!stat(intent,'file')||!stat(receipt,'file')||read(intent)!==read(receipt))
         throw fail('MIGRATION_INCOMPLETE','迁移未确认完成；原库、备份和草稿已保留，禁止自动重试');
-      const plan=parse(read(complete));
-      if(plan&&plan.schemaVersion===1&&plan.sourceDir===null&&plan.backupDir===null&&
+      const plan=parse(read(receipt));
+      if(allowEmpty&&plan&&plan.schemaVersion===1&&plan.sourceDir===null&&plan.backupDir===null&&
           Array.isArray(plan.files)&&plan.files.length===0)return plan;
       if(!plan||plan.schemaVersion!==1||typeof plan.sourceDir!=='string'||plan.sourceDir===dir||
           !path.isAbsolute(plan.sourceDir)||path.normalize(plan.sourceDir)!==plan.sourceDir||
@@ -141,25 +148,50 @@
           throw fail('LEGACY_CHANGED','旧库或恢复草稿在迁移后发生变化；未合并或覆盖，请先解决冲突');
       }
     }
-    let result;
+    function assertPristine(){
+      if(read(file)!==emptyText()||(stat(recoveryDir,'directory')&&File.listDir(recoveryDir).length))
+        throw fail('MULTIPLE_LIBRARIES','当前库已有数据或草稿记录；旧库仍在原目录，请单独备份和导入，不会自动合并');
+    }
+    let result,sessionLease;
     try{
+      if(holdSession){
+        try{sessionLease=takeLock(file,File.join(dir,'session.lock'),File.join(dir,'session-lock-recovery'));}
+        catch(e){if(e.code==='LOCKED')throw fail('SESSION_ACTIVE','该提示词库正在使用；请关闭已运行的提示词快捷栏后重试');throw e;}
+      }
+      if(validateSelection()!==true)throw fail('SELECTION_CHANGED','宿主未批准当前提示词库');
       lock(file,lockPath,File.join(dir,'lock-recovery'));
-      const sources=sourceDirectories(),hasIntent=File.stat(pending)!==null,hasComplete=File.stat(complete)!==null;
-      if(hasIntent||hasComplete){
-        const plan=checkedPlan();
+      const established=File.join(dir,'browser-library-established.json');
+      const browserPending=File.join(dir,'browser-recovery','pending.json');
+      if((!stat(file,'file')&&stat(established,'file'))||(!coordinated&&stat(browserPending,'file')))
+        throw fail('STORAGE_MISSING','提示词库缺失或事务待核对；未重新初始化或迁移');
+      const sources=sourceDirectories();
+      let plan=null;
+      if(File.stat(pending)!==null||File.stat(complete)!==null)plan=checkedPlan(pending,complete);
+      if(File.stat(latePending)!==null||File.stat(lateComplete)!==null){
+        if(!plan||plan.sourceDir!==null)
+          throw fail('MIGRATION_RECEIPT','延后迁移缺少空库初始化记录；原文件已保留');
+        plan=checkedPlan(latePending,lateComplete,{allowEmpty:false});
+      }
+      // If the menu initialized only an empty placeholder, the compatibility
+      // CLI can still import a single legacy library and its recovery files.
+      const late=plan?.sourceDir===null&&sources.length===1;
+      if(late)assertPristine();
+      if(plan&&!late){
         if(sources.some(value=>value!==plan.sourceDir))
           throw fail('MULTIPLE_LIBRARIES','发现未登记的旧库；未合并、覆盖或自动选择');
-        if(plan.sourceDir!==null&&stat(plan.sourceDir,'directory'))lockSource(plan.sourceDir);
-        checkSource(plan);
+        if(migrateLegacy){
+          if(plan.sourceDir!==null&&stat(plan.sourceDir,'directory'))lockSource(plan.sourceDir);
+          checkSource(plan);
+        }
         if(!stat(file,'file'))throw fail('MIGRATION_INCOMPLETE','已迁移的库缺失；未用空库或旧库替换');
         result={status:'loaded',data:verified(parse(read(file))),migration:plan.sourceDir===null?null:plan};
-      }else if(stat(file,'file')){
+      }else if(!late&&stat(file,'file')){
         if(sources.length)throw fail('MULTIPLE_LIBRARIES','持久库与旧库同时存在且无迁移凭据；未覆盖');
         result={status:'loaded',data:verified(parse(read(file))),migration:null};
       }else if(sources.length>1){
         throw fail('MULTIPLE_LIBRARIES','仓库与当前工作目录有多份旧库；未合并或自动选择');
       }else if(sources.length===1){
-        if(stat(File.join(dir,'draft-recovery'),'directory'))
+        if(!late&&stat(recoveryDir,'directory'))
           throw fail('INVALID_RECOVERY','目标已有恢复目录但库缺失；未覆盖或混合草稿');
         const source=sources[0],lockedDrafts=lockSource(source);
         const names=inventory(source),snapshots=new Map();let bytes=0;
@@ -170,7 +202,7 @@
           if(bytes>33554432)throw fail('STORAGE_BUDGET','迁移超过 32 MiB；原文件已保留');
           snapshots.set(name,text);
         }
-        const text=snapshots.has('library.json')?snapshots.get('library.json'):JSON.stringify(verified(empty()),null,2)+'\n';
+        const text=snapshots.has('library.json')?snapshots.get('library.json'):emptyText();
         const data=verified(parse(text)),drafts=[];
         for(const [name,saved] of snapshots){
           if(path.dirname(name)==='draft-recovery'&&draft.test(path.basename(name))){
@@ -187,24 +219,35 @@
         for(const [name,saved] of snapshots){
           const target=File.join(backupDir,name);File.ensureDir(path.dirname(target));publish(target,saved);
         }
-        const plan={schemaVersion:1,sourceDir:source,backupDir,files:names};
-        const receipt=JSON.stringify(plan,null,2)+'\n';
+        const migrated={schemaVersion:1,sourceDir:source,backupDir,files:names};
+        const receipt=JSON.stringify(migrated,null,2)+'\n';
+        let stagedLibrary;
+        if(late){
+          stagedLibrary=File.join(backupDir,'replacement.json');
+          publish(stagedLibrary,text);
+          assertPristine();
+        }
         // Intent precedes all active data publication; completion is the final exclusive publish.
-        publish(pending,receipt);
+        publish(late?latePending:pending,receipt);
+        if(late){
+          assertPristine();
+          File.move(stagedLibrary,file);
+          if(read(file)!==text)throw fail('STORAGE_READBACK','库替换读回不一致；未重试');
+        }
         for(const [name,saved] of drafts){
           const target=File.join(dir,name);File.ensureDir(path.dirname(target));publish(target,saved);
         }
-        publish(file,text);
+        if(!late)publish(file,text);
         if(JSON.stringify(verified(parse(read(file))))!==JSON.stringify(data))
           throw fail('STORAGE_READBACK','库结构读回不一致；未重试');
-        checkSource(plan);
-        publish(complete,receipt);
-        result={status:'migrated',data,migration:plan};
+        checkSource(migrated);
+        publish(late?lateComplete:complete,receipt);
+        result={status:'migrated',data,migration:migrated};
       }else{
         // Unbound recovery files in a proposed destination must never be hidden by an empty library.
-        if(stat(File.join(dir,'draft-recovery'),'directory'))
+        if(stat(recoveryDir,'directory'))
           throw fail('INVALID_RECOVERY','目标已有恢复目录但库缺失；未创建空库');
-        const data=verified(empty()),text=JSON.stringify(data,null,2)+'\n';
+        const text=JSON.stringify(verified(initial()),null,2)+'\n';
         const receipt=JSON.stringify({schemaVersion:1,sourceDir:null,backupDir:null,files:[]},null,2)+'\n';
         publish(pending,receipt);
         publish(file,text);
@@ -214,9 +257,10 @@
     }finally{
       let failed=false;
       for(const lease of leases.reverse())try{lease.close();}catch(e){failed=true;}
+      if((!result||failed)&&sessionLease)try{sessionLease.close();}catch(e){failed=true;}
       if(failed)throw fail('LOCK_CLEANUP','存储锁关闭未确认；请保留迁移文件并核对，未重试');
     }
-    return {dir,file,lockPath,recoveryDir:File.join(dir,'draft-recovery'),lockRecovery,...result};
+    return {dir,file,lockPath,recoveryDir:File.join(dir,'draft-recovery'),lockRecovery,sessionLease,...result};
   }
   root.OpenDeskPromptStorage={initialize};
 })(globalThis);

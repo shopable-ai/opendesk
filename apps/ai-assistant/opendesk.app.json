@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "com.opendesk.ai-assistant",
+  "name": "OpenDesk AI Assistant",
+  "version": "0.6.0",
+  "runtime": {"minVersion": "2.0.1"},
+  "entry": "main.js",
+  "singleInstance": true,
+  "window": {"mainId": "assistant-main", "closeBehavior": "hide"},
+  "tray": {
+    "enabled": true,
+    "icons": {"windows": "assets/tray.ico", "macos": "assets/tray-template.png"},
+    "tooltip": "OpenDesk AI Assistant",
+    "primaryAction": "opendesk.open"
+  }
+}

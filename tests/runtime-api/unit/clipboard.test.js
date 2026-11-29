@@ -3,6 +3,16 @@
   RuntimeAPITest.contractObject('clipboard');
 
   test({
+    name: 'clipboard staging rejects invalid text without changing the clipboard',
+    tier: 'unit',
+    covers: ['clipboard.stageText'],
+  }, async () => {
+    await expectThrow(() => clipboard.stageText(''), 'INVALID_ARGUMENT');
+    await expectThrow(() => clipboard.stageText(42), 'INVALID_ARGUMENT');
+    await expectThrow(() => clipboard.stageText('x'.repeat(4194305)), 'PAYLOAD_TOO_LARGE');
+  });
+
+  test({
     name: 'clipboard exposes rich-format capability metadata without reading content',
     tier: 'unit',
     covers: ['clipboard.getCapabilities', 'clipboard.getFormats'],

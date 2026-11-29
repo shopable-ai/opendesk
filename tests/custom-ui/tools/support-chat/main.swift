@@ -6,13 +6,70 @@ import AppKit
 enum FixtureSendMode: String, CaseIterable {
     case success, failure, unknownDelivered = "unknown-delivered", unknownNotDelivered = "unknown-not-delivered"
 }
-struct FixtureMessage {
+enum FixtureDraftFault: String {
+    case unknownWritten = "unknown-written", unknownNotWritten = "unknown-not-written"
+}
+struct FixtureMessage: Codable, Equatable {
     let id: String
     let text: String
     let who: String
+    let arrivalEpoch: Int?
     var oracle: [String: Any] { ["id": id, "text": text, "who": who] }
     var axIdentifier: String { "support.message.\(id).\(who)" }
     var axValue: String { "\(who == "customer" ? "客户" : "客服") · \(id)\n\(text)" }
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.who == rhs.who && lhs.text.utf16.elementsEqual(rhs.text.utf16)
+    }
+}
+struct FixtureDraftCommand: Decodable {
+    let op: String
+    let fillId: String
+    let pid: Int32?
+    let windowId: Int?
+    let epoch: Int?
+    let customerId: String?
+    let messages: [FixtureMessage]?
+    let text: String?
+}
+struct FixtureDraftReceipt: Codable {
+    let fillId: String
+    let status: String
+    let reason: String
+}
+struct FixtureScopedCommand: Decodable {
+    let op: String
+    let actionId: String
+    let pid: Int32
+    let windowId: Int
+    let epoch: Int
+    let customerId: String
+    let messages: [FixtureMessage]
+    let text: String
+}
+struct FixtureScopedReceipt: Encodable {
+    let actionId: String
+    let operation: String
+    let status: String
+}
+struct FixtureDraftState: Encodable {
+    let version = 1
+    let epoch: Int
+    let receipt: FixtureDraftReceipt?
+}
+struct FixtureArrival: Encodable {
+    let messageId: String
+    let epoch: Int?
+}
+struct FixtureAXState: Encodable {
+    let version = 1
+    let epoch: Int
+    let receipt: FixtureDraftReceipt?
+    let actionReceipt: FixtureScopedReceipt?
+    let active: Bool
+    let pid: Int32
+    let windowId: Int
+    let customerId: String
+    let arrivals: [FixtureArrival]
 }
 struct FixtureSendResult {
     let action: Int
@@ -34,17 +91,111 @@ final class SupportChatFixture {
     private(set) var messages: [[FixtureMessage]] = [[], [], []]
     private(set) var sendActions = 0
     private(set) var sendResults: [FixtureSendResult] = []
-    @discardableResult func append(_ text: String, who: String, selected: Int) -> FixtureMessage {
+    private var draftEpoch = 0
+    private var draftLedger: [String: FixtureDraftReceipt] = [:]
+    private var lastDraftReceipt: FixtureDraftReceipt?
+    private var actionIDs = Set<String>()
+    private var actionReceipt: FixtureScopedReceipt?
+    let draftFault: FixtureDraftFault?
+    private(set) var draftApplyActions = 0
+    private(set) var draftWrites = 0
+    init(draftFault: FixtureDraftFault? = nil) { self.draftFault = draftFault }
+    var draftState: FixtureDraftState { FixtureDraftState(epoch: draftEpoch, receipt: lastDraftReceipt) }
+    func breakDraftContinuity() { draftEpoch += 1 }
+    func axState(pid: Int32, windowId: Int, selected: Int, active: Bool) -> FixtureAXState {
+        // Faults keep exactly the same visible receipt (none) for both outcomes.
+        // The independent disk oracle reads draftState, never this projection.
+        let hidden = lastDraftReceipt?.reason == "injected-written" || lastDraftReceipt?.reason == "injected-not-written"
+        return FixtureAXState(epoch: draftEpoch, receipt: hidden ? nil : lastDraftReceipt, actionReceipt: actionReceipt,
+                       active: active, pid: pid, windowId: windowId,
+                       customerId: "t\(selected+1)", arrivals: messages[selected].filter { $0.who == "customer" }
+                           .map { FixtureArrival(messageId: $0.id, epoch: $0.arrivalEpoch) })
+    }
+
+    // Compare and commit in the target's single AppKit turn. A generic AX
+    // press on the manual send button cannot provide this guarantee.
+    @discardableResult func handleScopedAction(_ raw: String, pid: Int32, windowId: Int, selected: Int,
+                     editor: () -> (active: Bool, draft: String, composing: Bool),
+                     perform: (String, String) -> Bool) -> Bool {
+        guard Thread.isMainThread, raw.utf8.count <= 131_072,
+              let command = try? JSONDecoder().decode(FixtureScopedCommand.self, from: Data(raw.utf8)),
+              command.actionId.range(of: "^[A-Za-z0-9_-]{1,112}$", options: .regularExpression) != nil,
+              command.op == "send" || command.op == "copy" else { return false }
+        func finish(_ status: String) -> Bool {
+            actionReceipt = FixtureScopedReceipt(actionId: command.actionId, operation: command.op, status: status)
+            return status == "applied"
+        }
+        guard actionIDs.count < 1024, actionIDs.insert(command.actionId).inserted,
+              command.pid == pid, command.windowId == windowId, command.epoch == draftEpoch,
+              command.customerId == "t\(selected+1)", command.messages == messages[selected],
+              messages[selected].last?.who == "customer", !command.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              command.text.utf16.count <= (command.op == "copy" ? 12000 : 4000) else { return finish("refused") }
+        let current = editor()
+        guard current.active, !current.composing, command.op == "copy" || current.draft.utf16.elementsEqual(command.text.utf16)
+        else { return finish("refused") }
+        return finish(perform(command.op, command.text) ? "applied" : "failed")
+    }
+
+    // The AppKit receiver calls this synchronously on the UI thread, including
+    // reading the live editor and running the write closure in the same turn.
+    @discardableResult func handleDraft(_ raw: String, pid: Int32, windowId: Int, selected: Int,
+                     editor: () -> (active: Bool, draft: String, composing: Bool), write: (String) -> Void) -> Bool {
+        guard Thread.isMainThread, raw.utf8.count <= 131_072,
+              let command = try? JSONDecoder().decode(FixtureDraftCommand.self, from: Data(raw.utf8)),
+              command.fillId.range(of: "^[A-Za-z0-9_-]{1,112}$", options: .regularExpression) != nil,
+              command.op == "apply" || command.op == "seal" else { return false }
+        let id = command.fillId
+        if command.op == "apply" { draftApplyActions += 1 }
+        if let existing = draftLedger[id] {
+            lastDraftReceipt = existing
+            return false
+        }
+        let status: String
+        let reason: String
+        if draftLedger.count >= 1024 {
+            // Once full no unseen ID can ever apply for this fixture lifetime.
+            lastDraftReceipt = FixtureDraftReceipt(fillId: id, status: "refused", reason: "ledger-full")
+            return false
+        } else if command.op == "seal" {
+            status = "sealed"; reason = "host-stopped"
+        } else if command.pid != pid || command.windowId != windowId ||
+                    command.customerId != "t\(selected+1)" || command.epoch != draftEpoch ||
+                    command.messages != messages[selected] || messages[selected].last?.who != "customer" {
+            status = "refused"; reason = "stale-binding"
+        } else if let text = command.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  text.utf16.count <= 4000 {
+            let current = editor()
+            if !current.active {
+                status = "refused"; reason = "stale-binding"
+            } else if !current.draft.isEmpty || current.composing {
+                status = "refused"; reason = "human-draft"
+            } else if draftFault == .unknownNotWritten {
+                status = "refused"; reason = "injected-not-written"
+            } else {
+                write(text)
+                draftWrites += 1
+                status = "applied"; reason = draftFault == .unknownWritten ? "injected-written" : "local-only"
+            }
+        } else {
+            status = "refused"; reason = "invalid-draft"
+        }
+        let receipt = FixtureDraftReceipt(fillId: id, status: status, reason: reason)
+        draftLedger[id] = receipt
+        lastDraftReceipt = receipt
+        return status == "applied"
+    }
+    @discardableResult func append(_ text: String, who: String, selected: Int, active: Bool = false) -> FixtureMessage {
         serial += 1
-        let message = FixtureMessage(id: "t\(selected+1)-m\(serial)", text: text, who: who)
+        let arrival = who == "customer" && active && Thread.isMainThread ? draftEpoch : nil
+        let message = FixtureMessage(id: "t\(selected+1)-m\(serial)", text: text, who: who, arrivalEpoch: arrival)
         messages[selected].append(message)
         if messages[selected].count > 30 { messages[selected].removeFirst() }
         return message
     }
     // One local UI event publishes the controller's maximum bounded batch.
     // No timers, observation injection or automatic send is involved.
-    @discardableResult func customerBurst(_ text: String, selected: Int) -> [FixtureMessage] {
-        (0..<8).map { _ in append(text, who: "customer", selected: selected) }
+    @discardableResult func customerBurst(_ text: String, selected: Int, active: Bool = false) -> [FixtureMessage] {
+        (0..<8).map { _ in append(text, who: "customer", selected: selected, active: active) }
     }
     func send(_ text: String, selected: Int, mode: FixtureSendMode) -> FixtureSendResult {
         sendActions += 1
@@ -60,11 +211,31 @@ final class SupportChatFixture {
     }
 }
 // END HEADLESS FIXTURE MODEL
+// A protocol endpoint in the window AX tree, with no field editor, click
+// behavior, or displayed string. AXValue reads expose only state and receipts.
+final class FixtureDraftReceiver: NSView {
+    var receive: ((String) -> Void)?
+    var state: (() -> FixtureAXState?)?
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func accessibilityValue() -> Any? {
+        guard Thread.isMainThread, let state = state?(), let data = try? JSONEncoder().encode(state) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+    override func setAccessibilityValue(_ accessibilityValue: Any?) {
+        guard Thread.isMainThread, let command = accessibilityValue as? String else { return }
+        receive?(command)
+    }
+    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        if selector == #selector(setAccessibilityValue(_:)) { return true }
+        return super.isAccessibilitySelectorAllowed(selector)
+    }
+}
 final class SupportChat: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDelegate {
     var window: NSWindow!
     let names = ["林女士", "陈先生", "周女士"]
     var selected = 0
-    let fixture = SupportChatFixture()
+    let fixture = SupportChatFixture(draftFault: FixtureDraftFault(rawValue:
+        ProcessInfo.processInfo.environment["OPENDESK_SUPPORT_CHAT_DRAFT_TEST_MODE"] ?? ""))
     let sendMode = NSPopUpButton(frame: .zero, pullsDown: false)
     let sendResult = NSTextField(labelWithString: "尚无本地模拟发送")
     var drafts = ["", "", ""]
@@ -183,6 +354,14 @@ final class SupportChat: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         root.addArrangedSubview(draftScroll)
         draftScroll.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -36).isActive = true
         draftScroll.heightAnchor.constraint(equalToConstant: 108).isActive = true
+        let receiver = FixtureDraftReceiver(frame: NSRect(x: 0, y: 0, width: 1, height: 1))
+        receiver.setAccessibilityElement(true)
+        receiver.setAccessibilityRole(.textField)
+        receiver.setAccessibilityIdentifier("support.fixture.draft-command-v1")
+        receiver.setAccessibilityLabel("本地测试草稿条件写入")
+        receiver.state = { [weak self] in self?.currentAXState() }
+        receiver.receive = { [weak self] command in self?.receiveDraft(command) }
+        window.contentView!.addSubview(receiver)
         root.addArrangedSubview(button("清空当前草稿（测试）", id: "support.clear-draft", action: #selector(clearDraft)))
         let sendControls = NSStackView()
         sendControls.spacing = 8
@@ -226,14 +405,47 @@ final class SupportChat: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     }
     @objc func selectContact(_ sender: NSButton) {
         drafts[selected] = draft.string
+        if selected != sender.tag { fixture.breakDraftContinuity() }
         selected = sender.tag
         render()
+    }
+    func receiveDraft(_ command: String) {
+        let didAction = fixture.handleScopedAction(command, pid: ProcessInfo.processInfo.processIdentifier,
+                                                   windowId: window.windowNumber, selected: selected, editor: {
+            let active = isActiveWindow && draft.window === window && draftScroll.documentView === draft
+            return (active, draft.string, draft.hasMarkedText())
+        }) { operation, text in
+            if operation == "send" { sendDraft(); return true } // This is the local-only fixture.
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            return pasteboard.setString(text, forType: .string)
+        }
+        if didAction { return }
+        let applied = fixture.handleDraft(command, pid: ProcessInfo.processInfo.processIdentifier,
+                                          windowId: window.windowNumber, selected: selected, editor: {
+            let active = isActiveWindow && draft.window === window && draftScroll.documentView === draft
+            return (active, draft.string, draft.hasMarkedText())
+        }) { text in
+            draft.string = text
+            drafts[selected] = draft.string
+        }
+        if applied {
+            NSAccessibility.post(element: draft, notification: .valueChanged)
+        }
+        recordOracle()
+    }
+    var isActiveWindow: Bool {
+        NSApp.isActive && window.isKeyWindow && window.isVisible && !window.isMiniaturized
+    }
+    func currentAXState() -> FixtureAXState {
+        fixture.axState(pid: ProcessInfo.processInfo.processIdentifier, windowId: window.windowNumber,
+                        selected: selected, active: isActiveWindow)
     }
     @objc func addMessage() {
         let text = String(input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).prefix(400))
         guard !text.isEmpty else { return }
         drafts[selected] = draft.string
-        fixture.append(text, who: "customer", selected: selected)
+        fixture.append(text, who: "customer", selected: selected, active: isActiveWindow)
         input.stringValue = ""
         render()
     }
@@ -241,7 +453,7 @@ final class SupportChat: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         let text = String(input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).prefix(400))
         guard !text.isEmpty else { return }
         drafts[selected] = draft.string
-        fixture.customerBurst(text, selected: selected)
+        fixture.customerBurst(text, selected: selected, active: isActiveWindow)
         input.stringValue = ""
         render()
     }
@@ -270,6 +482,11 @@ final class SupportChat: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             "messages": fixture.messages[selected].map { $0.oracle },
             "fixture": "local-only-not-wechat", "sendMode": FixtureSendMode.allCases[sendMode.indexOfSelectedItem].rawValue,
             "sendActions": fixture.sendActions, "sendResults": fixture.sendResults.map { $0.oracle },
+            "draftFaultMode": fixture.draftFault.map { $0.rawValue } as Any? ?? NSNull(),
+            "draftApplyActions": fixture.draftApplyActions, "draftWrites": fixture.draftWrites,
+            "draftReceipt": fixture.draftState.receipt.map { ["fillId": $0.fillId, "status": $0.status, "reason": $0.reason] } as Any? ?? NSNull(),
+            "continuityEpoch": fixture.draftState.epoch, "active": isActiveWindow,
+            "arrivalWitnesses": currentAXState().arrivals.map { ["messageId": $0.messageId, "epoch": $0.epoch as Any? ?? NSNull()] },
             "sessions": (0..<names.count).map { i in
                 ["session": "t\(i+1)", "messages": fixture.messages[i].map { $0.oracle },
                  "draft": i == selected ? draft.string : drafts[i]] as [String: Any]
@@ -278,7 +495,10 @@ final class SupportChat: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
         }
     }
-    func windowWillClose(_ notification: Notification) { timer?.invalidate(); NSApp.terminate(nil) }
+    func windowDidResignKey(_ notification: Notification) { fixture.breakDraftContinuity() }
+    func windowDidMiniaturize(_ notification: Notification) { fixture.breakDraftContinuity() }
+    func applicationDidResignActive(_ notification: Notification) { fixture.breakDraftContinuity() }
+    func windowWillClose(_ notification: Notification) { fixture.breakDraftContinuity(); timer?.invalidate(); NSApp.terminate(nil) }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         window.deminiaturize(nil)
         window.makeKeyAndOrderFront(nil)

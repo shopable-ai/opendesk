@@ -152,10 +152,10 @@ opendesk app doctor ./my-app
 opendesk -app ./my-app -console-mode script
 ```
 
-如果安装包没有把 `opendesk` 放进 PATH，使用已安装 Runtime 的真实可执行文件即可。例如 macOS 可以使用：
+如果安装包没有把 `opendesk` 放进 PATH，直接调用已安装 Runtime 的可执行文件。以下命令从包含 `my-app/` 的目录运行，假设 macOS 官方产品安装在 `/Applications/OpenDesk.app`：
 
 ```bash
-/Applications/OpenDesk.app/Contents/MacOS/opendesk -app "$PWD/my-app" -console-mode script
+"/Applications/OpenDesk.app/Contents/MacOS/opendesk" -app "$PWD/my-app" -console-mode script
 ```
 
 Windows 则使用安装或解压目录中的 `opendesk.exe`：
@@ -219,11 +219,11 @@ opendesk app build ./my-app ...
 
 ### macOS
 
-例如 Runtime 安装在 `/Applications/OpenDesk.app`：
+从包含 `my-app/` 的目录运行以下命令。示例使用 `/Applications/OpenDesk.app` 内的 Runtime：
 
 ```bash
 mkdir -p release
-OPENDESK=/Applications/OpenDesk.app/Contents/MacOS/opendesk
+OPENDESK="/Applications/OpenDesk.app/Contents/MacOS/opendesk"
 "$OPENDESK" app validate ./my-app
 "$OPENDESK" app doctor ./my-app
 "$OPENDESK" app build ./my-app --target macos --output "$PWD/release/My App.app"
@@ -291,6 +291,14 @@ Builder 的详细前置条件、签名边界、provenance 和 CI 规则见 [Inst
 8. 在目标 macOS / Windows 环境做真实桌面验收。
 9. 发布产物从源码目录之外启动，不能偷偷依赖开发仓库路径。
 
+### 通过 ZIP 分发和安装
+
+可以把 App Mode 目录压成普通 ZIP，通过本地文件分发，或发布到 HTTPS 地址。把 Manifest、入口脚本和资源放在 ZIP 根目录，或一起放在唯一的第一级目录中。ZIP 不接受符号链接、重复或冲突的路径；最多 4,096 个条目、32 MiB 压缩体积和 128 MiB 解压体积。
+
+在 OpenDesk 的「菜单配置 → 添加本地入口…」粘贴本地 ZIP 的完整路径或 ZIP 的 HTTPS 链接，点击「继续」。OpenDesk 读取或下载 ZIP 并校验，显示应用名称、版本和来源；核对后点击「安装应用」。安装只保存本地副本。要运行应用，请打开 OpenDesk 图标菜单，直接点击「录制自动化」下方的应用名称，无需再访问原文件或链接。
+
+手动检查更新会重新读取原路径的 ZIP，或从原 HTTPS 地址下载。请保留原应用的 Manifest `id`，并提高语义化版本号。确认更新后才切换本地副本，并可在「管理本地应用」中回退到上一版。读取、下载或校验失败时原版仍可打开；移除入口不删除应用的业务数据。
+
 ## 9. OpenDesk 源码维护者专用路径
 
 以下内容不是普通 App 开发者要求，而是 OpenDesk 官方 Runtime / Desktop 产品维护流程。
@@ -312,11 +320,13 @@ make build
 
 ```text
 macOS:
-OpenDesk.app/Contents/Resources/AppMode/
+dist/OpenDesk.app/Contents/Resources/AppMode/
 
 Windows:
 app-mode/
 ```
+
+macOS 官方产品的安装路径和源码构建选择见 [App Mode Desktop Launch Contract](../architecture/app-mode-desktop-launch.md#macos-released-app)。普通 App 开发者使用的 `opendesk app build` 仍按 `--output` 指定的路径生成自己的应用。
 
 官方产品的主 UI、Recorder、Scheduler、Runtime Log、Permissions、Tray ownership、release allowlist 和 Recorder materialization 属于 OpenDesk 自身产品架构，不应暴露成第三方 App 开发的必需概念。
 

@@ -129,6 +129,43 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+def attach_locked_source_originals(metadata, entries, project_id, request_id):
+    """Attach exact originals from the bundle used for this Query response."""
+    if (not request_id or metadata.get('request_id') != request_id
+            or metadata.get('product_slug') != project_id
+            or metadata.get('requested_product_slug', project_id) != project_id
+            or metadata.get('actual_product_slug', project_id) != project_id
+            or metadata.get('delivery_mode_applied') != 'draft'
+            or metadata.get('delivery_status') != 'draft_only'
+            or metadata.get('direct_reply_allowed') is not False):
+        return
+    coverage = metadata.get('coverage')
+    if (not isinstance(coverage, dict) or coverage.get('status') not in ('full', 'partial')
+            or metadata.get('coverage_status', coverage['status']) != coverage['status']):
+        return
+    hits = coverage.get('locked_hits')
+    if not isinstance(hits, list):
+        return
+    for hit in hits[:8]:
+        if not isinstance(hit, dict) or hit.get('status') not in ('hit', 'partial'):
+            continue
+        source_id = hit.get('knowledge_id')
+        row = entries.get(source_id) if isinstance(source_id, str) else None
+        if not isinstance(row, dict) or row.get('project_id') != project_id:
+            continue
+        original = row.get('answer')
+        if not isinstance(original, str) or not original.strip() or len(original) > 12000:
+            continue
+        # Match the upstream contract: SHA-256 of the UTF-8 JSON string.
+        answer_hash = hashlib.sha256(json.dumps(original, ensure_ascii=False).encode()).hexdigest()
+        if answer_hash != hit.get('answer_hash') or answer_hash != row.get('answer_hash'):
+            continue
+        hit['source_original'] = original
+        title = row.get('canonical_question')
+        if isinstance(title, str) and len(title) <= 500:
+            hit['source_question'] = title
+
+
 def install_standard_tier_compat(llm_class):
     """Translate upstream's tier label at this process's HTTP wire boundary."""
     original_request, original_stream = llm_class._request, llm_class._request_stream
@@ -366,6 +403,16 @@ def serve(args):
         server.normalize_request = normalize
     audit_lock = threading.Lock()
     request_context = threading.local()
+    original_resolve = runtime.resolve_bundle
+
+    def resolve_bundle(request):
+        bundle, bundle_dir = original_resolve(request)
+        if bundle_dir == kb:
+            request_context.source_entries = bundle.get('entries_by_id', {})
+        return bundle, bundle_dir
+
+    runtime.resolve_bundle = resolve_bundle
+
     def audit(name, entry):
         with audit_lock, (run / name).open('a') as handle:
             handle.write(json.dumps(entry, ensure_ascii=False) + '\n')
@@ -405,6 +452,7 @@ def serve(args):
             request_context.started_at = time.monotonic()
             request_context.public_request_id = None
             request_context.provider_entries = []
+            request_context.source_entries = None
             try:
                 # This private service exposes only the ordinary synchronous query API.
                 if urlsplit(self.path).path != '/api/query':
@@ -415,11 +463,15 @@ def serve(args):
                 request_context.request_id = None
                 request_context.public_request_id = None
                 request_context.provider_entries = None
+                request_context.source_entries = None
                 request_context.started_at = None
         def write(self, payload, status=200):
             if urlsplit(self.path).path == '/api/query':
                 metadata = payload.get('data', payload)
                 metadata = metadata if isinstance(metadata, dict) else {}
+                entries = getattr(request_context, 'source_entries', None)
+                if status == 200 and entries:
+                    attach_locked_source_originals(metadata, entries, project_id, request_context.public_request_id)
                 # Test-only minimum latency creates an in-flight window without
                 # adding a second delay to an already slow real model request.
                 started_at = getattr(request_context, 'started_at', None)

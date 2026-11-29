@@ -106,9 +106,10 @@ macos_signing_sign_app() {
     case "$(file -b "${target}")" in Mach-O*) ;; *) continue ;; esac
     relative="${target#"${app}/Contents/"}"
     identifier="${bundle_id}.$(printf '%s' "${relative}" | tr '/ ' '..')"
-    if [[ "${relative}" == 'Helpers/OpenDesk UI.app/Contents/MacOS/opendesk-ui-host' ]]; then
-      identifier="${bundle_id}.ui-host"
-    fi
+    case "${relative}" in
+      'Helpers/OpenDesk UI.app/Contents/MacOS/opendesk-ui-host') identifier="${bundle_id}.ui-host" ;;
+      'Helpers/opendesk-linked-app') identifier="${bundle_id}.linked-app" ;;
+    esac
     macos_signing_sign_one "${target}" "${identifier}" || return 1
     codesign --verify --strict "${target}" || return 1
     if [[ "${MACOS_SIGNING_MODE}" == development ]]; then

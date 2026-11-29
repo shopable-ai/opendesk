@@ -43,6 +43,9 @@ type ProcessDriverOptions struct {
 	// FileDropHandler is an internal first-party hook. Native file URLs are
 	// validated before delivery and are never exposed to page JavaScript.
 	FileDropHandler func(FileDropEvent)
+	// VerifyHost is a first-party identity gate run against the actual child
+	// before it can send UI events. It is never set by script or manifest.
+	VerifyHost func(path string, pid int) error
 }
 
 // ProcessDriver speaks versioned NDJSON to a native UI child process. Its
@@ -129,6 +132,20 @@ func (d *ProcessDriver) ResourceCounts() DriverResourceCounts {
 	counts := d.resourceCountsLocked("")
 	d.mu.RUnlock()
 	return counts
+}
+
+// HostExit observes the shared child after a window has been created. It does
+// not take ownership of the host or of any other window's resources.
+func (d *ProcessDriver) HostExit() <-chan struct{} {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.exited
+}
+
+func (d *ProcessDriver) VerifiedHostReady() bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.opts.VerifyHost != nil && d.process != nil && d.helloReceived && !d.closed && d.fatalErr == nil
 }
 
 func (d *ProcessDriver) ResourceCountsForSession(sessionID string) DriverResourceCounts {
@@ -381,6 +398,17 @@ func (d *ProcessDriver) ensureStarted(ctx context.Context) error {
 		d.releaseLease()
 		return d.waitReady(ctx)
 	}
+	if d.opts.VerifyHost != nil {
+		if err := d.opts.VerifyHost(path, process.PID()); err != nil {
+			failure := wrapDriver("verifyHost", "", err)
+			d.failStart(failure)
+			_ = stdin.Close()
+			_ = stdout.Close()
+			_ = process.Kill()
+			d.handleExit(process.Wait())
+			return failure
+		}
+	}
 	go d.readFrames(stdout)
 	go func() {
 		err := process.Wait()
@@ -568,7 +596,7 @@ func validateHostEvent(event Event, controls map[string]struct{}, lastSequence u
 		if err != nil || ValidateTrustedJSON(data) != nil || event.TargetID != "" {
 			return &Error{Code: CodeDriverFailure, Message: "invalid trusted message"}
 		}
-	case "move", "resize", "key", "interactionOutside", "close", "appQuit":
+	case "move", "resize", "key", "interactionOutside", "close", "appQuit", "appWindowHidden":
 		if event.TargetID != "" {
 			return &Error{Code: CodeDriverFailure, Operation: "readHostEvent", WindowID: event.WindowID, TargetID: event.TargetID, Message: "window event must not identify a control target"}
 		}

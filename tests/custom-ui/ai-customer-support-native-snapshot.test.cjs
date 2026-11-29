@@ -18,7 +18,7 @@ function harness(gate,options={}){
     assert:(ok,message)=>assert.ok(ok,message),Date:{now:()=>time},
     idle:async()=>{},sleep:async ms=>{delays.push(ms);time+=options.sleepAdvance??ms;},
     wait:async predicate=>{assert.ok(await predicate(),'offline predicate must be ready');},
-    assistant:current,assistantWindow:current,panel:{getState:async()=>({visible:true})},
+    chat:async()=>{},assistant:current,assistantWindow:current,panel:{getState:async()=>({visible:true})},
     evidence:'/mock',File:{join:path.join,writeJSON:async()=>{}},log:()=>{},serial:0,
     mouse:{clickForPID:async(...args)=>{calls.push(args);if(options.inputError)throw options.inputError;}},
     Accessibility:{snapshot:async scope=>{
@@ -38,7 +38,7 @@ function harness(gate,options={}){
     helpers+=source.slice(source.indexOf('  const geometryKeys='),source.indexOf('  const fixture='));
   }else{
     const entry=gate==='r23'?'clickReact':'pressReact';
-    const end=gate==='r23'?'\n  try{\n    // The foreground-only':'  async function click(';
+    const end=gate==='r23'?'\n  async function draftControls(':'  async function click(';
     helpers+=source.slice(source.indexOf('  async function '+entry+'('),source.indexOf(end));
   }
   vm.runInContext(helpers,ctx);

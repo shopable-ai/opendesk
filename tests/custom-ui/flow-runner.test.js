@@ -66,7 +66,9 @@ function FakeUI() {
           return controls.get(id);
         },
         on(type, callback) { listeners.set(type, callback); },
-        async show() { this.shown = true; this.hidden = false; },
+        showCount: 0,
+        async show() { this.shown = true; this.hidden = false; this.showCount++; },
+        async getState() { return {visible: this.shown && !this.closed}; },
         async hide() { this.hidden = true; this.shown = false; },
         async close() {
           if (this.closed) return;
@@ -148,6 +150,9 @@ async function fixture(options = {}) {
     managedRunnableRoot: options.managedRunnableRoot !== false,
     openListOnStart: options.openListOnStart !== false,
     hideListOnClose: options.hideListOnClose === true,
+    openRuntimeLog: options.openRuntimeLog,
+    openPermissions: options.openPermissions,
+    failureFeedback: options.failureFeedback,
     file: options.file || FileAPI(),
     command,
     execution: {workdir: temp},
@@ -181,6 +186,59 @@ async function click(window, id) {
   assert.equal(typeof control.handlers.click, 'function', `${id} should have a click handler`);
   return control.handlers.click({type: 'click'});
 }
+
+test('persistent Runtime Log returns focus only to its visible main-window trigger', async () => {
+  let restoreFocus;
+  const f = await fixture({
+    scriptNames: [],
+    openListOnStart: false,
+    hideListOnClose: true,
+    openRuntimeLog(restore) { restoreFocus = restore; },
+  });
+  try {
+    const main = await f.app.prepareList();
+    await main.show();
+    assert.ok(main.spec.content.html.includes('<button id="openRuntimeLog" data-opendesk-dialog-focus>运行日志</button>'));
+    await click(main, 'openRuntimeLog');
+    const shows = main.showCount;
+    await restoreFocus();
+    assert.equal(main.showCount, shows + 1);
+    await click(main, 'closeList');
+    await restoreFocus();
+    assert.equal(main.showCount, shows + 1);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('execution failure exposes direct permission remediation without disabling Runtime Log', async () => {
+  let permissionOpens = 0;
+  let logOpens = 0;
+  let rejectRun;
+  const f = await fixture({
+    openRuntimeLog() { logOpens++; },
+    openPermissions() { permissionOpens++; },
+    failureFeedback(name, error, blocked) { return {text: [name, error.message, blocked].join(' '), permission: true}; },
+    command: {run() { return new Promise((_, reject) => { rejectRun = reject; }); }},
+  });
+  try {
+    const main = f.ui.windows[0];
+    assert.equal(main.control('openSystemPermissions').state.visible, false);
+    const pending = click(main, 'run0');
+    await waitFor(() => !!rejectRun, 'run start');
+    await click(main, 'openRuntimeLog');
+    rejectRun(new Error('accessibility denied'));
+    await pending;
+    assert.match(main.control('flowRunnerStatus').state.text, /a\.js accessibility denied false/);
+    assert.equal(main.control('openSystemPermissions').state.visible, true);
+    await click(main, 'openSystemPermissions');
+    assert.equal(permissionOpens, 1);
+    await click(main, 'openRuntimeLog');
+    assert.equal(logOpens, 2);
+  } finally {
+    await f.cleanup();
+  }
+});
 
 async function selectAllAndRun(f) {
   const window = await f.app.openList();

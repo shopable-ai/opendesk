@@ -18,6 +18,7 @@ order: 170
 | `clipboard.copy(text)` | Stable | 写入纯文本。 |
 | `clipboard.paste()` | Stable | 读取当前纯文本。 |
 | `clipboard.clear()` | Stable | 清空剪贴板。 |
+| `clipboard.stageText(text)` | Experimental | 临时写入文本，保留原有原生内容以便恢复。 |
 | `clipboard.read(options?)` | Experimental rich | 读取一致的内容与元数据快照。 |
 | `clipboard.write(payload)` | Experimental rich | 一次写入一种或多种 canonical representation。 |
 | `clipboard.getFormats()` | Experimental rich | 返回当前可识别格式，不读取正文。 |
@@ -144,6 +145,43 @@ clipboard.clear(): void;
 ```js
 clipboard.clear();
 console.log(clipboard.paste()); // ''
+```
+
+## clipboard.stageText(text)
+
+临时写入纯文本并返回一个一次性恢复句柄。当前仅支持 macOS。
+
+**签名**
+
+```ts
+clipboard.stageText(text: string): OpenDeskTemporaryClipboard;
+```
+
+**参数**
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `text` | `string` | 是 | 无 | 非空纯文本，UTF-8 最多 4 MiB。 |
+
+**返回值**
+
+句柄的 `isCurrent()` 检查当前剪贴板是否仍为暂存版本。`restore()` 在暂存版本仍有效时恢复并返回 `true`；检测到外部改写或句柄已结束时返回 `false`，保留当前剪贴板。恢复失败抛 `RESTORE_FAILED`。
+
+**行为与错误**
+
+暂存保留原生条目、格式和字节内容（总计最多 16 MiB），包括可完整读取的私有格式。遇到无法完整保存的内容、另一项暂存、快照期间内容变化或平台不支持时，分别报告 `UNSUPPORTED_FORMAT`、`TEMPORARY_BUSY`、`CLIPBOARD_CHANGED` 或 `NOT_SUPPORTED`。超过大小限制报告 `PAYLOAD_TOO_LARGE`。应在 `finally` 主动恢复；Runtime 正常取消时也尝试清理尚未关闭的句柄。系统剪贴板是全局共享资源；版本检查能检测外部写入，但系统并不提供原子的比较并交换。暂存完成不代表目标应用已读到文本；快捷键派发后应核对目标的实际输入，再恢复剪贴板。
+
+**示例**
+
+在支持的 Runtime 上执行；本例只验证暂存内容并恢复，不向前台窗口发送按键。
+
+```js
+const staged = clipboard.stageText('temporary text');
+try {
+  console.log(staged.isCurrent() && clipboard.paste() === 'temporary text');
+} finally {
+  staged.restore();
+}
 ```
 
 ## clipboard.read(options?)
@@ -296,6 +334,8 @@ NOT_SUPPORTED
 BACKEND_FAILED
 VERIFICATION_FAILED
 CLIPBOARD_CHANGED
+TEMPORARY_BUSY
+RESTORE_FAILED
 ```
 
 错误信息和默认日志不应包含剪贴板正文、文件路径或其他私有内容。

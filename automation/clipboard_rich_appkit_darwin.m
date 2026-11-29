@@ -7,6 +7,84 @@
 #define OPENDESK_CLIPBOARD_UNSUPPORTED_FORMAT -72000
 #define OPENDESK_CLIPBOARD_SERIALIZATION_FAILED -72001
 #define OPENDESK_CLIPBOARD_WRITE_FAILED -72002
+#define OPENDESK_CLIPBOARD_CHANGED -72003
+#define OPENDESK_CLIPBOARD_TOO_LARGE -72004
+#define OPENDESK_CLIPBOARD_RESTORE_FAILED -72005
+#define OPENDESK_CLIPBOARD_TEMPORARY_BUSY -72006
+
+static NSString * const OpenDeskTransientPasteboardType = @"org.nspasteboard.TransientType";
+
+// A snapshot keeps the original items and native representations intact. A
+// canonical rich read can flatten multiple items or drop app-specific data.
+int32_t opendesk_clipboard_stage_text(const void *text, int64_t size, int64_t max_size,
+                                     void **snapshot, int64_t *revision) {
+    @autoreleasepool {
+        *snapshot = NULL;
+        NSPasteboard *board = [NSPasteboard generalPasteboard];
+        if (board == nil) return OPENDESK_CLIPBOARD_WRITE_FAILED;
+        NSInteger before = board.changeCount;
+        NSArray<NSPasteboardItem *> *original = board.pasteboardItems ?: @[];
+        if (original.count == 0 && board.types.count != 0) return OPENDESK_CLIPBOARD_UNSUPPORTED_FORMAT;
+        NSMutableArray<NSPasteboardItem *> *saved = [NSMutableArray array];
+        NSUInteger total = 0;
+        for (NSPasteboardItem *item in original) {
+            if ([item.types containsObject:OpenDeskTransientPasteboardType]) return OPENDESK_CLIPBOARD_TEMPORARY_BUSY;
+            if (item.types.count == 0) return OPENDESK_CLIPBOARD_UNSUPPORTED_FORMAT;
+            NSPasteboardItem *copy = [[NSPasteboardItem alloc] init];
+            for (NSPasteboardType type in item.types) {
+                // File promises rely on a provider in the original process.
+                if ([type caseInsensitiveCompare:@"com.apple.pasteboard.promised-file-url"] == NSOrderedSame ||
+                    [type caseInsensitiveCompare:@"com.apple.pasteboard.promised-file-content-type"] == NSOrderedSame ||
+                    [type caseInsensitiveCompare:@"NSFilesPromisePboardType"] == NSOrderedSame) {
+                    return OPENDESK_CLIPBOARD_UNSUPPORTED_FORMAT;
+                }
+                NSData *data = [item dataForType:type];
+                if (data == nil) return OPENDESK_CLIPBOARD_UNSUPPORTED_FORMAT;
+                if (data.length > (NSUInteger)max_size - total) return OPENDESK_CLIPBOARD_TOO_LARGE;
+                total += data.length;
+                if (![copy setData:data forType:type]) return OPENDESK_CLIPBOARD_UNSUPPORTED_FORMAT;
+            }
+            [saved addObject:copy];
+        }
+        NSPasteboardItem *temporary = [[NSPasteboardItem alloc] init];
+        NSData *data = [NSData dataWithBytes:text length:(NSUInteger)size];
+        if (![temporary setData:data forType:NSPasteboardTypeString] ||
+            ![temporary setData:[NSData data] forType:OpenDeskTransientPasteboardType]) {
+            return OPENDESK_CLIPBOARD_WRITE_FAILED;
+        }
+        // AppKit has no compare-and-swap. Recheck immediately before clearing
+        // and before publishing; never knowingly replace a newer clipboard.
+        if (board.changeCount != before) return OPENDESK_CLIPBOARD_CHANGED;
+        NSInteger owned = [board clearContents];
+        if (board.changeCount != owned) return OPENDESK_CLIPBOARD_CHANGED;
+        BOOL written = [board writeObjects:@[temporary]];
+        if (board.changeCount != owned) return OPENDESK_CLIPBOARD_CHANGED;
+        if (!written || ![[board dataForType:NSPasteboardTypeString] isEqualToData:data]) {
+            if (board.changeCount != owned) return OPENDESK_CLIPBOARD_CHANGED;
+            NSInteger cleared = [board clearContents];
+            if (board.changeCount != cleared) return OPENDESK_CLIPBOARD_CHANGED;
+            if (saved.count != 0 && ![board writeObjects:saved]) return OPENDESK_CLIPBOARD_RESTORE_FAILED;
+            return OPENDESK_CLIPBOARD_WRITE_FAILED;
+        }
+        if (board.changeCount != owned) return OPENDESK_CLIPBOARD_CHANGED;
+        *snapshot = (void *)CFBridgingRetain(saved);
+        *revision = (int64_t)owned;
+        return 0;
+    }
+}
+
+int32_t opendesk_clipboard_restore_staged(void *snapshot, int64_t revision) {
+    @autoreleasepool {
+        NSArray<NSPasteboardItem *> *saved = CFBridgingRelease(snapshot);
+        NSPasteboard *board = [NSPasteboard generalPasteboard];
+        if (board == nil) return OPENDESK_CLIPBOARD_RESTORE_FAILED;
+        if (board.changeCount != revision) return OPENDESK_CLIPBOARD_CHANGED;
+        NSInteger cleared = [board clearContents];
+        if (board.changeCount != cleared) return OPENDESK_CLIPBOARD_CHANGED;
+        if (saved.count != 0 && ![board writeObjects:saved]) return OPENDESK_CLIPBOARD_RESTORE_FAILED;
+        return board.changeCount == cleared ? 0 : OPENDESK_CLIPBOARD_CHANGED;
+    }
+}
 
 static int32_t OpenDeskClipboardJSONData(id object, char **json) {
     if (json == NULL) return OPENDESK_CLIPBOARD_SERIALIZATION_FAILED;

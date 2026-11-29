@@ -38,7 +38,7 @@ locale / i18n provider
 
 仓库已经存在 `apps/opendesk/opendesk.app.json`，它是真正的 App package manifest，因此不能再使用含义过宽且容易冲突的 `app.json` / `app-config.json`。
 
-`configs/product.json` 表示 OpenDesk 自身的产品级、发行方拥有的静态运营配置。当前 schema 包含 `actions`、可选 `analytics`，以及可选 `flowDistribution`。`flowDistribution` 只保存语言无关的发布网络前缀、resolver 选择和公开 Release trust roots；具体 Marketplace 安装协议与 Release 合同仍由 `docs/architecture/execution/flow-marketplace.md` 维护。
+`configs/product.json` 是发行方维护的 OpenDesk 产品配置。`actions` 声明既有官方入口，`supportMenu` 声明帮助与服务菜单的布局和新增链接。其他字段包括浏览器扩展商店地址、分析配置和 `flowDistribution`。`flowDistribution` 保存语言无关的发布网络前缀、resolver 和公开 Release trust roots。Marketplace 安装协议与 Release 合同见 `docs/architecture/execution/flow-marketplace.md`。
 
 边界必须保持：
 
@@ -98,6 +98,8 @@ upgrade
 - `marketplace`、`upgrade` 在真实能力上线前可保持隐藏；
 - 不允许保存 token、License key、密码、私钥等 secret。
 
+`browserExtensionStoreUrl` 配置「浏览器连接 → 如何连接」内的可选 HTTPS 链接。修改后重新编译产品配置、运行 `go generate ./internal/officialassets` 并构建桌面应用。
+
 Runtime 从同一份生成资源派生只读兼容属性：
 
 ```js
@@ -105,6 +107,22 @@ System.product.website
 ```
 
 Script Runner、Recorder、Tray 或其他官方品牌入口不得重新硬编码官网 URL。
+
+## 「帮助与服务」菜单
+
+`supportMenu` 按数组顺序构建原生子菜单。下列布局包含三个默认入口，分别引用 `actions.home`、`actions.help`、`actions.customize` 的地址。
+
+```json
+"supportMenu": [
+  {"id": "home"},
+  {"id": "help"},
+  {"id": "customize"}
+]
+```
+
+新增入口时添加一条记录，例如 `{"id":"contact","labelKey":"menu.support.contact","url":"https://example.com/support"}`，并在 `apps/opendesk/locales/zh-CN.json` 和 `apps/opendesk/locales/en-US.json` 中填写对应名称。`example.com` 是示例地址。ID 须唯一，由小写字母开头，可包含数字及连字符。每个新增项需要 `menu.` 开头的语言键和非空 HTTPS 地址，点击后由默认浏览器打开。
+
+调整数组顺序即可调整子项位置，移除记录即可从子菜单移除入口。空数组隐藏整个子菜单，省略 `supportMenu` 时使用默认布局。已有三个入口的网址继续在 `actions` 中维护。修改后重新编译、同步嵌入资源并构建发行包。
 
 ## Flow 分发配置边界
 

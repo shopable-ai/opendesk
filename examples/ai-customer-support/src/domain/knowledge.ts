@@ -38,13 +38,13 @@ export function matchKnowledge(message: string | undefined, kb: readonly Knowled
   return inspectKnowledge(message,kb,observed).hit;
 }
 export function replyOptions(hit: KnowledgeHit | null): ReplyOption[] {
-  if (!hit) return [
+  if (!hit?.exact) return [
     { id:'clarify', name:'继续确认', symbol:'?', text:'您好，为了准确帮您处理，能否补充订单号及具体情况？我会进一步核实。' },
     { id:'human', name:'人工核实', symbol:'♙', text:'您好，当前资料不足，无法确认具体处理规则，我会交由人工客服核实后回复您。' }
   ];
   return [
-    { id:'accurate', name:'准确答复', symbol:'✓', text:'您好，' + hit.k.a },
-    { id:'verify', name:'补充核实', symbol:'✦', text:'您好，根据演示资料：' + hit.k.a + ' 请提供相关订单号，以便人工核对实际适用条件。' },
+    { id:'accurate', name:'规则答复', symbol:'✓', text:'您好，' + hit.k.a },
+    { id:'verify', name:'补充核实', symbol:'✦', text:'您好，方便提供相关订单号和具体情况吗？我会先核对适用条件，再回复您。' },
     { id:'human', name:'人工核实', symbol:'♙', text:'您好，为避免信息有误，我先请人工客服核实您的订单情况，请稍候。' }
   ];
 }

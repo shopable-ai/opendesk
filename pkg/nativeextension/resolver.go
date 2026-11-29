@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"opendesk/internal/macosbundle"
 )
 
 const defaultExecutableDirectory = "native-extensions"
@@ -41,7 +43,7 @@ func resolveCurrentExecutable() (string, error) {
 		return "", fmt.Errorf("resolve OpenDesk executable symlinks: %w", err)
 	}
 
-	return currentExecutable, nil
+	return macosbundle.MainExecutableForLinkedApp(currentExecutable), nil
 }
 
 func isSafeExecutableBasename(name string) bool {

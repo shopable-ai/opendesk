@@ -13,9 +13,11 @@ static int opendesk_type_utf8(const char *text) {
     if (string == NULL) return 1;
     CFIndex length = CFStringGetLength(string);
     UniChar buffer[20];
-    for (CFIndex offset = 0; offset < length; offset += 20) {
+    for (CFIndex offset = 0; offset < length;) {
         CFIndex count = length - offset;
         if (count > 20) count = 20;
+        // Keep an astral Unicode character in a single keyboard event.
+        if (offset + count < length && CFStringIsSurrogateHighCharacter(CFStringGetCharacterAtIndex(string, offset + count - 1))) count--;
         CFStringGetCharacters(string, CFRangeMake(offset, count), buffer);
         CGEventRef down = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)0, true);
         CGEventRef up = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)0, false);
@@ -31,6 +33,7 @@ static int opendesk_type_utf8(const char *text) {
         CGEventPost(kCGHIDEventTap, up);
         CFRelease(down);
         CFRelease(up);
+        offset += count;
     }
     CFRelease(string);
     return 0;

@@ -119,12 +119,22 @@ static BOOL CDShutdownRequested = NO;
 	return nil;
 }
 - (void)minimizeWindow:(id)sender { [[self minimizeCandidate].window performMiniaturize:sender]; }
+- (NSWindow *)managedCloseCandidate {
+	NSWindow *key = NSApp.keyWindow;
+	if (!key) return nil;
+	for (CDWindowController *controller in CDWindows.allValues) {
+		if (controller.window == key && controller.managedClose && !controller.closed && key.visible) return key;
+	}
+	return nil;
+}
+- (void)closeManagedWindow:(id)sender { [[self managedCloseCandidate] performClose:sender]; }
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
 	if (item.action == @selector(minimizeWindow:)) return [self minimizeCandidate] != nil;
+	if (item.action == @selector(closeManagedWindow:)) return [self managedCloseCandidate] != nil;
 	return YES;
 }
 - (void)menuNeedsUpdate:(NSMenu *)menu {
-	while (menu.numberOfItems > 2) [menu removeItemAtIndex:2];
+	while (menu.numberOfItems > 3) [menu removeItemAtIndex:3];
 	for (NSMenuItem *item in [self applicationDockMenu:NSApp].itemArray.copy) {
 		[item.menu removeItem:item];
 		[menu addItem:item];
@@ -146,6 +156,9 @@ static void CDInstallWindowMenu(void) {
 	NSMenuItem *minimize = [[NSMenuItem alloc] initWithTitle:chinese ? @"最小化" : @"Minimize" action:@selector(minimizeWindow:) keyEquivalent:@"m"];
 	minimize.target = CDAppDelegate;
 	[menu addItem:minimize];
+	NSMenuItem *close = [[NSMenuItem alloc] initWithTitle:chinese ? @"关闭窗口" : @"Close Window" action:@selector(closeManagedWindow:) keyEquivalent:@"w"];
+	close.target = CDAppDelegate;
+	[menu addItem:close];
 	[menu addItem:NSMenuItem.separatorItem];
 	NSMenuItem *root = [[NSMenuItem alloc] initWithTitle:menu.title action:nil keyEquivalent:@""];
 	root.submenu = menu;

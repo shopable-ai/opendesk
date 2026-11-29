@@ -26,7 +26,7 @@ try {
     minify: true,
     legalComments: 'none',
     logLevel: 'warning',
-    loader: { '.svg': 'dataurl' }
+    loader: { '.svg': 'dataurl', '.md': 'text' }
   });
   const js = bundle.outputFiles.find(f => f.path.endsWith('.js'))?.text;
   const css = bundle.outputFiles.find(f => f.path.endsWith('.css'))?.text;

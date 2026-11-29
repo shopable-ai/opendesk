@@ -265,7 +265,7 @@ test('daily cap, cooldown, today, campaign and global preferences are stable', (
   assert.equal(core.eligible({...value, id: 'changedCreative'}, safe(), campaign, now), 'dismissed');
   assert.equal(core.eligible(value, safe(), core.dismiss(core.freshPreferences(), value, 'today', now), now), 'today');
   assert.equal(core.eligible(value, safe(), core.dismiss(core.freshPreferences(), value, 'disable', now), now), 'disabled');
-  assert.equal(core.dismiss(core.dismiss(core.freshPreferences(), value, 'disable', now), value, 'restore', now).enabled, true);
+  assert.throws(() => core.dismiss(prefs, value, 'restore', now), /dismiss mode/);
 });
 
 test('animated media shows decoded poster first, then plays once and returns to poster by five seconds', async () => {
@@ -387,44 +387,41 @@ test('CTA closes the surface before activation', async () => {
   assert.deepEqual(order, ['closed-first']);
 });
 
-test('owner persists under appDataRoot and native activity fails closed by kind', async () => {
-  const writes = [];
+test('owner blocks native activity and keeps a card dismissal disabled after restart', async () => {
+  const host = fakeHost();
+  const preferencePath = '/app-data/promotions/preferences.json';
+  let stored;
   const file = {
     join: (...parts) => parts.join('/'),
-    readJSON: async (_path, options) => clone(options.defaultValue),
-    writeJSON: async (filePath, value) => { writes.push({filePath, value: clone(value)}); },
+    readJSON: async (filePath, options) => {
+      assert.equal(filePath, preferencePath);
+      return clone(stored ?? options.defaultValue);
+    },
+    writeJSON: async (filePath, value) => {
+      assert.equal(filePath, preferencePath);
+      stored = clone(value);
+    },
   };
   let activity = {available: true, active: false, activeKinds: []};
   const scheduler = {
     listJobs: async () => [],
     productActivity: async () => clone(activity),
   };
-  const fakeController = {
-    state: () => ({visible: false, preferences: core.freshPreferences()}),
-    show: async () => ({status: 'suppressed', reason: 'fixture'}),
-    waitUntilHidden: async () => true,
-    refreshContext: async () => {},
-    reanchor: async () => {},
-    dispose: async () => {},
-  };
-  const owner = ownerAPI.create({
+  const settings = {
     file,
-    ui: {createWindow() {}},
+    ui: host.ui,
     appDataRoot: '/app-data',
     creative: creative('image'),
     schedulerClient: scheduler,
-    controllerFactory: settings => ({
-      ...fakeController,
-      restore: async () => {
-        const preferences = core.freshPreferences();
-        await settings.savePreferences(preferences);
-        return {preferences};
-      },
-    }),
-    getRunnerState: () => ({runner: {running: false, player: {panelLifecycle: 'hidden', panelDesiredVisible: false}}}),
-  });
+    getFlowRunnerState: () => ({flowRunner: {running: false}}),
+    setTimeout: host.later,
+    clearTimeout: host.cancel,
+  };
+  const surface = {visible: true, onScreen: true, bounds: placement.anchor};
+  const owner = ownerAPI.create(settings);
   await owner.start();
-  assert.equal(owner.state().preferencePath, '/app-data/promotions/preferences.json');
+  await owner.setFlowRunnerSurface(surface);
+  assert.equal(owner.state().preferencePath, preferencePath);
   activity = {available: true, active: true, activeKinds: ['recorder']};
   await owner.refreshNativeActivity();
   assert.equal(owner.state().context.recorderIdle, false);
@@ -432,23 +429,22 @@ test('owner persists under appDataRoot and native activity fails closed by kind'
   activity = {available: true, active: true, activeKinds: ['measurement']};
   await owner.refreshNativeActivity();
   assert.equal(owner.state().context.measurementIdle, false);
-  await owner.restore();
-  assert.ok(writes.some(write => write.filePath === '/app-data/promotions/preferences.json'));
+  activity = {available: true, active: false, activeKinds: []};
+  await owner.refreshNativeActivity();
+  assert.equal((await owner.maybeShow('fixture')).status, 'visible');
+  await click(host.windows[0], 'promotionMore');
+  await click(host.windows[0], 'promotionDisable');
+  assert.equal(host.windows[0].closed, true);
+  assert.equal(stored.enabled, false);
   await owner.dispose();
-});
 
-test('Agent/Calculator integration closes promotion before execute and releases activity after', async () => {
-  const order = [];
-  const fakeOwner = {
-    async beginAutomation() { order.push('begin'); return 'token'; },
-    async endAutomation(token) { order.push('end:' + token); },
-  };
-  const wrapped = integration.wrapCalculator({
-    definition: {id: 'calculator'},
-    async execute() { order.push('execute'); return {ok: true}; },
-  }, () => fakeOwner);
-  assert.deepEqual(await wrapped.execute(), {ok: true});
-  assert.deepEqual(order, ['begin', 'execute', 'end:token']);
+  const restarted = ownerAPI.create(settings);
+  await restarted.start();
+  await restarted.setFlowRunnerSurface(surface);
+  assert.equal(restarted.state().preferences.enabled, false);
+  assert.deepEqual(await restarted.maybeShow('restart'), {status: 'suppressed', reason: 'disabled'});
+  assert.equal(host.windows.length, 1);
+  await restarted.dispose();
 });
 
 test('Runner integration wraps every requestRun with promotion activity barrier', async () => {
@@ -462,7 +458,7 @@ test('Runner integration wraps every requestRun with promotion activity barrier'
     async requestRun() { order.push('run'); return 7; },
     async openList() { order.push('list'); return 8; },
   })};
-  const wrapped = integration.wrapRunnerController(Base, () => fakeOwner).createApp({});
+  const wrapped = integration.wrapFlowRunnerController(Base, () => fakeOwner).createApp({});
   assert.equal(await wrapped.requestRun([], 'test'), 7);
   assert.equal(await wrapped.openList(), 8);
   assert.deepEqual(order, ['begin', 'run', 'end', 'flow-runner-manager', 'list']);

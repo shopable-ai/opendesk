@@ -26,7 +26,11 @@ func notifyProjectChanged(cfg Installation) bool {
  authorized,err:=Decode(ack)
  if err!=nil || String(authorized,"kind")!="authenticated" ||
   !Bool(authorized,"browserReady") {return false}
- if err=WriteLine(conn,MustEncode(map[string]any{"v":1,"kind":"project.changed"}));err!=nil{
+ return announceProjectChanged(conn,reader)
+}
+
+func announceProjectChanged(conn net.Conn, reader *bufio.Reader) bool {
+ if err:=WriteLine(conn,MustEncode(map[string]any{"v":1,"kind":"project.changed"}));err!=nil{
   return false
  }
  reply,err:=ReadLine(reader)

@@ -9,8 +9,7 @@ import { CustomerView } from './views/Customer';
 import { ProductsView } from './views/Products';
 import { ImagesView } from './views/Images';
 import { OrdersView } from './views/Orders';
-import { SettingsView } from './views/Settings';
-import { BusinessScope } from './views/BusinessData';
+import { NativeAutomationStatus, SettingsView } from './views/Settings';
 import './styles.css';
 
 const questions:Record<string,string>={
@@ -102,8 +101,19 @@ function BusinessTabs(){
 }
 function Copilot({dark,onToggleTheme,onResetPosition}:{dark:boolean;onToggleTheme:()=>void;onResetPosition:()=>void}){
   const {state,dispatch}=useWorkbench();
+  const settingsButton=useRef<HTMLButtonElement>(null);
+  const observeButton=useRef<HTMLButtonElement>(null);
+  const settingsOpen=state.tab==='settings';
+  const settingsLabel=settingsOpen?'返回业务页面':'打开设置';
+  function closeSettings(){
+    dispatch({type:'TAB',tab:state.settingsOrigin});
+    settingsButton.current?.focus();
+  }
   const t=currentThread(state),taken=state.takeovers.includes(state.threadId);
-  const subtitle=t.name+' · '+(!state.permission||state.paused?'观察已停止':taken?'人工接管中':state.auto?'模拟自动回复中':'辅助回复中');
+  const subtitle=state.native?
+    (state.nativeObserving&&state.permission&&!state.paused?t.name+' · 正在观察测试聊天':
+      state.paused?'聊天观察已暂停':state.binding?'聊天观察已停止':'等待测试聊天窗口'):
+    t.name+' · '+(!state.permission||state.paused?'观察已停止':taken?'人工接管中':state.auto?'模拟自动回复中':'辅助回复中');
   return <section aria-label="Compact Copilot · 380 像素右侧助手" className="merge-assistant">
     <div id="od-compact-inline" className={dark?'dark':''}><div className="wrap">
       <div className="preview-control"><div className="od-mark">OD</div><div className="preview-title">AI 客服 · Compact Copilot <span className="tiny grey">· 380px</span></div>
@@ -111,14 +121,18 @@ function Copilot({dark,onToggleTheme,onResetPosition}:{dark:boolean;onToggleThem
         <IconButton icon={RotateCcw} title="重置模拟数据" onClick={()=>dispatch({type:'RESET'})}/></div>
       <div className="window">
         <header className="windowhead"><div className="spark">✦</div><div className="identity flex">
-          <b>AI 客服</b><small>{subtitle}</small></div>
-          <IconButton className="icon" icon={state.paused?Play:Pause} title={state.paused?'恢复观察':'暂停观察'}
-            onClick={()=>dispatch({type:'SETTING',key:'paused',value:!state.paused})}/>
-          <button type="button" className="icon settings-gear" title="设置" aria-label={state.tab==='settings'?'返回业务页面':'打开设置'}
-            aria-expanded={state.tab==='settings'} onClick={()=>dispatch({type:'TAB',tab:state.tab==='settings'?state.settingsOrigin:'settings'})}>
-            <Settings size={17} strokeWidth={1.8}/></button>
+          <b>AI 客服</b><small title={subtitle}>{subtitle}</small></div>
+          {state.native?<button type="button" ref={observeButton} className="observe-action"
+            onClick={()=>dispatch({type:'SETTING',key:'paused',value:!state.paused})}>
+            {state.paused?<Play size={14} aria-hidden="true"/>:<Pause size={14} aria-hidden="true"/>}
+            {state.paused?'恢复观察':'暂停观察'}</button>:<IconButton className="icon" icon={state.paused?Play:Pause} title={state.paused?'恢复观察':'暂停观察'}
+            onClick={()=>dispatch({type:'SETTING',key:'paused',value:!state.paused})}/>}
+          <button ref={settingsButton} type="button" className="icon settings-gear" title={settingsLabel} aria-label={settingsLabel}
+            aria-controls="odiv-settings" aria-expanded={settingsOpen}
+            onClick={settingsOpen?closeSettings:()=>dispatch({type:'TAB',tab:'settings'})}>
+            <Settings size={17} strokeWidth={1.8} aria-hidden="true"/></button>
         </header>
-        <BusinessScope/>
+        <NativeAutomationStatus focusObservation={()=>observeButton.current?.focus()}/>
         <BusinessTabs/>
         <PanelView id="reply" active={state.tab==='reply'}><ReplyView/></PanelView>
         <PanelView id="knowledge" active={state.tab==='knowledge'}><KnowledgeView/></PanelView>
@@ -126,7 +140,7 @@ function Copilot({dark,onToggleTheme,onResetPosition}:{dark:boolean;onToggleThem
         <PanelView id="products" active={state.tab==='products'}><ProductsView key={state.storeId}/></PanelView>
         <PanelView id="images" active={state.tab==='images'}><ImagesView key={state.storeId}/></PanelView>
         <PanelView id="orders" active={state.tab==='orders'}><OrdersView key={state.storeId}/></PanelView>
-        <PanelView id="settings" active={state.tab==='settings'}><SettingsView onResetPosition={onResetPosition}/></PanelView>
+        <PanelView id="settings" active={settingsOpen}><SettingsView onBack={closeSettings} onResetPosition={onResetPosition}/></PanelView>
       </div>
       {state.toast&&<div className="toast" role="status" aria-live="polite">{state.toast.message}</div>}
     </div></div>

@@ -1,0 +1,138 @@
+{
+  "format": "Synthetic scenario data; not an OpenDesk library schema. Seed tested versions through their own UI or a versioned fixture writer, then independently read back.",
+  "editor": {
+    "insert": "【片段-START】\n中文 🐙\n\nEnglish é\n【片段-END】",
+    "clipboardBefore": "CLIPBOARD-BASELINE-港-🧯",
+    "otherWindow": "前🔑BEGIN-B\nDO NOT MODIFY B\nEND-B末🚲",
+    "variants": [
+      {
+        "id": "empty",
+        "before": "",
+        "rangeUtf16": [
+          0,
+          0
+        ],
+        "rangeCodePoints": [
+          0,
+          0
+        ],
+        "after": "【片段-START】\n中文 🐙\n\nEnglish é\n【片段-END】",
+        "caretUtf16": 37,
+        "caretCodePoints": 36
+      },
+      {
+        "id": "middle",
+        "before": "前🔒BEGIN-A\nalpha\n\n替换我🙂\nEND-A末🧪",
+        "rangeUtf16": [
+          13,
+          13
+        ],
+        "rangeCodePoints": [
+          12,
+          12
+        ],
+        "after": "前🔒BEGIN-A\nal【片段-START】\n中文 🐙\n\nEnglish é\n【片段-END】pha\n\n替换我🙂\nEND-A末🧪",
+        "caretUtf16": 50,
+        "caretCodePoints": 48
+      },
+      {
+        "id": "selection",
+        "before": "前🔒BEGIN-A\nalpha\n\n替换我🙂\nEND-A末🧪",
+        "rangeUtf16": [
+          18,
+          23
+        ],
+        "rangeCodePoints": [
+          17,
+          21
+        ],
+        "after": "前🔒BEGIN-A\nalpha\n\n【片段-START】\n中文 🐙\n\nEnglish é\n【片段-END】\nEND-A末🧪",
+        "caretUtf16": 55,
+        "caretCodePoints": 53
+      }
+    ]
+  },
+  "library": {
+    "base": [
+      {
+        "key": "A",
+        "name": "第一条：用来检查窄窗口换行的混合语言长标题 Long title that should wrap without clipping 🐙",
+        "body": "ACTIVE-START\n中文🙂\n\nEnglish baseline\nACTIVE-END",
+        "enabled": true
+      },
+      {
+        "key": "B",
+        "name": "Disabled baseline",
+        "body": "B-BASE 不要覆盖",
+        "enabled": false
+      },
+      {
+        "key": "C",
+        "name": "Third item",
+        "body": "C-BASE 🧪",
+        "enabled": true
+      }
+    ],
+    "order": [
+      "A",
+      "B",
+      "C"
+    ],
+    "backupA": "BACKUP-RESTORE-START\n独立备份 🙂\nBACKUP-RESTORE-END",
+    "importOnly": {
+      "key": "I",
+      "name": "Import-only record",
+      "body": "IMPORT-ONLY\n导入验证",
+      "enabled": true
+    },
+    "newOnly": {
+      "key": "N",
+      "name": "New release record",
+      "body": "NEW-ONLY 🧭",
+      "enabled": true
+    },
+    "oldOnly": {
+      "key": "O",
+      "name": "Old release record",
+      "body": "OLD-ONLY 🧰",
+      "enabled": true
+    },
+    "newChanges": {
+      "A": "A-NEW-EDIT",
+      "C": "C-MODIFIED-IN-NEW",
+      "delete": [
+        "B"
+      ],
+      "order": [
+        "C",
+        "A",
+        "N"
+      ]
+    },
+    "oldChanges": {
+      "A": "A-OLD-EDIT",
+      "B": "B-MODIFIED-IN-OLD",
+      "delete": [
+        "C"
+      ],
+      "order": [
+        "B",
+        "O",
+        "A"
+      ]
+    },
+    "drafts": {
+      "old": "OLD-DRAFT-START\n旧草稿 🧩\nOLD-DRAFT-END",
+      "new": "NEW-DRAFT-START\n新草稿 🧪\nNEW-DRAFT-END",
+      "earlierConfirmed": "DRAFT-CONFIRMED-1\n已确认 📝",
+      "laterConfirmed": "DRAFT-CONFIRMED-2\n已确认 🧭",
+      "unconfirmed": "DRAFT-UNCONFIRMED-3\n尚未确认"
+    }
+  },
+  "controlIds": {
+    "separatelyCalibrated": "<run-id>/<case>/<target>/positive-control",
+    "normalInsert": "<run-id>/<case>/<target>/insert-1",
+    "racingSecond": "<run-id>/<case>/<target>/insert-2",
+    "replay": "reuse insert-1 request ID and original target binding; do not create a new ID"
+  }
+}

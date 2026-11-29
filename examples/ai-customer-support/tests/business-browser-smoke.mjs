@@ -10,16 +10,22 @@ const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CH
 const context=await browser.newContext({viewport:{width:1280,height:900},locale:'zh-CN'}),page=await context.newPage();
 const errors=[],network=[];page.on('pageerror',e=>errors.push(e.message));page.on('request',r=>{if(/^https?:/.test(r.url()))network.push(r.url());});
 const tab=name=>page.getByRole('tab',{name,exact:true}).click();
-const settings=()=>page.getByRole('button',{name:'打开设置',exact:true}).click();
+const businessSettings=page.getByRole('button',{name:'业务数据与同步',exact:true});
+const scope=page.getByRole('combobox',{name:'资料范围',exact:true});
+const settings=async()=>{
+  await page.getByRole('button',{name:'打开设置',exact:true}).click();
+  if(await businessSettings.getAttribute('aria-expanded')==='false')await businessSettings.click();
+};
 const back=()=>page.getByRole('button',{name:'← 返回',exact:true}).click();
 try{
   await page.goto(pathToFileURL(join(root,'preview/index.html')).href);
   await page.getByRole('textbox',{name:'模拟聊天草稿',exact:true}).fill('旗舰店人工草稿');
   await tab('订单');assert.equal(await page.locator('#odiv-orders .order-row').count(),3);
-  await page.getByRole('combobox',{name:'数据店铺',exact:true}).selectOption('store-outlet');
+  assert.equal(await scope.count(),0,'Business tabs do not require a store selector');
+  await settings();await scope.selectOption('store-outlet');await back();
   assert.equal(await page.locator('#odiv-orders .order-row').count(),1);
   assert.equal(await page.getByRole('textbox',{name:'模拟聊天草稿',exact:true}).inputValue(),'');
-  await page.getByRole('combobox',{name:'数据店铺',exact:true}).selectOption('store-demo');
+  await settings();await scope.selectOption('store-demo');await back();
   assert.equal(await page.getByRole('textbox',{name:'模拟聊天草稿',exact:true}).inputValue(),'旗舰店人工草稿');
   await settings();
   await page.getByRole('button',{name:'新增商品',exact:true}).click();

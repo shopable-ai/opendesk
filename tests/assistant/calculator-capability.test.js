@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-await import('../../apps/opendesk/capabilities/calculator.js');
+await import('../../apps/ai-assistant/calculator.js');
 
 const Calculator = globalThis.OpenDeskCalculatorCapability;
 

@@ -216,6 +216,14 @@ func TestConfigureOfficialAppOwnedExecutionRejectsThirdPartyAppModePackages(t *t
 		official.AppOwnedFlowRun == nil {
 		t.Fatal("official OpenDesk package did not receive required private App-owned bridges")
 	}
+
+	var assistant pkgExecution.Request
+	configureOfficialAppOwnedExecution(appshell.OpenDeskAssistantPackageID, &assistant, runner)
+	if assistant.AppOwnedScriptInspect == nil || assistant.AppOwnedScriptRead == nil ||
+		assistant.AppOwnedScriptRun == nil || assistant.AppOwnedExecutionID == nil ||
+		assistant.AppOwnedFlowInspect == nil || assistant.AppOwnedFlowRun == nil {
+		t.Fatal("standalone AI Assistant package did not receive required App-owned bridges")
+	}
 }
 
 func TestAppRecipeRunnerAssistantInspectBindsScopeHashInputAndReservedIdentity(t *testing.T) {

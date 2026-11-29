@@ -72,7 +72,7 @@ func inodeIdentity(info os.FileInfo)(uint64,uint64,error){
  return uint64(stat.Dev),uint64(stat.Ino),nil
 }
 func validateSiteOrigin(raw string)bool{
- return canonicalProjectOrigin(raw)
+ return ValidProjectOrigin(raw)
 }
 func validateProjectKind(kind,entry string)bool{
  return (kind=="controller"&&entry=="async-main")||
@@ -154,6 +154,9 @@ func projectStoreLock(cfg Installation)(func(),error){
 // It grants no directory traversal, browser action, HTTP origin or npm access.
 func ProjectAdd(p,kind,entry,siteOrigin string)(map[string]any,error){
  cfg,err:=LoadClient();if err!=nil{return nil,err}
+ return projectAddFor(cfg,p,kind,entry,siteOrigin,func()error{return nil},func()bool{return notifyProjectChanged(cfg)})
+}
+func projectAddFor(cfg Installation,p,kind,entry,siteOrigin string,authorize func()error,notify func()bool)(map[string]any,error){
  if !validateProjectKind(kind,entry){return nil,projectErr("E_DEV_RUNTIME")}
  if !validateSiteOrigin(siteOrigin){return nil,projectErr("E_DEV_ORIGIN")}
  f,info,err:=secureSourcePath(p);if err!=nil{return nil,err}
@@ -168,15 +171,18 @@ func ProjectAdd(p,kind,entry,siteOrigin string)(map[string]any,error){
  RuntimeKind:kind,EntryFormat:entry,SiteOrigin:siteOrigin,Device:dev,Inode:ino}
  for _,existing:=range state.Projects{
   if existing.BindingID!=id{continue}
-  if existing==grant{return map[string]any{"bindingId":id,"name":grant.Name,
-    "unchanged":true,"providerNotified":notifyProjectChanged(cfg)},nil}
+  if existing==grant{
+   if err=authorize();err!=nil{return nil,err}
+   return map[string]any{"bindingId":id,"name":grant.Name,"unchanged":true,"providerNotified":notify()},nil
+  }
   return nil,projectErr("E_DEV_CONFLICT")
  }
  if len(state.Projects)>=maxProjectGrants{return nil,projectErr("E_LIMIT")}
  state.Projects=append(state.Projects,grant)
+ if err=authorize();err!=nil{return nil,err}
  if err=writeProjectStore(cfg,state);err!=nil{return nil,err}
  return map[string]any{"bindingId":id,"name":grant.Name,"authorized":true,
- "providerNotified":notifyProjectChanged(cfg)},nil
+ "providerNotified":notify()},nil
 }
 func ProjectList()(map[string]any,error){
  cfg,err:=LoadClient();if err!=nil{return nil,err}
@@ -194,19 +200,26 @@ func projectListFor(cfg Installation)(map[string]any,error){
 func ProjectRevoke(id string)(map[string]any,error){
  if !projectBindingRE.MatchString(id){return nil,projectErr("E_SCHEMA")}
  cfg,err:=LoadClient();if err!=nil{return nil,err}
+ return projectRevokeFor(cfg,id,nil,func()error{return nil},func()bool{return notifyProjectChanged(cfg)})
+}
+func projectRevokeFor(cfg Installation,id string,expected *ProjectGrant,authorize func()error,notify func()bool)(map[string]any,error){
  release,err:=projectStoreLock(cfg);if err!=nil{return nil,err}
  defer release()
  state,err:=readProjectStore(cfg);if err!=nil{return nil,err}
  found:=false;next:=make([]ProjectGrant,0,len(state.Projects))
  for _,grant:=range state.Projects{
-  if grant.BindingID==id{found=true;continue}
+  if grant.BindingID==id{
+   if expected!=nil && grant!=*expected{return nil,projectErr("E_DEV_CONFLICT")}
+   found=true;continue
+  }
   next=append(next,grant)
  }
  if !found{return nil,projectErr("E_DEV_DETACHED")}
  state.Projects=next
+ if err=authorize();err!=nil{return nil,err}
  if err=writeProjectStore(cfg,state);err!=nil{return nil,err}
  return map[string]any{"bindingId":id,"revoked":true,
- "providerNotified":notifyProjectChanged(cfg)},nil
+ "providerNotified":notify()},nil
 }
 // ResolveProject returns ONLY source bytes and execution metadata, never
 // workspace paths. The grant is checked both before and after file snapshot.

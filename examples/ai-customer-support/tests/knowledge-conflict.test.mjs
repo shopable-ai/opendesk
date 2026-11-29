@@ -40,6 +40,17 @@ test('conflicting alias matches and tied keyword matches also return null',()=>{
   ],true),null);
 });
 
+test('similar knowledge is available for review but contributes no factual draft',()=>{
+  const hit=knowledge.matchKnowledge('退款流程需要多久',[preset],true);
+  assert.equal(hit?.k.id,preset.id);
+  assert.equal(hit?.exact,false);
+  const options=knowledge.replyOptions(hit);
+  assert.deepEqual(options.map(option=>option.id),['clarify','human']);
+  assert.ok(options.every(option=>!option.text.includes(preset.a)));
+  const exact=knowledge.matchKnowledge(preset.question,[preset],true);
+  assert.ok(knowledge.replyOptions(exact)[0].text.includes(preset.a));
+});
+
 test('duplicate identical answers retain the existing match and auto eligibility',()=>{
   const duplicate=imported({answer:preset.a});
   const hit=knowledge.matchKnowledge(preset.question,[preset,duplicate],true);

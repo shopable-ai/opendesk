@@ -11,6 +11,8 @@ import (
 // Clipboard provides methods to interact with the system clipboard
 type Clipboard struct {
 	backend ClipboardBackend
+	stage   *clipboardTextStage
+	closed  bool
 }
 
 // NewClipboard creates a new Clipboard instance

@@ -163,32 +163,10 @@
     };
   }
 
-  function wrapAgent(agent, getOwner) {
-    if (!agent || typeof agent.run !== 'function') return agent;
-    const wrapped = {};
-    if (typeof agent.getCapabilities === 'function') wrapped.getCapabilities = agent.getCapabilities.bind(agent);
-    wrapped.run = async (...args) => guardedAutomation(getOwner, 'assistant:agent', () => agent.run(...args));
-    return Object.freeze(wrapped);
-  }
-
-  function wrapCalculator(calculator, getOwner) {
-    if (!calculator || typeof calculator.execute !== 'function') {
-      throw new Error('Promotion calculator guard requires execute()');
-    }
-    return Object.freeze({
-      definition: calculator.definition,
-      async execute(...args) {
-        return guardedAutomation(getOwner, 'assistant:calculator', () => calculator.execute(...args));
-      },
-    });
-  }
-
   root.OpenDeskPromotionsIntegration = Object.freeze({
     wrapFlowRunnerController,
     createPlayerUI,
     createFlowRunnerFloatingWindow,
-    wrapAgent,
-    wrapCalculator,
   });
   if (typeof module === 'object' && module.exports) module.exports = root.OpenDeskPromotionsIntegration;
 })(globalThis);

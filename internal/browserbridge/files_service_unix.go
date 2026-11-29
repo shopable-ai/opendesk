@@ -255,7 +255,7 @@ func (f *nativeFiles) call(req filesRequest, state workspaceStore) (any, error) 
 		}
 	}
 	if req.Method == "workspaces.list" {
-		return f.publicWorkspaces(state), nil
+		return f.publicWorkspaces(state, req.confirmWorkspaceRoots)
 	}
 	if !workspaceIDPattern.MatchString(location.WorkspaceID) {
 		return nil, filesFailure("E_FILES_ACCESS")

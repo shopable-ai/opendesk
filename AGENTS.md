@@ -1,5 +1,10 @@
 # 项目协作规范
 
+## OpenDesk 产品版本更新
+
+- 每次交付 OpenDesk 产品更新时，同步递增对应的版本号。明确要求调整版本或交付产品变更时，读取
+  `.agents/skills/bump-opendesk-version/SKILL.md`，在同一次交付中对齐并验证所有版本来源。
+
 ## Recorder 生成脚本精炼
 
 - 用户提交 Recorder“复制 Agent 优化脚本”按钮生成的任务，或要求优化 Recorder generated script／已有

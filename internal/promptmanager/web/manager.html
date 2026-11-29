@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <meta id="editor-contract" data-protocol="1" data-build="">
+  <title>Prompt Shortcuts · OpenDesk</title>
+  <link rel="stylesheet" href="/manager.css">
+  <script src="/manager.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="masthead">
+      <div class="brand"><span class="mark" aria-hidden="true">O</span>OpenDesk</div>
+      <div class="header-tools">
+        <label class="language"><span data-t="language">Language</span>
+          <select id="language" autocomplete="off"><option value="en-US">English</option><option value="zh-CN" lang="zh-CN">简体中文</option></select>
+        </label>
+        <a href="#help-summary" id="open-help" data-t="help">Help</a>
+      </div>
+    </header>
+    <main>
+      <div class="intro">
+        <h1 id="heading" tabindex="-1">Prompt Shortcuts</h1>
+        <p id="subtitle">Manage the prompts on your OpenDesk shortcut bar.</p>
+      </div>
+      <div class="status" id="message" role="status" aria-atomic="true"></div>
+      <section class="panel lock-panel" id="locked" aria-labelledby="lock-heading">
+        <h2 id="lock-heading" data-t="locked">Access is locked</h2>
+        <p data-t="applyHelp">OpenDesk must approve this tab before it can see your prompt library.</p>
+        <div class="actions">
+          <button type="button" class="primary" id="apply" disabled data-t="apply">Request access</button>
+          <button type="button" id="check" data-t="check">Check availability</button>
+          <button type="button" id="refresh-editor" hidden data-t="refreshEditor">Refresh editor</button>
+          <button type="button" id="stop-pairing" hidden data-t="stopPairing">Cancel request</button>
+        </div>
+        <div class="pair" id="pairing" hidden>
+          <h3 id="pair-heading" tabindex="-1" data-t="pairHeading">Approve in Prompt Shortcuts</h3>
+          <p data-t="pairHelp">In Finder, reopen the Prompt Shortcuts app. In its Browser Access window, verify the address and library, enter this code, and choose read-only or read and write. Approve, then return to this tab.</p>
+          <p class="pair-code" id="pair-code"></p>
+          <p id="pair-round"></p>
+        </div>
+      </section>
+      <section id="workspace" hidden aria-labelledby="heading">
+        <div class="library-tools">
+          <div class="tags"><span class="badge" id="permission"></span><span class="meta" id="tab-label"></span><span class="meta" id="revision"></span></div>
+          <div class="actions">
+            <button type="button" id="reload-library" data-t="reloadLibrary">Reload library</button>
+            <button type="button" id="lock" data-t="lock">Lock tab</button>
+          </div>
+          <input type="file" id="import-file" accept=".json,application/json" hidden>
+        </div>
+        <section id="pending" class="panel recovery" hidden aria-labelledby="pending-heading">
+          <h2 id="pending-heading" data-t="pendingHeading">Save outcome needs verification</h2>
+          <p data-t="pendingHelp">Check the previous operation before making another change. Checking will not submit it again.</p>
+          <button type="button" id="reconcile" data-t="reconcile">Check previous operation</button>
+        </section>
+        <section id="recovery" class="panel recovery" hidden aria-labelledby="recovery-heading">
+          <h2 id="recovery-heading" data-t="draftRecovery">Draft recovery</h2>
+          <p id="draft-detail"></p>
+          <div class="actions">
+            <button type="button" id="restore-local" hidden data-t="restoreLocal">Restore edits from this tab</button>
+            <button type="button" id="restore" data-t="restore">Restore checkpoint</button>
+            <button type="button" id="discard-draft" data-t="discardDraft">Discard checkpoint…</button>
+          </div>
+        </section>
+        <div class="grid" id="library-grid">
+          <section class="panel collection" aria-labelledby="list-heading">
+            <div class="section-head">
+              <div><h2 id="list-heading" tabindex="-1" data-t="prompts">Prompts</h2><p class="meta" id="prompt-count"></p></div>
+              <button type="button" id="new" data-t="newPrompt">New prompt</button>
+            </div>
+            <p id="empty" class="empty" data-t="empty">No prompts yet. Add one or import a backup.</p>
+            <ul class="items" id="prompt-list" role="list"></ul>
+            <div class="actions" id="row-actions" hidden>
+              <button type="button" id="move-up" data-t="up">Move up</button>
+              <button type="button" id="move-down" data-t="down">Move down</button>
+            </div>
+          </section>
+          <section class="panel editor" aria-labelledby="editor-heading">
+            <div class="section-head">
+              <h2 id="editor-heading" tabindex="-1" data-t="editor">Prompt details</h2>
+              <span class="badge" id="edit-state" hidden></span>
+            </div>
+            <p class="empty" id="no-selection" data-t="noSelection">Select a prompt to see its details.</p>
+            <div id="fields" hidden>
+              <div class="field-pair">
+                <label class="field" for="name"><span data-t="name">Name</span><input type="text" id="name" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></label>
+                <div class="field"><label for="label" data-t="label">Bar label</label><input type="text" id="label" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-describedby="label-help"><small id="label-help" data-t="labelHelp">1–2 visible characters</small></div>
+              </div>
+              <label class="field" for="body"><span data-t="body">Prompt text</span><textarea id="body" rows="7" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-describedby="body-limit"></textarea></label>
+              <div class="body-meta"><label class="option"><input type="checkbox" id="enabled" autocomplete="off"><span data-t="enabled">Show on shortcut bar</span></label><span id="body-limit" class="meta"></span></div>
+              <div class="actions editor-actions" id="edit-actions">
+                <button type="button" id="save" class="primary" aria-keyshortcuts="Meta+S Control+S" data-t="save">Save prompt</button>
+                <button type="button" id="checkpoint" data-t="checkpoint">Keep draft</button>
+                <button type="button" id="cancel-edit" hidden data-t="cancelEdit">Cancel edits</button>
+                <button type="button" id="toggle" data-t="disablePrompt">Disable</button>
+                <button type="button" id="delete" class="danger" data-t="deletePrompt">Delete…</button>
+              </div>
+              <section class="conflict" id="conflict" hidden aria-labelledby="conflict-heading">
+                <h3 id="conflict-heading" tabindex="-1" data-t="conflictHeading">The library changed</h3>
+                <p data-t="conflictHelp">Compare the latest saved prompt with your edits above. Load the saved version, explicitly base your edits on it, or save your edits as a new prompt.</p>
+                <pre id="disk-version"></pre>
+                <div class="actions">
+                  <button type="button" id="accept-disk" data-t="acceptDisk">Use saved version</button>
+                  <button type="button" id="merge" data-t="merge">Keep edits on latest version</button>
+                  <button type="button" id="save-copy" data-t="saveCopy">Edit as new prompt</button>
+                </div>
+              </section>
+            </div>
+          </section>
+        </div>
+        <details class="panel secondary">
+          <summary data-t="libraryTools">Backup, updates and operation history</summary>
+          <div class="actions secondary-actions">
+            <button type="button" id="export" data-t="export">Download backup</button>
+            <button type="button" id="import" data-t="import">Import backup…</button>
+            <button type="button" id="check-receipt" data-t="checkReceipt" hidden>Check latest operation result</button>
+          </div>
+          <section class="presentation" aria-labelledby="presentation-heading">
+            <div class="section-head">
+              <div><h2 id="presentation-heading" data-t="presentation">Display updates</h2><p class="meta" id="presentation-state"></p></div>
+              <button type="button" id="refresh-presentation" disabled data-t="refreshPresentation">Check for updates</button>
+            </div>
+            <div id="notice" class="notice" hidden><h3 id="notice-title"></h3><p id="notice-text"></p></div>
+          </section>
+        </details>
+      </section>
+      <details class="panel secondary help" id="help">
+        <summary id="help-summary" data-t="helpDetails">Help and version details</summary>
+        <p data-t="keyboardHelp">Use Tab to move between controls and Enter to select a prompt. In the editor, press Command+S or Control+S to save. Escape closes a confirmation dialog.</p>
+        <p class="meta build" id="build" hidden></p>
+      </details>
+    </main>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-heading" aria-describedby="dialog-text">
+    <h2 id="dialog-heading"></h2><p id="dialog-text"></p><div class="actions" id="dialog-actions"></div>
+  </dialog>
+</body>
+</html>

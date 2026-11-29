@@ -38,7 +38,7 @@ cat <<EOF
 Done.
 
 Notes:
-- If a permission prompt showed a host such as Terminal, iTerm, or sshd-keygen-wrapper, relaunch via dist/OpenDesk.app after reset.
-- For Finder launch: open dist/OpenDesk.app --args -script examples/mac/request-macos-automation-popup.js -timeout 2
+- If a permission prompt showed a host such as Terminal, iTerm, or sshd-keygen-wrapper, relaunch the signed OpenDesk app after reset.
+- For Finder launch: ./scripts/open_macos_app.sh -script examples/mac/request-macos-automation-popup.js -timeout 2
 - For direct binary launch: ./dist/opendesk -script examples/mac/request-macos-automation-popup.js -timeout 2
 EOF

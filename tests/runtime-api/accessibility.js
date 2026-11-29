@@ -182,6 +182,16 @@ if (accessibilityStandalone) {
       'Accessibility.find',
     );
     await expectRejection(
+      () => Accessibility.find({ role: 'textField' }, { within: applicationScope, enableRendererAccessibility: true }),
+      'INVALID_ARGUMENT',
+      'Accessibility.find',
+    );
+    await expectRejection(
+      () => Accessibility.snapshot({ within: applicationScope, enableRendererAccessibility: true }),
+      'INVALID_ARGUMENT',
+      'Accessibility.snapshot',
+    );
+    await expectRejection(
       () => Accessibility.find({ role: 'button' }, { within: applicationScope, timeout: NaN }),
       'INVALID_ARGUMENT',
       'Accessibility.find',

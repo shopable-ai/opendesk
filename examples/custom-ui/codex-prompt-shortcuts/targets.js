@@ -168,17 +168,16 @@
       allowed.set(entry.pid,Object.freeze({profileId:entry.profile,
         identity:Object.freeze({kind:'path',value:entry.exePath}),profile}));
     }
-    function matchPid(pid,overrideBundleId=''){
-      if(explicit)return allowed.get(pid)||null;
-      if(!Number.isSafeInteger(pid)||pid<=0||typeof overrideBundleId!=='string')return null;
+    function candidatesFor(overrideBundleId){
+      if(typeof overrideBundleId!=='string')return [];
       let candidates=Array.from(byId.values());
       if(overrideBundleId!==''){
         const app={bundleId:overrideBundleId};
-        if(!validApp(app))return null;
+        if(!validApp(app))return [];
         // Select only the configured identity, retaining its known layout rules.
         // Two profiles for that identity still require an explicit layout choice.
         const known=candidates.filter(profile=>profile.app.bundleId===overrideBundleId);
-        if(known.length>1)return null;
+        if(known.length>1)return [];
         candidates=[Object.freeze({...known[0],id:'configured',
           name:known[0]?.name||'Configured application',app:Object.freeze(app),
           inputMode:known[0]?.inputMode||'strict',
@@ -186,8 +185,13 @@
           layout:known[0]?.layout||fallbackLayout,
           contentArea:known[0]?.contentArea||windowFallback})];
       }
+      return candidates;
+    }
+    function matchPid(pid,overrideBundleId=''){
+      if(explicit)return allowed.get(pid)||null;
+      if(!Number.isSafeInteger(pid)||pid<=0)return null;
       let match=null;
-      for(const profile of candidates){
+      for(const profile of candidatesFor(overrideBundleId)){
         // A read error must escape before any partial match can be returned.
         const group=App.get(profile.app);
         if(!group)continue;
@@ -204,7 +208,14 @@
       return match;
     }
     // Configured profiles are per-match settings, not a cached registry entry.
-    return {scope:scoped,scopes:scopedList,matchPid,getProfile(id){return byId.get(id)||null;}};
+    return {scope:scoped,scopes:scopedList,matchPid,getProfile(id){return byId.get(id)||null;},
+      canMatchBundle(override){return !explicit&&candidatesFor(override).every(p=>p.app.bundleId);},
+      matchBundle(bundleId,override){
+        const matches=candidatesFor(override).filter(p=>p.app.bundleId===bundleId);
+        if(matches.length!==1)return null;
+        const profile=matches[0];
+        return {profileId:profile.id,identity:{kind:'bundleId',value:bundleId},profile};
+      }};
   }
 
   // Read-only measurement, not composer/input readiness or content calibration.

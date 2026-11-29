@@ -242,14 +242,14 @@
     }
 
     function permissionFailure(error) {
-      const message = String(error && error.message || error || '');
+      const message = [error && error.message, error && error.stderr].filter(Boolean).join(' ');
       const normalized = message.toLowerCase();
       let expectedID = '';
       if (normalized.includes('accessibility') || normalized.includes('辅助功能')) expectedID = 'accessibility';
       else if (normalized.includes('screen capture') || normalized.includes('screen recording') || normalized.includes('屏幕录制')) expectedID = 'screen-capture';
       else if (normalized.includes('input monitoring') || normalized.includes('输入监控')) expectedID = 'input-monitoring';
       else if (normalized.includes('automation permission') || normalized.includes('自动化权限')) expectedID = 'automation';
-      if (!expectedID && !normalized.includes('permission_denied') && !normalized.includes('permission is not granted')) {
+      if (!expectedID || (!normalized.includes('permission') && !normalized.includes('权限') && !normalized.includes('授权'))) {
         return null;
       }
       try {
@@ -259,7 +259,7 @@
         const blocked = permissions.find(permission => {
           const id = String(permission && (permission.id || permission.ID) || '').split(':', 1)[0];
           const status = String(permission && (permission.status || permission.Status) || 'unknown');
-          return (!expectedID || id === expectedID) && status !== 'granted' && status !== 'not_required';
+          return id === expectedID && ['denied', 'not_determined', 'restricted'].includes(status.toLowerCase());
         });
         if (!blocked) return null;
         const id = String(blocked.id || blocked.ID || '').split(':', 1)[0];
@@ -271,24 +271,30 @@
         };
         return labels[id] || blocked.displayName || blocked.DisplayName || '所需系统';
       } catch (_) {
-        return expectedID === 'accessibility' ? '辅助功能' : null;
+        return null;
       }
     }
 
-    function recipeFailureMessage(base, error) {
-      const entryName = entryDisplayName(base.entryPath);
+    function failureFeedback(entryName, error, blockedBeforeStart) {
+      const code = error && error.code;
+      const blocked = blockedBeforeStart || ['START_FAILED', 'COMMAND_DISABLED', 'APP_RECIPE_RUNNER_UNAVAILABLE', 'BUSY', 'SCRIPT_CHANGED'].includes(code);
+      const message = [blocked ? '未能启动' : '运行失败', entryName].filter(Boolean).join(' · ');
       const permission = permissionFailure(error);
-      if (permission) {
-        return {
-          message: `“${entryName}”未运行：OpenDesk 缺少“${permission}”权限。`,
-          caption: '请打开菜单“系统权限…”处理后重试。',
-        };
-      }
-      const detail = error && error.message ? String(error.message) : String(error || '未知错误');
+      const detail = error && (error.stderr || error.message) || String(error || '未知错误');
+      const reason = permission ? `OpenDesk 缺少“${permission}”权限。` : String(detail).trim() || String(error && error.message || '未知错误');
+      const statusReason = reason.length > 320 ? reason.slice(0, 317) + '…' : reason;
+      const nextStep = permission ? '请在主窗口打开系统权限后重试。' : '请在主窗口打开“运行日志”查看。';
       return {
-        message: `“${entryName}”运行失败。`,
-        caption: detail.length > 180 ? detail.slice(0, 177) + '…' : detail,
+        text: `${message} · ${statusReason} ${nextStep}`,
+        message: permission ? `${message} · ${reason}` : message,
+        caption: permission ? nextStep : `${reason.length > 180 ? reason.slice(0, 177) + '…' : reason} ${nextStep}`,
+        permission,
       };
+    }
+
+    function recipeFailureMessage(base, error, blockedBeforeStart) {
+      const {message, caption} = failureFeedback(entryDisplayName(base.entryPath), error, blockedBeforeStart);
+      return {message, caption};
     }
 
     function logRecipeToastError(stage, error) {
@@ -349,7 +355,7 @@
             status: error && error.code === 'CANCELED' ? 'canceled' : 'failed',
             finishedAt: new Date().toISOString(),
           });
-          const failure = recipeFailureMessage(base, error);
+          const failure = recipeFailureMessage(base, error, true);
           void finishRecipeToast(toastTask, Object.assign({level: 'error', timeoutMs: 7000, closable: true}, failure));
           throw error;
         }
@@ -418,12 +424,12 @@
       return 'log-only';
     }
 
-    async function activateOfficialAction(actionId) {
+    async function activateOfficialAction(actionId, {notifyOnSuccess = true} = {}) {
       const action = officialShell.getAction(actionId);
       if (!action || !action.visible) return null;
       try {
         const result = await officialShell.activate(actionId);
-        const presentation = result.status === 'opened' && actionId === 'opendesk.home'
+        const presentation = result.status === 'opened' && (!notifyOnSuccess || actionId === 'opendesk.home')
           ? 'external'
           : await presentOfficialMessage(result.message);
         if (logger && typeof logger.log === 'function') {
@@ -435,8 +441,9 @@
         }
         return result;
       } catch (error) {
-        const message = error && error.message ? String(error.message) : String(error || 'unknown error');
-        await presentOfficialMessage(`${action.title}打开失败：${message}`);
+        const message = String(error && error.stderr || '').trim() || String(error && error.message || error || 'unknown error');
+        const feedback = notifyOnSuccess ? `${action.title}打开失败：${message}` : `无法打开参考资料：${action.title} · ${message}`;
+        await presentOfficialMessage(feedback);
         if (logger && typeof logger.error === 'function') {
           logger.error('OPENDESK_OFFICIAL_ACTION_ERROR=' + JSON.stringify({actionId, message}));
         }
@@ -482,8 +489,13 @@
         FloatingWindow: createProductFloatingWindow(homeAction(), secondaryActions(), toolbarMaxWidth, windowTitle),
         AbortController: NativeAbortController,
         openListOnStart: false,
+        toolbarId: settings.toolbarId,
+        showToolbarOnStart: settings.showToolbarOnStart,
         hideListOnClose: true,
         closeListOnFlowRunnerExit: true,
+        openRuntimeLog: settings.openRuntimeLog,
+        openPermissions: settings.openPermissions,
+        failureFeedback,
       });
       app = current;
       const task = current.run()
@@ -509,6 +521,7 @@
       lastError = null;
       const current = start();
       await current.prepareList();
+      if (settings.showManagerOnStart) await current.openList();
       return state();
     }
 
@@ -518,6 +531,7 @@
       const task = (async () => {
         const current = start();
         await Promise.resolve();
+        if (typeof current.showToolbar === 'function') await current.showToolbar();
         if (String(source || '').startsWith('flow-') && typeof current.rescan === 'function') {
           await current.rescan();
         }
@@ -541,6 +555,10 @@
     async function waitUntilClosed() {
       const currentTask = runTask;
       if (currentTask) await currentTask;
+    }
+
+    function toolbarHidden() {
+      if (app && typeof app.toolbarHidden === 'function') return app.toolbarHidden();
     }
 
     async function stopRun() {
@@ -593,10 +611,12 @@
       launch,
       open,
       openList,
+      activateOfficialAction,
       stopRun,
       currentAsset,
       state,
       waitUntilClosed,
+      toolbarHidden,
     });
   }
 

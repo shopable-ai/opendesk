@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -53,6 +54,51 @@ func TestEncodeDecodeRoundTrip(t *testing.T) {
 	}
 	if !bytes.Equal(encoded, second) {
 		t.Fatalf("ODCFG output is not deterministic:\nfirst=%s\nsecond=%s", encoded, second)
+	}
+}
+
+func TestSupportMenuRoundTrip(t *testing.T) {
+	for _, items := range [][]SupportMenuItem{nil, {}, {
+		{ID: "help"},
+		{ID: "contact", LabelKey: "menu.support.contact", URL: "https://example.com/support?source=menu#contact"},
+		{ID: "home"},
+	}} {
+		config := testConfig()
+		config.SupportMenu = items
+		encoded, err := Encode(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := Decode(encoded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(decoded.SupportMenu, items) || (decoded.SupportMenu == nil) != (items == nil) {
+			t.Fatalf("decoded support menu = %#v, want %#v", decoded.SupportMenu, items)
+		}
+	}
+}
+
+func TestSupportMenuRejectsInvalidItems(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		items []SupportMenuItem
+	}{
+		{"duplicate ID", []SupportMenuItem{{ID: "help"}, {ID: "help"}}},
+		{"invalid ID", []SupportMenuItem{{ID: "Open Desk"}}},
+		{"override built-in", []SupportMenuItem{{ID: "home", URL: "https://example.org/"}}},
+		{"missing label key", []SupportMenuItem{{ID: "contact", URL: "https://example.org/"}}},
+		{"missing URL", []SupportMenuItem{{ID: "contact", LabelKey: "menu.support.contact"}}},
+		{"non-HTTPS URL", []SupportMenuItem{{ID: "contact", LabelKey: "menu.support.contact", URL: "http://example.org/"}}},
+		{"URL contains Unicode whitespace", []SupportMenuItem{{ID: "contact", LabelKey: "menu.support.contact", URL: "https://example.org/a\u00a0b"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			config := testConfig()
+			config.SupportMenu = tt.items
+			if _, err := Encode(config); err == nil {
+				t.Fatalf("accepted invalid supportMenu: %#v", tt.items)
+			}
+		})
 	}
 }
 

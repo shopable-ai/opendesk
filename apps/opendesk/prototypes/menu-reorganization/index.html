@@ -1,0 +1,895 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>OpenDesk · macOS 菜单预览</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --page: light-dark(#f5f5f7, #17181b);
+      --surface: light-dark(#fff, #232428);
+      --menu: light-dark(#fafafc, #292a2f);
+      --stage: light-dark(#e9edf4, #20242c);
+      --chrome: light-dark(#f0f1f4, #2e3036);
+      --ink: light-dark(#202228, #f1f2f5);
+      --muted: light-dark(#535b6b, #b8bfce);
+      --line: light-dark(#cdd3dd, #494e5a);
+      --soft-line: light-dark(#dfe3ea, #393e48);
+      --selected: light-dark(#e3edff, #32486b);
+      --accent: light-dark(#2156b0, #3765b2);
+      --focus: light-dark(#2156b0, #a5c8ff);
+      --warn: light-dark(#84390e, #ffc68c);
+      --shadow: 0 10px 32px light-dark(#27385020, #0006);
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0; background: var(--page); color: var(--ink);
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    }
+    button, input, select { font: inherit; color: inherit; }
+    button, select { cursor: pointer; }
+    button:is(:disabled, [aria-disabled="true"]), input:disabled { opacity: .58; cursor: default; }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    main { max-width: 920px; margin: 0 auto; padding: 32px 22px; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(23px, 4vw, 30px); letter-spacing: -.035em; line-height: 1.2; }
+    h2, h3 { font-size: 15px; font-weight: 650; }
+    .intro { color: var(--muted); margin-top: 7px; }
+    .scenario {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; margin-top: 18px;
+      border: 1px solid var(--soft-line); border-radius: 12px 12px 0 0; padding: 11px 15px;
+      background: var(--surface); color: var(--muted);
+    }
+    .scenario label { display: inline-flex; align-items: center; gap: 6px; }
+    .scenario select, .control, #source, #language {
+      border: 1px solid var(--line); border-radius: 6px; background: var(--surface); padding: 4px 10px;
+    }
+    .scenario select { color: var(--ink); }
+    .stage { background: var(--stage); border: 1px solid var(--soft-line); border-top: 0; border-radius: 0 0 12px 12px; }
+    .menubar {
+      display: flex; align-items: center; padding: 5px 17px; gap: 7px 14px; flex-wrap: wrap;
+      background: var(--chrome); border-bottom: 1px solid var(--line);
+    }
+    .menubar button { display: inline-flex; align-items: center; gap: 7px; font-weight: 650; }
+    .app-symbol { display: inline-flex; gap: 2px; align-items: stretch; width: 14px; height: 12px; border: 1px solid currentColor; border-radius: 3px; padding: 2px; }
+    .app-symbol::before { content: ''; width: 2px; background: currentColor; border-radius: 1px; }
+    #launch-status { color: var(--muted); font-size: 13px; }
+    #launch-status:empty { display: none; }
+    .workspace {
+      display: grid; grid-template-columns: minmax(170px, 224px) minmax(0, 1fr);
+      align-items: start; align-content: start; gap: 8px; min-height: 470px; padding: 7px 17px 22px;
+    }
+    .workspace:has([data-panel="settings"]:not([hidden])) { min-height: 0; }
+    .menu, .window { border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--shadow); }
+    .menu { grid-area: 1 / 1; background: var(--menu); padding: 5px; }
+    .submenu { grid-area: 1 / 2; width: max-content; min-width: 174px; max-width: 100%; margin-top: var(--submenu-top, 0); }
+    .menu ul, .app-list { margin: 0; padding: 0; list-style: none; }
+    .menu ul:not([hidden]) ~ ul:not([hidden]) { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+    .item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      width: 100%; padding: 2px 8px; text-align: start; border: 0; border-radius: 5px; background: transparent;
+    }
+    button.item:hover, button.item[aria-expanded="true"], .tab[aria-selected="true"] { background: var(--selected); }
+    .window {
+      grid-area: 1 / 1 / 1 / 3; justify-self: center;
+      width: min(100%, 500px); margin-top: 16px; background: var(--surface); overflow: hidden;
+    }
+    .window > header, .window-footer, .settings-tabs { display: flex; align-items: center; gap: 6px; }
+    .window > header { justify-content: space-between; background: var(--chrome); padding: 8px 14px; border-bottom: 1px solid var(--line); }
+    .close, .tab { background: transparent; border: 0; border-radius: 5px; padding: 3px 8px; }
+    .close { min-width: 30px; font-size: 18px; line-height: 1; padding-block: 5px; }
+    .close:hover, .tab:hover { background: var(--selected); }
+    .content { padding: 16px; }
+    .settings-tabs { flex-wrap: wrap; padding: 8px 14px; border-bottom: 1px solid var(--soft-line); }
+    .settings-tabs .tab { min-height: 28px; }
+    .setting-section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--soft-line); }
+    .window-footer { flex-wrap: wrap; justify-content: flex-end; margin-top: 15px; }
+    .control:hover:not(:disabled, [aria-disabled="true"]) { background: var(--selected); }
+    .primary, .primary:hover:not(:disabled, [aria-disabled="true"]) { background: var(--accent); border-color: var(--accent); color: white; }
+    .primary:hover:not(:disabled, [aria-disabled="true"]) { filter: brightness(.94); }
+    .primary[aria-disabled="true"] { background: var(--chrome); border-color: var(--line); color: var(--muted); }
+    .hint { color: var(--muted); font-size: 13px; margin-top: 5px; }
+    .notice { color: var(--warn); }
+    .hint:empty { margin: 0; }
+    .source-label { display: block; margin-top: 14px; font-weight: 600; }
+    #source { width: 100%; margin-top: 4px; }
+    .path { background: var(--chrome); padding: 8px 10px; border-radius: 6px; margin-top: 10px; overflow-wrap: anywhere; }
+    dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 15px; margin: 9px 0; }
+    dt { color: var(--muted); }
+    dd { margin: 0; overflow-wrap: anywhere; }
+    .app-list { max-height: min(280px, 45vh); overflow: auto; margin-top: 10px; }
+    .app-list li { padding: 8px 4px; border-top: 1px solid var(--soft-line); }
+    .app-line { display: flex; align-items: center; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; }
+    .app-line strong { font-weight: 600; }
+    .row-actions { display: flex; gap: 5px; flex-wrap: wrap; }
+    .layout-row .row-actions .control { padding: 2px 7px; font-size: 13px; }
+    .app-line .row-actions .control { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; }
+    .app-line .row-actions svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .app-line .row-actions [data-pinned] { color: var(--accent); background: var(--selected); }
+    .app-line .row-actions [data-pinned] svg { fill: currentColor; }
+    #layout-disclosure > summary { padding: 5px 0; cursor: pointer; font-weight: 650; border-radius: 4px; }
+    #layout-summary-status { margin-inline-start: 6px; color: var(--muted); font-size: 12px; font-weight: 400; }
+    #layout-scope { margin-top: 8px; }
+    .layout-items { margin-top: 12px; }
+    .layout-items fieldset { margin: 0; border: 0; padding: 0; min-width: 0; }
+    .layout-items fieldset + fieldset { margin-top: 10px; }
+    .layout-items legend { color: var(--muted); font-size: 13px; font-weight: 650; padding: 0 0 3px; }
+    .layout-items label { display: inline-flex; align-items: center; gap: 6px; min-height: 27px; cursor: pointer; }
+    .layout-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 3px 6px; border-top: 1px solid var(--soft-line); }
+    .layout-row[data-new-group] { margin-top: 5px; }
+    #layout-editor .window-footer { margin-top: 9px; }
+    #layout-status { min-height: 1.5em; }
+    dialog { max-width: min(420px, 92vw); border: 1px solid var(--line); border-radius: 9px; padding: 16px; background: var(--surface); color: var(--ink); }
+    dialog::backdrop { background: #101a2a66; }
+    @media (max-width: 560px) {
+      main { padding: 20px 10px; }
+      .workspace { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+      .menu { width: min(100%, 240px); }
+      .submenu { grid-area: auto; margin-top: 0; }
+      .window { grid-area: 1 / 1; margin-top: 0; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>OpenDesk · macOS 菜单预览</h1>
+  <p class="intro">菜单动作均为模拟。切换登记数量会重置演示。</p>
+  <div class="scenario" aria-label="预览场景">
+    <label>起始登记数量
+      <select id="scenario-count">
+        <option value="0">0 个（干净安装）</option>
+        <option value="1">1 个</option>
+        <option value="4">4 个</option>
+        <option value="5">5 个</option>
+        <option value="32">32 个（登记上限）</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="fail-refresh">模拟安装后菜单刷新失败</label>
+    <label><input type="checkbox" id="fail-settings">模拟设置打不开</label>
+    <label id="browser-scenario" hidden>模拟下次检测
+      <select id="browser-result">
+        <option value="disconnected">未检测到连接</option>
+        <option value="connected">已连接</option>
+        <option value="unconfirmed">无法确认连接</option>
+      </select>
+    </label>
+  </div>
+  <div class="stage">
+    <div class="menubar">
+      <button type="button" class="control" id="menu-toggle" aria-expanded="true" aria-controls="main-menu"><span class="app-symbol" aria-hidden="true"></span>OpenDesk</button>
+      <p id="launch-status" role="status"></p>
+    </div>
+    <div class="workspace">
+      <nav id="main-menu" class="menu" aria-label="OpenDesk 菜单">
+        <ul aria-label="日常使用" id="daily-menu">
+          <li><span class="item">显示主窗口</span></li>
+          <li data-id="opendesk.recorder"><span class="item">录制自动化</span></li>
+        </ul>
+        <ul aria-label="计划" data-layout-order="scheduling">
+          <li data-id="open-scheduler-center"><span class="item">计划中心</span></li>
+          <li data-id="new-schedule"><span class="item">新建计划…</span></li>
+        </ul>
+        <ul aria-label="安装与管理">
+          <li data-id="opendesk.flow.install"><span class="item">安装 Flow…</span></li>
+          <li><button type="button" class="item" data-submenu="apps" aria-expanded="false" aria-controls="apps-menu">小应用 <span aria-hidden="true">›</span></button></li>
+        </ul>
+        <ul aria-label="系统与支持">
+          <li data-id="open-permissions"><span class="item">系统权限</span></li>
+          <li><button type="button" class="item" data-view="settings">设置</button></li>
+          <li data-id="opendesk.menu.developer"><button type="button" class="item" data-submenu="developer" aria-expanded="false" aria-controls="developer-menu">开发者 <span aria-hidden="true">›</span></button></li>
+          <li data-id="opendesk.menu.help"><button type="button" class="item" data-submenu="support" aria-expanded="false" aria-controls="support-menu">帮助与服务 <span aria-hidden="true">›</span></button></li>
+          <li data-id="opendesk.about"><span class="item">关于</span></li>
+        </ul>
+        <ul aria-label="退出"><li><span class="item">退出</span></li></ul>
+      </nav>
+      <nav id="apps-menu" class="menu submenu" data-subpanel="apps" aria-label="小应用" hidden>
+        <ul>
+          <li><button type="button" class="item" data-view="install">安装小应用…</button></li>
+          <li><button type="button" class="item" data-view="manage">管理小应用…</button></li>
+        </ul>
+      </nav>
+      <nav id="developer-menu" class="menu submenu" data-subpanel="developer" aria-label="开发者" hidden>
+        <ul>
+          <li data-id="open-runtime-log"><span class="item">运行日志</span></li>
+          <li><span class="item">运行状态</span></li>
+          <li><span class="item">日志根目录</span></li>
+        </ul>
+        <ul>
+          <li><span class="item">桌面测量 · ⌘⇧M</span></li>
+          <li><span class="item">打开 Inspector</span></li>
+        </ul>
+        <ul data-layout-order="resources">
+          <li data-id="open-api-docs"><span class="item">API 文档</span></li>
+          <li data-id="open-examples"><span class="item">示例代码</span></li>
+        </ul>
+      </nav>
+      <nav id="support-menu" class="menu submenu" data-subpanel="support" aria-label="帮助与服务" hidden>
+        <ul>
+          <li><span class="item">官网</span></li>
+          <li><span class="item">帮助</span></li>
+          <li><span class="item">定制</span></li>
+        </ul>
+      </nav>
+
+      <section class="window" data-panel="settings" aria-label="OpenDesk 设置" hidden>
+        <header><h2 id="settings-title" tabindex="-1">语言</h2><button type="button" class="close" data-action="close" aria-label="关闭设置">×</button></header>
+        <div class="settings-tabs" role="tablist" aria-label="设置分类">
+          <button type="button" class="tab" role="tab" id="language-tab" data-tab="language" aria-controls="settings-language" aria-selected="true">语言</button>
+          <button type="button" class="tab" role="tab" id="browser-tab" data-tab="browser" aria-controls="settings-browser" aria-selected="false" tabindex="-1">浏览器连接</button>
+          <button type="button" class="tab" role="tab" id="layout-tab" data-tab="layout" aria-controls="settings-layout" aria-selected="false" tabindex="-1">菜单布局</button>
+        </div>
+        <div class="content" role="tabpanel" id="settings-language" aria-labelledby="language-tab">
+          <label for="language">显示语言</label>
+          <select id="language" aria-describedby="language-help">
+            <option value="auto">自动匹配</option>
+            <option value="zh-CN">简体中文</option>
+            <option value="en-US">English</option>
+          </select>
+          <p class="hint" id="language-help">自动匹配时，OpenDesk 会跟随系统语言。</p>
+        </div>
+        <div class="content" role="tabpanel" id="settings-browser" aria-labelledby="browser-tab" hidden>
+          <p class="hint">连接后，Chrome 中的 OpenDesk 扩展可以使用本机 Codex、本地脚本和已授权的文件。</p>
+          <dl>
+            <dt>本机组件</dt><dd>已登记</dd>
+            <dt>连接状态</dt><dd id="browser-connection"></dd>
+          </dl>
+          <p class="hint" id="browser-next-step"></p>
+          <div class="window-footer"><button type="button" class="control" id="check-browser">重新检测</button></div>
+          <p class="hint" id="browser-feedback" role="status"></p>
+          <div class="setting-section">
+            <h3>文件授权</h3>
+            <div class="app-line" id="example-grant">
+              <div>
+                <strong>browser-inbox.js</strong>
+                <p class="hint">Chrome「工作」档案 · 自动化工作区（示例）</p>
+              </div>
+              <button type="button" class="control" id="revoke-grant">撤销授权…</button>
+            </div>
+            <p class="hint" id="grants-empty" role="status" hidden>已撤销示例授权。当前没有文件授权。</p>
+          </div>
+        </div>
+        <div class="content" role="tabpanel" id="settings-layout" aria-labelledby="layout-tab" hidden>
+          <details id="layout-disclosure">
+            <summary>自定义内置菜单<span id="layout-summary-status"></span></summary>
+            <div id="layout-disclosure-body"></div>
+          </details>
+          <p class="hint" id="layout-scope">前往「小应用 › 管理小应用…」固定、取消固定或打开未固定的小应用。</p>
+        </div>
+      </section>
+      <section class="window" data-panel="fallback" aria-labelledby="fallback-title" hidden>
+        <header><h2 id="fallback-title" tabindex="-1">菜单布局 · 原生编辑器回退</h2><button type="button" class="close" data-action="close" aria-label="关闭原生布局编辑器">×</button></header>
+        <div class="content" id="fallback-layout"><p class="hint notice">设置窗口打不开，已打开菜单布局编辑器。</p></div>
+      </section>
+      <template id="layout-template">
+        <div id="layout-editor">
+          <p class="hint">勾选要显示的菜单项。计划项和开发者资源可在各自的组内排序。</p>
+          <div class="layout-items"></div>
+          <div class="window-footer">
+            <button type="button" class="control" data-action="restore">恢复默认</button>
+            <button type="button" class="control primary" data-action="save">保存</button>
+          </div>
+          <p id="layout-status" class="hint" role="status"></p>
+        </div>
+      </template>
+
+      <section class="window" data-panel="install" aria-labelledby="install-title" hidden>
+        <header><h2 id="install-title" tabindex="-1">安装小应用</h2><button type="button" class="close" data-action="close" aria-label="关闭安装">×</button></header>
+        <form class="content" data-step="source">
+          <h3 id="source-title" tabindex="-1">添加来源</h3>
+          <p class="hint">输入单独取得的 ZIP 路径或 HTTPS 下载链接。此演示已填入 AI 助手 ZIP 样例。</p>
+          <label for="source" class="source-label">来源</label>
+          <input id="source" type="text" spellcheck="false" placeholder="本地 ZIP 路径或 HTTPS 链接" aria-describedby="source-error">
+          <p class="hint notice" id="source-error" role="alert" hidden></p>
+          <div class="window-footer">
+            <button type="button" class="control" data-action="close">取消</button>
+            <button type="button" class="control primary" id="source-manage" data-view="manage" hidden>管理小应用…</button>
+            <button type="submit" class="control primary" id="inspect">继续</button>
+          </div>
+        </form>
+        <div class="content" data-step="review" hidden>
+          <h3 id="review-title" tabindex="-1">核对小应用</h3>
+          <dl>
+            <dt>名称</dt><dd>AI 助手</dd>
+            <dt>版本</dt><dd id="reviewed-version"></dd>
+            <dt>应用 ID</dt><dd>com.opendesk.ai-assistant</dd>
+            <dt>来源</dt><dd id="reviewed-source"></dd>
+          </dl>
+          <p class="hint" id="review-note"></p>
+          <div class="window-footer">
+            <button type="button" class="control" data-action="back">返回</button>
+            <button type="button" class="control primary" data-action="install">安装小应用</button>
+          </div>
+        </div>
+        <div class="content" data-step="result" hidden>
+          <h3 id="result-title" tabindex="-1"></h3>
+          <p class="hint" id="result-hint"></p>
+          <p class="path" id="result-path"></p>
+          <p class="hint" id="result-launch-status" role="status"></p>
+          <div class="window-footer">
+            <button type="button" class="control" data-action="close">完成</button>
+            <button type="button" class="control" id="reopen" data-action="reopen" hidden>模拟重开 OpenDesk</button>
+            <button type="button" class="control primary" data-launch="com.opendesk.ai-assistant">打开应用</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="window" data-panel="manage" aria-labelledby="manage-title" hidden>
+        <header><h2 id="manage-title" tabindex="-1">管理小应用</h2><button type="button" class="close" data-action="close" aria-label="关闭小应用列表">×</button></header>
+        <div class="content">
+          <p id="app-summary"></p>
+          <p id="manage-hint" class="hint">一级菜单最多固定四个小应用。所有已登记应用均可从此打开。</p>
+          <ul class="app-list" aria-label="已登记的小应用"></ul>
+          <p id="manage-status" class="hint" role="status"></p>
+          <div class="window-footer"><button type="button" class="control" data-view="install">安装小应用…</button></div>
+        </div>
+      </section>
+    </div>
+  </div>
+  <dialog id="revoke-dialog" aria-labelledby="revoke-title" aria-describedby="revoke-description revoke-effect">
+    <h2 id="revoke-title">撤销文件授权？</h2>
+    <p id="revoke-description">Chrome「工作」档案 · 自动化工作区 · browser-inbox.js</p>
+    <p class="hint" id="revoke-effect">为此档案撤销授权后，扩展无法再次读取该文件。已启动的任务可能继续运行。</p>
+    <form class="window-footer" method="dialog">
+      <button type="submit" value="cancel" class="control" autofocus>取消</button>
+      <button type="submit" value="revoke" class="control primary">撤销授权</button>
+    </form>
+  </dialog>
+  <dialog id="remove-dialog" aria-labelledby="remove-title">
+    <h2 id="remove-title"></h2>
+    <p class="hint">移除登记后会腾出一个安装名额。小应用原有的业务数据会保留。</p>
+    <form class="window-footer" method="dialog">
+      <button type="submit" value="cancel" class="control" autofocus>取消</button>
+      <button type="submit" value="remove" class="control primary">移除</button>
+    </form>
+  </dialog>
+  <dialog id="discard-dialog" aria-labelledby="discard-title">
+    <h2 id="discard-title">放弃未保存的菜单布局？</h2>
+    <p class="hint">继续编辑可返回草稿。</p>
+    <form class="window-footer" method="dialog">
+      <button type="submit" value="discard" class="control">放弃更改</button>
+      <button type="submit" value="keep" class="control primary" autofocus>继续编辑</button>
+    </form>
+  </dialog>
+</main>
+<script>
+  const fixedLimit = 4;
+  const registryLimit = 32;
+  const assistant = { id: 'com.opendesk.ai-assistant', name: 'AI 助手', version: '0.6.0' };
+  const sampleSource = '/Users/example/Downloads/OpenDesk-AI-Assistant.zip';
+  const browserStates = {
+    disconnected: {
+      label: '未检测到活动连接',
+      next: '在目标 Chrome 档案的 OpenDesk 扩展里开启「本机连接」，按提示授权，再回这里重新检测。',
+    },
+    connected: {
+      label: '已连接 · Chrome「工作」档案（示例）',
+      next: '回到此档案的 OpenDesk 扩展，使用本机 Codex、本地脚本或已授权文件。',
+    },
+    unconfirmed: {
+      label: '暂时无法确认连接',
+      next: '确认 Chrome 和本机 OpenDesk 都在运行，然后重新检测。如果仍无法确认，查看扩展里的「本机连接」状态。',
+    },
+  };
+  const demoNames = ['提示词快捷栏', '剪贴板助手', '截图整理', '窗口布局', '文本转换'];
+  const appFixtures = Array.from({ length: registryLimit }, (_, index) => ({
+    id: 'example.opendesk.app-' + (index + 1),
+    name: demoNames[index] ?? '示例小应用 ' + (index + 1),
+  }));
+  const find = (selector) => document.querySelector(selector);
+  const all = (selector) => [...document.querySelectorAll(selector)];
+  const menu = find('#main-menu');
+  const settingsTabs = all('.settings-tabs [role="tab"]');
+  const language = find('#language');
+  const revokeDialog = find('#revoke-dialog');
+  const daily = find('#daily-menu');
+  const menuToggle = find('#menu-toggle');
+  const workspace = find('.workspace');
+  const list = find('.app-list');
+  const source = find('#source');
+  const sourceError = find('#source-error');
+  const layout = find('#layout-template').content.firstElementChild.cloneNode(true);
+  const layoutList = layout.querySelector('.layout-items');
+  const layoutStatus = layout.querySelector('#layout-status');
+  const disclosure = find('#layout-disclosure');
+  const removeDialog = find('#remove-dialog');
+  const discardDialog = find('#discard-dialog');
+  const menuRows = new Map(all('[data-id]').map((row) => [row.dataset.id, row]));
+  const menuLabels = new Map([...menuRows].map(([id, row]) => [id, row.querySelector('.item').firstChild.textContent.trim()]));
+  const layoutSections = [
+    { label: '一级菜单可定制项', menu },
+    { label: '开发者子菜单可定制项', menu: find('#developer-menu') },
+  ].map(({ label, menu: sectionMenu }) => ({
+    label,
+    groups: [...sectionMenu.children].map((list) => ({
+      list,
+      key: list.dataset.layoutOrder,
+      ids: [...list.children].filter((row) => row.dataset.id).map((row) => row.dataset.id),
+    })).filter(({ ids }) => ids.length),
+  }));
+  const orderableGroups = layoutSections.flatMap(({ groups }) => groups).filter(({ key }) => key);
+  const defaultLayout = () => ({ hidden: [], order: {} });
+  let savedLayout;
+  let draftLayout;
+  let registry;
+  let fixed;
+  let published;
+  let activeSubmenu = '';
+  let activeWindow = '';
+  let lastSettingsTab;
+  let returnTarget;
+  let replacingApp;
+  let removingId;
+
+  function button(text, data, ariaLabel) {
+    const control = document.createElement('button');
+    control.type = 'button';
+    control.className = 'control';
+    control.textContent = text;
+    Object.assign(control.dataset, data);
+    if (ariaLabel) control.setAttribute('aria-label', ariaLabel);
+    return control;
+  }
+
+  function appAction(label, appName, data, path) {
+    const control = button('', data, label + '「' + appName + '」');
+    control.title = label;
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const shape = document.createElementNS(svg.namespaceURI, 'path');
+    shape.setAttribute('d', path);
+    svg.append(shape);
+    control.append(svg);
+    return control;
+  }
+
+  function syncLayout() {
+    for (const [id, row] of menuRows) row.hidden = savedLayout.hidden.includes(id);
+    for (const { list, key, ids } of orderableGroups) {
+      const order = savedLayout.order[key] ?? ids;
+      list.replaceChildren(...order.map((id) => menuRows.get(id)));
+      list.hidden = [...list.children].every((row) => row.hidden);
+    }
+  }
+
+  function publishMenu() {
+    published = { ids: new Set(registry.map((app) => app.id)), fixed: new Set(fixed) };
+    for (const row of daily.querySelectorAll('[data-fixed-app]')) row.remove();
+    for (const id of fixed) {
+      const app = registry.find((entry) => entry.id === id);
+      const row = document.createElement('li');
+      row.dataset.fixedApp = id;
+      const openApp = button(app.name, { launch: id });
+      openApp.className = 'item';
+      row.append(openApp);
+      daily.append(row);
+    }
+  }
+
+  function showSubmenu(name, focusFirst = false) {
+    activeSubmenu = name;
+    for (const opener of all('[data-submenu]')) {
+      const expanded = opener.dataset.submenu === name;
+      opener.setAttribute('aria-expanded', String(expanded));
+      if (expanded) workspace.style.setProperty('--submenu-top', (opener.offsetTop - menu.offsetTop) + 'px');
+    }
+    for (const panel of all('[data-subpanel]')) {
+      panel.hidden = panel.dataset.subpanel !== name;
+      if (!panel.hidden && focusFirst) panel.querySelector('button')?.focus();
+    }
+  }
+
+  function showMenu(visible) {
+    for (const panel of all('[data-panel]')) panel.hidden = true;
+    activeWindow = '';
+    find('#browser-scenario').hidden = true;
+    menu.hidden = !visible;
+    menuToggle.setAttribute('aria-expanded', String(visible));
+    showSubmenu('');
+  }
+
+  function layoutDirty() {
+    if (draftLayout.hidden.length !== savedLayout.hidden.length
+      || draftLayout.hidden.some((id) => !savedLayout.hidden.includes(id))) return true;
+    return orderableGroups.some(({ ids, key }) => {
+      const savedOrder = savedLayout.order[key] ?? ids;
+      const draftOrder = draftLayout.order[key] ?? ids;
+      return draftOrder.some((id, index) => id !== savedOrder[index]);
+    });
+  }
+
+  function updateLayoutStatus(message = '') {
+    const dirty = layoutDirty();
+    find('#layout-summary-status').textContent = dirty && !disclosure.open ? '有未保存的更改' : '';
+    layoutStatus.textContent = message || (dirty ? '有未保存的更改。' : '');
+    const atDefaults = draftLayout.hidden.length === 0 && orderableGroups.every(({ ids, key }) =>
+      ids.every((id, index) => (draftLayout.order[key] ?? ids)[index] === id));
+    for (const [action, disabled] of [['save', !dirty], ['restore', atDefaults]]) {
+      const control = layout.querySelector('[data-action="' + action + '"]');
+      control.setAttribute('aria-disabled', String(disabled));
+      control.tabIndex = disabled ? -1 : 0;
+    }
+    layout.querySelector('#layout-developer-hidden').hidden = !draftLayout.hidden.includes('opendesk.menu.developer');
+  }
+
+  function closeWindow(discard = false) {
+    if (!discard && ['settings', 'fallback'].includes(activeWindow) && layoutDirty()) {
+      discardDialog.returnValue = '';
+      discardDialog.showModal();
+      return;
+    }
+    showMenu(true);
+    const submenu = returnTarget?.closest('[data-subpanel]');
+    if (submenu) showSubmenu(submenu.dataset.subpanel);
+    if (returnTarget?.isConnected && returnTarget.getClientRects().length) returnTarget.focus();
+    else menuToggle.focus();
+    returnTarget = null;
+  }
+
+  function showTab(name) {
+    lastSettingsTab = name;
+    find('#browser-scenario').hidden = name !== 'browser';
+    for (const tab of settingsTabs) {
+      const selected = tab.dataset.tab === name;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      find('#' + tab.getAttribute('aria-controls')).hidden = !selected;
+      if (selected) find('#settings-title').textContent = tab.textContent;
+    }
+  }
+
+  function renderBrowserStatus(result, checked = false) {
+    const { label, next } = browserStates[result];
+    find('#browser-connection').textContent = label;
+    find('#browser-next-step').textContent = next;
+    find('#browser-feedback').textContent = checked ? '模拟检测结果：' + label + '。' : '';
+  }
+
+  function showStep(name) {
+    for (const step of all('[data-step]')) step.hidden = step.dataset.step !== name;
+    find('#' + name + '-title').focus();
+  }
+
+  function showWindow(view, opener) {
+    if (!activeWindow) returnTarget = opener;
+    const name = view === 'settings' && find('#fail-settings').checked ? 'fallback' : view;
+    showMenu(false);
+    activeWindow = name;
+    const panel = find('[data-panel="' + name + '"]');
+    panel.hidden = false;
+    if (name === 'settings') showTab(lastSettingsTab);
+    panel.querySelector('h2').focus();
+    if (name === 'settings' || name === 'fallback') {
+      draftLayout = structuredClone(savedLayout);
+      disclosure.open = false;
+      find(name === 'settings' ? '#layout-disclosure-body' : '#fallback-layout').append(layout);
+      renderLayout();
+      updateLayoutStatus();
+    }
+    if (name === 'install') {
+      source.value = sampleSource;
+      resetSourceFeedback();
+      showStep('source');
+    }
+    if (name === 'manage') {
+      find('#manage-status').textContent = '';
+      renderApps();
+      list.scrollTop = 0;
+    }
+  }
+
+  function renderLayout() {
+    const sections = layoutSections.map(({ label: sectionLabel, groups }, sectionIndex) => {
+      const field = document.createElement('fieldset');
+      const title = document.createElement('legend');
+      title.textContent = sectionLabel;
+      field.append(title);
+      if (sectionIndex > 0) {
+        const hint = document.createElement('p');
+        hint.id = 'layout-developer-hidden';
+        hint.className = 'hint';
+        hint.textContent = '「开发者」已取消勾选。重新勾选后，此处保留的子菜单选项会再次生效。';
+        field.append(hint);
+      }
+      for (const [groupIndex, { ids, key }] of groups.entries()) {
+        const order = draftLayout.order[key] ?? ids;
+        for (const [index, id] of order.entries()) {
+          const name = menuLabels.get(id);
+          const row = document.createElement('div');
+          row.className = 'layout-row';
+          row.toggleAttribute('data-new-group', groupIndex > 0 && index === 0);
+          const label = document.createElement('label');
+          const toggle = document.createElement('input');
+          toggle.type = 'checkbox';
+          toggle.dataset.layoutVisibility = id;
+          toggle.checked = !draftLayout.hidden.includes(id);
+          label.append(toggle, name);
+          row.append(label);
+          if (key) {
+            const actions = document.createElement('div');
+            actions.className = 'row-actions';
+            const up = button('上移', { move: id, delta: '-1' }, '上移' + name);
+            const down = button('下移', { move: id, delta: '1' }, '下移' + name);
+            up.disabled = index === 0;
+            down.disabled = index === order.length - 1;
+            actions.append(up, down);
+            row.append(actions);
+          }
+          field.append(row);
+        }
+      }
+      return field;
+    });
+    layoutList.replaceChildren(...sections);
+  }
+
+  function moveLayoutItem(id, delta) {
+    const { ids, key } = orderableGroups.find((group) => group.ids.includes(id));
+    const order = [...(draftLayout.order[key] ?? ids)];
+    const from = order.indexOf(id);
+    order.splice(from, 1);
+    order.splice(from + delta, 0, id);
+    draftLayout.order[key] = order;
+    renderLayout();
+    updateLayoutStatus();
+    const moved = '[data-move="' + id + '"]';
+    (layout.querySelector(moved + '[data-delta="' + delta + '"]:enabled')
+      ?? layout.querySelector(moved + ':enabled')).focus();
+  }
+
+  function sourceMessage(message, { manage = false, invalid = false } = {}) {
+    sourceError.hidden = !message;
+    sourceError.textContent = message;
+    find('#source-manage').hidden = !manage;
+    if (invalid) source.setAttribute('aria-invalid', 'true');
+    else source.removeAttribute('aria-invalid');
+  }
+
+  function resetSourceFeedback() {
+    const full = registry.length >= registryLimit;
+    sourceMessage(full ? '已登记 32 个小应用，仍可替换已安装的小应用。要登记其他应用，请先移除一个。' : '', { manage: full });
+  }
+
+  function reviewSource(event) {
+    event.preventDefault();
+    const value = source.value.trim();
+    if (!/^https:\/\/[^/\s]+\/\S+$/i.test(value) && !/^\/.*\.zip$/i.test(value)) {
+      sourceMessage('请输入本地 ZIP 完整路径或 HTTPS 下载链接。', { invalid: true });
+      source.focus();
+      return;
+    }
+    if (!/\/OpenDesk-AI-Assistant\.zip(?:[?#].*)?$/i.test(value)) {
+      sourceMessage('此预览使用 OpenDesk-AI-Assistant.zip 样例。', { invalid: true });
+      source.focus();
+      return;
+    }
+    replacingApp = registry.some((app) => app.id === assistant.id);
+    if (!replacingApp && registry.length >= registryLimit) {
+      sourceMessage('请先在「管理小应用」移除一个小应用，再安装这个应用。', { manage: true });
+      return;
+    }
+    find('#review-note').textContent = replacingApp ? '确认后将替换已安装的小应用，应用数据会保留。' : '确认后保存小应用。完成安装后可以自行打开。';
+    find('[data-action="install"]').textContent = replacingApp ? '替换小应用' : '安装小应用';
+    find('#reviewed-source').textContent = value;
+    find('#reviewed-version').textContent = assistant.version;
+    showStep('review');
+  }
+
+  function showInstallResult() {
+    const ready = published.ids.has(assistant.id);
+    const direct = published.fixed.has(assistant.id);
+    find('#result-title').textContent = ready ? (replacingApp ? 'AI 助手已替换' : 'AI 助手已安装') : 'AI 助手已保存，菜单未刷新';
+    find('#result-hint').textContent = ready ? '以后从菜单打开' : '退出并重开 OpenDesk 后，菜单会重新读取登记。现在仍可打开应用。';
+    find('#result-path').hidden = !ready;
+    find('#result-path').textContent = ready ? (direct ? 'OpenDesk › AI 助手' : 'OpenDesk › 小应用 › 管理小应用… › AI 助手 › 打开') : '';
+    find('#reopen').hidden = ready;
+    showStep('result');
+  }
+
+  function installAssistant() {
+    if (replacingApp) {
+      const index = registry.findIndex((app) => app.id === assistant.id);
+      registry[index] = { ...assistant };
+    } else {
+      registry.push({ ...assistant });
+      if (fixed.length < fixedLimit) fixed.push(assistant.id);
+    }
+    if (!find('#fail-refresh').checked) publishMenu();
+    showInstallResult();
+  }
+
+  function renderApps() {
+    const full = fixed.length >= fixedLimit;
+    const rows = registry.map((app) => {
+      const id = app.id;
+      const row = document.createElement('li');
+      row.dataset.app = id;
+      const line = document.createElement('div');
+      line.className = 'app-line';
+      const name = document.createElement('strong');
+      name.textContent = app.name;
+      const actions = document.createElement('div');
+      actions.className = 'row-actions';
+      const pinned = fixed.includes(id);
+      const pinLabel = pinned ? '取消固定' : '固定到一级';
+      const pin = appAction(pinLabel, app.name, { pin: id }, 'M9 4h6v2l-1 1v4l3 3v2H7v-2l3-3V7L9 6zM12 16v5');
+      pin.toggleAttribute('data-pinned', pinned);
+      pin.disabled = full && !pinned;
+      actions.append(
+        appAction('打开', app.name, { launch: id }, 'M13 5h6v6m0-6-8 8m8 0v5a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5'),
+        pin,
+        appAction('移除…', app.name, { remove: id }, 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13m-8 4v5m4-5v5'),
+      );
+      line.append(name, actions);
+      const location = document.createElement('p');
+      location.className = 'hint';
+      if (!published.ids.has(id)) location.textContent = '已登记 · 菜单待刷新';
+      else location.textContent = published.fixed.has(id) ? '一级菜单' : '未固定';
+      row.append(line, location);
+      return row;
+    });
+    const scrollTop = list.scrollTop;
+    list.replaceChildren(...rows);
+    list.scrollTop = scrollTop;
+    find('#app-summary').textContent = registry.length ? '已登记 ' + registry.length + ' 个 · 固定 ' + fixed.length + ' / 4' : '尚未登记小应用';
+    find('#manage-hint').textContent = full
+      ? '一级菜单的四个固定位置已用完。列表中的小应用均可打开。取消一项固定后可固定其他应用。'
+      : '一级菜单最多固定四个小应用。所有已登记应用均可从此打开。';
+  }
+
+  function togglePin(id) {
+    const pinned = fixed.includes(id);
+    if (pinned) fixed = fixed.filter((entry) => entry !== id);
+    else fixed.push(id);
+    publishMenu();
+    renderApps();
+    find('#manage-status').textContent = pinned ? '已取消固定。' : '已固定到一级菜单。';
+    find('[data-pin="' + id + '"]').focus();
+  }
+
+  function launchApp(id, opener) {
+    const app = registry.find((entry) => entry.id === id);
+    if (!app) return;
+    if (opener.closest('#main-menu')) {
+      showMenu(false);
+      menuToggle.focus();
+    }
+    const status = activeWindow === 'manage' ? '#manage-status'
+      : activeWindow === 'install' ? '#result-launch-status' : '#launch-status';
+    find(status).textContent = '已请求打开「' + app.name + '」（模拟）';
+  }
+
+  function setScenario() {
+    const count = Number(find('#scenario-count').value);
+    registry = (count === 1 ? [assistant] : appFixtures.slice(0, count)).map((app) => ({ ...app }));
+    fixed = registry.slice(0, fixedLimit).map((app) => app.id);
+    savedLayout = defaultLayout();
+    find('#fail-refresh').checked = false;
+    find('#fail-settings').checked = false;
+    lastSettingsTab = 'language';
+    language.value = 'auto';
+    find('#browser-result').value = 'disconnected';
+    renderBrowserStatus('disconnected');
+    find('#example-grant').hidden = false;
+    find('#grants-empty').hidden = true;
+    find('#launch-status').textContent = '';
+    syncLayout();
+    publishMenu();
+    returnTarget = null;
+    showMenu(true);
+  }
+
+  find('[data-step="source"]').addEventListener('submit', reviewSource);
+  source.addEventListener('input', resetSourceFeedback);
+  find('#scenario-count').addEventListener('change', setScenario);
+  find('#check-browser').addEventListener('click', () => {
+    renderBrowserStatus(find('#browser-result').value, true);
+  });
+  find('#revoke-grant').addEventListener('click', () => {
+    revokeDialog.returnValue = '';
+    revokeDialog.showModal();
+  });
+  revokeDialog.addEventListener('close', () => {
+    if (revokeDialog.returnValue !== 'revoke') return;
+    find('#example-grant').hidden = true;
+    find('#grants-empty').hidden = false;
+    find('#check-browser').focus();
+  });
+  find('.settings-tabs').addEventListener('keydown', (event) => {
+    const index = settingsTabs.indexOf(event.target);
+    if (index < 0) return;
+    const count = settingsTabs.length;
+    let next;
+    switch (event.key) {
+      case 'ArrowLeft': next = (index + count - 1) % count; break;
+      case 'ArrowRight': next = (index + 1) % count; break;
+      case 'Home': next = 0; break;
+      case 'End': next = count - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    showTab(settingsTabs[next].dataset.tab);
+    settingsTabs[next].focus();
+  });
+  disclosure.addEventListener('toggle', () => {
+    find('#layout-summary-status').textContent = !disclosure.open && draftLayout && layoutDirty() ? '有未保存的更改' : '';
+  });
+  layout.addEventListener('change', (event) => {
+    const input = event.target;
+    const id = input.dataset.layoutVisibility;
+    if (!id) return;
+    draftLayout.hidden = draftLayout.hidden.filter((entry) => entry !== id);
+    if (!input.checked) draftLayout.hidden.push(id);
+    updateLayoutStatus();
+  });
+  removeDialog.addEventListener('close', () => {
+    if (removeDialog.returnValue !== 'remove') return;
+    registry = registry.filter((app) => app.id !== removingId);
+    fixed = fixed.filter((id) => id !== removingId);
+    publishMenu();
+    renderApps();
+    find('#manage-status').textContent = '已移除登记，可以安装其他小应用。';
+    find('#manage-title').focus();
+  });
+  discardDialog.addEventListener('close', () => {
+    if (discardDialog.returnValue === 'discard') closeWindow(true);
+  });
+  menuToggle.addEventListener('click', () => {
+    if (activeWindow) closeWindow();
+    else showMenu(menu.hidden);
+  });
+  document.addEventListener('click', (event) => {
+    const target = event.target.closest('button');
+    if (!target || target.getAttribute('aria-disabled') === 'true') return;
+    const { submenu, view, tab, action, launch, pin, remove, move, delta } = target.dataset;
+    if (submenu) showSubmenu(activeSubmenu === submenu ? '' : submenu, event.detail === 0);
+    if (view) showWindow(view, target);
+    if (tab) showTab(tab);
+    if (launch) launchApp(launch, target);
+    if (pin) togglePin(pin);
+    if (move) moveLayoutItem(move, Number(delta));
+    if (remove) {
+      removingId = remove;
+      find('#remove-title').textContent = '移除「' + registry.find((app) => app.id === remove).name + '」？';
+      removeDialog.returnValue = '';
+      removeDialog.showModal();
+    }
+    switch (action) {
+      case 'close': closeWindow(); break;
+      case 'back': showStep('source'); break;
+      case 'install':
+        find('#result-launch-status').textContent = '';
+        installAssistant();
+        break;
+      case 'reopen': publishMenu(); showInstallResult(); break;
+      case 'restore':
+        draftLayout = defaultLayout();
+        renderLayout();
+        updateLayoutStatus(layoutDirty() ? '已恢复默认草稿，保存后生效。' : '已回到当前保存的默认布局。');
+        break;
+      case 'save':
+        savedLayout = structuredClone(draftLayout);
+        syncLayout();
+        updateLayoutStatus('菜单布局已保存并应用。');
+        break;
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+    if (activeWindow) closeWindow();
+    else if (activeSubmenu) {
+      const opener = find('[data-submenu="' + activeSubmenu + '"]');
+      showSubmenu('');
+      opener.focus();
+    } else if (!menu.hidden) {
+      showMenu(false);
+      menuToggle.focus();
+    }
+  });
+  setScenario();
+</script>
+</body>
+</html>

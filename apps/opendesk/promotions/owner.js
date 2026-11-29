@@ -10,7 +10,6 @@
   const SCHEDULER_START_GUARD_MS = 60 * 1000;
   const NATIVE_START_GUARD_MS = 3000;
   const PREFERENCE_MAX_BYTES = 64 * 1024;
-  const RESTORE_MENU_ID = 'restore-promotions';
   const FLOW_RUNNER_ABOVE = 'flow-runner-above';
   // Stored preferences created before the component rename may still carry
   // this value; normalize it before the value reaches the presentation layer.
@@ -38,7 +37,6 @@
     const o = options || {};
     const file = o.file || root.File;
     const ui = o.ui || root.ui;
-    const appRuntime = o.appRuntime || (root.automation && root.automation.app);
     const officialShell = o.officialShell || null;
     const schedulerClient = o.schedulerClient || null;
     const controllerFactory = o.controllerFactory || controllerAPI.create;
@@ -154,15 +152,6 @@
       };
     }
 
-    async function syncRestoreMenu() {
-      if (!appRuntime || typeof appRuntime.updateMenuItem !== 'function') return;
-      try {
-        await appRuntime.updateMenuItem(RESTORE_MENU_ID, {visible: preferences.enabled === false});
-      } catch (error) {
-        log('warn', 'MENU_SYNC_ERROR', {message: String(error && error.message || error)});
-      }
-    }
-
     async function savePreferences(next) {
       preferences = core.readPreferences(next);
       await file.writeJSON(preferencePath, preferences, {
@@ -170,7 +159,6 @@
         spaces: 2,
         maxBytes: PREFERENCE_MAX_BYTES,
       });
-      await syncRestoreMenu();
     }
 
     async function activate(action) {
@@ -225,7 +213,6 @@
           logger,
         });
         initialized = true;
-        await syncRestoreMenu();
         return state();
       })();
       try { return await initPromise; } finally { initPromise = null; }
@@ -456,16 +443,6 @@
       return Object.freeze(wrapped);
     }
 
-    async function restore() {
-      await initialize();
-      preferenceLoadFailed = false;
-      const next = await controller.restore();
-      preferences = core.readPreferences(next.preferences);
-      await syncRestoreMenu();
-      scheduleShow('restore');
-      return state();
-    }
-
     async function start() {
       await initialize();
       if (disposed) return state();
@@ -530,14 +507,12 @@
       refreshNativeActivity,
       refreshGuards,
       wrapSchedulerClient,
-      restore,
     });
   }
 
   const api = Object.freeze({
     create,
     constants: Object.freeze({
-      restoreMenuId: RESTORE_MENU_ID,
       schedulerStartGuardMs: SCHEDULER_START_GUARD_MS,
       nativeStartGuardMs: NATIVE_START_GUARD_MS,
       placementModes: PLACEMENT_MODES,

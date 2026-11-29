@@ -14,8 +14,8 @@ func TestOpenDeskAboutLocalizationContract(t *testing.T) {
 	if err := manager.SetLocalePreference(localization.LocaleZhCN); err != nil {
 		t.Fatal(err)
 	}
-	zhMenu := openDeskProductMenu(manifest)
-	requireNativeLabel(t, zhMenu, ActionProductAbout, "关于 OpenDesk")
+	zhMenu := nativeMenuForManifest(manifest)
+	requireNativeLabel(t, zhMenu, ActionProductAbout, "关于")
 	if got := manager.TranslateWithFallback("about.versionLabel", "版本"); got != "版本" {
 		t.Fatalf("zh about.versionLabel=%q want=%q", got, "版本")
 	}
@@ -26,8 +26,8 @@ func TestOpenDeskAboutLocalizationContract(t *testing.T) {
 	if err := manager.SetLocalePreference(localization.LocaleEnUS); err != nil {
 		t.Fatal(err)
 	}
-	enMenu := openDeskProductMenu(manifest)
-	requireNativeLabel(t, enMenu, ActionProductAbout, "About OpenDesk")
+	enMenu := nativeMenuForManifest(manifest)
+	requireNativeLabel(t, enMenu, ActionProductAbout, "About")
 	if got := manager.TranslateWithFallback("about.versionLabel", "版本"); got != "Version" {
 		t.Fatalf("en about.versionLabel=%q want=%q", got, "Version")
 	}
@@ -41,8 +41,8 @@ func TestOpenDeskAboutLocalizationContract(t *testing.T) {
 	if err := manager.SetLocalePreference(localization.PreferenceAuto); err != nil {
 		t.Fatal(err)
 	}
-	autoMenu := openDeskProductMenu(manifest)
-	requireNativeLabel(t, autoMenu, ActionProductAbout, "About OpenDesk")
+	autoMenu := nativeMenuForManifest(manifest)
+	requireNativeLabel(t, autoMenu, ActionProductAbout, "About")
 	if got := manager.TranslateWithFallback("about.versionLabel", "版本"); got != "Version" {
 		t.Fatalf("auto about.versionLabel=%q want=%q", got, "Version")
 	}

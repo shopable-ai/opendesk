@@ -2,14 +2,16 @@
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [[ "$(uname -s)" == Darwin ]] || { echo 'This script is for macOS only.' >&2; exit 1; }
-APP_PATH="${OPENDESK_APP:-${ROOT_DIR}/dist/OpenDesk.app}"
+source "${ROOT_DIR}/scripts/macos_app_name.sh"
+DEFAULT_APP_PATH="${ROOT_DIR}/dist/${OPENDESK_PRODUCT_APP_NAME}"
+APP_PATH="${OPENDESK_APP:-${DEFAULT_APP_PATH}}"
 BIN_PATH="${APP_PATH}/Contents/MacOS/opendesk"
 if [[ -n "${OPENDESK_BINARY:-}" && "${OPENDESK_BINARY}" != "${BIN_PATH}" && "${OPENDESK_BINARY}" != "${ROOT_DIR}/dist/opendesk" ]]; then
   echo 'Stable launch requires the signed App owner. Use OPENDESK_APP, not a loose OPENDESK_BINARY.' >&2
   exit 1
 fi
 if [[ "${REBUILD:-0}" == 1 ]]; then
-  [[ "${APP_PATH}" == "${ROOT_DIR}/dist/OpenDesk.app" ]] || { echo 'REBUILD=1 only builds the repository dist app' >&2; exit 1; }
+  [[ "${APP_PATH}" == "${DEFAULT_APP_PATH}" ]] || { echo 'REBUILD=1 only builds the repository dist app' >&2; exit 1; }
   "${ROOT_DIR}/scripts/build_macos_app.sh"
 fi
 source "${ROOT_DIR}/scripts/macos_signing.sh"

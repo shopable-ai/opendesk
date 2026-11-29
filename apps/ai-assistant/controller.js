@@ -196,6 +196,7 @@
     const runtimeUI = settings.ui || global.ui;
     const file = settings.file || global.File;
     const appDataRoot = settings.appDataRoot;
+    const mainWindowId = settings.mainWindowId;
     const Store = settings.Store || global.OpenDeskAssistantStore;
     const ModelChannel = settings.ModelChannel || global.OpenDeskAssistantModelChannel;
     const Session = settings.Session || global.OpenDeskAssistantSession;
@@ -882,7 +883,7 @@
       const generation = ++windowGeneration;
       const task = (async () => {
         const handle = await runtimeUI.createWindow({
-          id: `opendeskAssistant${generation}`,
+          id: mainWindowId || `opendeskAssistant${generation}`,
           kind: 'normal',
           title: 'OpenDesk · AI 助手',
           position: {mode: 'anchor', size: {width: 1040, height: 720}, horizontal: 'center', vertical: 'center', margin: 0, display: 'active'},

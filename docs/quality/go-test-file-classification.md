@@ -524,3 +524,13 @@ OPENDESK_LIVE_CLIPBOARD_TEST=1 go test ./automation -run '^TestDarwinRichClipboa
 |---|---|---|---|---|---|---|
 | `automation/http_download_commit_test.go` | `KEEP_PACKAGE` | 是：私有 commit fence 与 context 传播之间的临界区 | 已收到取消但 context 尚未更新时禁止伪成功或发布 | 纯 Go 内存 state 与回调；无文件、网络或桌面 | 确定性证明取消必须返回 CANCELED 而非 false/nil | JS 无法调度进入该锁内的两步间隙；公开下载契约仍由正式 Runtime JS gate 验证。 |
 | `pkg/mcpserver/script_lifecycle_test.go` | `KEEP_PACKAGE` | 是：ScriptService 初始化依赖、受理计数、Manager barrier 与 closing 状态 | artifact/snapshot/emitter 失败、关闭等待与十秒超时、重复取消和自然完成竞态 | 自有临时目录、私有 Manager/Emitter；正常 JS Runtime 由正式 stdio gate 验证 | 防止未受理配额消耗、phantom running、清理尚未完成却释放执行槽和取消覆写终态 | JS 无法安全确定性控制的内部生命周期 seam；不证明 native 硬中断或真实资源 teardown 延迟。 |
+| `pkg/appshell/product_menu_config_test.go` | `KEEP_PACKAGE` | 是：个人菜单解析、布局合成、持久化、原生分发和语言刷新等私有 seam | 缺省与故障回退、v1 兼容、v2 隐藏及组内排序、同窗连续保存、单项与默认恢复、写入失败、外部改写冲突、迟到回调和官方动作隔离 | 临时用户配置、官方目录只读载入、内存原生菜单；不启动桌面 | 防止错误配置改写用户文件或隐藏系统入口；确保未启用功能或已隐藏项目无法由旧的菜单回调启动 | 配置与原生菜单的 Go 合成白盒；系统菜单、安装包与视觉验收另做。 |
+
+### 链接应用菜单（2026-11-29）
+
+| 文件 | 分类 | 私有访问 | 业务边界 | 依赖 | 断言价值 | 保留理由 |
+|---|---|---|---|---|---|---|
+| `internal/linkapp/archive_test.go` | `KEEP_PACKAGE` | 是：私有归档提取及来源策略 | HTTPS 下载和 ZIP 提取边界 | 本地 TLS fixture、临时目录、内存 ZIP | 拒绝异常路径、符号链接和不安全重定向 | 私有提取行为不属于 Runtime JavaScript API。 |
+| `internal/linkapp/store_test.go` | `KEEP_PACKAGE` | 是：暂存目录和注册表故障注入 | 预览不发布、确认原始下载、坏更新、离线解析、回退与移除 | 本地 TLS fixture、临时目录 | 防止确认前发布、旧版本丢失及业务数据被删 | 私有持久化契约；桌面行为另验。 |
+| `pkg/appshell/product_link_apps_test.go` | `KEEP_PACKAGE` | 是：原生菜单投影及私有派发 ID | 仅处理当前的菜单动作，刷新保留平台差异 | 内存宿主及语言目录 | 防止陈旧动作打开新版本或暴露不支持的布局编辑 | 原生适配器私有契约。 |
+| `cmd/opendesk/app_link_apps_test.go` | `KEEP_PACKAGE` | 是：私有子进程构造和来源展示 | 直接 Runtime 启动参数、工作目录和继承环境 | 临时路径及合成环境 | 防止 shell 解释、下载密钥展示或产品环境覆盖 | 不启动子进程；真实桌面启动另验。 |

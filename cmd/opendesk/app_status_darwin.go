@@ -12,7 +12,7 @@ import (
 )
 
 // openDeskAppPaths returns paths only when this process is the main executable
-// of a real OpenDesk.app. Plain CLI invocations intentionally remain silent.
+// of a macOS app bundle. Plain CLI invocations intentionally remain silent.
 func openDeskAppPaths() (helper, icon string, ok bool) {
 	executable, err := os.Executable()
 	if err != nil {
@@ -26,7 +26,7 @@ func openDeskAppPaths() (helper, icon string, ok bool) {
 	contentsDir := filepath.Dir(macOSDir)
 	appRoot := filepath.Dir(contentsDir)
 	if filepath.Base(executable) != "opendesk" || filepath.Base(macOSDir) != "MacOS" ||
-		filepath.Base(contentsDir) != "Contents" || filepath.Base(appRoot) != "OpenDesk.app" {
+		filepath.Base(contentsDir) != "Contents" || filepath.Ext(appRoot) != ".app" {
 		return "", "", false
 	}
 	helper = filepath.Join(contentsDir, "Helpers", "opendesk-status")

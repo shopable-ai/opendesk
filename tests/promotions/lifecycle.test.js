@@ -30,22 +30,6 @@ const safeContext = () => ({
   presentationMode: false,
 });
 
-test('Agent.run is guarded for its complete async lifetime', async () => {
-  const order = [];
-  const owner = {
-    async beginAutomation(source) { order.push('begin:' + source); return 'agent-token'; },
-    async endAutomation(token) { order.push('end:' + token); },
-  };
-  const agent = {
-    getCapabilities(input) { return {supported: true, input}; },
-    async run(input) { order.push('run:' + input.prompt); return {ok: true}; },
-  };
-  const wrapped = integration.wrapAgent(agent, () => owner);
-  assert.deepEqual(wrapped.getCapabilities({backend: 'codex'}), {supported: true, input: {backend: 'codex'}});
-  assert.deepEqual(await wrapped.run({prompt: 'plan'}), {ok: true});
-  assert.deepEqual(order, ['begin:assistant:agent', 'run:plan', 'end:agent-token']);
-});
-
 test('automation barrier cancels an in-flight native create without waiting for createWindow', async () => {
   const context = safeContext();
   let releaseCreate;

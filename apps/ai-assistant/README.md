@@ -1,8 +1,22 @@
 # OpenDesk AI 助手：制作与复用阅读入口
 
-当前实现修订 v0.6，2026-09-18。先读 **[制作、复用与真实调用链](../../../docs/architecture/assistant-script-invocation.md)**，再按需要阅读下表。任务/资产、候选安全另存、App-owned JS/Flow 使用接缝和正式发行加载已经写入生产代码；Linux/Windows assistant-core 自动化资格已 PASS，macOS/Windows 产品包与 assistant Runtime 也已有真实 CI PASS。真实模型/Codex、桌面业务效果和视觉体验继续由本机资格单独判定。
+## 安装与启动
 
-配图入口：[总体架构图、来源与阅读边界](../../../docs/architecture/assets/assistant/README.md)。原始 PNG 的实际归档状态以该页为准，概念图不代替运行证据。本轮实现与待本机资格的准确边界由主方案第 0 节和验收合同维护，不再把旧“最小实施提示词”当作当前代码状态。
+AI 助手使用独立的 App Mode 包 `com.opendesk.ai-assistant`。使用支持独立 AI 助手的 OpenDesk Runtime，按照 [OpenDesk 小应用安装指南](../../docs/maintenance/opendesk-mini-apps.zh-CN.md#安装一次从-opendesk-主菜单使用) 选择单独取得的 `OpenDesk-AI-Assistant.zip`。确认安装后，从 OpenDesk 一级菜单打开。也可解压 ZIP，然后从解压目录的上一级运行下面的命令。
+
+```bash
+opendesk -app ./OpenDesk-AI-Assistant -console-mode script
+```
+
+首次使用前请先退出带有内置 AI 助手的旧版 OpenDesk，并升级主程序。独立助手读取原来的 `<appDataRoot>/assistant/`，会话、草稿和任务可继续使用。它通过同一个本地 Flow Catalog 读取已安装项目。移除菜单中登记的小应用会保留这些数据。
+
+维护者从仓库根目录运行 `bash scripts/package_ai_assistant.sh`，生成的 ZIP 位于 `.runtime/packages/ai-assistant.*/`。脚本使用 Go、Bash 与 zip，输出仅含独立运行所需的文件。
+
+## 实现与阅读入口
+
+当前实现修订 v0.6，2026-09-18。先读 **[制作、复用与真实调用链](../../docs/architecture/assistant-script-invocation.md)**，再按需要阅读下表。任务/资产、候选安全另存、App-owned JS/Flow 使用接缝和 App Mode 加载已经写入生产代码；Linux/Windows assistant-core 自动化资格已 PASS，macOS/Windows 产品包与 assistant Runtime 也已有真实 CI PASS。真实模型/Codex、桌面业务效果和视觉体验继续由本机资格单独判定。
+
+配图入口：[总体架构图、来源与阅读边界](../../docs/architecture/assets/assistant/README.md)。原始 PNG 的实际归档状态以该页为准，概念图不代替运行证据。本轮实现与待本机资格的准确边界由主方案第 0 节和验收合同维护，不再把旧“最小实施提示词”当作当前代码状态。
 
 ## 一句话方案
 
@@ -41,23 +55,23 @@
 
 固定顶层业务 JS 不必先函数化或参数化。它可以按原业务验证后直接由 production loader 运行；发现/匹配阶段禁止 import/eval 业务脚本。用户要求改变未开放的固定行为时，不能忽略要求后照旧执行。
 
-已有产品执行接缝位于 [flow-runner.js](../flow-runner.js) 和 [app_recipe_runner.go](../../../cmd/opendesk/app_recipe_runner.go)：用户 JavaScript 默认在 appDataRoot/recipes，可显式配置其他 runnable root；每次任务新 Runtime，但仍在 App host 进程内。它不是第三方代码沙箱，现有 `{scriptPath, workdir, logDir, signal}` 也不是已经完成的结构化业务 input/result API。
+已有产品执行接缝位于 [flow-runner.js](../opendesk/flow-runner.js) 和 [app_recipe_runner.go](../../cmd/opendesk/app_recipe_runner.go)：用户 JavaScript 默认在 appDataRoot/recipes，可显式配置其他 runnable root；每次任务新 Runtime，但仍在 App host 进程内。它不是第三方代码沙箱，现有 `{scriptPath, workdir, logDir, signal}` 也不是已经完成的结构化业务 input/result API。
 
-助手应该复用这一 owner，不通过点击 Runner UI 或把用户脚本加载进助手会话来执行。当前助手尚未接入这条共同服务；本轮文档修改不代表生产迁移完成。
+助手应该复用这一 owner，不通过点击 Runner UI 或把用户脚本加载进助手会话来执行。独立助手通过同一个 Runtime 的 App-owned 执行接缝运行获准的脚本和已安装 Flow。
 
 ## 文档职责
 
 | 阅读目的 | 文档 |
 | --- | --- |
-| 一屏结构、四类入口、历史／当前核查、官方 Codex 机制与实施顺序 | [主方案](../../../docs/architecture/assistant-script-invocation.md) |
-| 任务／会话／资产／授权、工作目录、候选保存、接续及清理 | [绑定合同](../../../docs/architecture/assistant-workspace-bindings.md) |
-| 作者来源、候选、独立资格、保存／发布／运行／维修 | [生命周期](../../../docs/architecture/desktop-automation/task-capability-lifecycle.md) |
-| A/B/C、AR-01—44、五视角模拟评审、评分与硬否决 | [验收合同](../../../docs/quality/assistant-authoring-reuse-acceptance.md) |
-| 历史 RPA 依据与采用／不采用决策；新版本 CLI 机制以主方案核查为准 | [研究记录](../../../docs/research/rpa-authoring-reuse-design.md) |
-| 既有会话列表、消息、草稿、窗口与编辑体验 | [对话工作台](../../../docs/architecture/conversational-task-workspace.md)；强制项目描述不再适用 |
-| 物理安装、签名、信任、权益、事务与目录 | [Flow 分发模型](../../../docs/architecture/execution/flow-distribution-installation.md) |
+| 一屏结构、四类入口、历史／当前核查、官方 Codex 机制与实施顺序 | [主方案](../../docs/architecture/assistant-script-invocation.md) |
+| 任务／会话／资产／授权、工作目录、候选保存、接续及清理 | [绑定合同](../../docs/architecture/assistant-workspace-bindings.md) |
+| 作者来源、候选、独立资格、保存／发布／运行／维修 | [生命周期](../../docs/architecture/desktop-automation/task-capability-lifecycle.md) |
+| A/B/C、AR-01—44、五视角模拟评审、评分与硬否决 | [验收合同](../../docs/quality/assistant-authoring-reuse-acceptance.md) |
+| 历史 RPA 依据与采用／不采用决策；新版本 CLI 机制以主方案核查为准 | [研究记录](../../docs/research/rpa-authoring-reuse-design.md) |
+| 既有会话列表、消息、草稿、窗口与编辑体验 | [对话工作台](../../docs/architecture/conversational-task-workspace.md)；强制项目描述不再适用 |
+| 物理安装、签名、信任、权益、事务与目录 | [Flow 分发模型](../../docs/architecture/execution/flow-distribution-installation.md) |
 
-现有测试位置：[tests/assistant/](../../../tests/assistant/)。公开 Runtime 契约继续使用正式 JS 测试，静态、mock、真实 Codex、Runtime、业务与视觉分别留证。设计评分只有验收合同一处，不复制多份分数。
+现有测试位置：[tests/assistant/](../../tests/assistant/)。公开 Runtime 契约继续使用正式 JS 测试，静态、mock、真实 Codex、Runtime、业务与视觉分别留证。设计评分只有验收合同一处，不复制多份分数。
 
 ## 现有源码与历史导航
 
@@ -74,8 +88,8 @@
 | `task-service.js` | 既有 Calculator 专用路由、Planner、参数校验、执行适配和文案；保留回归路径 |
 | `model-channel.js` | 普通聊天、无源码 make，以及经双重授权后由 host reader 提供的单 JS 解释／候选生成；源码作为不可信数据且不授予模型文件／命令／桌面工具 |
 | `store.js` | 会话、草稿、request/message 状态；持久 task 由 TaskContract/TaskRuntime 另按 task identity 维护 |
-| `../capabilities/calculator.js` | 演示业务代码，不是要求用户照搬的业务目录 |
-| `../main.js` | 官方产品接线，不随新增用户业务脚本增加业务分支 |
+| `calculator.js` | 演示业务代码，不是要求用户照搬的业务目录 |
+| `main.js` | 独立 App Mode 接线，不随新增用户业务脚本增加业务分支 |
 
 App-owned 执行接缝的历史与当前局部核查同样在主方案中；后续从现有 Flow／Execution owner 接续，不重建已完成实现。`examples/ai-workflows/chat-calculator/` 是独立示例，只改示例不证明正式助手更新。
 

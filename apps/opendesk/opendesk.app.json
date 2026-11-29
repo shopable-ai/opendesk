@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "com.opendesk.desktop",
   "name": "OpenDesk",
-  "version": "2.0.1",
+  "version": "2.2.0",
   "entry": "main.js",
   "singleInstance": true,
   "window": {
@@ -19,12 +19,6 @@
     },
     "menu": [
       {
-        "id": "open-ai-assistant",
-        "labelKey": "menu.assistant",
-        "label": "AI 助手",
-        "action": "assistant.open"
-      },
-      {
         "type": "separator"
       },
       {
@@ -36,7 +30,7 @@
       {
         "id": "new-schedule",
         "labelKey": "menu.newSchedule",
-        "label": "新建计划…",
+        "label": "新建计划",
         "action": "scheduler.new"
       },
       {
@@ -53,12 +47,6 @@
         "labelKey": "menu.runtimeLog",
         "label": "运行日志",
         "action": "runtime.log"
-      },
-      {
-        "id": "restore-promotions",
-        "label": "恢复推广",
-        "action": "promotions.restore",
-        "visible": false
       },
       {
         "type": "separator"

@@ -131,3 +131,19 @@ func (w *Window) PostMessage(ctx context.Context, data json.RawMessage) error {
 func (w *processWindow) PostMessage(ctx context.Context, data json.RawMessage) error {
 	return w.driver.call(ctx, w.sessionID, w.id, "postMessage", map[string]any{"json": string(data)}, nil)
 }
+
+// EnableManagedClose is a first-party opt-in before the window is shown. The
+// native host vetoes the user's close and notifies the trusted document; only
+// a later owner Close actually closes the window. It is not a public UI API.
+func (w *Window) EnableManagedClose(ctx context.Context) error {
+	w.operation.Lock()
+	defer w.operation.Unlock()
+	if err := w.requireOpen("enableManagedClose"); err != nil {
+		return err
+	}
+	native, ok := w.driver.(*processWindow)
+	if !ok || w.spec.Trusted == nil {
+		return &Error{Code: CodeUnsupportedCapability, Operation: "enableManagedClose"}
+	}
+	return native.driver.call(ctx, native.sessionID, native.id, "enableManagedClose", nil, nil)
+}

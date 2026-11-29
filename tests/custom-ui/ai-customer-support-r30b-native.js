@@ -50,7 +50,7 @@
       assert(['acknowledged','not_needed'].includes(result.actionState),'Fixture action unknown; no retry');
     }finally{await Accessibility.release(ref);}
   }
-  const assistant=async()=>{const s=await panel.getState();assert(s.visible,'Assistant hidden');
+  const assistant=async()=>{await chat();const s=await panel.getState();assert(s.visible,'Assistant hidden');
     return window.current({id:'darwin:'+s.hostPid+':native:'+s.nativeWindowId,pid:s.hostPid,handle:s.nativeWindowId,title:'OpenDesk · AI 客服助手 R2.3',...s.bounds});};
   async function control(name,role='button'){
     await idle();const w=await assistant(),snap=await tree(w);
@@ -80,7 +80,7 @@
       return contains(footer,target)?{top:win.y,bottom:win.y+win.height}:{top:p.bounds.y,bottom:footer.bounds.y};
     };
     await idle();
-    await wait(async()=>(await panel.getState()).visible,'assistant visible before human control');
+    await wait(async()=>{await chat();return (await panel.getState()).visible;},'assistant visible before human control');
     const w=await assistant(),snap=await reactSnapshot(w,['role','name','identifier','actions','enabled','checked','bounds']);
     await File.writeJSON(File.join(evidence,'react-ax.json'),snap);
     const candidates=OpenDeskSupportNative.nodes(snap).filter(n=>n.role===role&&(typeof name==='string'?n.name===name:name.test(n.name||'')));
@@ -160,32 +160,35 @@
   }
   async function chooseVersion(name){return click(name,'checkbox',true);}
   async function sectionText(name){
-    const w=await assistant(),snap=await tree(w),now=await assistant();
-    assert(['pid','handle','x','y','width','height'].every(k=>w[k]===now[k]),'Source review window changed');
-    const sections=OpenDeskSupportNative.nodes(snap).filter(n=>n.name===name);
-    assert(sections.length===1,'Missing/ambiguous source section '+name);
+    const w=await assistant();
+    const sameWindow=current=>assert(['id','pid','handle','x','y','width','height'].every(k=>w[k]===current[k]),
+      'Source review window changed');
+    const isSection=node=>node.role==='group'&&node.name===name;
     // Whole React trees must not request value: unrelated WebKit controls can
-    // reject value conversion. Read only this unique source subtree instead.
+    // reject value conversion. Preflight the exact scope, then read the new ref
+    // immediately so another WebKit traversal cannot invalidate it in between.
     for(let attempt=1;attempt<=2;attempt++){
       const current=await assistant();
-      assert(['pid','handle','x','y','width','height'].every(k=>w[k]===current[k]),'Source review window changed');
-      const ref=await Accessibility.find({name},{within:current,maxDepth:24,maxNodes:1800});
-      assert(ref,'Missing source section '+name);
+      sameWindow(current);
+      const preflight=await tree(current);
+      assert(OpenDeskSupportNative.nodes(preflight).filter(isSection).length===1,'Missing/ambiguous source section '+name);
+      const scope=await assistant();sameWindow(scope);
+      let ref;
       try{
-        const fresh=await tree(await assistant());
-        assert(OpenDeskSupportNative.nodes(fresh).filter(n=>n.name===name).length===1,'Source section changed');
-        const before=await assistant();
-        assert(['pid','handle','x','y','width','height'].every(k=>w[k]===before[k]),'Source review window changed');
-        const section=await tree(ref,true),final=await assistant();
-        assert(['pid','handle','x','y','width','height'].every(k=>w[k]===final[k]),'Source review window changed');
-        OpenDeskSupportNative.nodes(section);return section;
+        ref=await Accessibility.find({name,role:'group'},{within:scope,maxDepth:24,maxNodes:1800});
+        assert(ref,'Missing source section '+name);
+        const section=await tree(ref,true);
+        sameWindow(await assistant());
+        OpenDeskSupportNative.nodes(section);
+        assert(isSection(section.root),'Source section changed');
+        return section;
       }catch(error){
         // Read-only reacquisition required by the public calibration contract.
         // No action is replayed, and replaced/moved windows still fail above.
         if(attempt!==1||error.code!=='STALE_TARGET'||
           (error.actionState!==undefined&&error.actionState!=='not_started'))throw error;
-        log('source-read-reacquire',{name,attempt,code:error.code});
-      }finally{await Accessibility.release(ref);}
+        log('source-read-reacquire',{name,attempt,stage:ref?'snapshot':'find',code:error.code});
+      }finally{if(ref)await Accessibility.release(ref);}
     }
   }
   async function editReply(generated,intended){
@@ -222,19 +225,62 @@
     const x=Math.min(w.x,b.x),y=Math.min(w.y,b.y);
     await page.screenshot({clip:{x,y,width:Math.max(w.x+w.width,b.x+b.width)-x,height:Math.max(w.y+w.height,b.y+b.height)-y},path:File.join(evidence,name+'.png'),returnType:'path'});
   }
+  async function checkDraftOnlySettings(){
+    await wait(()=>getRender()?.tab==='settings','Query settings rendered');
+    const snapshot=await tree(await assistant());
+    await File.writeJSON(File.join(evidence,'query-draft-only-settings-ax.json'),snapshot);
+    const nodes=OpenDeskSupportNative.nodes(snapshot);
+    const simulator=nodes.filter(n=>n.name?.startsWith('本地测试自动回复：'));
+    check('query-settings-draft-only',nodes.some(n=>n.role==='checkbox'&&n.name==='原生窗口授权')&&simulator.length===0,
+      {simulatorControls:simulator.map(n=>n.name)});
+    await shot('query-draft-only-settings');
+  }
+  async function returnWithoutReplay(expectedRequests){
+    await act('support.contact.t1',{action:'invoke'});await observe();await idle();
+    await wait(()=>getRender()?.binding.customerId==='t1'&&adapter.current?.binding.customerId==='t1','original session restored');
+    await sleep(750);
+    check('return-to-session-does-not-replay-query',adapter.current.queryEligible===false&&requests().length===expectedRequests,
+      {requests:requests().length,queryEligible:adapter.current.queryEligible});
+  }
   async function message(text){
     const old=(await parsed()).messages.at(-1)?.id;
     await act('support.customer-input',{action:'setValue',value:text});
     await act('support.add-message',{action:'invoke'});await observe();await idle();
     await wait(()=>getRender()?.latestText===text&&getRender().binding.messageId!==old,'new native message rendered');
   }
-  async function query(){
-    const old=requests().length;await click('获取 AI 知识建议');
-    await wait(()=>requests().length===old+1,'trusted Host HTTP dispatch');return requests().at(-1);
+  async function nextQuery(previous){
+    await wait(()=>requests().length>previous,'trusted Host HTTP dispatch');
+    assert(requests().length===previous+1,'Expected one dispatch for the current turn');
+    const request=requests()[previous];
+    assert(adapter.matches(request.binding),'Query was dispatched for a different turn');
+    return request;
+  }
+  async function recheck(){
+    const previous=requests().length;
+    await click('更多操作');
+    await click('重新查知识');
+    return nextQuery(previous);
   }
   async function response(request){
     await wait(()=>events().some(r=>r.type==='ai-response'&&r.requestId===request.requestId),'real Query HTTP response');
     return events().find(r=>r.type==='ai-response'&&r.requestId===request.requestId);
+  }
+  async function assertDiscarded(scenario,request,session,replyText,manualDraft){
+    const beforeResponse=!events().some(r=>r.type==='ai-response'&&r.requestId===request.requestId);
+    assert(beforeResponse,'Query response arrived before '+scenario+' was confirmed');
+    const wire=await response(request);
+    await wait(()=>events().some(r=>r.requestId===request.requestId&&r.type==='ai-stale'),'Host discarded '+scenario+' response');
+    await idle();
+    await chat();
+    const oracle=await File.readJSON(File.join(evidence,'fixture-oracle.json'));
+    const render=getRender();
+    check('inflight-'+scenario+'-drops-result',wire.httpStatus===200&&wire.projectId===request.projectId&&
+      !events().some(r=>r.type==='ai-result'&&r.requestId===request.requestId)&&
+      render.binding?.customerId===session&&(replyText===null||render.replyText===replyText)&&
+      oracle.session===session&&oracle.sessions.length===3&&
+      oracle.sessions.every(s=>s.draft===(s.session==='t1'?manualDraft:''))&&oracle.sendActions===0,
+    {requestId:request.requestId,beforeResponse,wire,render,fixtureSession:oracle.session,
+      drafts:oracle.sessions.map(s=>({session:s.session,draft:s.draft})),sendActions:oracle.sendActions});
   }
   const question=System.getEnv('OPENDESK_SUPPORT_TEST_QUESTION')||'APP里都有哪些类型的壁纸可以选？';
   // Fault runs explicitly expect rejection. They do not claim a model call or
@@ -243,19 +289,33 @@
   assert(!expectedError||['QUERY_UNAVAILABLE','QUERY_CONTRACT_MISMATCH','EVIDENCE_UNVERIFIED'].includes(expectedError),'Unsupported expected test error');
   const safe='您好，我先核对相关资料，确认后再回复您。';
   try{
-    await wait(()=>getRender()&&getBound(),'React native handshake');
-    await window.activate(await window.current(getBound()));
-    await wait(async()=>!!(await window.getAppWindow(target)),'fixture foreground after host startup');
+    const fixture=await window.get({pid:target.pid,title:'OpenDesk R2.3 Test Chat'});
+    assert(fixture.exePath===target.exePath&&(!getBound()||fixture.handle===getBound().handle),'Owned fixture changed at startup');
+    // The IDE or UI host may regain focus during startup. Prepare the owned
+    // fixture once, before the first test input, then recognize any loss.
+    if((await window.getAppWindow(target))?.handle!==fixture.handle){
+      await window.activate(await window.current(fixture));
+    }
+    await wait(async()=>(await window.getAppWindow(target))?.handle===fixture.handle,'fixture foreground after host startup',5000);
     await observe();await idle();
+    await wait(()=>getRender()&&getBound()?.handle===fixture.handle,'React native handshake');
+    await pressReact('知识库','radioButton',{action:'select'});
+    await wait(()=>getRender()?.tab==='knowledge','Knowledge tab selected before arrival');
+    const initialRequests=requests().length;
     await message(question);
     check('native-message-identity',getRender().binding.pid===target.pid&&getRender().binding.customerId==='t1'&&getRender().latestText===question,getRender());
-    const request=await query();
+    const request=await nextQuery(initialRequests);
+    check('automatic-query-on-another-tab',getRender().tab==='knowledge',{requestId:request.requestId,tab:getRender().tab});
+    await shot('query-dispatched-on-knowledge-tab');
+    await pressReact('推荐回复','radioButton',{action:'select'});
+    await wait(()=>getRender()?.tab==='reply','Return to recommendation after dispatch');
     if(expectedError){
       await wait(()=>events().some(r=>r.type==='ai-result'&&r.requestId===request.requestId),'bound failure result');
       const result=events().find(r=>r.type==='ai-result'&&r.requestId===request.requestId);
       await wait(async()=>{
         const nodes=OpenDeskSupportNative.nodes(await tree(await assistant()));
-        return nodes.some(n=>n.role==='button'&&n.name==='获取 AI 知识建议'&&n.enabled===true)&&
+        return nodes.some(n=>n.role==='button'&&n.name==='更多操作'&&n.enabled===true)&&
+          !nodes.some(n=>n.role==='button'&&n.name==='重新查知识')&&
           nodes.some(n=>n.role==='checkbox'&&n.name?.startsWith('人工核实：'))&&
           !nodes.some(n=>n.role==='checkbox'&&n.name?.startsWith('知识建议：'));
       },'React returned to safe review after failure');
@@ -265,6 +325,12 @@
       check('controlled-failure-no-retry',requests().length===1,{requests:requests().length});
       check('controlled-failure-no-send',(await File.readJSON(File.join(evidence,'fixture-oracle.json'))).sendActions===0,{});
       await shot('01-controlled-query-failure');
+      await act('support.contact.t2',{action:'invoke'});await observe();await idle();
+      await wait(()=>getRender()?.binding.customerId==='t2'&&adapter.current?.binding.customerId==='t2','other session observed');
+      await returnWithoutReplay(1);
+      await shot('query-backlog-no-replay');
+      await click('打开设置');
+      await checkDraftOnlySettings();
       completed=true;return;
     }
     const wire=await response(request);
@@ -273,22 +339,19 @@
     check('real-generated-route',wire.httpStatus===200&&wire.provider==='openai-compatible'&&wire.modelCallCounts?.total_provider_requests>0&&wire.rewriteStatus==='completed',wire);
     await File.writeJSON(File.join(evidence,'ai-card-ax.json'),await tree(await assistant()));
     await shot('01-ai-recommendation');
-    await click('审核依据 '+request.requestId);
+    await click('查看来源 · 版本 1');
     const reviewTree=await tree(await assistant());
     await File.writeJSON(File.join(evidence,'source-review-expanded-ax.json'),reviewTree);
     await shot('01a-source-review-expanded');
-    const reviewNodes=OpenDeskSupportNative.nodes(await sectionText('审核元数据 '+request.requestId));
+    const reviewNodes=OpenDeskSupportNative.nodes(await sectionText('版本 1的来源'));
     const contains=(nodes,text)=>nodes.some(n=>(n.name||'').includes(text)||(typeof n.value==='string'&&n.value.includes(text)));
-    check('source-review-request-project',contains(reviewNodes,request.requestId)&&contains(reviewNodes,'版本、生效期及适用条件'),{requestId:request.requestId});
-    const sourceControls=OpenDeskSupportNative.nodes(reviewTree).filter(n=>n.role==='button'&&n.name?.startsWith('展开来源 '));
-    assert(sourceControls.length===1,'Expected one actual source control');
-    await click(sourceControls[0].name);
-    const originalTree=await sectionText('来源原文 '+sourceControls[0].name.split(' ')[1]+' '+request.requestId);
+    check('source-review-request-project',contains(reviewNodes,'版本、生效期和适用条件'),{requestId:request.requestId});
+    const sourceSections=OpenDeskSupportNative.nodes(reviewTree).filter(n=>n.role==='group'&&n.name==='来源原文');
+    assert(sourceSections.length===1,'Opening review should expose one candidate-specific source immediately');
+    const originalTree=await sectionText(sourceSections[0].name);
     await File.writeJSON(File.join(evidence,'source-review-ax.json'),originalTree);
     check('source-original-ax-readable',contains(OpenDeskSupportNative.nodes(originalTree),'可以选的类型还挺全的'),{requestId:request.requestId});
     await shot('01b-source-original-review');
-    await click('审核依据 '+request.requestId);
-
     await click(/^知识建议：/,'checkbox');
     check('human-selected-ai',getRender().replyText===generated,getRender());
     await click('编辑选中回复');
@@ -297,7 +360,7 @@
     await wait(()=>getRender()?.replyText===intended,'React committed actual native edit');
     const edited=getRender().replyText;
     check('human-edit-react-committed',edited===intended,getRender());
-    const refresh=await query();
+    const refresh=await recheck();
     check('requery-keeps-human-while-waiting',getRender().replyText===intended,getRender());
     await response(refresh);
     await wait(()=>events().some(r=>r.type==='ai-result'&&r.requestId===refresh.requestId),'new version delivered');
@@ -328,12 +391,13 @@
     await click('→ 填入聊天草稿');
     await wait(()=>getRender()?.receipt?.includes('refused'),'existing human draft refused');
     check('ai-cannot-overwrite-human-draft',(await parsed()).draft===manual,getRender());
-    await act('support.clear-draft',{action:'invoke'});await observe();await idle();
     // Inflight changes happen only after actual Host dispatch, not while the
-    // query is still waiting to read the native conversation.
+    // query is still waiting to read the native conversation. Keep the existing
+    // human chat draft throughout and read every fixture session independently.
     for(const scenario of ['new-message','customer-switch','pause']){
       const beforeInvalidation=getRender().replyText;
-      const pending=await query();
+      const pending=await recheck();
+      const previous=requests().length;
       if(scenario==='new-message')await message(question);
       if(scenario==='customer-switch'){
         await act('support.contact.t2',{action:'invoke'});await observe();await idle();
@@ -343,21 +407,23 @@
         await click('暂停观察');
         await wait(()=>adapter.current?.reason==='已暂停观察'&&!adapter.current.observing,'explicit pause');
       }
-      await response(pending);await sleep(400);await idle();
-      const stalePublished=events().some(r=>r.type==='ai-result'&&r.requestId===pending.requestId);
-      check('inflight-'+scenario+'-drops-result',!stalePublished&&(scenario==='pause'?getRender().replyText===beforeInvalidation:getRender().replyText===safe),{requestId:pending.requestId,render:getRender()});
-      if(scenario==='customer-switch'){
-        await act('support.contact.t1',{action:'invoke'});await observe();await idle();
+      await assertDiscarded(scenario,pending,scenario==='customer-switch'?'t2':'t1',
+        scenario==='pause'?beforeInvalidation:scenario==='customer-switch'?safe:null,manual);
+      if(scenario==='customer-switch')await returnWithoutReplay(previous);
+      if(scenario==='new-message'||scenario==='customer-switch'){
+        if(scenario==='customer-switch')await message(question);
+        const current=await nextQuery(previous);
+        await wait(()=>events().some(r=>r.type==='ai-result'&&r.requestId===current.requestId),'current turn result after invalidation');
       }
       if(scenario==='pause'){await click('恢复观察');await observe();await idle();}
     }
-    const pending=await query();await click('打开设置');
+    const pending=await recheck();await click('打开设置');
     await click('原生窗口授权','checkbox',false);
     await wait(()=>adapter.current?.reason==='观察授权已撤销'&&!adapter.current.observing,'explicit authorization revocation');
     await observe();
     check('revocation-persists',adapter.current.reason==='观察授权已撤销'&&!adapter.current.observing,adapter.current);
-    await response(pending);await sleep(300);await idle();
-    check('inflight-revoke-drops-result',!events().some(r=>r.type==='ai-result'&&r.requestId===pending.requestId)&&!adapter.current.observing,{requestId:pending.requestId,render:getRender()});
+    await assertDiscarded('revoke',pending,'t1',null,manual);
+    await checkDraftOnlySettings();
     completed=true;
   }catch(error){results.push({id:'gate-completion',status:'FAIL',error:String(error),code:error.code,actionState:error.actionState});throw error;}
   finally{await File.writeJSON(File.join(evidence,'ai-native-results.json'),{status:completed?'PASS':'FAIL',results});}

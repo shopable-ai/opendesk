@@ -18,26 +18,32 @@ export function ProductImage({product,index=0,className=''}:{product:Product;ind
   const url=(asset?.data as {dataUrl?:string|null}|undefined)?.dataUrl;
   return <img className={className} src={url||productArt(product,index)} alt={product.name+' · '+(product.images[index]?.label||'无关联图片')+(url?'（本地资料，待核实）':'（演示 SVG 示意）')} loading="lazy"/>;
 }
+export async function copyText(value:string, container:HTMLElement=document.body){
+  try{
+    if(navigator.clipboard?.writeText){
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  }catch{ /* file:// or clipboard permission denied: try an in-page copy */ }
+  if(!container.isConnected)return false;
+  const previousFocus=document.activeElement;
+  const field=document.createElement('textarea');
+  field.value=value;
+  field.readOnly=true;
+  field.style.cssText='position:fixed;left:-9999px;top:-9999px;opacity:0';
+  container.appendChild(field);
+  field.select();
+  try{return document.execCommand('copy');}
+  catch{return false;}
+  finally{
+    field.remove();
+    if(previousFocus instanceof HTMLElement&&document.activeElement===document.body)previousFocus.focus({preventScroll:true});
+  }
+}
 export function useCopy(){
   const {dispatch}=useActiveContext();
   return async (value:string,label:string)=>{
-    let copied=false;
-    try{
-      if(navigator.clipboard?.writeText){
-        await navigator.clipboard.writeText(value);
-        copied=true;
-      }
-    }catch{ /* file:// or clipboard permission denied: try an in-page copy */ }
-    if(!copied){
-      const field=document.createElement('textarea');
-      field.value=value;
-      field.readOnly=true;
-      field.style.cssText='position:fixed;left:-9999px;top:-9999px;opacity:0';
-      document.body.appendChild(field);
-      field.select();
-      try{ copied=document.execCommand('copy'); }catch{ copied=false; }
-      field.remove();
-    }
+    const copied=await copyText(value);
     dispatch({type:'TOAST',message:copied?label+'已复制':'复制失败：请手动选择文字'});
   };
 }

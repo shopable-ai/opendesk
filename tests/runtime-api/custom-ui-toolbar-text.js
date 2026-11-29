@@ -1,5 +1,5 @@
 // From repository root (paired development bundle):
-// ./dist/OpenDesk.app/Contents/MacOS/opendesk -ui -script tests/runtime-api/custom-ui-toolbar-text.js -console-mode script -log-dir .runtime/tests/custom-ui-toolbar-text/run
+// ./dist/opendesk -ui -script tests/runtime-api/custom-ui-toolbar-text.js -console-mode script -log-dir .runtime/tests/custom-ui-toolbar-text/run
 // Only own native windows; no external app lookup, keyboard or clipboard input.
 // Set OPENDESK_TOOLBAR_TEXT_CAPTURE=1 to also capture the own-window states.
 const root=File.join(File.cwd(),'.runtime/tests/custom-ui-toolbar-text');

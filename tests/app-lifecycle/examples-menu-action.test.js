@@ -8,35 +8,68 @@ const vm = require('node:vm');
 
 const repo = path.resolve(__dirname, '..', '..');
 const manifest = JSON.parse(fs.readFileSync(path.join(repo, 'apps', 'opendesk', 'opendesk.app.json'), 'utf8'));
-const controllerFile = path.join(repo, 'apps', 'opendesk', 'app-controller.js');
-vm.runInThisContext(fs.readFileSync(controllerFile, 'utf8'), {filename: controllerFile});
-const ProductAppController = globalThis.OpenDeskProductAppController;
+const resources = [
+  {id: 'open-api-docs', action: 'opendesk.api-docs', labelKey: 'menu.apiDocs', label: 'API 文档'},
+  {id: 'open-examples', action: 'opendesk.examples', labelKey: 'menu.examples', label: '示例代码'},
+];
 
-test('official tray exposes API docs immediately after Examples in the resource group', () => {
-  const menu = manifest.tray.menu;
-  const examplesIndex = menu.findIndex(item => item && item.action === 'opendesk.examples');
-  const apiDocsIndex = menu.findIndex(item => item && item.action === 'opendesk.api-docs');
-  assert.ok(examplesIndex > 0, 'opendesk.examples must be present in the official tray menu');
-  assert.equal(menu[examplesIndex].labelKey, 'menu.examples');
-  assert.equal(menu[examplesIndex].label, '示例代码');
-  assert.equal(menu[examplesIndex - 1].type, 'separator', 'Resources must stay separate from execution and operations actions');
-  assert.equal(apiDocsIndex, examplesIndex + 1, 'API docs must be immediately after Examples');
-  assert.equal(menu[apiDocsIndex].labelKey, 'menu.apiDocs');
-  assert.equal(menu[apiDocsIndex].label, 'API 文档');
+test('the manifest preserves both stable resource item IDs and Official Shell actions', () => {
+  for (const resource of resources) {
+    const items = manifest.tray.menu.filter(item => item.id === resource.id || item.action === resource.action);
+    assert.equal(items.length, 1, resource.id);
+    for (const key of Object.keys(resource)) assert.equal(items[0][key], resource[key]);
+  }
 });
 
-test('resource actions are delegated to the existing Official Shell action router', async () => {
+test('both resource menu actions surface missing destinations and failed openers', async () => {
   const activations = [];
-  const controller = ProductAppController.create({
-    appRuntime: {onAction() {}},
-    runner: {async open() {}},
-    assistant: {async open() {}},
+  const notices = [];
+  const appRuntime = {onAction() {}};
+  const context = vm.createContext({
+    File: {join: path.posix.join, path: path.posix.resolve, ensureDir() {}},
+    System: {getEnv: name => name === 'OPENDESK_APP_DATA_DIR' ? '/app-data' : '', getExecutablePath: () => '/opendesk'},
+    Execution: {scriptDir: '/opendesk-app', workdir: '/opendesk-app'},
+    automation: {app: appRuntime},
+    OpenDeskFlowRunner: {createApp() {}},
+    ui: {async toast(message) { notices.push(message); }},
+    console: {log() {}, error() {}},
+  });
+  for (const file of ['flow-runner.js', 'app-controller.js']) {
+    const filename = path.join(repo, 'apps', 'opendesk', file);
+    vm.runInContext(fs.readFileSync(filename, 'utf8'), context, {filename});
+  }
+
+  let failOpen = false;
+  const officialShell = {
+    getAction(id) {
+      const resource = resources.find(item => item.action === id);
+      return resource ? {title: resource.label, visible: true} : null;
+    },
+    async activate(id) {
+      activations.push(id);
+      if (failOpen) throw Object.assign(new Error('Open failed'), {stderr: 'Browser unavailable'});
+      return {status: 'pending', message: this.getAction(id).title + '暂不可用。'};
+    },
+  };
+  const controller = context.OpenDeskProductAppController.create({
+    appRuntime,
+    flowRunner: context.OpenDeskProductFlowRunner.create({officialShell}),
     schedulerCenter: {async open() {}, async openCreate() {}},
-    officialShell: {async activate(id) { activations.push(id); }},
+    about: {async open() {}},
+    officialShell,
     logger: {error() {}},
   });
 
-  assert.equal(await controller.dispatch({id: 'opendesk.examples', source: 'tray-menu'}), true);
-  assert.equal(await controller.dispatch({id: 'opendesk.api-docs', source: 'tray-menu'}), true);
-  assert.deepEqual(activations, ['opendesk.examples', 'opendesk.api-docs']);
+  for (const resource of resources) {
+    const item = manifest.tray.menu.find(entry => entry.id === resource.id);
+    const event = {id: item.action, source: 'tray-menu'};
+    failOpen = false;
+    assert.equal(await controller.dispatch(event), true);
+    assert.equal(notices.at(-1), resource.label + '暂不可用。');
+    failOpen = true;
+    assert.equal(await controller.dispatch(event), true);
+    assert.equal(notices.at(-1), '无法打开参考资料：' + resource.label + ' · Browser unavailable');
+  }
+  assert.deepEqual(activations, resources.flatMap(resource => [resource.action, resource.action]));
+  assert.equal(notices.length, 4);
 });

@@ -88,6 +88,7 @@ internal abstract class Surface : IDisposable
 			// destroy the native window so teardown cannot retain it accidentally.
 			if(!Closed&&CloseReason.Length==0&&J.S(Spec,"appCloseBehavior")=="hide") {
 				eventArgs.Cancel=true;Form.Hide();Revision++;Native.DwmFlush();
+				Emit("appWindowHidden",reason:"user");
 			}
 		};
         Form.FormClosed+=(_,_)=>OnClosed();

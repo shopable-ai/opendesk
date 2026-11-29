@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const controller = readFileSync(
-  path.resolve(here, '../../apps/opendesk/assistant/controller.js'),
+  path.resolve(here, '../../apps/ai-assistant/controller.js'),
   'utf8',
 );
 

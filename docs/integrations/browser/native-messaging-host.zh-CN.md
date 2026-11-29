@@ -6,6 +6,8 @@
 
 适用：`shopable-ai/opendesk` 的 `opendesk browser` 子命令及 `shopable-ai/opendesk-browser` 的现有 Chrome 扩展。
 
+日常连接、目录工作区和旧版授权撤销请先看[桌面菜单使用指南](desktop-browser-connection.zh-CN.md)。
+
 > **R17 当前增量：** 裸 `opendesk browser` 现用于当前目录直连，`opendesk browser dev [dir]` 与 Node `opendesk-dev [dir]` 共用一个 Resolver；新增多来源协商，旧 Go 单文件、长期 Workspace 和高级 MCP 保持独立。此文其余 R1 安装/单 Provider 介绍保留历史口径。直接使用见 [R17 说明](local-directory-cli-r17.zh-CN.md)。架构前置审计见 Browser 仓库 `docs/architecture/browser-framework/opendesk-native-takeover-r1.zh-CN.md`。
 
 ## 同一安装的多个 Chrome Profile 与扩展（2026-11-04，Mac 开发实现）

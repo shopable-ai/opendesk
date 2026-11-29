@@ -64,6 +64,26 @@ func (f *fakeMainThreadNative) RunMain(ctx context.Context) error {
 	return f.runMain(ctx)
 }
 
+type fakeReopenNative struct {
+	fakeMainThreadNative
+	startErr error
+	ready    bool
+}
+
+func (f *fakeReopenNative) Start(ctx context.Context, handler func(string, string)) error {
+	if f.startErr != nil {
+		return f.startErr
+	}
+	return f.fakeNative.Start(ctx, handler)
+}
+
+func (f *fakeReopenNative) reopenReady() bool { return f.ready }
+
+func (f *fakeReopenNative) Teardown(ctx context.Context) error {
+	f.ready = false
+	return f.fakeNative.Teardown(ctx)
+}
+
 func (f *blockingStartNative) Start(ctx context.Context, handler func(string, string)) error {
 	close(f.entered)
 	<-f.release
@@ -146,6 +166,48 @@ func TestShellStateAndRepeatedQuit(t *testing.T) {
 	}
 }
 
+func TestShellNativeQuitGuard(t *testing.T) {
+	for _, source := range []string{"tray-menu", "window-menu"} {
+		t.Run(source, func(t *testing.T) {
+			shell, native := shellFixture(t)
+			defer shell.Teardown()
+			var events []ActionEvent
+			if err := shell.BindActionSink(func(event ActionEvent) error {
+				events = append(events, event)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			sendQuit := func() {
+				if source == "tray-menu" {
+					native.handler(ActionQuit, source)
+				} else if err := shell.RequestUserQuit(source); err != nil {
+					t.Fatal(err)
+				}
+			}
+			shell.SetUserQuitGuard(true)
+			sendQuit()
+			want := []ActionEvent{{ID: ActionUserQuitRequested, Source: source}}
+			if shell.State() != StateRunning || !reflect.DeepEqual(events, want) {
+				t.Fatalf("guarded quit: state=%s events=%+v", shell.State(), events)
+			}
+			shell.SetUserQuitGuard(false)
+			sendQuit()
+			if shell.State() != StateQuitting || !reflect.DeepEqual(events, want) {
+				t.Fatalf("unguarded quit: state=%s events=%+v", shell.State(), events)
+			}
+		})
+	}
+	t.Run("explicit quit bypasses guard", func(t *testing.T) {
+		shell, _ := shellFixture(t)
+		defer shell.Teardown()
+		shell.SetUserQuitGuard(true)
+		if err := shell.RequestQuit(); err != nil || shell.State() != StateQuitting {
+			t.Fatalf("explicit quit: state=%s err=%v", shell.State(), err)
+		}
+	})
+}
+
 func TestShellRunMainRejectsUnexpectedLiveMainLoopReturn(t *testing.T) {
 	manifest, err := ParseManifest([]byte(validManifestJSON()))
 	if err != nil {
@@ -165,6 +227,108 @@ func TestShellRunMainRejectsUnexpectedLiveMainLoopReturn(t *testing.T) {
 	if !errors.Is(shell.TerminalError(), ErrMainLoopReturned) {
 		t.Fatalf("terminal error=%v, want %v", shell.TerminalError(), ErrMainLoopReturned)
 	}
+}
+
+func TestShellNoTrayFinderReopenAndGuardedQuit(t *testing.T) {
+	ctx := context.Background()
+	native := &fakeReopenNative{}
+	shell := noTrayShell(t, native)
+	if err := shell.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if native.started != 1 || shell.ReopenNativeReady() {
+		t.Fatal("registration must start the host without marking its loop ready")
+	}
+	native.handler(ActionOpen, "finder-reopen")
+	var events []ActionEvent
+	if err := shell.BindActionSink(func(event ActionEvent) error {
+		events = append(events, event)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	shell.SetUserQuitGuard(true)
+	native.runMain = func(context.Context) error {
+		native.ready = true // Simulate native dispatch on the main loop.
+		if !shell.ReopenNativeReady() {
+			t.Fatal("main-loop dispatch did not enable reopen")
+		}
+		native.handler(ActionOpen, "finder-reopen")
+		native.handler(ActionQuit, "os-quit")
+		if shell.State() != StateRunning {
+			t.Fatal("guarded OS quit stopped the Shell before confirmation")
+		}
+		if err := shell.RequestQuit(); err != nil {
+			t.Fatal(err)
+		}
+		if shell.ReopenNativeReady() {
+			t.Fatal("quitting Shell still reports ready")
+		}
+		native.handler(ActionOpen, "finder-reopen")
+		return nil
+	}
+	if err := shell.RunMain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := []ActionEvent{{ID: ActionOpen, Source: "finder-reopen"}, {ID: ActionUserQuitRequested, Source: "os-quit"}}
+	if !reflect.DeepEqual(events, want) || native.activate != 1 {
+		t.Fatalf("events=%v, activated=%d, want %v and one activation", events, native.activate, want)
+	}
+}
+
+func TestShellFinderReopenFailureKeepsScriptFallback(t *testing.T) {
+	ctx := context.Background()
+	for _, name := range []string{"register", "run error", "unexpected run return"} {
+		t.Run(name, func(t *testing.T) {
+			native := &fakeReopenNative{}
+			switch name {
+			case "register":
+				native.startErr = errors.New("delegate registration failed")
+			case "run error":
+				native.runMain = func(context.Context) error { return errors.New("main loop unavailable") }
+			}
+			shell := noTrayShell(t, native)
+			if err := shell.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := shell.RunMain(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if shell.ReopenNativeReady() || shell.State() != StateRunning || shell.TerminalError() != nil || native.teardown != 1 {
+				t.Fatalf("reopen ready=%v, state=%s, terminal error=%v, teardowns=%d", shell.ReopenNativeReady(), shell.State(), shell.TerminalError(), native.teardown)
+			}
+			if native.handler != nil {
+				native.handler(ActionOpen, "finder-reopen")
+				native.handler(ActionQuit, "os-quit")
+			}
+			if err := shell.Activate("second-instance"); err != nil {
+				t.Fatal(err)
+			}
+			var events []ActionEvent
+			if err := shell.BindActionSink(func(event ActionEvent) error { events = append(events, event); return nil }); err != nil {
+				t.Fatal(err)
+			}
+			want := []ActionEvent{{ID: ActionOpen, Source: "second-instance"}}
+			if !reflect.DeepEqual(events, want) {
+				t.Fatalf("script fallback events=%v, want %v", events, want)
+			}
+		})
+	}
+}
+
+func noTrayShell(t *testing.T, native NativeHost) *Shell {
+	t.Helper()
+	manifest, err := ParseManifest([]byte(validManifestJSON()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.Tray = TrayManifest{}
+	shell, err := New(manifest, native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = shell.Teardown() })
+	return shell
 }
 
 func TestShellRunMainAllowsExplicitShutdown(t *testing.T) {

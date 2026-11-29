@@ -41,6 +41,7 @@ enum {
 int32_t opendesk_ax_is_process_trusted(void);
 
 uintptr_t opendesk_ax_create_application(int32_t pid);
+int32_t opendesk_ax_enable_renderer_accessibility(uintptr_t token, double timeout_seconds);
 uintptr_t opendesk_ax_retain_element(uintptr_t element);
 void opendesk_ax_release_element(uintptr_t element);
 

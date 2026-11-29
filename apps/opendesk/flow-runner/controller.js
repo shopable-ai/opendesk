@@ -233,7 +233,11 @@
           </div>
           <p id="entryCount" class="count">${entries.length} 个流程</p>
         </header>
-        <p id="flowRunnerStatus" class="status">${escapeHTML(state.statusMessage || defaultStatus)}</p>
+        <div class="status-area">
+          <p id="flowRunnerStatus" class="status" role="status">${escapeHTML(state.statusMessage || defaultStatus)}</p>
+          ${state.runtimeLogAvailable ? '<button id="openRuntimeLog" data-opendesk-dialog-focus>运行日志</button>' : ''}
+          ${state.permissionsAvailable ? '<button id="openSystemPermissions" hidden>打开系统权限</button>' : ''}
+        </div>
 
         <p id="loadingTitle" class="state-title${loadingVisible ? '' : ' is-hidden'}">正在加载流程…</p>
         <p id="loadingHelp" class="state-help${loadingVisible ? '' : ' is-hidden'}">正在读取自动化目录，请稍候。</p>
@@ -278,6 +282,7 @@
     *{box-sizing:border-box} main{height:100vh;padding:18px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
     header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px} .title{display:block;font-size:20px;margin:0 0 5px}.subtle{margin:0;color:#a8a8a8;font-size:12px;max-width:620px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.count{margin:0;color:#b9b9b9;white-space:nowrap}
     .status{margin:0;padding:9px 10px;border:1px solid #3a3a3a;border-radius:7px;background:#202020;color:#d7d7d7;font-size:12px;min-height:36px}
+    .status-area{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.status-area .status{flex:1 1 18em;overflow-wrap:anywhere}.status-area button:focus-visible{outline:2px solid #8eb9ff;outline-offset:2px}
     .state-title{margin:54px 0 0;text-align:center;font-size:18px;font-weight:700}.state-help{margin:0 auto;text-align:center;color:#aaa;max-width:520px;line-height:1.5}.state-action{align-self:center}.error-title{color:#ffb7b7}.error-message{color:#d9a2a2}
     .list-grid{flex:1;min-height:0;overflow-y:auto}.list-header,.list-row{display:grid;grid-template-columns:34px 36px minmax(0,1fr) 40px 34px 34px 34px;gap:0 8px;align-items:center;min-width:0}.list-header{position:sticky;top:0;z-index:1;background:#171717}.list-row{min-height:48px}.column-head{margin:0;padding:0 0 6px;color:#8e8e8e;font-size:11px;border-bottom:1px solid #373737}.select{grid-column:1;width:16px;height:16px;margin:0 0 0 8px}.index{grid-column:2}.name{grid-column:3}.run{grid-column:4}.up{grid-column:5}.down{grid-column:6}.delete{grid-column:7}.index,.name{margin:0;min-height:48px;display:flex;align-items:center;border-bottom:1px solid #303030}.index{color:#aaa}.name{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.name[data-icon="doc.text.fill"]::before{content:"";flex:0 0 auto;width:14px;height:17px;margin-right:8px;border:1.5px solid #aab2bd;border-radius:2px;background:linear-gradient(#aab2bd,#aab2bd) 3px 5px/7px 1px no-repeat,linear-gradient(#aab2bd,#aab2bd) 3px 9px/7px 1px no-repeat,linear-gradient(#aab2bd,#aab2bd) 3px 13px/5px 1px no-repeat}.run,.order,.delete{margin:7px 0}.order,.delete{width:34px;padding:0}.delete:hover:not(:disabled){background:#482a2a;border-color:#815050;color:#ffd7d7}
     button{border:1px solid #505050;border-radius:7px;background:#303030;color:#f4f4f4;padding:7px 10px;font:inherit}button:not(:disabled){cursor:pointer}button:hover:not(:disabled){background:#3b3b3b;border-color:#666}button:disabled{opacity:.38}.icon-button{position:relative;box-sizing:border-box;width:34px;height:34px;min-width:34px;min-height:34px;padding:0;display:inline-flex;align-items:center;justify-content:center;font-size:0}.icon-button::before{font-size:16px;line-height:1}.icon-button[data-icon="play.fill"]::before{content:"▶";transform:translateX(1px)}.icon-button[data-icon="stop.fill"]::before{content:"■";font-size:14px}.icon-button[data-icon="arrow.clockwise"]::before{content:"↻"}.icon-button[data-icon="arrow.counterclockwise"]::before{content:"↺"}.icon-button[data-icon="xmark"]::before{content:"×";font-size:20px}.icon-button[data-icon="square.and.arrow.up"]::before{content:"↑"}.icon-button[data-icon="square.and.arrow.down"]::before{content:"↓"}.icon-button[data-icon="folder.fill"]::before{content:"";width:18px;height:13px;border-radius:2px;background:currentColor;clip-path:polygon(0 18%,34% 18%,43% 0,100% 0,100% 100%,0 100%)}.icon-button[data-icon="trash.fill"]::before{content:"";width:11px;height:12px;margin-top:3px;border:1.5px solid currentColor;border-top:0;border-radius:0 0 2px 2px}.icon-button[data-icon="trash.fill"]::after{content:"";position:absolute;left:10px;top:9px;width:14px;height:5px;background:linear-gradient(currentColor,currentColor) center top/6px 1.5px no-repeat,linear-gradient(currentColor,currentColor) center 3px/14px 1.5px no-repeat}.primary{background:#245fbe;border-color:#3474d6}.is-hidden{display:none!important}
@@ -302,6 +307,7 @@
     const hideListOnClose = settings.hideListOnClose === true;
     const closeListOnFlowRunnerExit = settings.closeListOnFlowRunnerExit === true;
     const onLogicalAction = typeof settings.onLogicalAction === 'function' ? settings.onLogicalAction : null;
+    const {openRuntimeLog, openPermissions, failureFeedback} = settings;
 
     if (!file || typeof file.join !== 'function' || typeof file.path !== 'function'
       || typeof file.stat !== 'function' || typeof file.listDir !== 'function'
@@ -342,6 +348,7 @@
     let selectorVisible = false;
     let selectorSequence = 0;
     let statusMessage = '';
+    let statusPermission = false;
     let pendingDeleteKey = null;
     let runPromise = null;
     let activeRun = null;
@@ -652,6 +659,8 @@
         viewState: viewState(),
         runnableRoot: root,
         statusMessage,
+        runtimeLogAvailable: !!openRuntimeLog,
+        permissionsAvailable: !!openPermissions,
         pendingDeleteKey,
         rowCapacity: listRowCapacity,
       };
@@ -704,11 +713,13 @@
       } catch (_) {}
     }
 
-    function setListStatus(message) {
+    function setListStatus(message, permission = false) {
       statusMessage = String(message || '');
+      statusPermission = permission;
       return queueUIUpdate(async () => {
         if (!listWindow) return;
         await safeControlUpdate('flowRunnerStatus', {text: statusMessage || defaultStatusMessage()});
+        if (openPermissions) await safeControlUpdate('openSystemPermissions', {visible: statusPermission});
       });
     }
 
@@ -735,6 +746,7 @@
       await safeControlUpdate('rootStatus', {text: rootText});
       await safeControlUpdate('entryCount', {text: `${entries.length} 个流程`});
       await safeControlUpdate('flowRunnerStatus', {text: statusMessage || defaultStatusMessage()});
+      if (openPermissions) await safeControlUpdate('openSystemPermissions', {visible: statusPermission});
 
       await safeControlUpdate('loadingTitle', {visible: loadingVisible, classes: ['state-title']});
       await safeControlUpdate('loadingHelp', {visible: loadingVisible, classes: ['state-help']});
@@ -838,6 +850,16 @@
       return file.join.apply(file, parts);
     }
 
+    function setRunFailure(entry, error, blockedBeforeStart) {
+      const name = entry ? entryDisplayName(entry) : '';
+      const normalized = normalizeError(error, 'Command.run');
+      if (failureFeedback) {
+        const feedback = failureFeedback(name, error, blockedBeforeStart);
+        return setListStatus(feedback.text, !!feedback.permission);
+      }
+      return setListStatus(name ? `运行失败：${name}。队列已停止。 ${normalized.message}` : `运行失败：${normalized.message}`);
+    }
+
     async function executeQueue(queue, source) {
       const controller = new Abort();
       const run = activeRun = {
@@ -852,6 +874,7 @@
       await closeSelector();
       await syncUI();
       let outcome = {status: 'succeeded', completed: 0, total: queue.length};
+      let failure = null;
 
       try {
         for (let index = 0; index < queue.length; index++) {
@@ -860,40 +883,43 @@
             break;
           }
           const entry = queue[index];
-          if (entry.kind === 'flow') {
-            if (entry.state !== 'ready') {
-              const error = new Error(`Flow 当前不可运行：${entryDisplayName(entry)}（${entry.state || 'blocked'}）`);
-              error.code = entry.state === 'needs-activation' ? 'needs_activation' : 'flow_blocked';
-              throw error;
-            }
-          } else {
-            const info = file.stat(entry.path);
-            if (!info || info.type !== 'file') {
-              const error = new Error(`自动化条目已不存在：${entryDisplayName(entry)}`);
-              error.code = 'FILE_NOT_FOUND';
-              throw error;
-            }
-          }
-          run.index = index;
-          run.current = entry;
-          const logDir = nextRunLogDir(entryDisplayName(entry));
-          file.ensureDir(logDir);
-          await setListStatus(`正在运行 ${index + 1}/${queue.length}：${entryDisplayName(entry)}`);
-          await syncUI();
-          logRecord('FLOW_RUNNER_RUN_START', {
-            source,
-            index: index + 1,
-            total: queue.length,
-            entry: entryDisplayName(entry),
-            entryKey: entry.name,
-            entryPath: entry.path,
-            logDir,
-          });
-
+          let blockedBeforeStart = true;
+          let logDir = '';
           try {
+            if (entry.kind === 'flow') {
+              if (entry.state !== 'ready') {
+                const error = new Error(`Flow 当前不可运行：${entryDisplayName(entry)}（${entry.state || 'blocked'}）`);
+                error.code = entry.state === 'needs-activation' ? 'needs_activation' : 'flow_blocked';
+                throw error;
+              }
+            } else {
+              const info = file.stat(entry.path);
+              if (!info || info.type !== 'file') {
+                const error = new Error(`自动化条目已不存在：${entryDisplayName(entry)}`);
+                error.code = 'FILE_NOT_FOUND';
+                throw error;
+              }
+            }
+            run.index = index;
+            run.current = entry;
+            logDir = nextRunLogDir(entryDisplayName(entry));
+            file.ensureDir(logDir);
+            await setListStatus(`正在运行 ${index + 1}/${queue.length}：${entryDisplayName(entry)}`);
+            await syncUI();
+            logRecord('FLOW_RUNNER_RUN_START', {
+              source,
+              index: index + 1,
+              total: queue.length,
+              entry: entryDisplayName(entry),
+              entryKey: entry.name,
+              entryPath: entry.path,
+              logDir,
+            });
+
             const args = entry.kind === 'flow'
               ? ['flow', 'run', entry.installId, '-log-dir', logDir]
               : ['-script', entry.path, '-console-mode', 'script', '-log-dir', logDir];
+            blockedBeforeStart = false;
             const result = await command.run(executable, args, {
               cwd: execution.workdir,
               timeout: 0,
@@ -931,6 +957,7 @@
               status: 'failed', completed: index, total: queue.length,
               failedEntry: entryDisplayName(entry), error: normalized,
             };
+            failure = {entry, error, blockedBeforeStart};
             logError(error, 'Command.run', {
               source,
               index: index + 1,
@@ -949,7 +976,7 @@
         } else if (outcome.status === 'canceled') {
           await setListStatus(`已停止；剩余流程不会继续执行。已完成 ${outcome.completed}/${outcome.total}。`);
         } else {
-          await setListStatus(`运行失败：${outcome.failedEntry}。队列已停止。${outcome.error ? ' ' + outcome.error.message : ''}`);
+          await setRunFailure(failure.entry, failure.error, failure.blockedBeforeStart);
         }
         return clone(outcome);
       } finally {
@@ -985,7 +1012,7 @@
           const normalized = logError(error, 'FlowRunner.executeQueue', {source});
           const outcome = {status: 'failed', completed: 0, total: normalizedQueue.length, error: normalized};
           lastOutcome = clone(outcome);
-          return setListStatus(`运行失败：${normalized.message}`).then(() => outcome);
+          return setRunFailure(null, error, false).then(() => outcome);
         })
         .finally(async () => {
           try {
@@ -1273,6 +1300,15 @@
     }
 
     async function bindListWindow(window) {
+      if (openRuntimeLog) {
+        bind(window, 'openRuntimeLog', () => openRuntimeLog(async () => {
+          // App Shell can show the prepared main window directly.
+          if (closed || listWindow !== window) return;
+          const current = await window.getState();
+          if (current.visible && !closed && listWindow === window) await window.show();
+        }));
+      }
+      if (openPermissions) bind(window, 'openSystemPermissions', openPermissions);
       bind(window, 'runSelected', async () => {
         await captureSelection(window);
         const queue = entries.filter(entry => selectedEntryKeys.has(entry.name));

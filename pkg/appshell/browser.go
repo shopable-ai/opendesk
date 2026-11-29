@@ -5,11 +5,7 @@ import (
 	"errors"
 )
 
-const (
-	ActionBrowserStatus        = "opendesk.browser.status"
-	ActionBrowserProjectAdd    = "opendesk.browser.project.add"
-	ActionBrowserProjectRevoke = "opendesk.browser.project.revoke"
-)
+const ActionBrowserStatus = "opendesk.browser.status"
 
 // BrowserPromptHost returns native user choices only. The Browser owner validates grants.
 type BrowserPromptHost interface {

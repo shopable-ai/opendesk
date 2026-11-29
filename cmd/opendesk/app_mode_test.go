@@ -3,8 +3,11 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"opendesk/pkg/appshell"
 )
 
 func TestAppModeInstanceHandoffQueuesUntilPrimaryIsReady(t *testing.T) {
@@ -53,7 +56,8 @@ func TestAppModeSingleInstanceGatePrecedesPrimaryOnlyServices(t *testing.T) {
 	}
 	for _, token := range []string{
 		"runtimeenv.Resolve(",
-		"appshell.NewNativeHost(",
+		"appshell.LoadProductMenuConfig(",
+		"appshell.NewNativeHostWithProductMenu(",
 		"customui.NewProcessDriver(",
 		"measurement.NewService(",
 		"flowinstall.NewProductService(",
@@ -98,6 +102,48 @@ func TestBundledAppModePathIsOptInForDesktopEntries(t *testing.T) {
 	}
 	if got := bundledAppModePathForExecutable(filepath.Join(root, "plain"), "darwin"); got != "" {
 		t.Fatalf("plain executable unexpectedly selected package %q", got)
+	}
+}
+
+func TestPersonalMenuTrustExcludesDerivedAndExternalPackages(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("packaged personal menu is macOS only")
+	}
+	old := bundledProductMenuBuild
+	t.Cleanup(func() { bundledProductMenuBuild = old })
+	bundledProductMenuBuild = "1"
+	temp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resources := filepath.Join(temp, "OpenDesk.app", "Contents", "Resources")
+	root := filepath.Join(resources, "AppMode")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	app := &appshell.Package{Root: root, Manifest: appshell.Manifest{ID: appshell.OpenDeskProductPackageID}}
+	if !trustedProductMenu(app, root) {
+		t.Fatal("official layout was rejected")
+	}
+	external := *app
+	external.Root = t.TempDir()
+	if trustedProductMenu(&external, root) {
+		t.Fatal("an external package reused the official manifest ID")
+	}
+	bundledProductMenuBuild = ""
+	if trustedProductMenu(app, root) {
+		t.Fatal("custom build obtained the personal menu")
+	}
+	bundledProductMenuBuild = "1"
+	receipt := filepath.Join(resources, "OpenDeskAppBuilder", "build-provenance.json")
+	if err := os.MkdirAll(filepath.Dir(receipt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(receipt, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if trustedProductMenu(app, root) {
+		t.Fatal("App Builder output inherited the linker marker and personal menu")
 	}
 }
 

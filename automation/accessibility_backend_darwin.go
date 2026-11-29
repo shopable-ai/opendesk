@@ -278,6 +278,28 @@ func (b *darwinAccessibilityBackend) createApplication(ctx context.Context, pid 
 	return element, nil
 }
 
+func (b *darwinAccessibilityBackend) enableRendererAccessibility(ctx context.Context, scope AccessibilityScope) (bool, error) {
+	root, err := b.resolveScopeRoot(ctx, scope)
+	if err != nil {
+		return false, err
+	}
+	defer b.releaseNative(root.element)
+	application, err := b.createApplication(ctx, root.pid)
+	if err != nil {
+		return false, err
+	}
+	defer b.releaseNative(application)
+	timeout, err := darwinAXRemainingTimeout(ctx)
+	if err != nil {
+		return false, err
+	}
+	status := C.opendesk_ax_enable_renderer_accessibility(application, timeout)
+	if status == C.kAXErrorAttributeUnsupported || status == C.kAXErrorNotImplemented {
+		return false, nil
+	}
+	return status == C.kAXErrorSuccess, darwinAXStatusError(ctx, status, "renderer_accessibility", false)
+}
+
 func (b *darwinAccessibilityBackend) verifyPID(ctx context.Context, element C.uintptr_t, expected int64) error {
 	timeout, err := darwinAXRemainingTimeout(ctx)
 	if err != nil {

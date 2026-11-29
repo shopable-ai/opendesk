@@ -8,7 +8,10 @@
 (async function({panel,target,evidence,adapter,observe,idle,getRender,getBound,getAutomation,log}){
   const results=[],deferred=[];
   let unknownMode='unknown-delivered';
+  let focusUnknown=false;
   const prefix='本地测试自动回复：',question='请问能开发票吗？';
+  const stop='停止自动发送',pauseObservation='暂停观察',resumeObservation='恢复观察';
+  const stoppedWarning='人工处理 · 继续观察',lockWarning='发送结果未知 · 已锁定';
   const invoice='【OpenDesk 本地测试】演示规则：符合开票条件的订单可以申请电子发票。请提供订单号，以便核实开票信息与具体流程。';
   let completed=false,serial=0,assistantIdentity=null;
   const assert=(ok,message)=>{if(!ok)throw Error(message);};
@@ -115,6 +118,7 @@
         if(node.checked===action.checked)return {window:anchor,node,snapshot,focus,satisfied:true};
       }
       if(inside(node.bounds,anchor))return {window:anchor,node,snapshot,focus,satisfied:false};
+      assert(![stop,pauseObservation,resumeObservation].includes(label),'Header control must be visible without scrolling: '+label);
       assert(scrolls<8,'React target still offscreen after eight scrolls '+label);
       const b=node.bounds,before=distance(b);
       assert(before>0&&b.x>=anchor.x&&b.x+b.width<=anchor.x+anchor.width,
@@ -200,7 +204,47 @@
     return perform(assistant,{name,role},action,name,true);
   };
   const control=action=>react(prefix+action);
-  async function add(text){
+  async function settings(work){
+    const origin=getRender()?.tab;
+    await react('打开设置');await wait(()=>getRender()?.tab==='settings','React opens Settings');
+    await work();
+    await react('← 返回');await wait(()=>getRender()?.tab===origin,'React returns to '+origin);
+  }
+  const settingsControl=action=>settings(()=>control(action));
+  const usable=(list,name)=>list.some(n=>n.name===name&&n.enabled!==false&&['button','checkbox'].includes(n.role));
+  async function controls(canStop=false,statusText){
+    let w,snapshot,list,statusTree;
+    await wait(async()=>{
+      w=await assistant();snapshot=await tree(w);list=nodes(snapshot);
+      const visibleStop=list.some(n=>n.role==='button'&&n.name===stop&&inside(n.bounds,w));
+      const hasStatus=list.some(n=>n.role==='group'&&n.name==='自动发送状态'&&inside(n.bounds,w));
+      if(statusText&&hasStatus){
+        const ref=await Accessibility.find({name:'自动发送状态',role:'group'},{within:w,maxDepth:24,maxNodes:1800});
+        if(ref)try{
+          statusTree=await Accessibility.snapshot({within:ref,maxDepth:5,maxNodes:32,properties:['role','name','value']});
+        }finally{await Accessibility.release(ref);}
+      }
+      const visibleStatus=!statusText||hasStatus&&statusTree&&nodes(statusTree).some(n=>[n.name,n.value].some(t=>typeof t==='string'&&t.includes(statusText)));
+      await File.writeJSON(File.join(evidence,'controlled-state-ax-latest.json'),{tab:getRender()?.tab,canStop,statusText:statusText??null,window:w,snapshot,statusTree});
+      return visibleStop===canStop&&visibleStatus;
+    },'React committed the controlled strip: '+(statusText||canStop));
+    assert(!list.some(n=>n.role==='button'&&[prefix+'暂停',prefix+'人工接管','暂停自动回复','人工接管'].includes(n.name)),
+      'Legacy scoped stop control is still exposed');
+    if(canStop)assert(inside(oneTarget(snapshot,{name:stop,role:'button'},stop).bounds,w),'Scoped stop is not visible');
+    else assert(!list.some(n=>n.name===stop&&n.role==='button'),'Scoped stop is exposed while automation is not armed');
+    if(getRender()?.tab!=='settings')for(const action of ['启用','恢复','撤权'])
+      assert(!list.some(n=>n.name===prefix+action&&['button','checkbox'].includes(n.role)),
+        'Automation action is exposed outside Settings: '+action);
+    const name=adapter.current?.observing?pauseObservation:resumeObservation;
+    assert(inside(oneTarget(snapshot,{name,role:'button'},name).bounds,w),'Observation control is not visible: '+name);
+    await File.writeJSON(File.join(evidence,'controlled-state-ax-'+(++serial)+'.json'),
+      {tab:getRender()?.tab,canStop,statusText:statusText??null,window:w,snapshot,statusTree});
+    return list;
+  }
+  async function noResume(label){
+    assert(!usable(await controls(),prefix+'恢复'),'Resume is available '+label);
+  }
+  async function add(text,expectObservation=true){
     const before=await parsed();
     await fixture('support.customer-input',{action:'setValue',value:text});
     await fixture('support.add-message');
@@ -210,33 +254,36 @@
       if(added.length!==1||added[0].text!==text)return false;id=added[0].id;return true;
     },'new immutable native customer ID');
     await observe();await idle();
-    await wait(()=>getRender()?.binding.messageId===id&&getRender()?.latestText===text,'React renders new native ID');
+    if(expectObservation)await wait(()=>getRender()?.binding.messageId===id&&getRender()?.latestText===text,'React renders new native ID');
     return id;
   }
-  async function quiet(label,duration=1600,locked=false){
+  async function quiet(label,duration=1600,locked=false,since){
     const before=await sample(label+'-before'),start=Date.now();
-    while(Date.now()-start<duration){
-      await observe();await idle();
-      const o=await oracle(),s=getAutomation();
-      assert(o.sendActions===before.oracle.sendActions&&s.requests===before.automation.requests&&s.queued===0&&!s.busy,
+    const baseline=since??before;
+    const noWork=(o,s)=>{
+      assert(o.sendActions===baseline.oracle.sendActions&&s.requests===baseline.automation.requests&&s.queued===0&&!s.busy,
         'Unexpected automatic work during '+label);
       if(locked)assert(s.mode==='locked'&&s.lastOutcome==='unknown','Unknown lock cleared during '+label);
+    };
+    noWork(before.oracle,before.automation);
+    while(Date.now()-start<duration){
+      await observe();await idle();
+      noWork(await oracle(),getAutomation());
       await sleep(100);
     }
     const after=await sample(label+'-after');
+    noWork(after.oracle,after.automation);
     assert(same(after.snapshot,before.snapshot),'Native content changed during '+label);
-    if(locked)assert(after.automation.mode==='locked'&&after.automation.lastOutcome==='unknown',
-      'Unknown lock cleared after '+label);
     record(label,{before,after});return after;
   }
   async function enabled(){await wait(()=>getAutomation().mode==='enabled'&&!getAutomation().busy,'independent Host enabled');}
   async function enable(){
-    await react('打开设置');
-    await react(prefix+'启用','checkbox',{action:'setChecked',checked:true});
-    assert(getAutomation().mode!=='enabled','Enable bypassed explicit consent');
-    await control('确认启用');await enabled();
-    await react('← 返回');await idle();
-    await wait(()=>getRender()?.tab==='reply','React returns to reply panel');
+    await settings(async()=>{
+      await react(prefix+'启用','checkbox',{action:'setChecked',checked:true});
+      assert(getAutomation().mode!=='enabled','Enable bypassed explicit consent');
+      await controls();
+      await control('确认启用');await enabled();await controls(true);
+    });
   }
   async function sentSince(before,label,expected=invoice){
     await wait(async()=>{
@@ -288,8 +335,57 @@
       height:Math.max(w.y+w.height,s.bounds.y+s.bounds.height)-y},
       path:File.join(evidence,'controlled-'+name+'.png'),returnType:'path'});
   }
+  async function focusedUnknownRun(){
+    await enable();
+    await react('知识库','radioButton');await wait(()=>getRender()?.tab==='knowledge','Knowledge tab selected');
+    await controls(true);
+    const beforeStop=await sample('stopping-from-knowledge');
+    await react(stop);await wait(()=>getAutomation().mode==='paused','Host stops sending from Knowledge');
+    await controls(false,stoppedWarning);
+    await add(question);await quiet('stopped-continues-observation-no-send',1600,false,beforeStop);
+    await react(pauseObservation);await wait(()=>adapter.current?.observing===false,'pause observation');
+    await react(resumeObservation);await wait(()=>adapter.current?.observing===true,'resume observation');
+    assert(getAutomation().mode==='paused','Resumed observation rearmed sending');
+    await add(question);await quiet('observation-resume-no-send',1600,false,beforeStop);
+    await settingsControl('撤权');await wait(()=>getAutomation().mode==='revoked','explicit native revocation');
+    for(const customerId of ['t2','t1']){
+      await fixture('support.contact.'+customerId);await observe();await idle();
+      await wait(()=>getRender()?.binding.customerId===customerId,'observe '+customerId+' after revocation');
+      assert(getAutomation().mode==='revoked','Switching back resurrected a revoked grant');
+    }
+    await settings(()=>noResume('after revocation and switching out and back'));
+    await add(question);await quiet('revocation-survives-A-B-A-without-send',1600,false,beforeStop);
+    assert(getAutomation().mode==='revoked','New arrival resurrected a revoked grant');
+    await enable();await quiet('fresh-consent-after-revocation-baselines-history',1600,false,beforeStop);
+    await cycleMode('failure');await cycleMode('unknown-delivered');
+    if(unknownMode==='unknown-not-delivered')await cycleMode('unknown-not-delivered');
+    await enabled();
+    const baseline=await sample('unknown-baseline');await add(question);
+    const isolated=await faultSince(baseline,unknownMode+'-stays-locked',unknownMode,'unknown',unknownMode==='unknown-delivered');
+    await controls(false,lockWarning);
+    await settings(async()=>{
+      const visible=await controls(false,lockWarning);
+      for(const action of ['启用','恢复'])assert(!usable(visible,prefix+action),'Unknown lock must prohibit '+action);
+      if(usable(visible,prefix+'撤权'))await control('撤权');
+      assert(getAutomation().mode==='locked','Revocation cleared unknown lock');
+    });
+    await fixture('support.clear-draft');await observe();await idle();
+    await react(pauseObservation);await wait(()=>adapter.current?.observing===false,'Host pauses observation while send is locked');
+    const whilePaused=await add(question,false);
+    assert(getRender()?.binding.messageId!==whilePaused,'Paused observation displayed a new message');
+    await react(resumeObservation);await wait(()=>adapter.current?.observing&&getRender()?.binding.messageId===whilePaused,'observation resumes independently');
+    await quiet('unknown-empty-draft-and-observation-resume-do-not-unlock',1600,true,isolated);
+    await fixture('support.contact.t2');await observe();await idle();
+    await wait(()=>getRender()?.binding.customerId==='t2','Switch to another local session');
+    await controls(false,lockWarning);await add(question);
+    await quiet('unknown-cross-session-does-not-unlock',1600,true,isolated);
+    const final=await sample('focused-final');
+    assert(final.oracle.sendActions===1&&final.automation.requests===1,'Focused gate must exercise one isolated local attempt');
+    record('one-local-attempt-no-replay',{requests:1,sendActions:1,delivered:unknownMode==='unknown-delivered'});
+  }
   try{
     unknownMode=System.getEnv('OPENDESK_SUPPORT_CONTROLLED_UNKNOWN_MODE','unknown-delivered');
+    focusUnknown=System.getEnv('OPENDESK_SUPPORT_CONTROLLED_FOCUS','')==='unknown';
     assert(['unknown-delivered','unknown-not-delivered'].includes(unknownMode),'Invalid controlled unknown mode');
     deferred.push(unknownMode==='unknown-delivered'?'unknown-not-delivered-locks':'unknown-delivered-locks');
     assert(typeof getAutomation==='function','Host must provide read-only getAutomation');
@@ -304,7 +400,8 @@
       start.oracle.sendActions===0&&start.oracle.sendMode==='success'&&start.automation.mode==='disabled'&&
       start.automation.requests===0,
       'Gate requires a fresh local fixture and disabled controller');
-    await add(question);await enable();
+    if(focusUnknown){await focusedUnknownRun();completed=true;return;}
+    await controls();await add(question);await enable();await controls(true);
     await quiet('enable-does-not-send-history');await shot('enabled');
 
     // A single fixture event publishes eight distinct IDs, independent of AX
@@ -336,32 +433,55 @@
     assert(protectedDraft.snapshot.draft===manual,'Human draft was overwritten');
     await shot('manual-draft-protected');
     await fixture('support.clear-draft');await observe();await idle();
-    await control('恢复');await enabled();await quiet('manual-takeover-resume-baselines-history');
+    await settingsControl('恢复');await enabled();await quiet('manual-takeover-resume-baselines-history');
 
-    await control('暂停');await wait(()=>getAutomation().mode==='paused','explicit native pause');
-    await add(question);await quiet('pause-stops-submission');
-    await control('恢复');await enabled();await quiet('resume-does-not-replay-paused-history');
+    const beforePause=await sample('header-pause-baseline');
+    await react(pauseObservation);
+    await wait(()=>adapter.current?.observing===false&&adapter.current.reason==='已暂停观察'&&
+      getAutomation().mode==='paused','header pause stops observation and auto-reply');
+    const pausedId=await add(question,false);
+    await quiet('pause-stops-submission',1600,false,beforePause);
+    assert(!adapter.current.observing&&getRender()?.binding.messageId!==pausedId,'Paused observation accepted a new message');
+    await settings(()=>noResume('while observation is paused'));
+    await react(resumeObservation);
+    await wait(()=>adapter.current?.observing&&adapter.current.binding.messageId===pausedId&&
+      getRender()?.binding.messageId===pausedId,'observation-only resume reads the paused message');
+    assert(getAutomation().mode==='paused','Resume observation rearmed auto-reply');
+    await controls();await add(question);
+    const observationOnly=await quiet('observation-resume-does-not-replay-or-send',1600,false,beforePause);
+    assert(observationOnly.automation.mode==='paused','Auto-reply did not stay paused after observation resumed');
+    await settingsControl('恢复');await enabled();await quiet('resume-does-not-replay-paused-history',1600,false,beforePause);
     const resumed=await sample('resumed-baseline');await add(question);
     await sentSince(resumed,'only-new-message-after-resume');
 
-    await control('人工接管');await wait(()=>getAutomation().mode==='paused','explicit human takeover');
-    await add(question);await quiet('human-takeover-no-send');await shot('takeover');
-    await control('恢复');await enabled();await quiet('takeover-return-does-not-replay');
+    await react('知识库','radioButton');await wait(()=>getRender()?.tab==='knowledge','Knowledge tab selected');
+    await controls(true);
+    const beforeStop=await sample('scoped-stop-baseline'),binding=adapter.current.binding;
+    await react(stop);
+    await wait(()=>getAutomation().mode==='paused'&&!getAutomation().busy&&getAutomation().queued===0,
+      'Host stopped automatic sending from Knowledge');
+    assert(adapter.current.observing&&same(adapter.current.binding,binding)&&getRender()?.tab==='knowledge',
+      'Scoped stop changed observation, binding or tab');
+    await controls(false,stoppedWarning);await add(question);
+    await quiet('human-takeover-no-send',1600,false,beforeStop);
+    await react('推荐回复','radioButton');await wait(()=>getRender()?.tab==='reply','Return to Reply');await shot('takeover');
+    await settingsControl('恢复');await enabled();await quiet('takeover-return-does-not-replay',1600,false,beforeStop);
 
     await fixture('support.contact.t2');await observe();await idle();
     await wait(()=>getRender()?.binding.customerId==='t2'&&getAutomation().mode==='paused','native conversation switch pauses');
+    await settings(()=>noResume('after switching scope'));
     await add(question);await quiet('other-session-does-not-inherit-consent');
     await fixture('support.contact.t1');await observe();await idle();
     await wait(()=>getRender()?.binding.customerId==='t1','return original native conversation');
     assert(getAutomation().mode!=='enabled','Returning automatically restored automation');
+    await settings(()=>noResume('after returning without consent'));
     await quiet('return-does-not-restore-old-automation');
     await enable();await quiet('reconfirmed-session-baselines-old-history');
 
-    await control('撤权');await wait(()=>getAutomation().mode==='revoked','explicit automation revocation');
-    await add(question);await quiet('revocation-no-send');
-    const controls=nodes(await tree(await assistant()));
-    const resume=controls.filter(n=>n.name===prefix+'恢复'&&n.role==='button');
-    assert(resume.length===1&&resume[0].enabled===false,'Revoked controller exposed an enabled resume control');
+    await settings(async()=>{
+      await control('撤权');await wait(()=>getAutomation().mode==='revoked','explicit automation revocation');
+      await add(question);await quiet('revocation-no-send');await noResume('after revocation');
+    });
     const final=await sample('request-budget');
     assert(final.automation.requests===3&&final.oracle.sendActions===3,
       'Core gate must use exactly three automatic requests/sends, below 6 requests/60s');
@@ -378,26 +498,40 @@
     await fixture('support.clear-draft');await observe();await idle();
     await cycleMode('unknown-delivered');
     if(unknownMode==='unknown-not-delivered')await cycleMode('unknown-not-delivered');
-    await control('恢复');await enabled();await quiet('fault-resume-does-not-replay-history');
+    await settingsControl('恢复');await enabled();await quiet('fault-resume-does-not-replay-history');
     const unknownBefore=await sample('unknown-baseline');await add(question);
     await faultSince(unknownBefore,unknownMode+'-stays-locked',unknownMode,'unknown',unknownMode==='unknown-delivered');
     await add(question);await quiet('locked-new-message-and-observations-never-retry',1600,true);
-    const lockedControls=nodes(await tree(await assistant()));
-    for(const name of ['暂停','恢复','人工接管']){
-      const matches=lockedControls.filter(n=>n.name===prefix+name&&n.role==='button');
-      assert(matches.length===1&&matches[0].enabled===false,'Locked control must remain disabled: '+name);
-    }
-    await react('打开设置');
-    const lockedSettings=nodes(await tree(await assistant()));
-    const enableToggle=lockedSettings.filter(n=>n.name===prefix+'启用'&&n.role==='checkbox');
-    assert(enableToggle.length===1&&enableToggle[0].enabled===false,'Unknown lock must prohibit re-enable');
-    await react('← 返回');await wait(()=>getRender()?.tab==='reply','locked return to reply panel');
-    await control('撤权');await wait(()=>getAutomation().mode==='locked','revocation cannot clear unknown lock');
+    await controls(false,lockWarning);
+    await settings(async()=>{
+      const lockedSettings=await controls(false,lockWarning);
+      for(const action of ['启用','恢复'])assert(!usable(lockedSettings,prefix+action),'Unknown lock must prohibit '+action);
+      if(usable(lockedSettings,prefix+'撤权'))await control('撤权');
+      assert(getAutomation().mode==='locked','Revocation cleared the unknown lock');
+    });
     await quiet('locked-controls-do-not-retry',1600,true);
     // Empty draft and fresh observations cannot prove an unknown send safe to
     // retry, even when the independent disk oracle says it was not delivered.
     await fixture('support.clear-draft');await observe();await idle();
-    await quiet('locked-empty-draft-does-not-unlock',1600,true);await shot('unknown-locked');
+    const lockedBaseline=await quiet('locked-empty-draft-does-not-unlock',1600,true);
+    await controls(false,lockWarning);
+    await react(pauseObservation);
+    await wait(()=>adapter.current?.observing===false,'Host pauses observation while send is locked');
+    await controls(false,lockWarning);
+    const whileLockedId=await add(question,false);
+    assert(getRender()?.binding.messageId!==whileLockedId,'Paused observation displayed a new customer message');
+    await react(resumeObservation);
+    await wait(()=>adapter.current?.observing&&getRender()?.binding.messageId===whileLockedId,
+      'Host resumes observation but not the unknown send');
+    await quiet('locked-resume-observation-does-not-unlock',1600,true,lockedBaseline);
+    await fixture('support.contact.t2');await observe();await idle();
+    await wait(()=>getRender()?.binding.customerId==='t2','New fixture session visible while send is locked');
+    await controls(false,lockWarning);
+    await add(question);
+    await quiet('locked-other-session-does-not-unlock',1600,true,lockedBaseline);
+    await fixture('support.contact.t1');await observe();await idle();
+    await wait(()=>getRender()?.binding.customerId==='t1','Return to locked fixture session');
+    await controls(false,lockWarning);await shot('unknown-locked');
     const faultBudget=await sample('final-five-request-budget');
     assert(faultBudget.automation.requests===5&&faultBudget.oracle.sendActions===5,
       'Complete gate must use exactly five requests/sends, below 6 requests/60s');
@@ -412,6 +546,6 @@
     throw error;
   }finally{
     await File.writeJSON(File.join(evidence,'controlled-native-results.json'),{
-      status:completed?'PASS':'FAIL',coverage:'success-protection-burst-failure-and-'+unknownMode,unknownMode,deferred,results});
+      status:completed?'PASS':'FAIL',coverage:(focusUnknown?'focused-stop-and-':'success-protection-burst-failure-and-')+unknownMode,unknownMode,deferred,results});
   }
 })

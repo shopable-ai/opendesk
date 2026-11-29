@@ -55,11 +55,6 @@ export function useBusinessWorkspace(state:AppState,dispatch:React.Dispatch<Acti
     if(!auto||!dirty||busy)return;
     const timer=setTimeout(()=>void save(),1000);return()=>clearTimeout(timer);
   },[auto,dirty,busy,save,state.business]);
-  useEffect(()=>{
-    if(!dirty)return;
-    const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue='';};
-    window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn);
-  },[dirty]);
   const enableAuto=(enabled:boolean)=>{
     if(enabled&&!window.confirm('启用后会把全部店铺的当前及后续业务资料保存到此设备工作区。不会保存聊天或授权。每次重新启动仍默认关闭。启用？'))return;
     setAuto(enabled);setStatus(enabled?'自动保存已启用；业务变化后保存全部店铺':'自动保存关闭；当前未保存修改请显式保存');

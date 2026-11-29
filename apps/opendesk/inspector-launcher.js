@@ -63,7 +63,7 @@
     async function open(source) {
       const state = capabilities();
       if (!state.available) {
-        const message = 'Inspector 暂时不可用，请查看运行日志。';
+        const message = 'Inspector 暂时不可用。当前 OpenDesk 会话未提供 Inspector。';
         await notifyFailure(message);
         return Object.freeze({status: 'unavailable', source: source || 'inspector.open', message});
       }
@@ -88,7 +88,8 @@
         }
         return Object.freeze({status: 'opened', source: source || 'inspector.open', url: launchURL});
       } catch (error) {
-        await notifyFailure('Inspector 打开失败，请查看运行日志。');
+        const detail = String(error && error.stderr || '').trim() || String(error && error.message || error);
+        await notifyFailure('无法在浏览器中打开 Inspector：' + detail);
         throw error;
       }
     }

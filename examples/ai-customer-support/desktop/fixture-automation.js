@@ -3,13 +3,17 @@
   'use strict';
   function create({target,adapter,read,action,publish,domain,clock,authorized,log}){
     const rules=domain.initialKnowledge();
-    let selected=null,lastStatus='',takingAction=false,ownReply=null;
+    let selected=null,selectedEpoch=null,lastStatus='',takingAction=false,ownReply=null;
     const scopeFor=b=>({pid:target.pid,window:String(b.windowId),customer:b.customerId,
       account:'local-test-fixture:'+target.pid,knowledge:'builtin-demo-v1'});
     const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
     const scopeMatches=(b,s)=>!!b&&equal(scopeFor(b),s);
+    const hasEpoch=()=>Number.isSafeInteger(adapter.draftEpoch)&&adapter.draftEpoch>=0;
+    const currentGrant=(b,s)=>equal(selected,s)&&hasEpoch()&&adapter.draftEpoch===selectedEpoch&&scopeMatches(b,s);
     const assertScope=s=>{
-      if(!authorized()||!scopeMatches(adapter.current?.binding,s))throw Error('Fixture scope no longer authorized');
+      const binding=adapter.current?.binding;
+      retireDifferentScope(binding);
+      if(!authorized()||!currentGrant(binding,s))throw Error('Fixture scope or continuity no longer authorized');
     };
     function observation(conversation,binding){
       const messages=conversation.messages.map(m=>{
@@ -23,7 +27,11 @@
     }
     async function fresh(scope){
       assertScope(scope);
+      const grant=selected;
       const {conversation,binding}=await read();
+      // A trusted read can see a transient different scope before the watch
+      // processes it. Retire that grant even if the watch only ever sees A.
+      if(selected===grant)retireDifferentScope(binding);
       assertScope(scope);
       if(!scopeMatches(binding,scope))throw Error('Fresh fixture session changed');
       return observation(conversation,binding);
@@ -43,7 +51,7 @@
         sources:sources.map(k=>({id:k.id,source:k.source,text:k.a})),answerVersion:result.approvalId,text});
       return result;
     }
-    const controller=root.OpenDeskSupportControlledReply.create({clock,observe:({scope})=>fresh(scope),
+    const controller=root.OpenDeskSupportControlledReply.create({clock,observe:({scope})=>fresh(scope),tracksDelivery:true,
       propose:proposal,
       validateFresh:async({request,evidence,observation:before})=>{
         const now=await fresh(request.scope);
@@ -51,7 +59,7 @@
           context:equal(now,before),emptyDraft:now.draft==='',authorized:authorized()&&equal(selected,request.scope),
           knowledgeApproved:equal(proposal(request).text,evidence.text)};
       },
-      send:async({request,evidence,observation:before,isCurrent})=>{
+      send:async({request,evidence,observation:before,isCurrent,beginDelivery})=>{
         const guard=()=>{assertScope(request.scope);if(!isCurrent()||!equal(selected,request.scope))throw Error('Controlled authority changed');};
         let attempted=false;
         try{
@@ -65,7 +73,7 @@
           guard();
           const filled=await fresh(request.scope);guard();
           if(!equal({...filled,draft:''},before)||filled.draft!==evidence.text)throw Error('Draft changed before send');
-          const receipt=await action({kind:'send',text:evidence.text,scope:request.scope,before:filled,guard});
+          const receipt=await action({kind:'send',requestId:request.id,text:evidence.text,scope:request.scope,before:filled,guard,beginDelivery});
           log('controlled-send-receipt',{requestId:request.id,receipt});
           if(receipt?.status==='sent'&&typeof receipt.messageId==='string'){
             // Observations can run after action() returns but before the
@@ -80,16 +88,27 @@
         }catch(error){log('controlled-send-stopped',{requestId:request.id,error:String(error),attempted});return {status:attempted?'unknown':'failed'};}
         finally{takingAction=false;}
       }});
+    function clearGrant(){selected=null;selectedEpoch=null;ownReply=null;}
+    function revoke(){clearGrant();controller.revoke();}
+    function retireDifferentScope(binding){
+      if(!selected||scopeMatches(binding,selected))return false;
+      clearGrant();controller.pause();return true;
+    }
+    let controlSeq=0,statusSeq=0;
     async function report(){
       const b=adapter.current?.binding;if(!b)return;
       const status=controller.status();
-      const payload={type:'support.automationStatus',binding:b,mode:status.mode,reason:status.reason,
-        requests:status.requests,queued:status.queued,lastOutcome:status.lastOutcome};
-      const key=JSON.stringify(payload);if(key===lastStatus)return;lastStatus=key;
-      await publish(payload);log('controlled-status',payload);
+      const payload={type:'support.automationStatus',binding:b,mode:status.mode,reason:status.reason,controlSeq,
+        requests:status.requests,queued:status.queued,lastOutcome:status.lastOutcome,deliveryPending:status.deliveryPending};
+      const key=JSON.stringify(payload);if(key===lastStatus)return;
+      const sequence=++statusSeq;
+      await publish({...payload,statusSeq:sequence});
+      if(sequence===statusSeq)lastStatus=key;
+      log('controlled-status',{...payload,statusSeq:sequence});
     }
     function ingest(conversation,binding){
-      if(selected&&!scopeMatches(binding,selected))controller.pause();
+      if(retireDifferentScope(binding))return;
+      if(selected&&!currentGrant(binding,selected))controller.pause();
       else if(controller.status().mode==='enabled'){
         if(takingAction)return;
         const own=ownReply&&scopeMatches(binding,ownReply.scope)&&conversation.draft===''&&
@@ -103,18 +122,31 @@
       if(!message||message.type!=='support.automation')return;
       if(!['enable','pause','resume','revoke','takeover'].includes(message.action))return;
       const b=adapter.current?.binding;
-      if(!b||!message.binding||!['pid','windowId','customerId'].every(k=>b[k]===message.binding[k]))return;
-      if(['enable','resume'].includes(message.action)&&!adapter.matches(message.binding))return;
+      if(!b||!message.binding||!['pid','windowId'].every(k=>b[k]===message.binding[k]))return;
+      if(message.binding.customerId!==b.customerId&&message.binding.customerId!==selected?.customer)return;
+      if(!Number.isSafeInteger(message.controlSeq)||message.controlSeq<=controlSeq)return;
+      controlSeq=message.controlSeq;
+      retireDifferentScope(b);
+      if(['enable','resume'].includes(message.action)&&!adapter.matches(message.binding)){
+        await report();return;
+      }
       if(message.action==='enable'){
-        if(controller.status().mode==='locked'||!authorized())return;
-        selected=scopeFor(message.binding);await controller.enable(selected);
+        if(!selected&&controller.status().mode!=='locked'&&authorized()&&hasEpoch()&&!controller.status().deliveryPending){
+          selected=scopeFor(message.binding);selectedEpoch=adapter.draftEpoch;
+          await controller.enable(selected);
+        }
       }else if(message.action==='resume'){
-        if(!authorized()||!equal(selected,scopeFor(message.binding)))return;
-        await controller.resume();
-      }else controller[message.action]();
+        if(controller.status().mode==='paused'&&authorized()&&hasEpoch()&&!controller.status().deliveryPending&&equal(selected,scopeFor(message.binding))){
+          // Only an explicit resume may attest a new epoch; controller.resume
+          // takes a fresh baseline and never carries the preceding queue over.
+          selectedEpoch=adapter.draftEpoch;
+          await controller.resume();
+        }
+      }else if(message.action==='revoke')revoke();
+      else controller[message.action]();
       await report();
     }
-    return {handle,ingest,report,pause:()=>controller.pause(),revoke:()=>controller.revoke(),takeover:()=>controller.takeover(),status:()=>controller.status()};
+    return {handle,ingest,report,pause:()=>controller.pause(),revoke,takeover:()=>controller.takeover(),status:()=>controller.status(),controlSeq:()=>controlSeq};
   }
   root.OpenDeskSupportFixtureAutomation={create};
 })(globalThis);

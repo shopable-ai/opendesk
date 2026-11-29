@@ -1,5 +1,5 @@
 // From repository root, with a paired native UI host and UI authorization:
-// ./dist/OpenDesk.app/Contents/MacOS/opendesk -ui -script tests/runtime-api/custom-ui-toolbar-tooltip.js -console-mode script -log-dir .runtime/tests/floating-tooltip/contract-run
+// ./dist/opendesk -ui -script tests/runtime-api/custom-ui-toolbar-tooltip.js -console-mode script -log-dir .runtime/tests/floating-tooltip/contract-run
 // Own OpenDesk windows only. This checks contracts/readback, not hover geometry.
 const root = File.join(File.cwd(), '.runtime/tests/custom-ui-toolbar-tooltip');
 await File.ensureDir(root);

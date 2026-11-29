@@ -217,6 +217,12 @@
       app = BaseController.createApp(settings);
 
       const decorated = Object.assign({}, app);
+      if (typeof app.toolbarHidden === 'function') {
+        decorated.toolbarHidden = () => {
+          cleanupShortcut();
+          return app.toolbarHidden();
+        };
+      }
       if (typeof app.run === 'function') {
         decorated.run = async () => {
           try {

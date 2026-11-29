@@ -7,6 +7,6 @@ import (
 	"runtime"
 )
 
-func newPlatformNativeHost(*Package) (NativeHost, error) {
+func newPlatformNativeHost(*Package, *ProductMenuPolicy) (NativeHost, error) {
 	return nil, fmt.Errorf("App Mode tray is not supported on %s", runtime.GOOS)
 }

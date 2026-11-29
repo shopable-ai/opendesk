@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"opendesk/pkg/localization"
+	"opendesk/pkg/officialconfig"
 )
 
 type localizationNativeUpdate struct {
@@ -74,7 +76,7 @@ func (f *localizationFakeNative) UpdateMenuItem(_ context.Context, id string, pa
 	return nil
 }
 func (f *localizationFakeNative) Teardown(context.Context) error { return nil }
-func (f *localizationFakeNative) Wait()                            {}
+func (f *localizationFakeNative) Wait()                          {}
 
 func (f *localizationFakeNative) menuState(id string) (MenuItemPatch, bool) {
 	f.mu.Lock()
@@ -102,8 +104,8 @@ func localizationProductManifest(t *testing.T) Manifest {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest.Tray.Menu[0].LabelKey = "menu.assistant"
-	manifest.Tray.Menu[0].Label = "AI 助手"
+	manifest.Tray.Menu[0].LabelKey = "menu.schedulerCenter"
+	manifest.Tray.Menu[0].Label = "计划中心"
 	return EnsureRecorderMenu(manifest)
 }
 
@@ -139,21 +141,21 @@ func TestManifestLocalizationPresentationContract(t *testing.T) {
 		t.Fatalf("legacy label changed: %+v", legacy.Tray.Menu[0])
 	}
 
-	withKey := strings.Replace(validManifestJSON(), `"label":"Sync now","action":"sync.now"`, `"labelKey":"menu.assistant","label":"AI 助手","action":"sync.now"`, 1)
+	withKey := strings.Replace(validManifestJSON(), `"label":"Sync now","action":"sync.now"`, `"labelKey":"menu.schedulerCenter","label":"计划中心","action":"sync.now"`, 1)
 	manifest, err := ParseManifest([]byte(withKey))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Tray.Menu[0].LabelKey != "menu.assistant" || manifest.Tray.Menu[0].Action != "sync.now" {
+	if manifest.Tray.Menu[0].LabelKey != "menu.schedulerCenter" || manifest.Tray.Menu[0].Action != "sync.now" {
 		t.Fatalf("labelKey altered action contract: %+v", manifest.Tray.Menu[0])
 	}
 
-	keyOnly := strings.Replace(validManifestJSON(), `"label":"Sync now","action":"sync.now"`, `"labelKey":"menu.assistant","action":"sync.now"`, 1)
+	keyOnly := strings.Replace(validManifestJSON(), `"label":"Sync now","action":"sync.now"`, `"labelKey":"menu.schedulerCenter","action":"sync.now"`, 1)
 	if _, err := ParseManifest([]byte(keyOnly)); err != nil {
 		t.Fatalf("labelKey-only item rejected: %v", err)
 	}
 
-	unknown := strings.Replace(validManifestJSON(), `"label":"Sync now"`, `"label":"Sync now","localeLabel":"menu.assistant"`, 1)
+	unknown := strings.Replace(validManifestJSON(), `"label":"Sync now"`, `"label":"Sync now","localeLabel":"menu.schedulerCenter"`, 1)
 	if _, err := ParseManifest([]byte(unknown)); err == nil {
 		t.Fatal("unknown localization field must remain rejected")
 	}
@@ -168,24 +170,28 @@ func TestOpenDeskProductMenuLocalizesAndMarksPreference(t *testing.T) {
 	}
 	manifest := localizationProductManifest(t)
 
-	zh := openDeskProductMenu(manifest)
+	zh := nativeMenuForManifest(manifest)
 	requireNativeLabel(t, zh, ActionOpen, "显示主窗口")
 	requireNativeLabel(t, zh, ActionRecorder, "录制自动化")
+	requireNativeLabel(t, zh, ActionProductHome, "官网")
+	requireNativeLabel(t, zh, ActionProductLogsOpen, "日志根目录")
 	requireNativeLabel(t, zh, menuProductLanguage, "语言")
 	requireNativeLabel(t, zh, ActionLocaleAuto, "自动匹配")
 	requireNativeLabel(t, zh, ActionLocaleZhCN, "✓ 简体中文")
-	requireNativeLabel(t, zh, ActionLocaleEnUS, "英语")
+	requireNativeLabel(t, zh, ActionLocaleEnUS, "English")
 
 	if err := manager.SetLocalePreference(localization.LocaleEnUS); err != nil {
 		t.Fatal(err)
 	}
-	en := openDeskProductMenu(manifest)
+	en := nativeMenuForManifest(manifest)
 	requireNativeLabel(t, en, ActionOpen, "Show OpenDesk")
-	requireNativeLabel(t, en, ActionRecorder, "Record Automation")
+	requireNativeLabel(t, en, ActionRecorder, "Recorder")
 	requireNativeLabel(t, en, menuProductDeveloper, "Developer")
+	requireNativeLabel(t, en, ActionProductHome, "Website")
+	requireNativeLabel(t, en, ActionProductLogsOpen, "Log Root Folder")
 	requireNativeLabel(t, en, menuProductLanguage, "Language")
 	requireNativeLabel(t, en, ActionLocaleAuto, "Auto Match")
-	requireNativeLabel(t, en, ActionLocaleZhCN, "Chinese (Simplified)")
+	requireNativeLabel(t, en, ActionLocaleZhCN, "简体中文")
 	requireNativeLabel(t, en, ActionLocaleEnUS, "✓ English")
 	requireNativeLabel(t, en, ActionQuit, "Quit")
 
@@ -193,7 +199,7 @@ func TestOpenDeskProductMenuLocalizesAndMarksPreference(t *testing.T) {
 	if err := manager.SetLocalePreference(localization.PreferenceAuto); err != nil {
 		t.Fatal(err)
 	}
-	germanSystem := openDeskProductMenu(manifest)
+	germanSystem := nativeMenuForManifest(manifest)
 	requireNativeLabel(t, germanSystem, ActionOpen, "Show OpenDesk")
 	requireNativeLabel(t, germanSystem, menuProductLanguage, "Language")
 	requireNativeLabel(t, germanSystem, ActionLocaleAuto, "✓ Auto (English)")
@@ -202,10 +208,65 @@ func TestOpenDeskProductMenuLocalizesAndMarksPreference(t *testing.T) {
 	if err := manager.SetLocalePreference(localization.PreferenceAuto); err != nil {
 		t.Fatal(err)
 	}
-	noSystemLocale := openDeskProductMenu(manifest)
+	noSystemLocale := nativeMenuForManifest(manifest)
 	requireNativeLabel(t, noSystemLocale, ActionOpen, "显示主窗口")
 	requireNativeLabel(t, noSystemLocale, menuProductLanguage, "语言")
 	requireNativeLabel(t, noSystemLocale, ActionLocaleAuto, "✓ 自动（默认）")
+}
+
+func TestConfigurableSupportMenuOrderAndAction(t *testing.T) {
+	systemLocale := "zh-CN"
+	manager := localization.ConfigureDefault(localizationTestOptions(t, &systemLocale))
+	manifest := localizationProductManifest(t).WithProductSupportMenu([]officialconfig.SupportMenuItem{
+		{ID: "help"},
+		{ID: "contact", LabelKey: "menu.apiDocs", URL: "https://example.com/contact"},
+		{ID: "home"},
+	})
+	const customAction = "opendesk.support.contact"
+	for _, check := range []struct{ locale, label string }{
+		{localization.LocaleZhCN, "API 文档"}, {localization.LocaleEnUS, "API Docs"},
+	} {
+		if err := manager.SetLocalePreference(check.locale); err != nil {
+			t.Fatal(err)
+		}
+		items := nativeMenuForManifest(manifest)
+		parent, ok := findNativeMenuItem(items, menuProductHelp)
+		if !ok {
+			t.Fatal("support submenu missing")
+		}
+		var got []string
+		for _, child := range parent.Children {
+			got = append(got, child.ID)
+		}
+		if !slices.Equal(got, []string{ActionProductHelp, customAction, ActionProductHome}) {
+			t.Fatalf("support order = %v", got)
+		}
+		requireNativeLabel(t, items, customAction, check.label)
+	}
+	shell, err := New(manifest, newLocalizationFakeNative(manifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shell.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var business []ActionEvent
+	if err := shell.BindActionSink(func(event ActionEvent) error {
+		business = append(business, event)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	shell.DispatchMenuItem("opendesk.support.missing", "tray-menu")
+	shell.DispatchMenuItem(customAction, "tray-primary")
+	shell.DispatchMenuItem(customAction, "tray-menu")
+	if len(business) != 1 || business[0].ID != customAction {
+		t.Fatalf("received actions: %#v", business)
+	}
+	empty := manifest.WithProductSupportMenu([]officialconfig.SupportMenuItem{})
+	if _, ok := findNativeMenuItem(nativeMenuForManifest(empty), menuProductHelp); ok {
+		t.Fatal("empty support list left a native submenu")
+	}
 }
 
 func TestLocalizedNativeHostSwitchesWithoutBusinessDispatchAndPreservesRuntimeState(t *testing.T) {
@@ -217,7 +278,7 @@ func TestLocalizedNativeHostSwitchesWithoutBusinessDispatchAndPreservesRuntimeSt
 	}
 	manifest := localizationProductManifest(t)
 	inner := newLocalizationFakeNative(manifest)
-	wrapped := newLocalizedNativeHost(manifest, inner, manager)
+	wrapped := newLocalizedNativeHost(manifest, inner, manager, nil)
 	host, ok := wrapped.(*localizedNativeHost)
 	if !ok {
 		t.Fatalf("expected localized native host, got %T", wrapped)
@@ -243,14 +304,6 @@ func TestLocalizedNativeHostSwitchesWithoutBusinessDispatchAndPreservesRuntimeSt
 	if err := shell.UpdateMenuItem(context.Background(), "sync.now", MenuItemPatch{Label: &runtimeLabel, Enabled: &enabled, Visible: &visible}); err != nil {
 		t.Fatal(err)
 	}
-	debugNormal, debugDetailed := "普通", "✓ 详细"
-	if err := shell.UpdateMenuItem(context.Background(), ActionProductDebugNormal, MenuItemPatch{Label: &debugNormal}); err != nil {
-		t.Fatal(err)
-	}
-	if err := shell.UpdateMenuItem(context.Background(), ActionProductDebugDetailed, MenuItemPatch{Label: &debugDetailed}); err != nil {
-		t.Fatal(err)
-	}
-
 	inner.mu.Lock()
 	handler := inner.handler
 	updatesBeforeLocale := len(inner.updates)
@@ -279,10 +332,6 @@ func TestLocalizedNativeHostSwitchesWithoutBusinessDispatchAndPreservesRuntimeSt
 	state, _ = inner.menuState(ActionLocaleEnUS)
 	if state.Label == nil || *state.Label != "✓ English" {
 		t.Fatalf("English selection=%+v", state)
-	}
-	state, _ = inner.menuState(ActionProductDebugDetailed)
-	if state.Label == nil || *state.Label != "✓ Detailed" {
-		t.Fatalf("debug detailed state=%+v", state)
 	}
 	state, _ = inner.menuState("sync.now")
 	if state.Label == nil || *state.Label != runtimeLabel || state.Enabled == nil || *state.Enabled || state.Visible == nil || *state.Visible {
@@ -336,7 +385,6 @@ func TestOfficialManifestKeepsStableLocalizedBusinessActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"open-ai-assistant":     "assistant.open",
 		"open-scheduler-center": "scheduler.center",
 		"new-schedule":          "scheduler.new",
 		"open-permissions":      "permissions.open",
@@ -348,5 +396,8 @@ func TestOfficialManifestKeepsStableLocalizedBusinessActions(t *testing.T) {
 		if got, ok := manifest.MenuAction(id); !ok || got != action {
 			t.Fatalf("menu action %s=%q,%v want=%q", id, got, ok, action)
 		}
+	}
+	if action, ok := manifest.MenuAction(retiredAssistantMenuItem); ok {
+		t.Fatalf("retired assistant menu still registers action %q", action)
 	}
 }

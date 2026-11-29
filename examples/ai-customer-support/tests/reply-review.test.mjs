@@ -92,3 +92,19 @@ test('handoff is pure current-input text with only the selected candidate refere
  assert.match(noResult,/结果.*不可用/u);
  assert.ok(noResult.includes(input.text));
 });
+
+test('handoff sizes the question to keep the complete draft and evidence inside the native copy limit',()=>{
+ const r=result();
+ r.evidencePack.items=Array.from({length:8},(_,i)=>({id:String(i)+'e'.repeat(39),sourceType:'knowledge_base',
+  sourceRef:String(i)+'r'.repeat(159),answerHash:'a'.repeat(128)}));
+ const candidate=r.candidates.find(item=>item.id==='chosen');
+ candidate.evidenceIds=r.evidencePack.items.map(item=>item.id);
+ const text='证。'.repeat(1000);
+ const question=['首条'+ '早'.repeat(1000),'次条'+ '中'.repeat(1000),'末条'+ '近'.repeat(1600)];
+ const summary=buildReplyHandoff({customerName:'客户',question,text,result:r,candidateId:'chosen'});
+ assert.ok(summary.length<=12000);
+ assert.match(summary,/摘要已节选/);
+ assert.ok(summary.includes(question.at(-1)));
+ assert.ok(summary.includes(text));
+ for(const item of r.evidencePack.items)assert.ok(summary.includes(item.sourceRef));
+});

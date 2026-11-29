@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>本地应用安装 · OpenDesk 交互预览</title>
+  <link rel="stylesheet" href="preview.css">
+  <script defer src="preview.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <div class="brand"><img src="../../assets/opendesk-logo.png" width="27" height="27" alt="">OpenDesk</div>
+      <span class="preview-label"><span aria-hidden="true"></span>模拟预览</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <div class="intro">
+      <p class="breadcrumb">OpenDesk 菜单 <span aria-hidden="true">›</span> 菜单配置 <span aria-hidden="true">›</span> 添加本地入口</p>
+      <h1>本地应用安装</h1>
+      <p class="intro-description">体验「提示词快捷栏」从添加来源到首次打开的完整流程。</p>
+    </div>
+
+    <div class="layout">
+      <section class="window" id="window" aria-labelledby="window-name">
+        <header class="titlebar">
+          <button class="window-close" id="close-window" type="button" aria-label="关闭安装窗口" title="关闭安装窗口"><span aria-hidden="true">×</span></button>
+          <span class="window-dot" aria-hidden="true"></span><span class="window-dot" aria-hidden="true"></span>
+          <h2 id="window-name">添加应用</h2>
+        </header>
+
+        <ol class="steps" role="list" aria-label="安装进度">
+          <li aria-current="step"><span class="step-number" aria-hidden="true">1</span>添加来源</li>
+          <li><span class="step-number" aria-hidden="true">2</span>核对应用</li>
+          <li><span class="step-number" aria-hidden="true">3</span>安装结果</li>
+        </ol>
+
+        <form id="source-form" novalidate>
+          <div class="stage-body">
+            <div class="stage-heading">
+              <span class="stage-icon" aria-hidden="true"><i class="icon-link"></i></span>
+              <div><h3>安装应用</h3><p id="source-instruction">输入 HTTPS 下载链接或本地文件路径。</p></div>
+            </div>
+            <div class="input-row">
+              <label class="source-prefix" for="source-input">来源</label>
+              <input id="source-input" name="source" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="source-instruction" required>
+              <button class="source-picker" type="button" id="pick-file" aria-label="选取本地 ZIP 文件" title="选取本地 ZIP 文件"><i class="icon-folder" aria-hidden="true"></i></button>
+            </div>
+            <input id="file-input" type="file" accept=".zip,application/zip" hidden>
+            <p class="notice error" id="source-error" role="alert" hidden></p>
+            <button id="use-sample" type="button" class="text-button" hidden></button>
+            <div class="drop-zone" id="drop-zone"><i class="icon-file" aria-hidden="true"></i><span>将 ZIP 安装包拖到这里</span></div>
+          </div>
+          <footer class="window-footer">
+            <div class="footer-feedback">
+              <p class="footer-status" id="source-status" role="status"></p>
+            </div>
+            <div class="actions">
+              <button class="button secondary" type="button" id="cancel-source">取消</button>
+              <button class="button primary" type="submit" id="continue">继续 <span aria-hidden="true">→</span></button>
+            </div>
+          </footer>
+        </form>
+
+        <div id="review" hidden>
+          <div class="stage-body">
+            <div class="stage-heading">
+              <span class="stage-icon app-icon" aria-hidden="true"><img id="prompt-app-icon" src="../../../../examples/custom-ui/codex-prompt-shortcuts/assets/prompt-shortcuts-template.png" width="30" height="30" alt=""><i id="timer-app-icon" class="icon-clock" hidden></i></span>
+              <div><h3 tabindex="-1">核对应用</h3><p>确认应用名称、版本和来源后再安装。</p></div>
+            </div>
+            <dl class="metadata">
+              <div><dt>应用名称</dt><dd class="metadata-name" id="review-name"></dd></div>
+              <div><dt>版本</dt><dd id="review-version"></dd></div>
+              <div><dt>来源</dt><dd id="review-source"></dd></div>
+              <div id="redirect-row" hidden><dt>实际下载来源</dt><dd id="review-redirect"></dd></div>
+            </dl>
+            <button id="toggle-details" type="button" class="text-button" aria-expanded="false" aria-controls="review-details">查看来源详情和应用 ID</button>
+            <div id="review-details" hidden>
+              <dl class="metadata">
+                <div><dt id="review-full-label">来源域名与路径</dt><dd id="review-full-source"></dd></div>
+                <div id="full-redirect-row" hidden><dt>实际下载地址</dt><dd id="review-full-redirect"></dd></div>
+                <div><dt>应用 ID</dt><dd id="review-app-id"></dd></div>
+              </dl>
+              <p id="query-omitted" class="field-help" hidden>来源地址已省略查询参数。</p>
+            </div>
+          </div>
+          <footer class="window-footer">
+            <p class="notice neutral trust-advice" id="install-advice"><span class="notice-icon" aria-hidden="true">i</span><span>安装会解包到本机并添加菜单入口。请确认你信任此来源。打开时，应用会使用你的用户权限运行。</span></p>
+            <div class="footer-feedback">
+              <p class="footer-status" id="install-status" role="status"></p>
+              <p class="footer-status error-text" id="save-error" role="alert" hidden></p>
+            </div>
+            <div class="actions">
+              <button class="button secondary" type="button" id="back"><span aria-hidden="true">←</span> 上一步</button>
+              <button class="button primary" type="button" id="install" aria-describedby="install-advice">安装应用</button>
+            </div>
+          </footer>
+        </div>
+
+        <div id="result" hidden>
+          <div class="stage-body">
+            <div class="stage-heading">
+              <span class="stage-icon" id="result-icon" aria-hidden="true">✓</span>
+              <div><h3 tabindex="-1" id="result-heading">应用已安装</h3><p id="result-identity"></p></div>
+            </div>
+            <div class="menu-path" id="menu-path">
+              <p class="menu-path-label">以后从菜单打开</p>
+              <p class="menu-route">
+                <img id="menu-icon" src="../../assets/opendesk-logo.png" width="20" height="20" alt="">
+                <span>
+                  <span class="visually-hidden">点击</span><span id="menu-origin">OpenDesk 图标</span><wbr><span class="menu-destination"><span class="menu-chevron" aria-hidden="true">›</span><span class="visually-hidden">，然后选择</span><strong id="menu-app-name"></strong></span>
+                </span>
+              </p>
+              <p class="menu-path-help" id="menu-path-help" hidden>没看到图标？点击任务栏的「显示隐藏的图标」箭头。</p>
+            </div>
+            <p class="notice warning" id="refresh-error" hidden><span class="notice-icon" aria-hidden="true">!</span><span>退出并重新打开 OpenDesk。若菜单仍未显示此应用，请到「菜单配置 → 管理本地应用」查看。</span></p>
+            <p class="notice" id="launch-status" role="status"></p>
+          </div>
+          <footer class="window-footer">
+            <div class="actions">
+              <button class="button secondary" type="button" id="done">完成</button>
+              <button class="button primary" type="button" id="launch"><span id="launch-label">打开应用</span><span class="button-direction" aria-hidden="true">↗</span></button>
+            </div>
+          </footer>
+        </div>
+      </section>
+
+      <section class="window closed-window" id="closed" aria-labelledby="closed-heading" hidden>
+        <h2 id="closed-heading">安装窗口已关闭</h2>
+        <button class="button primary" type="button" id="reopen">重新打开安装窗口</button>
+      </section>
+
+      <aside class="preview-tools" aria-labelledby="scenes-heading">
+        <div class="tools-heading"><h2 id="scenes-heading">预览场景</h2><button class="text-button" type="button" id="restart"><span aria-hidden="true">↺</span> 重来</button></div>
+        <div class="scenes" role="group" aria-labelledby="scenes-heading">
+          <button type="button" data-scenario="link" aria-pressed="true"><span class="scene-dot" aria-hidden="true"></span><span>从链接安装<small>检查 HTTPS 来源，安装后打开</small></span></button>
+          <button type="button" data-scenario="local" aria-pressed="false"><span class="scene-dot" aria-hidden="true"></span><span>从本地 ZIP 安装<small>使用 macOS 路径样例，或选取 ZIP</small></span></button>
+          <button type="button" data-scenario="windows" aria-pressed="false"><span class="scene-dot" aria-hidden="true"></span><span>Windows 路径样例<small>核对本地盘符路径</small></span></button>
+          <button type="button" data-scenario="different" aria-pressed="false"><span class="scene-dot" aria-hidden="true"></span><span>核对到不同应用<small>检查应用名，返回更换来源</small></span></button>
+          <button type="button" data-scenario="unavailable" aria-pressed="false"><span class="scene-dot" aria-hidden="true"></span><span>来源读取失败<small>原地修改链接并重新检查</small></span></button>
+          <button type="button" data-scenario="duplicate" aria-pressed="false"><span class="scene-dot" aria-hidden="true"></span><span>应用已安装<small>前往管理本地应用检查更新</small></span></button>
+          <button type="button" data-scenario="save" aria-pressed="false"><span class="scene-dot" aria-hidden="true"></span><span>安装保存失败<small>保留核对信息并重试</small></span></button>
+          <button type="button" data-scenario="refresh" aria-pressed="false"><span class="scene-dot" aria-hidden="true"></span><span>菜单未刷新<small>已安装，提示重新打开 OpenDesk</small></span></button>
+          <button type="button" data-scenario="launch" aria-pressed="false"><span class="scene-dot" aria-hidden="true"></span><span>首次打开失败<small>保留入口，可重试打开</small></span></button>
+        </div>
+        <p class="demo-note"><span class="notice-icon" aria-hidden="true">i</span>示例数据。此预览模拟检查、安装和打开。</p>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

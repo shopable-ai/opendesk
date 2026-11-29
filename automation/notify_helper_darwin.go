@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"opendesk/internal/macosbundle"
 )
 
 const macOSNotificationHelperRequestLimit = 1 << 20
@@ -36,7 +38,7 @@ func RunMacOSNotificationHelper(stdin io.Reader, stdout, stderr io.Writer) int {
 			err = fmt.Errorf("unsupported notification helper operation %q", request.Operation)
 		}
 		if errors.Is(err, errDarwinNativeNotificationUnavailable) {
-			err = fmt.Errorf("notification helper must run from a real OpenDesk.app bundle")
+			err = fmt.Errorf("notification helper must run from a real OpenDesk app bundle")
 		}
 	}
 
@@ -121,12 +123,19 @@ func locateOpenDeskAppNotificationHelper() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve current executable: %w", err)
 	}
-
-	candidates := []string{
-		filepath.Join(filepath.Dir(executable), "OpenDesk.app", "Contents", "MacOS", "opendesk"),
+	executable, err = filepath.EvalSymlinks(executable)
+	if err != nil {
+		return "", fmt.Errorf("resolve current executable symlinks: %w", err)
 	}
-	marker := string(filepath.Separator) + "OpenDesk.app" + string(filepath.Separator) + "Contents" + string(filepath.Separator) + "MacOS" + string(filepath.Separator)
-	if strings.Contains(executable, marker) {
+	executable = macosbundle.MainExecutableForLinkedApp(executable)
+
+	macOSDir := filepath.Dir(executable)
+	contentsDir := filepath.Dir(macOSDir)
+	candidates := []string{
+		filepath.Join(macOSDir, "OpenDesk.app", "Contents", "MacOS", "opendesk"),
+	}
+	if filepath.Base(executable) == "opendesk" && filepath.Base(macOSDir) == "MacOS" &&
+		filepath.Base(contentsDir) == "Contents" && filepath.Ext(filepath.Dir(contentsDir)) == ".app" {
 		candidates = append([]string{executable}, candidates...)
 	}
 
@@ -137,7 +146,7 @@ func locateOpenDeskAppNotificationHelper() (string, error) {
 		}
 		return candidate, nil
 	}
-	return "", fmt.Errorf("native notification helper is missing; keep the plain opendesk binary beside OpenDesk.app from scripts/build_macos_app.sh")
+	return "", fmt.Errorf("native notification helper is missing; use the OpenDesk app bundle from scripts/build_macos_app.sh")
 }
 
 func notifyDarwinViaAppHelperAtPath(helper, title, message string, sound bool) error {
@@ -160,7 +169,7 @@ func listDarwinNotificationsViaAppHelper(ctx context.Context) ([]NotificationRec
 	}
 	response, err := runMacOSNotificationHelperAtPath(ctx, helper, macOSNotificationHelperRequest{Operation: "list"})
 	if err != nil {
-		return nil, fmt.Errorf("OpenDesk.app notification helper: %w", err)
+		return nil, fmt.Errorf("OpenDesk app notification helper: %w", err)
 	}
 	if response.Notifications == nil {
 		response.Notifications = []NotificationRecord{}
@@ -175,7 +184,7 @@ func dismissDarwinNotificationViaAppHelper(ctx context.Context, id string) (bool
 	}
 	response, err := runMacOSNotificationHelperAtPath(ctx, helper, macOSNotificationHelperRequest{Operation: "dismiss", ID: id})
 	if err != nil {
-		return false, fmt.Errorf("OpenDesk.app notification helper: %w", err)
+		return false, fmt.Errorf("OpenDesk app notification helper: %w", err)
 	}
 	return response.Dismissed, nil
 }

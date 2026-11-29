@@ -8,24 +8,26 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
 const read = relative => readFileSync(path.join(root, relative), 'utf8');
 
-test('product main loads task contract/runtime before session/controller and release payload includes both', () => {
-  const main = read('apps/opendesk/main.js');
-  const contractIndex = main.indexOf("['task-contract.js', 'OpenDeskAssistantTaskContract']");
-  const runtimeIndex = main.indexOf("['task-runtime.js', 'OpenDeskAssistantTaskRuntime']");
-  const sessionIndex = main.indexOf("['session.js', 'OpenDeskAssistantSession']");
-  const controllerIndex = main.indexOf("['controller.js', 'OpenDeskAssistantController']");
+test('standalone App Mode loads and ships the task contract and runtime; the product does not', () => {
+  const main = read('apps/ai-assistant/main.js');
+  const contractIndex = main.indexOf("'task-contract.js'");
+  const runtimeIndex = main.indexOf("'task-runtime.js'");
+  const sessionIndex = main.indexOf("'session.js'");
+  const controllerIndex = main.indexOf("'controller.js'");
   assert.ok(contractIndex >= 0 && runtimeIndex > contractIndex);
   assert.ok(sessionIndex > runtimeIndex && controllerIndex > sessionIndex);
 
-  const policy = read('apps/opendesk/.release/app-mode-runtime-files.txt');
-  assert.match(policy, /^assistant\/task-contract\.js$/m);
-  assert.match(policy, /^assistant\/task-runtime\.js$/m);
+  const policy = read('apps/ai-assistant/.release/app-mode-runtime-files.txt');
+  assert.match(policy, /^task-contract\.js$/m);
+  assert.match(policy, /^task-runtime\.js$/m);
+  assert.doesNotMatch(read('apps/opendesk/.release/app-mode-runtime-files.txt'), /^assistant\//m);
+  assert.doesNotMatch(read('apps/opendesk/main.js'), /OpenDeskAssistant|assistantEntries/);
   assert.doesNotMatch(main, /runnerAssetProvider/);
 
 });
 
 test('controller uses a natural-language entry while retaining only contextual task safety panels and private execution bridges', () => {
-  const controller = read('apps/opendesk/assistant/controller.js');
+  const controller = read('apps/ai-assistant/controller.js');
   for (const id of ['candidateSavePath', 'saveCandidate', 'taskStatus', 'taskPreview', 'confirmTask', 'cancelTask']) {
     assert.match(controller, new RegExp('id="' + id + '"'));
   }
@@ -44,7 +46,7 @@ test('controller uses a natural-language entry while retaining only contextual t
 });
 
 test('session routes structured tasks through persisted TaskRuntime and stop is non-terminal until lifecycle settles', () => {
-  const session = read('apps/opendesk/assistant/session.js');
+  const session = read('apps/ai-assistant/session.js');
   assert.match(session, /const taskRuntime = settings\.taskRuntime \|\| null/);
   assert.match(session, /performAssetTaskRequest/);
   assert.match(session, /taskRuntime\.startTask/);
@@ -62,7 +64,7 @@ test('session routes structured tasks through persisted TaskRuntime and stop is 
 });
 
 test('task contract consumes confirmation before asynchronous final inspection and candidate verification binds actual proof', () => {
-  const contract = read('apps/opendesk/assistant/task-contract.js');
+  const contract = read('apps/ai-assistant/task-contract.js');
   const consume = contract.indexOf("registry.delete(String(confirmationToken))");
   const inspect = contract.indexOf("await gateway.inspect(contract.asset.installId", consume);
   assert.ok(consume >= 0 && inspect > consume);
@@ -75,8 +77,8 @@ test('task contract consumes confirmation before asynchronous final inspection a
 });
 
 test('Flow use requires signed effect/input metadata and candidate verification has a host owner', () => {
-  const contract = read('apps/opendesk/assistant/task-contract.js');
-  const runtime = read('apps/opendesk/assistant/task-runtime.js');
+  const contract = read('apps/ai-assistant/task-contract.js');
+  const runtime = read('apps/ai-assistant/task-runtime.js');
   const host = read('cmd/opendesk/app_flow_invocation.go');
 
   assert.match(contract, /FLOW_INVOCATION_CONTRACT_MISSING/);
@@ -99,7 +101,7 @@ test('Runner asset API remains product-owned and is not rendered as assistant se
   assert.match(runner, /kind: 'js-file'/);
   assert.match(runner, /kind: 'unsupported'/);
   assert.match(runner, /currentAsset,/);
-  const controller = read('apps/opendesk/assistant/controller.js');
+  const controller = read('apps/ai-assistant/controller.js');
   assert.doesNotMatch(controller, /runnerAssetProvider/);
   assert.doesNotMatch(controller, /id="importRunnerAsset"/);
 });

@@ -15,21 +15,46 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 )
 
 type darwinNativeHost struct {
-	appPackage *Package
-	primaryID  string
+	appPackage  *Package
+	productMenu *ProductMenuPolicy
+	primaryID   string
+	reopenID    uint64
 
 	mu           sync.RWMutex
 	handler      func(string, string)
 	openDocument func(string)
 	openURL      func(string)
 	started      bool
+	ready        bool
 	closed       bool
 	done         chan struct{}
 	doneOnce     sync.Once
+}
+
+type darwinReopenNativeHost struct{ *darwinNativeHost }
+
+var darwinReopenGeneration atomic.Uint64
+
+func newPlatformReopenNativeHost() (NativeHost, error) {
+	return &darwinReopenNativeHost{&darwinNativeHost{
+		reopenID: darwinReopenGeneration.Add(1),
+		done:     make(chan struct{}),
+	}}, nil
+}
+
+func (h *darwinReopenNativeHost) reopenReady() bool {
+	return h.isReopenReady()
+}
+
+func (h *darwinNativeHost) isReopenReady() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.started && h.ready && !h.closed
 }
 
 var darwinActiveHost struct {
@@ -37,7 +62,7 @@ var darwinActiveHost struct {
 	host *darwinNativeHost
 }
 
-func newPlatformNativeHost(appPackage *Package) (NativeHost, error) {
+func newPlatformNativeHost(appPackage *Package, policy *ProductMenuPolicy) (NativeHost, error) {
 	primaryID := appPackage.Manifest.Tray.PrimaryAction
 	if primaryID != "opendesk.open" {
 		for _, item := range appPackage.Manifest.Tray.Menu {
@@ -47,14 +72,49 @@ func newPlatformNativeHost(appPackage *Package) (NativeHost, error) {
 			}
 		}
 	}
-	return &darwinNativeHost{appPackage: appPackage, primaryID: primaryID, done: make(chan struct{})}, nil
+	return &darwinNativeHost{appPackage: appPackage, productMenu: policy, primaryID: primaryID, done: make(chan struct{})}, nil
 }
 
 func (h *darwinNativeHost) Start(_ context.Context, handler func(string, string)) error {
 	if handler == nil {
-		return fmt.Errorf("AppKit tray action handler is required")
+		return fmt.Errorf("AppKit action handler is required")
 	}
-	menuJSON, err := json.Marshal(nativeMenuForManifest(h.appPackage.Manifest))
+	darwinActiveHost.Lock()
+	if darwinActiveHost.host != nil {
+		darwinActiveHost.Unlock()
+		return fmt.Errorf("another AppKit App Shell host is already active")
+	}
+	darwinActiveHost.host = h
+	darwinActiveHost.Unlock()
+	h.mu.Lock()
+	h.handler = handler
+	h.mu.Unlock()
+	if err := h.startAppKit(); err != nil {
+		darwinActiveHost.Lock()
+		if darwinActiveHost.host == h {
+			darwinActiveHost.host = nil
+		}
+		darwinActiveHost.Unlock()
+		h.mu.Lock()
+		h.handler = nil
+		h.mu.Unlock()
+		return err
+	}
+	h.mu.Lock()
+	h.started = true
+	h.mu.Unlock()
+	return nil
+}
+
+func (h *darwinNativeHost) startAppKit() error {
+	var nativeError *C.char
+	if h.reopenID != 0 {
+		if C.ODAppShellStartReopen(C.uint64_t(h.reopenID), &nativeError) == 0 {
+			return darwinError("register Finder reopen delegate", nativeError)
+		}
+		return nil
+	}
+	menuJSON, err := json.Marshal(nativeMenuWithProductPolicy(h.appPackage.Manifest, h.productMenu))
 	if err != nil {
 		return fmt.Errorf("encode AppKit tray menu: %w", err)
 	}
@@ -71,35 +131,19 @@ func (h *darwinNativeHost) Start(_ context.Context, handler func(string, string)
 	defer C.free(unsafe.Pointer(primary))
 	defer C.free(unsafe.Pointer(menu))
 
-	darwinActiveHost.Lock()
-	if darwinActiveHost.host != nil {
-		darwinActiveHost.Unlock()
-		return fmt.Errorf("another AppKit App Shell host is already active")
-	}
-	darwinActiveHost.host = h
-	darwinActiveHost.Unlock()
-	h.mu.Lock()
-	h.handler = handler
-	h.mu.Unlock()
-	var nativeError *C.char
 	if C.ODAppShellStart(icon, iconTemplate, tooltip, primary, menu, &nativeError) == 0 {
-		darwinActiveHost.Lock()
-		if darwinActiveHost.host == h {
-			darwinActiveHost.host = nil
-		}
-		darwinActiveHost.Unlock()
-		h.mu.Lock()
-		h.handler = nil
-		h.mu.Unlock()
 		return darwinError("create macOS menu bar item", nativeError)
 	}
-	h.mu.Lock()
-	h.started = true
-	h.mu.Unlock()
 	return nil
 }
 
 func (h *darwinNativeHost) Activate(context.Context) error {
+	if h.reopenID != 0 {
+		if h.isReopenReady() {
+			C.ODAppShellActivateReopen(C.uint64_t(h.reopenID))
+		}
+		return nil
+	}
 	h.mu.RLock()
 	closed := h.closed
 	h.mu.RUnlock()
@@ -247,10 +291,29 @@ func (h *darwinNativeHost) UpdateMenuItem(_ context.Context, id string, patch Me
 	return nil
 }
 
+func (h *darwinNativeHost) replaceMenu(ctx context.Context, items []nativeMenuItem) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	data, err := json.Marshal(items)
+	if err != nil {
+		return fmt.Errorf("encode AppKit tray menu: %w", err)
+	}
+	menu := C.CString(string(data))
+	defer C.free(unsafe.Pointer(menu))
+	var nativeError *C.char
+	if C.ODAppShellReplaceMenu(menu, &nativeError) == 0 {
+		return darwinError("refresh macOS menu bar menu", nativeError)
+	}
+	return nil
+}
+
 func (h *darwinNativeHost) Teardown(context.Context) error {
 	h.doneOnce.Do(func() {
 		h.mu.Lock()
+		started := h.started
 		h.closed = true
+		h.ready = false
 		h.handler = nil
 		h.openDocument = nil
 		h.openURL = nil
@@ -260,7 +323,13 @@ func (h *darwinNativeHost) Teardown(context.Context) error {
 			darwinActiveHost.host = nil
 		}
 		darwinActiveHost.Unlock()
-		C.ODAppShellTeardown()
+		if started {
+			if h.reopenID != 0 {
+				C.ODAppShellTeardownReopen(C.uint64_t(h.reopenID))
+			} else {
+				C.ODAppShellTeardown()
+			}
+		}
 		close(h.done)
 	})
 	return nil
@@ -275,6 +344,13 @@ func (h *darwinNativeHost) RunMain(context.Context) error {
 	if !started {
 		return ErrNotStarted
 	}
+	if h.reopenID != 0 {
+		var nativeError *C.char
+		if C.ODAppShellRunReopen(C.uint64_t(h.reopenID), &nativeError) == 0 {
+			return darwinError("run Finder reopen host", nativeError)
+		}
+		return nil
+	}
 	C.ODAppShellRun()
 	return nil
 }
@@ -288,12 +364,47 @@ func darwinError(operation string, nativeError *C.char) error {
 	return fmt.Errorf("%s: %s", operation, message)
 }
 
+//export opendeskAppShellDarwinReopenEvent
+func opendeskAppShellDarwinReopenEvent(generation C.uint64_t, event C.int) {
+	darwinActiveHost.RLock()
+	host := darwinActiveHost.host
+	darwinActiveHost.RUnlock()
+	if host == nil || host.reopenID != uint64(generation) || host.reopenID == 0 {
+		return
+	}
+	host.mu.Lock()
+	if host.closed || !host.started {
+		host.mu.Unlock()
+		return
+	}
+	switch event {
+	case C.ODAppShellReopenReady:
+		host.ready = true
+	case C.ODAppShellReopenStopped:
+		host.ready = false
+	}
+	handler := host.handler
+	ready := host.ready
+	host.mu.Unlock()
+	if handler == nil {
+		return
+	}
+	switch event {
+	case C.ODAppShellReopenRequested:
+		if ready {
+			handler(ActionOpen, "finder-reopen")
+		}
+	case C.ODAppShellReopenQuitRequested:
+		handler(ActionQuit, "os-quit")
+	}
+}
+
 //export opendeskAppShellDarwinAction
 func opendeskAppShellDarwinAction(itemID *C.char, source *C.char) {
 	darwinActiveHost.RLock()
 	host := darwinActiveHost.host
 	darwinActiveHost.RUnlock()
-	if host == nil {
+	if host == nil || host.reopenID != 0 {
 		return
 	}
 	host.mu.RLock()
@@ -310,7 +421,7 @@ func opendeskAppShellDarwinOpenDocument(path *C.char) {
 	darwinActiveHost.RLock()
 	host := darwinActiveHost.host
 	darwinActiveHost.RUnlock()
-	if host == nil {
+	if host == nil || host.reopenID != 0 {
 		return
 	}
 	host.mu.RLock()
@@ -327,7 +438,7 @@ func opendeskAppShellDarwinOpenURL(rawURL *C.char) {
 	darwinActiveHost.RLock()
 	host := darwinActiveHost.host
 	darwinActiveHost.RUnlock()
-	if host == nil || rawURL == nil {
+	if host == nil || host.reopenID != 0 || rawURL == nil {
 		return
 	}
 	host.mu.RLock()

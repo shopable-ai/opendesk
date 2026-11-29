@@ -4,11 +4,11 @@ import path from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 
-await import('../../apps/opendesk/assistant/store.js');
-await import('../../apps/opendesk/assistant/model-channel.js');
-await import('../../apps/opendesk/capabilities/calculator.js');
-await import('../../apps/opendesk/assistant/task-service.js');
-await import('../../apps/opendesk/assistant/session.js');
+await import('../../apps/ai-assistant/store.js');
+await import('../../apps/ai-assistant/model-channel.js');
+await import('../../apps/ai-assistant/calculator.js');
+await import('../../apps/ai-assistant/task-service.js');
+await import('../../apps/ai-assistant/session.js');
 
 const Store = globalThis.OpenDeskAssistantStore;
 const ModelChannel = globalThis.OpenDeskAssistantModelChannel;
@@ -522,7 +522,7 @@ test('stop aborts both task planning and running execution, and a late task resu
 
 test('assistant UI source uses scrollable chat history and progressive conversation loading without page controls', () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const controller = readFileSync(path.resolve(here, '../../apps/opendesk/assistant/controller.js'), 'utf8');
+  const controller = readFileSync(path.resolve(here, '../../apps/ai-assistant/controller.js'), 'utf8');
   assert.doesNotMatch(controller, /<aside\b/i);
   assert.match(controller, /<textarea id="composer"[^>]*aria-label="聊天消息"/);
   assert.doesNotMatch(controller, /['"](?:keydown|keypress|keyup)['"]/);
@@ -555,29 +555,29 @@ test('assistant UI source uses scrollable chat history and progressive conversat
   assert.ok(controller.indexOf('await renderRequestControls(record, state);') < controller.indexOf("await update(record, 'recentCount'"));
 });
 
-test('official App Shell routes exactly one assistant action and keeps Flow Runner as default primary flow', async () => {
+test('official App Shell has no assistant action and keeps Flow Runner as default primary flow', async () => {
   await import('../../apps/opendesk/app-controller.js');
   const calls = [];
   const controller = globalThis.OpenDeskProductAppController.create({
     appRuntime: {onAction() {}},
     flowRunner: {async open(source) { calls.push(['flow-runner', source]); }},
-    assistant: {async open(source) { calls.push(['assistant', source]); }},
     schedulerCenter: {async open() {}, async openCreate() {}},
     about: {async open() {}},
   });
-  assert.equal(await controller.dispatch({id: 'assistant.open', source: 'tray'}), true);
-  assert.deepEqual(calls, [['assistant', 'tray']]);
+  assert.equal(await controller.dispatch({id: 'assistant.open', source: 'tray'}), false);
+  assert.equal(await controller.dispatch({id: 'opendesk.assistant.open', source: 'tray'}), false);
+  assert.equal(await controller.dispatch({id: 'opendesk.open', source: 'tray'}), true);
+  assert.deepEqual(calls, [['flow-runner', 'tray']]);
 
   const here = path.dirname(fileURLToPath(import.meta.url));
   const manifest = JSON.parse(readFileSync(path.resolve(here, '../../apps/opendesk/opendesk.app.json'), 'utf8'));
   assert.equal(manifest.tray.primaryAction, 'opendesk.open');
-  assert.equal(manifest.tray.menu.filter(item => item.action === 'assistant.open').length, 1);
-  assert.ok(manifest.tray.menu.some(item => item.action === 'scheduler.center'));
-  assert.ok(manifest.tray.menu.some(item => item.action === 'permissions.open'));
-  assert.ok(manifest.tray.menu.some(item => item.action === 'runtime.log'));
+  const menu = JSON.stringify(manifest.tray.menu);
+  assert.doesNotMatch(menu, /assistant\.open|open-ai-assistant/);
+  for (const action of ['scheduler.center', 'permissions.open', 'runtime.log']) assert.ok(menu.includes(action));
 
   const main = readFileSync(path.resolve(here, '../../apps/opendesk/main.js'), 'utf8');
-  assert.match(main, /OpenDeskAssistantController\.create/);
+  assert.doesNotMatch(main, /OpenDeskAssistantController/);
   assert.match(main, /await flowRunner\.launch\(\)/);
   assert.doesNotMatch(main, /await assistant\.open\(/);
 });

@@ -167,10 +167,10 @@ func TestOfficialCatalogsHaveMatchingL0MenuKeys(t *testing.T) {
 	zhCN := loadCatalog(localization.LocaleZhCN)
 	enUS := loadCatalog(localization.LocaleEnUS)
 	required := []string{
-		"menu.open", "menu.assistant", "menu.recorder", "menu.schedulerCenter", "menu.newSchedule",
+		"menu.open", "menu.recorder", "menu.schedulerCenter", "menu.newSchedule",
 		"menu.permissions", "menu.runtimeLog", "menu.examples", "menu.apiDocs", "menu.developer",
-		"menu.runtimeStatus", "menu.measurement", "menu.inspector", "menu.logs", "menu.debug",
-		"menu.debugNormal", "menu.debugDetailed", "menu.helpAndSupport", "menu.website", "menu.help",
+		"menu.runtimeStatus", "menu.measurement", "menu.inspector", "menu.logs", "menu.logsFolder", "menu.debug",
+		"menu.debugNormal", "menu.debugDetailed", "menu.helpAndSupport", "menu.officialWebsite", "menu.website", "menu.help",
 		"menu.customize", "menu.language", "menu.language.auto", "menu.language.auto.default", "menu.language.auto.englishFallback", "menu.language.zhCN", "menu.language.enUS",
 		"menu.quit",
 	}
@@ -200,7 +200,6 @@ func TestOfficialManifestLocalizationRetainsMachineActions(t *testing.T) {
 		t.Fatalf("schemaVersion=%d, want %d", appPackage.Manifest.SchemaVersion, CurrentManifestSchemaVersion)
 	}
 	wantActions := map[string]string{
-		"open-ai-assistant":     "assistant.open",
 		"open-scheduler-center": "scheduler.center",
 		"new-schedule":          "scheduler.new",
 		"open-permissions":      "permissions.open",
@@ -381,7 +380,7 @@ func TestLocalizedNativeHostConsumesLocaleActionsAndPreservesRuntimeMenuState(t 
 		})
 	})
 	native := newRecordingLocalizedNative(nativeMenuForManifest(appPackage.Manifest))
-	host, ok := newLocalizedNativeHost(appPackage.Manifest, native, manager).(*localizedNativeHost)
+	host, ok := newLocalizedNativeHost(appPackage.Manifest, native, manager, nil).(*localizedNativeHost)
 	if !ok {
 		t.Fatal("official OpenDesk package was not wrapped with localized native host")
 	}
@@ -397,15 +396,13 @@ func TestLocalizedNativeHostConsumesLocaleActionsAndPreservesRuntimeMenuState(t 
 
 	disabled, hidden := false, false
 	dynamic := "Runtime-owned dynamic label"
-	detailed := "✓ Detailed"
 	for _, update := range []struct {
 		id    string
 		patch MenuItemPatch
 	}{
-		{id: "open-ai-assistant", patch: MenuItemPatch{Label: &dynamic}},
+		{id: "open-scheduler-center", patch: MenuItemPatch{Label: &dynamic}},
 		{id: "open-permissions", patch: MenuItemPatch{Enabled: &disabled}},
 		{id: "open-runtime-log", patch: MenuItemPatch{Visible: &hidden}},
-		{id: ActionProductDebugDetailed, patch: MenuItemPatch{Label: &detailed}},
 	} {
 		if err := host.UpdateMenuItem(context.Background(), update.id, update.patch); err != nil {
 			t.Fatal(err)
@@ -419,15 +416,14 @@ func TestLocalizedNativeHostConsumesLocaleActionsAndPreservesRuntimeMenuState(t 
 		resolved         string
 		openLabel        string
 		developerLabel   string
-		debugDetail      string
 		selectedLocale   string
 		unselectedLocale string
 	}{
-		{ActionLocaleZhCN, localization.LocaleZhCN, localization.LocaleZhCN, "显示主窗口", "开发者", "✓ 详细", ActionLocaleZhCN, ActionLocaleEnUS},
-		{ActionLocaleEnUS, localization.LocaleEnUS, localization.LocaleEnUS, "Show OpenDesk", "Developer", "✓ Detailed", ActionLocaleEnUS, ActionLocaleZhCN},
-		{ActionLocaleAuto, localization.PreferenceAuto, localization.LocaleZhCN, "显示主窗口", "开发者", "✓ 详细", ActionLocaleAuto, ActionLocaleZhCN},
-		{ActionLocaleZhCN, localization.LocaleZhCN, localization.LocaleZhCN, "显示主窗口", "开发者", "✓ 详细", ActionLocaleZhCN, ActionLocaleEnUS},
-		{ActionLocaleEnUS, localization.LocaleEnUS, localization.LocaleEnUS, "Show OpenDesk", "Developer", "✓ Detailed", ActionLocaleEnUS, ActionLocaleAuto},
+		{ActionLocaleZhCN, localization.LocaleZhCN, localization.LocaleZhCN, "显示主窗口", "开发者", ActionLocaleZhCN, ActionLocaleEnUS},
+		{ActionLocaleEnUS, localization.LocaleEnUS, localization.LocaleEnUS, "Show OpenDesk", "Developer", ActionLocaleEnUS, ActionLocaleZhCN},
+		{ActionLocaleAuto, localization.PreferenceAuto, localization.LocaleZhCN, "显示主窗口", "开发者", ActionLocaleAuto, ActionLocaleZhCN},
+		{ActionLocaleZhCN, localization.LocaleZhCN, localization.LocaleZhCN, "显示主窗口", "开发者", ActionLocaleZhCN, ActionLocaleEnUS},
+		{ActionLocaleEnUS, localization.LocaleEnUS, localization.LocaleEnUS, "Show OpenDesk", "Developer", ActionLocaleEnUS, ActionLocaleAuto},
 	}
 	for _, test := range testCases {
 		native.resetUpdates()
@@ -448,8 +444,7 @@ func TestLocalizedNativeHostConsumesLocaleActionsAndPreservesRuntimeMenuState(t 
 		}{
 			{ActionOpen, test.openLabel},
 			{menuProductDeveloper, test.developerLabel},
-			{ActionProductDebugDetailed, test.debugDetail},
-			{"open-ai-assistant", dynamic},
+			{"open-scheduler-center", dynamic},
 		} {
 			state, ok := native.snapshot(want.id)
 			if !ok || state.Label == nil || *state.Label != want.label {

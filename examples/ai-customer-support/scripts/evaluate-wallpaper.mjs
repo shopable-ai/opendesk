@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 
 const base=resolve(import.meta.dirname,'..');
-const adapter=runInNewContext(readFileSync(join(base,'desktop/query-api-adapter.js'),'utf8')+';OpenDeskSupportQueryAPI');
+const adapter=runInNewContext(readFileSync(join(base,'desktop/query-api-adapter.js'),'utf8')+';OpenDeskSupportQueryAPI',{TextEncoder});
 const binding={generation:1,pid:1,windowId:1,customerId:'t1',messageId:'quality-only'};
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const frozenCasesSha256='7b15b46b86be4ca955890171b9ad8a1ce77b19ff0240ffa70e89efa255941c6b';
@@ -35,14 +35,15 @@ export function classify(c,response){
   const dto=response.data?.data||{},ids=converted.evidencePack.items.map(e=>e.sourceRef);
   const validAnswer=converted.status==='ready'&&converted.candidates.length>0;
   const expected=c.expected||{};
-  const one=converted.evidencePack.items.length===1?converted.evidencePack.items[0]:null;
-  const sourceIntegrity=one&&typeof dto.knowledge_answer==='string'?
-    (dto.matched_id===one.sourceRef&&dto.source_answer_hash===one.answerHash&&
-      sha(JSON.stringify(dto.knowledge_answer))===one.answerHash?'PASS':'FAIL'):'NOT_TESTED';
   const ranked=dto.evidence?.top_candidates;
   const identityValid=response.status===200&&response.data?.code===0&&typeof response.data?.message==='string'&&
     dto&&typeof dto==='object'&&!Array.isArray(dto)&&dto.request_id===c.id&&
     ['product_slug','requested_product_slug','actual_product_slug'].every(k=>dto[k]===c.projectId);
+  const hits=dto.coverage?.locked_hits;
+  const one=identityValid&&Array.isArray(hits)&&hits.length===1?hits[0]:null;
+  const sourceIntegrity=one&&typeof dto.knowledge_answer==='string'?
+    (dto.matched_id===one.knowledge_id&&dto.source_answer_hash===one.answer_hash&&
+      sha(JSON.stringify(dto.knowledge_answer))===one.answer_hash?'PASS':'FAIL'):'NOT_TESTED';
   const usableRanks=expected.outcome==='answer'&&expected.sourceIds?.length>0&&
     identityValid&&Array.isArray(ranked)&&ranked.length>0&&
     ranked.every(e=>e&&typeof e==='object'&&typeof e.entry_id==='string'&&e.entry_id.length>0&&Number.isFinite(e.hybrid_score))&&

@@ -1,4 +1,4 @@
-import type { Binding } from '../desktop';
+import { nativeCopyTextLimit, type Binding } from '../desktop';
 
 export type RetrievalStatus='supported'|'partial'|'unverified'|'conflict'|'unavailable';
 export type AiResultStatus='ready'|'blocked'|'error';
@@ -21,10 +21,11 @@ export interface AiResult {
   requiresHumanReview:boolean;errorCode:string|null;
 }
 export interface AiQueryRequest {
-  type:'support.aiQuery';requestId:string;binding:Binding;
+  type:'support.aiQuery';requestId:string;binding:Binding;automatic:boolean;previousRequestId?:string;
 }
 export interface AiState {
-  status:'loading'|AiResultStatus;requestId:string;binding:Binding;result:AiResult|null;
+  status:'loading'|'timed-out'|AiResultStatus;requestId:string;binding:Binding;result:AiResult|null;automatic?:boolean;slow?:boolean;
+  startedAt?:number;previousRequestId?:string;
 }
 
 // Exact textual support is deliberately narrower than semantic entailment.
@@ -85,16 +86,35 @@ export function reviewCandidate(text:string,result:AiResult|null,candidateId:str
   return {items,claims,unverifiedCount,warnings};
 }
 
+function handoffQuestion(messages:readonly string[],limit:number){
+  const full=messages.join('\n');
+  if(full.length<=limit)return full;
+  const notice='（摘要已节选，请在「客户原话」查看本轮完整来信。）';
+  const retained:string[]=[];
+  let remaining=limit-notice.length-1;
+  for(let index=messages.length-1;index>=0;index--){
+    const message=messages[index];
+    if(message.length>remaining)break;
+    retained.push(message);
+    remaining-=message.length+1;
+  }
+  if(!retained.length&&remaining>0)
+    retained.push((messages.at(-1)??'').slice(0,remaining).replace(/[\uD800-\uDBFF]$/u,''));
+  return [notice,...retained.reverse()].join('\n').slice(0,limit);
+}
+
 export function buildReplyHandoff(input:{
-  customerName:string;question:string;text:string;result:AiResult|null;candidateId:string;
+  customerName:string;question:string|readonly string[];text:string;result:AiResult|null;candidateId:string;
 }):string {
   const review=reviewCandidate(input.text,input.result,input.candidateId);
   const unverified=review.claims.filter(claim=>!claim.evidenceIds.length);
-  return [
+  const header=[
     '人工交接摘要',
     '状态：待人工核实，未发送',
     `当前客户：${input.customerName}`,
-    `当前问题：\n${input.question}`,
+    '当前问题：',
+  ].join('\n');
+  const body=[
     `当前编辑稿：\n${input.text}`,
     ...(input.result?[`项目：${input.result.projectId}`,`request：${input.result.requestId}`]:[]),
     `候选 ID：${input.candidateId}`,
@@ -105,4 +125,7 @@ export function buildReplyHandoff(input:{
     '审核提醒：',
     ...review.warnings.map(warning=>`- ${warning}`)
   ].join('\n');
+  const questionLimit=Math.max(0,Math.min(3800,nativeCopyTextLimit-header.length-body.length-2));
+  const messages=typeof input.question==='string'?[input.question]:input.question;
+  return [header,handoffQuestion(messages,questionLimit),body].join('\n');
 }

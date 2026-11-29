@@ -7,9 +7,9 @@ import (
 	"strings"
 )
 
-// Keep Go grants byte-equal to Chrome URL.origin. Unsupported spellings are
-// rejected rather than silently changing the website scope the user approved.
-func canonicalProjectOrigin(raw string) bool {
+// ValidProjectOrigin reports whether raw can be stored byte-for-byte as a
+// Chrome URL.origin without changing the website scope the user approved.
+func ValidProjectOrigin(raw string) bool {
 	if raw == "" || len(raw) > 1024 {
 		return false
 	}

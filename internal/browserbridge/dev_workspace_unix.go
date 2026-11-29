@@ -243,9 +243,23 @@ func (f *nativeFiles) releaseDevWorkspace(id, epoch string) bool {
 	return true
 }
 
-func (f *nativeFiles) publicWorkspaces(state workspaceStore) map[string]any {
+func (f *nativeFiles) publicWorkspaces(state workspaceStore, confirmRoots bool) (map[string]any, error) {
 	rows := make([]map[string]any, 0, len(state.Workspaces)+len(f.temporary))
 	seenSources := make(map[string]bool)
+	appendRow := func(grant workspaceGrant, row map[string]any) error {
+		if confirmRoots {
+			if grant.Device == 0 || grant.Inode == 0 || grant.Name != filepath.Base(grant.Path) {
+				return filesFailure("E_FILES_ACCESS")
+			}
+			root, err := openWorkspaceRoot(grant)
+			if err != nil {
+				return err
+			}
+			_ = root.Close()
+		}
+		rows = append(rows, row)
+		return nil
+	}
 	for _, grant := range state.Workspaces {
 		sourceID := directorySourceID(f.cfg, grant)
 		row := workspacePublic(grant)
@@ -254,7 +268,9 @@ func (f *nativeFiles) publicWorkspaces(state workspaceStore) map[string]any {
 		if binding, ok := f.devBindings[grant.WorkspaceID]; ok && !binding.retired && binding.access == grant.Access {
 			row["leaseEpoch"] = binding.leaseEpoch
 		}
-		rows = append(rows, row)
+		if err := appendRow(grant, row); err != nil {
+			return nil, err
+		}
 		seenSources[sourceID] = true
 	}
 	for id, grant := range f.temporary {
@@ -262,10 +278,12 @@ func (f *nativeFiles) publicWorkspaces(state workspaceStore) map[string]any {
 		if seenSources[binding.sourceID] {
 			continue
 		}
-		rows = append(rows, devWorkspacePublic(grant, binding, "temporary-cli"))
+		if err := appendRow(grant, devWorkspacePublic(grant, binding, "temporary-cli")); err != nil {
+			return nil, err
+		}
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i]["workspaceId"].(string) < rows[j]["workspaceId"].(string) })
-	return map[string]any{"workspaces": rows}
+	return map[string]any{"workspaces": rows}, nil
 }
 
 // CLI paths are consumed only by the local authenticated socket handler, never

@@ -35,16 +35,6 @@ function NativeFileList({kind,onSelect}:{kind:'json'|'image';onSelect:(name:stri
     <small role="status">{status}</small></div>;
 }
 
-export function BusinessScope(){
-  const {state,dispatch}=useWorkbench();
-  return <div className="business-scope">
-    <label>数据店铺<select aria-label="数据店铺" value={state.storeId}
-      onChange={e=>dispatch({type:'BUSINESS_STORE',storeId:e.target.value})}>
-      {state.business.stores.map(store=><option key={store.id} value={store.id}>{store.name}</option>)}
-    </select></label><span>{state.native?'未绑定聊天':'虚构会话 · 按店隔离'}</span>
-  </div>;
-}
-
 function EntityEditor({record,kind,onClose}:{record:Entity|null;kind:EntityKind;onClose:()=>void}){
   const {state,dispatch}=useWorkbench(),products=businessProducts(state);
   const editingEpoch=useRef(state.businessEpoch),imageRead=useRef(0);
@@ -142,7 +132,7 @@ export function BusinessData(){
   const [nativeName,setNativeName]=useState('multistore-v1.json');
   const readId=useRef(0);
   const [newStoreId,setNewStoreId]=useState(''),[newStoreName,setNewStoreName]=useState('');
-  const [open,setOpen]=useState(true),[sourcesOpen,setSourcesOpen]=useState(false),[storeOpen,setStoreOpen]=useState(false);
+  const [open,setOpen]=useState(false),[sourcesOpen,setSourcesOpen]=useState(false),[storeOpen,setStoreOpen]=useState(false);
   useEffect(()=>{readId.current++;setBusy(false);},[state.businessEpoch]);
   useEffect(()=>{setEditor(null);setQuery('');setBackupStatus('');},[state.storeId]);
   const entities=businessManagementEntities(state);
@@ -194,6 +184,10 @@ export function BusinessData(){
   return <section className="business-data" id="business-data"><button className="business-heading" type="button" aria-expanded={open} onClick={()=>setOpen(!open)}>业务数据与同步</button>{open&&<>
     <p>本地资料管理者视图：显示所选整店资料，备份含所有店铺。独立于聊天授权，不授予真实聊天绑定或订单操作权限。本例假定当前电脑操作者持有这些资料；多人系统须另接服务端权限。</p>
     <p>所有资料需人工核实。工作区保存仅含业务资料；聊天、授权和自动托管不保存。</p>
+    <label className="business-store">资料范围<select value={state.storeId}
+      onChange={e=>dispatch({type:'BUSINESS_STORE',storeId:e.target.value})}>
+      {state.business.stores.map(store=><option key={store.id} value={store.id}>{store.name}</option>)}
+    </select></label>
     <section className="business-workspace" aria-label="本地业务工作区">
       <strong>本地工作区 · {workspace.dirty?'有未保存资料':'当前资料已保存'}</strong>
       <small>{state.native?'本机文件存储 · 固定业务目录 · 最多保留3版本':'浏览器IndexedDB · 仅当前浏览器与origin · 最多保留3版本；不是JSON文件备份'}</small>

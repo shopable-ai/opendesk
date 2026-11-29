@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "com.opendesk.prompt-shortcuts.dev",
+  "name": "提示词快捷栏",
+  "version": "0.1.5-dev",
+  "runtime": { "minVersion": "2.0.1" },
+  "entry": "app-mode.js",
+  "singleInstance": true,
+  "window": { "mainId": "promptToolbar", "closeBehavior": "hide" },
+  "tray": { "enabled": false }
+}

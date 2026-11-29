@@ -113,7 +113,7 @@ globalThis.RuntimeAPIObjects = {
     },
   },
   AppStorage: { docs: 'docs/api/storage.md', types: 'types/AppStorage.d.ts', source: 'automation/storage.go', status: 'secondary', platforms: ['darwin', 'linux', 'windows'], methods: ['getItem', 'setItem', 'removeItem', 'clear', 'getLength', 'key'] },
-  clipboard: { docs: 'docs/api/clipboard.md', types: 'types/clipboard.d.ts', source: 'automation/clipboard.go', status: 'stable', platforms: ['darwin', 'linux', 'windows'], methods: ['copy', 'paste', 'clear', 'read', 'write', 'getFormats', 'getCapabilities'] },
+  clipboard: { docs: 'docs/api/clipboard.md', types: 'types/clipboard.d.ts', source: 'automation/clipboard.go', status: 'stable', platforms: ['darwin', 'linux', 'windows'], methods: ['copy', 'paste', 'clear', 'read', 'write', 'stageText', 'getFormats', 'getCapabilities'] },
   console: { docs: 'docs/api/global-apis.md', types: 'types/console.d.ts', source: 'automation/console.go', status: 'stable', platforms: ['darwin', 'linux', 'windows'], methods: [
     'log', 'info', 'warn', 'error', 'debug', 'table', 'group', 'groupEnd', 'time',
     'timeEnd', 'clear',
@@ -224,7 +224,7 @@ const unitBehavior = new Set([
   'SQLite.open',
   ...RuntimeAPIObjects.SQLite.handle.methods.map((method) => 'SQLiteDatabase.' + method),
   ...RuntimeAPIObjects.AppStorage.methods.filter((method) => method !== 'clear').map((method) => 'AppStorage.' + method),
-  ...['read', 'write', 'getFormats', 'getCapabilities'].map((method) => 'clipboard.' + method),
+  ...['read', 'write', 'stageText', 'getFormats', 'getCapabilities'].map((method) => 'clipboard.' + method),
   ...RuntimeAPIObjects.console.methods.map((method) => 'console.' + method),
   ...RuntimeAPIObjects.crypto.methods.map((method) => 'crypto.' + method),
   ...RuntimeAPIObjects.Geometry.methods.map((method) => 'Geometry.' + method),

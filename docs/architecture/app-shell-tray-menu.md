@@ -276,7 +276,7 @@ Design requirements:
 - separator cannot carry `labelKey`, label, ID or action;
 - app manifests cannot claim reserved `opendesk.*` IDs/actions except documented first-party resource exceptions;
 - `primaryAction` resolves to a declared business action or `opendesk.open`;
-- `closeBehavior=hide` requires a reliable tray reopen path.
+- `closeBehavior=hide` requires a reopen path. With Tray enabled, use `tray.primaryAction: "opendesk.open"`. With Tray disabled, set `singleInstance: true` so a repeat launch reopens the existing window, for example from the OpenDesk menu for an installed app.
 
 Manifest presentation lookup order is:
 
@@ -430,10 +430,10 @@ Platform mapping remains native:
 User closes main window
 → App Shell intercepts app-level close intent
 → hide existing Custom UI window
-→ Execution + Tray remain alive
+→ Execution and any configured Tray remain alive
 ```
 
-Tray Open restores the original window.
+Tray Open or single-instance activation restores the original window.
 
 ### 11.2 `closeBehavior=quit`
 

@@ -60,9 +60,9 @@ work/
 
 ```bash
 mkdir -p release
-/Applications/OpenDesk.app/Contents/MacOS/opendesk app validate ./my-app
-/Applications/OpenDesk.app/Contents/MacOS/opendesk app doctor ./my-app
-/Applications/OpenDesk.app/Contents/MacOS/opendesk app build ./my-app --target macos --output "$PWD/release/My App.app" --json
+"/Applications/OpenDesk.app/Contents/MacOS/opendesk" app validate ./my-app
+"/Applications/OpenDesk.app/Contents/MacOS/opendesk" app doctor ./my-app
+"/Applications/OpenDesk.app/Contents/MacOS/opendesk" app build ./my-app --target macos --output "$PWD/release/My App.app" --json
 ```
 
 `--output` 必须以 `.app` 结尾，父目录必须已经存在，且目标路径必须尚不存在。没有默认 output，也没有 `--force` 或覆盖模式；为下一次构建选择新名称或新的 release directory。

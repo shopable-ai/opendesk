@@ -4,10 +4,13 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import { classify, percentile, associateProvider, parseAudit, validateFixture } from '../scripts/evaluate-wallpaper.mjs';
 
+const fixtureOriginal='测试原文';
+const fixtureHash=createHash('sha256').update(JSON.stringify(fixtureOriginal)).digest('hex');
 const dto={request_id:'c1',product_slug:'bizhi-app',actual_product_slug:'bizhi-app',
   requested_product_slug:'bizhi-app',delivery_status:'draft_only',delivery_mode_applied:'draft',
   direct_reply_allowed:false,selected_answer_strategy:'rag_raw',
-  coverage:{status:'full',locked_hits:[{knowledge_id:'faq',answer_hash:'a'.repeat(64)}]},
+  coverage:{status:'full',locked_hits:[{knowledge_id:'faq',answer_hash:fixtureHash}]},
+  matched_id:'faq',knowledge_answer:fixtureOriginal,source_answer_hash:fixtureHash,
   model_call_counts:{total_provider_requests:0},model_provider:'none',review_answer:'测试原文'};
 const c={id:'c1',projectId:'bizhi-app',expected:{outcome:'answer',sourceIds:['faq']}};
 test('sealed holdout keeps category quotas, independent groups and real isolation inputs',()=>{

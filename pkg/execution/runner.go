@@ -144,6 +144,8 @@ type Request struct {
 	// AppShell is the execution-scoped owner used only by the explicit -app
 	// pipeline. Ordinary Script/HTTP requests leave it nil.
 	AppShell *appshell.Shell
+	// PromptManager is assigned only to the verified standalone desktop owner.
+	PromptManager *automation.PromptManagerBinding
 	// AppOwnedScriptRun is the bundled product's private bridge for launching a
 	// separate Recipe Execution without leaving the App host process identity.
 	// Ordinary and nested Recipe executions leave it nil.
@@ -443,6 +445,7 @@ func runJavaScript(req Request, emitter *Emitter) error {
 				CustomUISessionID:               req.ExecutionID,
 				CustomUIBaseDir:                 customUIBaseDir(req),
 				AppShell:                        req.AppShell,
+				PromptManager:                   req.PromptManager,
 				AppOwnedScriptInspect:           req.AppOwnedScriptInspect,
 				AppOwnedScriptRead:              req.AppOwnedScriptRead,
 				AppOwnedScriptRun:               req.AppOwnedScriptRun,

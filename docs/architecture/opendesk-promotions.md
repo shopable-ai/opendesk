@@ -2,6 +2,14 @@
 
 日期：2026-09-17。状态：**v4 产品模型、Native renderer、官方 Product Owner、自动化生命周期屏障、偏好持久化、release payload 与 JavaScript 回归已经接线；macOS / Windows 实窗资格验证仍必须在对应真机完成。**
 
+## 产品行为与用户边界
+
+推广卡片是 OpenDesk 桌面产品内置的官方推广浮层，由 OpenDesk 自己绘制和管理。当前安装包内置一张「定制自动化」卡片。自动化主界面可见且处于空闲状态、窗口上方有足够空间、频次允许时，产品才可能展示它。用户可以手动点击卡片上的「定制自动化」打开官方服务介绍。
+
+关闭操作集中在卡片上。`×` 关闭本次展示，`⋯` 可选择「今天不再显示」「7 天不再显示此推广」或「关闭所有推广」。关闭所有推广后，产品会保存该选择并在后续启动时继续遵守。原生托盘、「设置」和「菜单配置…」的入口清单均排除推广操作，原「恢复推广」动作已退役。
+
+卡片素材、展示规则和操作回调由官方产品包维护。普通 Recipe 运行在独立的 JavaScript Execution 中，公开 Runtime API 和 App Manifest 均未提供用于修改、触发或代点推广卡片的专用入口。通用桌面控制能力独立于此约定；官方产品发现录制、桌面测量、计划任务或 Flow Runner 执行即将开始时，会先收起卡片并暂停展示。
+
 ## 1. Oracle 与职责边界
 
 唯一 UI / Interaction Oracle：
@@ -116,7 +124,7 @@ poster ready
 
 7 天 dismissal 绑定 `campaignId`，更换 `creativeId` 不能绕过。
 
-关闭所有推广后，OpenDesk 托盘出现“恢复推广”入口；恢复后重新启用 promotion preference。
+关闭所有推广的选择会持久保存，重启 OpenDesk 后继续生效。
 
 正式偏好路径：
 
@@ -189,11 +197,7 @@ promotionOwner.beginAutomation()
 
 因此 Toolbar、快捷键和程序化 requestRun 进入同一安全边界。
 
-### 6.2 Agent
-
-Assistant 注入的 `Agent.run()` 通过 `wrapAgent()` 进入同一 begin/end activity 生命周期；Calculator capability 也独立包装，避免规划阶段和桌面执行阶段之间出现推广 surface。
-
-### 6.3 Scheduler / Recorder / Measurement
+### 6.2 Scheduler / Recorder / Measurement
 
 `cmd/opendesk/app_product_activity.go` 提供产品私有 activity coordinator，不暴露新的公共 Runtime API。
 
@@ -267,10 +271,10 @@ Promotion 使用 floating surface，show 不应主动抢当前前台键盘焦点
 | GIF/WebP 一次播放 ≤5s → poster | controller 已实现 | GIF/WebP native playback |
 | reduced-motion poster-only | 已实现 | 平台 reduced-motion provider/产品接线进一步验证 |
 | × transient close | 已实现 | 点击命中区 |
-| 今天/7天/关闭全部/恢复 | 已实现 | 跨重启手测 |
+| 今天/7 天/关闭所有推广 | 已实现 | 跨重启手测，检查关闭偏好及托盘布局 |
 | campaignId dismissal | 已实现 | 跨 creative 手测 |
 | Runner move/hide/list | 已接线 | 多屏 / DPI / 边界 |
-| Runner / Agent / Scheduler / Recorder / Measurement 抑制 | 已接线 | 真实并发任务 |
+| Flow Runner / Scheduler / Recorder / Measurement 抑制 | 已接线 | 真实并发任务 |
 | create/show 与 automation 竞态 | revision cancel + 非等待 barrier | native host 卡顿/并发 |
 | image readiness | Runtime JS 可观察 | macOS WKWebView / Windows WebView2 |
 | show 不抢焦点 | floating contract | 真机焦点证据 |

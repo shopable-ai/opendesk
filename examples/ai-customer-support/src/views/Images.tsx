@@ -24,7 +24,6 @@ export function ImagesView(){
       <div className="product-searchrow"><SearchField value={query} onChange={setQuery} placeholder="图片 / 商品 / SKU" label="搜索商品图片"/>
         <select aria-label="筛选关联商品" value={productFilter} onChange={e=>setProductFilter(e.target.value)}>
           <option value="all">全部商品</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
-      <button className="business-manage-link" onClick={()=>dispatch({type:'TAB',tab:'settings'})}>管理图片与商品关联</button>
       <div className="product-summary">图片图库 · {gallery.length} 张关联图片</div>
       <div className="product-gallery">{gallery.length?gallery.map(({p,im,index})=>
         <button type="button" className="product-gallery-tile" key={p.id+'/'+im.id}

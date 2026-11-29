@@ -39,6 +39,30 @@
 
 @end
 
+@interface ODAppShellReopenDelegate : NSObject <NSApplicationDelegate>
+@property(nonatomic) uint64_t generation;
+@end
+
+@implementation ODAppShellReopenDelegate
+
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)application hasVisibleWindows:(BOOL)hasVisibleWindows {
+    (void)hasVisibleWindows;
+    if (application.delegate == self && self.generation) {
+        opendeskAppShellDarwinReopenEvent(self.generation, ODAppShellReopenRequested);
+    }
+    return NO;
+}
+
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)application {
+    if (application.delegate == self && self.generation) {
+        opendeskAppShellDarwinReopenEvent(self.generation, ODAppShellReopenQuitRequested);
+    }
+    // The Shell's existing quit path settles the execution and stops AppKit.
+    return NSTerminateCancel;
+}
+
+@end
+
 @interface ODFlowTrustDetailsController : NSObject
 @property(nonatomic, copy) NSString *flowID;
 @property(nonatomic, copy) NSString *publisher;
@@ -61,17 +85,62 @@
 
 @end
 
+@interface ODPersonalMenuPanel : NSPanel
+@end
+
+@implementation ODPersonalMenuPanel
+- (void)cancelOperation:(id)sender {
+    (void)sender;
+    [self close];
+}
+@end
+
+@interface ODPersonalMenuPanelController : NSObject <NSWindowDelegate>
+@property(nonatomic, retain) NSPanel *panel;
+@property(nonatomic) uintptr_t token;
+@property(nonatomic) int response;
+- (void)choose:(NSButton *)sender;
+@end
+
+@implementation ODPersonalMenuPanelController
+- (void)choose:(NSButton *)sender {
+    self.response = (int)sender.tag;
+    [self.panel close];
+}
+
+- (void)windowWillClose:(NSNotification *)notification {
+    (void)notification;
+    uintptr_t token = self.token;
+    self.token = 0;
+    if (token) opendeskAppShellDarwinPersonalMenuResponse(token, self.response);
+}
+
+- (void)dealloc {
+    _panel.delegate = nil;
+    [_panel release];
+    [super dealloc];
+}
+@end
+
 @interface ODAppShellStatusController : NSObject
 @property(nonatomic, strong) NSStatusItem *statusItem;
 @property(nonatomic, strong) NSMenu *menu;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSMenuItem *> *items;
 @property(nonatomic, copy) NSString *primaryAction;
-@property(nonatomic, strong) ODAppShellApplicationDelegate *appDelegate;
+@property(nonatomic, strong) id<NSApplicationDelegate> appDelegate;
+@property(nonatomic, retain) id<NSApplicationDelegate> previousDelegate;
+@property(nonatomic) NSApplicationActivationPolicy previousActivationPolicy;
+@property(nonatomic) uint64_t reopenGeneration;
+@property(nonatomic, retain) ODPersonalMenuPanelController *personalMenuPanel;
 - (void)statusPressed:(id)sender;
 - (void)menuPressed:(id)sender;
 @end
 
 static ODAppShellStatusController *ODAppShellController;
+
+int ODAppShellMenuEditorHostActive(void) {
+    return ODAppShellController.statusItem != nil;
+}
 
 static void ODSetError(char **target, NSString *message) {
     if (!target) return;
@@ -84,6 +153,109 @@ static BOOL ODOnMainThread(void (^block)(void)) {
     if (NSThread.isMainThread) block();
     else dispatch_sync(dispatch_get_main_queue(), block);
     return YES;
+}
+
+void ODAppShellPresentPersonalMenuPanel(const char *panelJSON, uintptr_t token) {
+    @autoreleasepool {
+        NSString *request = [NSString stringWithUTF8String:panelJSON ?: ""];
+        // Do not present from inside menu tracking or synchronously wait on a
+        // response. The product can continue startup and quit with it visible.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            @autoreleasepool {
+                NSData *data = [request dataUsingEncoding:NSUTF8StringEncoding];
+                NSDictionary *spec = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+                if (!ODAppShellController.statusItem || ![spec isKindOfClass:NSDictionary.class]) {
+                    if (token) opendeskAppShellDarwinPersonalMenuResponse(token, -1);
+                    return;
+                }
+
+                [ODAppShellController.personalMenuPanel.panel close];
+                ODPersonalMenuPanelController *controller = [[[ODPersonalMenuPanelController alloc] init] autorelease];
+                controller.token = token;
+                controller.response = -1;
+                ODAppShellController.personalMenuPanel = controller;
+
+                NSRect workArea = NSScreen.mainScreen.visibleFrame;
+                CGFloat width = MIN(540, NSWidth(workArea) - 32);
+                CGFloat inset = 20;
+                CGFloat contentWidth = width - 2 * inset;
+                NSFont *font = [NSFont systemFontOfSize:NSFont.systemFontSize];
+                NSString *body = spec[@"body"];
+                NSRect bounds = [body boundingRectWithSize:NSMakeSize(contentWidth - 22, CGFLOAT_MAX)
+                    options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+                    attributes:@{NSFontAttributeName: font}];
+                NSArray<NSString *> *labels = spec[@"buttons"];
+                // Stack buttons when a reduced work area cannot fit the row.
+                NSMutableArray<NSButton *> *buttons = [NSMutableArray array];
+                CGFloat rowWidth = 0;
+                for (NSString *label in labels) {
+                    NSButton *button = [NSButton buttonWithTitle:label target:controller action:@selector(choose:)];
+                    button.bezelStyle = NSBezelStyleRounded;
+                    button.tag = (NSInteger)buttons.count;
+                    [button sizeToFit];
+                    rowWidth += NSWidth(button.frame) + 8;
+                    [buttons addObject:button];
+                }
+                BOOL stacked = rowWidth > contentWidth;
+                CGFloat buttonArea = stacked ? 32 * buttons.count : 32;
+                CGFloat textHeight = MIN(ceil(NSHeight(bounds)) + 14, NSHeight(workArea) - 104 - buttonArea);
+                CGFloat height = 3 * inset + buttonArea + textHeight;
+                NSPanel *panel = [[[ODPersonalMenuPanel alloc] initWithContentRect:NSMakeRect(0, 0, width, height)
+                    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                    backing:NSBackingStoreBuffered defer:NO] autorelease];
+                panel.releasedWhenClosed = NO;
+                panel.title = spec[@"title"];
+                panel.delegate = controller;
+                panel.hidesOnDeactivate = NO;
+                controller.panel = panel;
+
+                NSScrollView *scroll = [[[NSScrollView alloc] initWithFrame:
+                    NSMakeRect(inset, height - inset - textHeight, contentWidth, textHeight)] autorelease];
+                scroll.hasVerticalScroller = YES;
+                scroll.autohidesScrollers = YES;
+                NSSize viewport = scroll.contentSize;
+                NSTextView *message = [[[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, viewport.width, viewport.height)] autorelease];
+                message.string = body;
+                message.font = font;
+                message.textColor = NSColor.labelColor;
+                message.editable = NO;
+                message.selectable = YES;
+                message.drawsBackground = NO;
+                message.verticallyResizable = YES;
+                message.autoresizingMask = NSViewWidthSizable;
+                message.textContainer.widthTracksTextView = YES;
+                [message setAccessibilityLabel:panel.title];
+                scroll.drawsBackground = NO;
+                scroll.documentView = message;
+                [panel.contentView addSubview:scroll];
+
+                CGFloat x = width - inset;
+                CGFloat y = inset + (stacked ? 32 * (buttons.count - 1) : 0);
+                NSView *previous = nil;
+                for (NSButton *button in buttons) {
+                    CGFloat w = MIN(NSWidth(button.frame), contentWidth);
+                    [button setFrame:NSMakeRect(x - w, y, w, 32)];
+                    [panel.contentView addSubview:button];
+                    if (previous) previous.nextKeyView = button;
+                    previous = button;
+                    if (stacked) y -= 32;
+                    else x -= w + 8;
+                }
+                if (buttons.count) {
+                    buttons.firstObject.keyEquivalent = @"\r";
+                    panel.defaultButtonCell = (NSButtonCell *)buttons.firstObject.cell;
+                    if (buttons.count > 1) buttons.lastObject.keyEquivalent = @"\e";
+                    buttons.lastObject.nextKeyView = message;
+                    message.nextKeyView = buttons.firstObject;
+                    panel.initialFirstResponder = buttons.firstObject;
+                }
+                [panel center];
+                [NSApp activateIgnoringOtherApps:YES];
+                [panel makeKeyAndOrderFront:nil];
+                [panel makeFirstResponder:buttons.firstObject];
+            }
+        });
+    }
 }
 
 @implementation ODAppShellStatusController
@@ -101,11 +273,13 @@ static BOOL ODOnMainThread(void (^block)(void)) {
     // A normal click opens the same merged menu as the context gesture. The
     // first menu item remains the explicit Open / Show action, so users do not
     // need to remember a platform-specific primary-click behavior.
-    [self.statusItem popUpStatusItemMenu:self.menu];
+    NSMenu *menu = [[self.menu retain] autorelease];
+    [self.statusItem popUpStatusItemMenu:menu];
 }
 
 - (void)menuPressed:(NSMenuItem *)sender {
     NSString *itemID = [sender.representedObject isKindOfClass:NSString.class] ? sender.representedObject : @"";
+    if (self.items[itemID] != sender) return;
     fprintf(stderr, "[APP_SHELL] action-id=%s stage=native-received\n", itemID.UTF8String ?: "");
     fflush(stderr);
     [self emitItemID:itemID source:@"tray-menu"];
@@ -113,18 +287,7 @@ static BOOL ODOnMainThread(void (^block)(void)) {
 
 @end
 
-static NSMenuItem *ODAddActionItem(ODAppShellStatusController *controller, NSMenu *menu, NSString *itemID, NSString *label, BOOL enabled, BOOL hidden) {
-    NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:(label ?: @"") action:@selector(menuPressed:) keyEquivalent:@""];
-    item.target = controller;
-    item.representedObject = itemID;
-    item.enabled = enabled;
-    item.hidden = hidden;
-    [menu addItem:item];
-    if (itemID.length) controller.items[itemID] = item;
-    return item;
-}
-
-static BOOL ODAddMenuEntries(ODAppShellStatusController *controller, NSMenu *menu, NSArray *entries, char **errorMessage) {
+static BOOL ODAddMenuEntries(ODAppShellStatusController *controller, NSMenu *menu, NSMutableDictionary *items, NSArray *entries, char **errorMessage) {
     for (id rawEntry in entries) {
         if (![rawEntry isKindOfClass:NSDictionary.class]) {
             ODSetError(errorMessage, @"tray menu entry is invalid");
@@ -140,19 +303,22 @@ static BOOL ODAddMenuEntries(ODAppShellStatusController *controller, NSMenu *men
         BOOL enabled = entry[@"enabled"] ? [entry[@"enabled"] boolValue] : YES;
         BOOL hidden = entry[@"visible"] ? ![entry[@"visible"] boolValue] : NO;
         NSArray *children = [entry[@"children"] isKindOfClass:NSArray.class] ? entry[@"children"] : nil;
+        NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle:label action:NULL keyEquivalent:@""] autorelease];
+        item.enabled = enabled;
+        item.hidden = hidden;
         if (children != nil) {
-            NSMenuItem *parent = [[NSMenuItem alloc] initWithTitle:label action:nil keyEquivalent:@""];
-            NSMenu *submenu = [NSMenu new];
+            item.representedObject = @(!hidden);
+            NSMenu *submenu = [[[NSMenu alloc] init] autorelease];
             submenu.autoenablesItems = NO;
-            parent.enabled = enabled;
-            parent.hidden = hidden;
-            parent.submenu = submenu;
-            [menu addItem:parent];
-            if (itemID.length) controller.items[itemID] = parent;
-            if (!ODAddMenuEntries(controller, submenu, children, errorMessage)) return NO;
-            continue;
+            item.submenu = submenu;
+            if (!ODAddMenuEntries(controller, submenu, items, children, errorMessage)) return NO;
+        } else {
+            item.target = controller;
+            item.action = @selector(menuPressed:);
+            item.representedObject = itemID;
         }
-        ODAddActionItem(controller, menu, itemID, label, enabled, hidden);
+        [menu addItem:item];
+        if (itemID.length) items[itemID] = item;
     }
     return YES;
 }
@@ -162,6 +328,47 @@ static void ODClearMenuTargets(NSMenu *menu) {
         item.target = nil;
         if (item.submenu != nil) ODClearMenuTargets(item.submenu);
     }
+}
+
+static BOOL ODRefreshMenuSeparators(NSMenu *menu) {
+    BOOL hasVisibleItem = NO;
+    NSMenuItem *pending = nil;
+    for (NSMenuItem *item in menu.itemArray) {
+        if (item.isSeparatorItem) {
+            item.hidden = YES;
+            if (hasVisibleItem && !pending) pending = item;
+        } else {
+            if (item.submenu) {
+                BOOL hasChildren = ODRefreshMenuSeparators(item.submenu);
+                item.hidden = ![item.representedObject boolValue] || !hasChildren;
+            }
+            if (item.isHidden) continue;
+            if (pending) pending.hidden = NO;
+            pending = nil;
+            hasVisibleItem = YES;
+        }
+    }
+    return hasVisibleItem;
+}
+
+static BOOL ODInstallMenu(ODAppShellStatusController *controller, const char *menuJSON, char **errorMessage) {
+    NSData *data = menuJSON ? [[NSString stringWithUTF8String:menuJSON] dataUsingEncoding:NSUTF8StringEncoding] : nil;
+    NSError *jsonError = nil;
+    id decoded = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonError] : nil;
+    if (![decoded isKindOfClass:NSArray.class]) {
+        ODSetError(errorMessage, jsonError.localizedDescription ?: @"tray menu JSON is invalid");
+        return NO;
+    }
+    NSMenu *menu = [[[NSMenu alloc] init] autorelease];
+    menu.autoenablesItems = NO;
+    NSMutableDictionary *items = [NSMutableDictionary dictionary];
+    if (!ODAddMenuEntries(controller, menu, items, decoded, errorMessage)) return NO;
+    ODRefreshMenuSeparators(menu);
+    ODClearMenuTargets(controller.menu);
+    [controller.menu cancelTracking];
+    controller.items = items;
+    controller.menu = menu;
+    return YES;
 }
 
 int ODAppShellStart(const char *iconPath, int iconTemplate, const char *tooltip, const char *primaryAction, const char *menuJSON, char **errorMessage) {
@@ -190,9 +397,12 @@ int ODAppShellStart(const char *iconPath, int iconTemplate, const char *tooltip,
             // a 1024-point menu extra extending off-screen.
             image.size = NSMakeSize(18.0, 18.0);
             ODAppShellStatusController *controller = [ODAppShellStatusController new];
+            if (!ODInstallMenu(controller, menuJSON, errorMessage)) {
+                [controller release];
+                return;
+            }
             controller.appDelegate = [ODAppShellApplicationDelegate new];
             [NSApp setDelegate:controller.appDelegate];
-            controller.items = [NSMutableDictionary dictionary];
             controller.primaryAction = primaryAction ? [NSString stringWithUTF8String:primaryAction] : @"";
             controller.statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
             controller.statusItem.button.image = image;
@@ -204,23 +414,65 @@ int ODAppShellStart(const char *iconPath, int iconTemplate, const char *tooltip,
             // compatible context gesture and Control-click is handled by
             // AppKit as the equivalent macOS context action.
             [controller.statusItem.button sendActionOn:(NSEventMaskLeftMouseDown | NSEventMaskRightMouseUp)];
-            controller.menu = [NSMenu new];
-            controller.menu.autoenablesItems = NO;
-
-            NSData *data = menuJSON ? [[NSString stringWithUTF8String:menuJSON] dataUsingEncoding:NSUTF8StringEncoding] : nil;
-            NSError *jsonError = nil;
-            id decoded = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonError] : @[];
-            if (![decoded isKindOfClass:NSArray.class]) {
-                [NSStatusBar.systemStatusBar removeStatusItem:controller.statusItem];
-                ODSetError(errorMessage, jsonError.localizedDescription ?: @"tray menu JSON is invalid");
-                return;
-            }
-            if (!ODAddMenuEntries(controller, controller.menu, (NSArray *)decoded, errorMessage)) {
-                [NSStatusBar.systemStatusBar removeStatusItem:controller.statusItem];
-                return;
-            }
             ODAppShellController = controller;
             success = YES;
+        }
+    });
+    return success ? 1 : 0;
+}
+
+int ODAppShellStartReopen(uint64_t generation, char **errorMessage) {
+    if (!NSThread.isMainThread) {
+        ODSetError(errorMessage, @"Finder reopen must start on the AppKit main thread");
+        return 0;
+    }
+    @autoreleasepool {
+        if (!generation || ODAppShellController) {
+            ODSetError(errorMessage, @"cannot start a second App Shell lifecycle");
+            return 0;
+        }
+        NSApplication *application = [NSApplication sharedApplication];
+        if (!application || application.running) {
+            ODSetError(errorMessage, @"cannot take ownership of the AppKit main loop");
+            return 0;
+        }
+        NSApplicationActivationPolicy previousPolicy = application.activationPolicy;
+        if (![application setActivationPolicy:NSApplicationActivationPolicyAccessory]) {
+            ODSetError(errorMessage, @"cannot activate the AppKit reopen host");
+            return 0;
+        }
+        id<NSApplicationDelegate> previous = [[application delegate] retain];
+        ODAppShellReopenDelegate *delegate = [[ODAppShellReopenDelegate alloc] init];
+        delegate.generation = generation;
+        application.delegate = delegate;
+        if (application.delegate != delegate) {
+            [application setActivationPolicy:previousPolicy];
+            [previous release];
+            [delegate release];
+            ODSetError(errorMessage, @"AppKit did not install the Finder reopen delegate");
+            return 0;
+        }
+        ODAppShellStatusController *controller = [[ODAppShellStatusController alloc] init];
+        controller.appDelegate = delegate;
+        controller.previousDelegate = previous;
+        controller.previousActivationPolicy = previousPolicy;
+        controller.reopenGeneration = generation;
+        ODAppShellController = controller;
+        [delegate release];
+        [previous release];
+        return 1;
+    }
+}
+
+int ODAppShellReplaceMenu(const char *menuJSON, char **errorMessage) {
+    __block BOOL success = NO;
+    ODOnMainThread(^{
+        @autoreleasepool {
+            if (!ODAppShellController.statusItem) {
+                ODSetError(errorMessage, @"the App Shell status item is no longer active");
+                return;
+            }
+            success = ODInstallMenu(ODAppShellController, menuJSON, errorMessage);
         }
     });
     return success ? 1 : 0;
@@ -237,7 +489,11 @@ int ODAppShellUpdateMenuItem(const char *itemID, const char *label, int hasLabel
         }
         if (hasLabel) item.title = label ? [NSString stringWithUTF8String:label] : @"";
         if (hasEnabled) item.enabled = enabled != 0;
-        if (hasVisible) item.hidden = visible == 0;
+        if (hasVisible) {
+            if (item.submenu) item.representedObject = @(visible != 0);
+            else item.hidden = visible == 0;
+            ODRefreshMenuSeparators(ODAppShellController.menu);
+        }
         success = YES;
     });
     return success ? 1 : 0;
@@ -245,6 +501,16 @@ int ODAppShellUpdateMenuItem(const char *itemID, const char *label, int hasLabel
 
 void ODAppShellActivate(void) {
     void (^activate)(void) = ^{ [NSApp activateIgnoringOtherApps:YES]; };
+    if (NSThread.isMainThread) activate();
+    else dispatch_async(dispatch_get_main_queue(), activate);
+}
+
+void ODAppShellActivateReopen(uint64_t generation) {
+    void (^activate)(void) = ^{
+        if (ODAppShellController.reopenGeneration == generation && NSApp.delegate == ODAppShellController.appDelegate) {
+            [NSApp activateIgnoringOtherApps:YES];
+        }
+    };
     if (NSThread.isMainThread) activate();
     else dispatch_async(dispatch_get_main_queue(), activate);
 }
@@ -536,20 +802,82 @@ int ODAppShellConfirmMarketplaceInstall(const char *flowID, const char *releaseI
     return success ? 1 : 0;
 }
 
+static void ODStopAppShellLoop(void) {
+    if (NSApp.running) [NSApp stop:nil];
+    NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
+        modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0];
+    [NSApp postEvent:wake atStart:NO];
+}
+
 void ODAppShellTeardown(void) {
     ODOnMainThread(^{
+        if (ODAppShellController.reopenGeneration) return;
         if (ODAppShellController) {
+            ODAppShellCloseMenuEditor();
+            [ODAppShellController.personalMenuPanel.panel close];
+            ODAppShellController.personalMenuPanel = nil;
             ODAppShellController.statusItem.button.target = nil;
             ODClearMenuTargets(ODAppShellController.menu);
-            [NSStatusBar.systemStatusBar removeStatusItem:ODAppShellController.statusItem];
+            if (ODAppShellController.statusItem) {
+                [NSStatusBar.systemStatusBar removeStatusItem:ODAppShellController.statusItem];
+            }
             if (NSApp.delegate == ODAppShellController.appDelegate) [NSApp setDelegate:nil];
             ODAppShellController = nil;
         }
-        if (NSApp.running) [NSApp stop:nil];
-        NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
-            modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0];
-        [NSApp postEvent:wake atStart:NO];
+        ODStopAppShellLoop();
     });
+}
+
+void ODAppShellTeardownReopen(uint64_t generation) {
+    void (^teardown)(void) = ^{
+        @autoreleasepool {
+            ODAppShellStatusController *controller = ODAppShellController;
+            if (!generation || controller.reopenGeneration != generation) return;
+            ODAppShellController = nil;
+            ODAppShellReopenDelegate *delegate = (ODAppShellReopenDelegate *)controller.appDelegate;
+            delegate.generation = 0;
+            if (NSApp.delegate == delegate) {
+                NSApp.delegate = controller.previousDelegate;
+                [NSApp setActivationPolicy:controller.previousActivationPolicy];
+            }
+            controller.appDelegate = nil;
+            controller.previousDelegate = nil;
+            [controller release];
+            if (NSApp.running) ODStopAppShellLoop();
+        }
+    };
+    // The execution may finish before RunMain starts, or after AppKit has
+    // already returned. Do not synchronously wait for the main queue here.
+    if (NSThread.isMainThread) teardown();
+    else dispatch_async(dispatch_get_main_queue(), teardown);
+}
+
+int ODAppShellRunReopen(uint64_t generation, char **errorMessage) {
+    if (!NSThread.isMainThread) {
+        ODSetError(errorMessage, @"Finder reopen requires the AppKit main thread");
+        return 0;
+    }
+    if (ODAppShellController.reopenGeneration != generation) return 1;
+    if (NSApp.delegate != ODAppShellController.appDelegate) {
+        ODAppShellTeardownReopen(generation);
+        ODSetError(errorMessage, @"AppKit no longer owns the Finder reopen delegate");
+        return 0;
+    }
+    // Entering -run is insufficient. A block must actually execute on the
+    // AppKit main queue while this generation still owns the delegate.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (ODAppShellController.reopenGeneration == generation &&
+            NSApp.running && NSApp.delegate == ODAppShellController.appDelegate) {
+            opendeskAppShellDarwinReopenEvent(generation, ODAppShellReopenReady);
+        }
+    });
+    @autoreleasepool {
+        [NSApp run];
+    }
+    opendeskAppShellDarwinReopenEvent(generation, ODAppShellReopenStopped);
+    // An unexpected loop stop must detach the delegate before falling back.
+    ODAppShellTeardownReopen(generation);
+    return 1;
 }
 
 void ODAppShellRun(void) {

@@ -306,7 +306,7 @@ docs/architecture/browser-automation/capabilities.md
 启动：
 
 ```bash
-open dist/OpenDesk.app
+open "dist/OpenDesk.app"
 ```
 
 带参数：

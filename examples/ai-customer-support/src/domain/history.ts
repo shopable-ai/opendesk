@@ -116,6 +116,11 @@ export function mergeHistory(original: HistoryByCustomer, imported: HistoryByCus
   return next;
 }
 const escapeMd = (value:unknown) => String(value??'').replace(/[\\`*_[\]<>]/g,'\\$&').replace(/[\r\n]+/g,' ').trim();
+export function customerHistoryMessages(sessions:readonly HistorySession[]) {
+  return sessions.flatMap(session=>session.messages.filter(message=>message.role==='customer')
+    .map(message=>({...message,sessionId:session.sessionId})));
+}
+export const customerHistoryExcerptLimit=12;
 export function profileMarkdown(customerName:string, customerId:CustomerId, boundId:CustomerId,
                                 history:HistoryByCustomer, facts:readonly ProfileFact[]):string {
   const entries = facts.filter(f=>f.customerId===customerId);
@@ -131,10 +136,10 @@ export function profileMarkdown(customerName:string, customerId:CustomerId, boun
     lines.push('');
   }
   lines.push('## 历史对话','');
-  const messages=history[customerId].flatMap(s=>s.messages.filter(m=>m.role==='customer').map(m=>({at:m.at,sessionId:s.sessionId,text:m.text})));
+  const messages=customerHistoryMessages(history[customerId]);
   if(!messages.length)lines.push('暂无客户原话。');
-  for(const m of messages.slice(-12).reverse())lines.push('- '+escapeMd(m.at)+' · '+escapeMd(m.sessionId)+'：'+escapeMd(m.text));
-  lines.push('','> 以上为当前浏览器演示数据生成的只读 Markdown，尚未保存为实际 .md 文件。');
+  if(messages.length>customerHistoryExcerptLimit)lines.push('展示 '+customerHistoryExcerptLimit+' / '+messages.length+' 条客户原话。','');
+  for(const m of messages.slice(-customerHistoryExcerptLimit).reverse())lines.push('- '+escapeMd(m.at||'日期未提供')+' · '+escapeMd(m.sessionId)+'：'+escapeMd(m.text));
   return lines.join('\n');
 }
 export const bundledHistoryFixture = historyFixture; // 原文件供导入测试，不预填真实客户档案

@@ -17,7 +17,9 @@ const observation=(revision=1,b=binding,extra={})=>({type:'support.observation',
   observing:true,...extra});
 const deliver=(s,message)=>state.reducer(s,{type:'NATIVE_MESSAGE',message});
 const initial=()=>deliver(state.createInitialState(true),observation());
-const fill=(s,text='原生回复')=>state.reducer(s,{type:'NATIVE_FILL',request:{type:'support.fillDraft',
+const emptyObservation=(revision=1)=>observation(revision,binding,{conversation:{...observation().conversation,draft:''}});
+const empty=()=>deliver(state.createInitialState(true),emptyObservation());
+const fill=(s,text='原生回复',startedAt)=>state.reducer(s,{type:'NATIVE_FILL',startedAt,replyKey:state.activeReplyKey(s),request:{type:'support.fillDraft',
   requestId:'request-1',binding:s.binding,text,expectedDraft:state.currentThread(s).draft}});
 const receipt=(b=binding,extra={})=>({type:'support.receipt',requestId:'request-1',binding:{...b},status:'verified',draft:'原生回复',reason:'native readback',...extra});
 
@@ -36,7 +38,9 @@ test('standalone App handshake confirms JSON transport without fabricating obser
   const disconnect=bridge.connectNative({postMessage:json=>outgoing.push(JSON.parse(json)),onMessage:fn=>{handler=fn;return()=>{};}},
     value=>delivered.push(value),()=>assert.fail('unexpected bridge failure'));
   handler(JSON.stringify({type:'support.hostReady',protocol:1,mode:'disconnected'}));
-  assert.deepEqual(outgoing,[{type:'support.ready'},{type:'support.clientReady',protocol:1}]);
+  assert.equal(outgoing[0].type,'support.ready');
+  assert.match(outgoing[0].bridgeId,/^[a-f0-9]{32}$/);
+  assert.deepEqual(outgoing.slice(1),[{type:'support.clientReady',protocol:1}]);
   assert.deepEqual(delivered,[]);
   const s=state.createInitialState(true);
   assert.equal(s.binding,null);assert.equal(state.observed(s),false);
@@ -99,17 +103,19 @@ test('native only follows host binding; simulated actions and settings cannot re
 });
 
 test('fill request does not write a draft and duplicate clicks do not queue another request',()=>{
-  const s=initial(),pending=fill(s);
-  assert.equal(state.currentThread(pending).draft,'人工草稿');
-  assert.equal(pending.pendingFill.expectedDraft,'人工草稿');
+  const occupied=initial();assert.equal(fill(occupied),occupied);
+  const s=empty(),pending=fill(s);
+  assert.equal(state.currentThread(pending).draft,'');
+  assert.equal(pending.pendingFill.expectedDraft,'');
   assert.equal(fill(pending,'another'),pending);
-  const wrong=state.reducer(s,{type:'NATIVE_FILL',request:{...pending.pendingFill,expectedDraft:'stale'}});
+  const replyKey=state.activeReplyKey(s);
+  const wrong=state.reducer(s,{type:'NATIVE_FILL',replyKey,request:{...pending.pendingFill,expectedDraft:'stale'}});
   assert.equal(wrong,s);
-  assert.equal(state.reducer(s,{type:'NATIVE_FILL',request:{...pending.pendingFill,binding:{...binding,messageId:'old'}}}),s);
+  assert.equal(state.reducer(s,{type:'NATIVE_FILL',replyKey,request:{...pending.pendingFill,binding:{...binding,messageId:'old'}}}),s);
 });
 
 test('only current pending receipt may update a draft, duplicate and foreign receipts are ignored',()=>{
-  const s=initial();assert.equal(deliver(s,receipt()),s);
+  const s=empty();assert.equal(deliver(s,receipt()),s);
   const pending=fill(s);
   for(const extra of [{requestId:'old'},{requestId:undefined},{draft:undefined},{draft:'forged'}])assert.equal(deliver(pending,receipt(binding,extra)),pending);
   for(const b of [{...binding,customerId:'t2'},{...binding,generation:0},{...binding,pid:999},
@@ -123,33 +129,75 @@ test('only current pending receipt may update a draft, duplicate and foreign rec
 });
 
 test('periodic observation preserves pending identity until a native receipt',()=>{
-  const pending=fill(initial()),next=deliver(pending,observation(2));
+  const pending=fill(empty()),next=deliver(pending,emptyObservation(2));
   assert.equal(next.pendingFill,pending.pendingFill);
   assert.equal(state.currentThread(deliver(next,receipt())).draft,'原生回复');
 });
 
+test('a missing fill receipt locks further writes even when an observation reads the expected text',()=>{
+  for(const draft of ['', '原生回复']){
+    const pending=fill(empty());
+    const observed=deliver(pending,observation(2,binding,{conversation:{...observation().conversation,draft}}));
+    assert.equal(state.reducer(observed,{type:'NATIVE_FILL_TIMEOUT',requestId:'other'}),observed);
+    const locked=state.reducer(observed,{type:'NATIVE_FILL_TIMEOUT',requestId:pending.pendingFill.requestId});
+    assert.equal(locked.pendingFill,null);
+    assert.equal(locked.nativeDraftWriteLocked,true);
+    assert.match(locked.receipt,/unknown/);
+    assert.equal(state.currentThread(locked).draft,draft);
+    assert.equal(deliver(locked,receipt()),locked,'a late acknowledgement does not manufacture success');
+    const cleared=deliver(locked,emptyObservation(3));
+    assert.equal(fill(cleared,'其他回复'),cleared);
+  }
+});
+
+test('a matching fill receipt processed past the deadline cannot beat a delayed watchdog',()=>{
+  const pending=fill(empty(),'原生回复',100);
+  const receiveAt=receivedAt=>state.reducer(pending,{type:'NATIVE_MESSAGE',message:receipt(),receivedAt});
+  assert.equal(state.currentThread(receiveAt(30099)).draft,'原生回复');
+  const expired=receiveAt(30100);
+  assert.equal(expired.pendingFill,null);
+  assert.equal(expired.nativeDraftWriteLocked,true);
+  assert.equal(state.currentThread(expired).draft,'');
+  assert.equal(deliver(expired,receipt()),expired);
+});
+
 test('refused and unknown do not fake success or erase drafts without supplied readback',()=>{
   for(const status of ['refused','unknown']){
-    const next=deliver(fill(initial()),receipt(binding,{status,draft:undefined,reason:'stop'}));
-    assert.equal(state.currentThread(next).draft,'人工草稿');assert.match(next.receipt,new RegExp(status));
-    if(status==='unknown')assert.equal(state.observed(next),false);
+    const next=deliver(fill(empty()),receipt(binding,{status,draft:undefined,reason:'stop'}));
+    assert.equal(state.currentThread(next).draft,'');assert.match(next.receipt,new RegExp(status));
+    if(status==='unknown')assert.equal(next.nativeDraftWriteLocked,true);
     assert.equal(fill(next),next);
   }
 });
 
 test('new messages and customer switches do not clear another customer draft; late receipts are rejected',()=>{
-  const pending=fill(initial());
+  const pending=fill(empty());
   const b2={...binding,generation:2,customerId:'t2',messageId:'external-2'};
   const switched=deliver(pending,observation(2,b2,{conversation:{name:'第二位',messages:[
     {id:'external-2',who:'customer',text:'物流怎么查询？'}],draft:'第二位人工草稿'}}));
-  assert.equal(switched.threads.find(t=>t.id==='t1').draft,'人工草稿');
+  assert.equal(switched.threads.find(t=>t.id==='t1').draft,'');
   assert.equal(state.currentThread(switched).draft,'第二位人工草稿');
+  assert.equal(switched.nativeDraftWriteLocked,true);
   assert.equal(deliver(switched,receipt()),switched);
   const next=deliver(switched,observation(3,{...b2,messageId:'external-3'},{conversation:{name:'第二位',messages:[
     {id:'external-2',who:'customer',text:'物流怎么查询？'},
     {id:'external-3',who:'customer',text:'新消息'}],draft:'第二位人工草稿'}}));
   assert.equal(state.currentThread(next).draft,'第二位人工草稿');
-  assert.equal(next.threads.find(t=>t.id==='t1').draft,'人工草稿');
+  assert.equal(next.threads.find(t=>t.id==='t1').draft,'');
+  const cleared=deliver(next,observation(4,{...b2,messageId:'external-3'},{conversation:{...state.currentThread(next),draft:''}}));
+  assert.equal(fill(cleared,'下一位客户的新回复'),cleared,'the unresolved operation blocks fills in the new session');
+});
+
+test('pausing or revoking during an unresolved fill keeps writes locked after observation returns',()=>{
+  for(const [key,value] of [['paused',true],['permission',false]]){
+    const pending=fill(empty());
+    const stopped=state.reducer(pending,{type:'SETTING',key,value});
+    assert.equal(stopped.pendingFill,null);
+    assert.equal(stopped.nativeDraftWriteLocked,true);
+    const resumed=deliver(stopped,emptyObservation(2));
+    assert.equal(state.observed(resumed),true);
+    assert.equal(fill(resumed,'新的草稿'),resumed);
+  }
 });
 
 test('full invalidation stops fill; unpause cannot synthesize a live observation',()=>{
@@ -188,7 +236,7 @@ test('server rendering reuses all six business panels inside the native containe
     export const render=()=>renderToStaticMarkup(globalThis.__supportTestElement);
   `,resolveDir:root},bundle:true,write:false,platform:'node',format:'esm',target:'node22',
     banner:{js:'import { createRequire } from "node:module"; const require=createRequire('+JSON.stringify(join(root,'package.json'))+');'},
-    loader:{'.css':'empty'},logLevel:'silent',plugins:[{name:'capture-root',setup(builder){
+    loader:{'.css':'empty','.md':'text'},logLevel:'silent',plugins:[{name:'capture-root',setup(builder){
       builder.onResolve({filter:/^react-dom\/client$/},()=>({path:'capture-root',namespace:'test'}));
       builder.onLoad({filter:/.*/,namespace:'test'},()=>({contents:
         'export function createRoot(){return {render(element){globalThis.__supportTestElement=element}}}'}));
@@ -207,13 +255,10 @@ test('server rendering reuses all six business panels inside the native containe
       assert.ok(native.includes('id="odiv-'+id+'"'),'existing panel '+id);
     }
     assert.match(native,/等待原生观察/);
-    assert.match(native,/原生测试自动回复/);
-    assert.match(native,/无法支持真实微信自动发送/);
-    assert.match(native,/人工接管/);
-    for(const action of ['启用','暂停','恢复','撤权','人工接管'])
-      assert.ok(native.includes('aria-label="本地测试自动回复：'+action+'"'));
+    assert.match(native,/当前会话暂无档案/);
+    assert.doesNotMatch(native,/辣椒另放|读取档案（\.md）|整理聊天摘记/);
+    assert.doesNotMatch(native,/原生测试自动回复|>停止自动发送<\/button>|aria-label="本地测试自动回复：/);
     assert.match(native,/aria-label="原生窗口授权" disabled=""/);
-    assert.match(native,/aria-label="本地测试自动回复：启用" disabled=""/);
     globalThis.window={};
     const browser=ui.render();
     assert.doesNotMatch(browser,/data-native="true"/);
@@ -243,8 +288,9 @@ test('ready retries at 500ms until first valid observation, ignores malformed in
   const posted=[];let receive,unsubscribed=0,failures=0,delivered=[];
   const fake={postMessage:json=>posted.push(JSON.parse(json)),onMessage:handler=>{receive=handler;return ()=>{unsubscribed++;};}};
   const cleanup=bridge.connectNative(fake,m=>delivered.push(m),()=>failures++);
-  assert.deepEqual(posted,[{type:'support.ready'}]);
-  t.mock.timers.tick(500);assert.equal(posted.length,2);
+  assert.equal(posted[0].type,'support.ready');
+  assert.match(posted[0].bridgeId,/^[a-f0-9]{32}$/);
+  t.mock.timers.tick(500);assert.deepEqual(posted,[posted[0],posted[0]]);
   receive('{');receive({type:'support.observation'});receive(receipt());
   t.mock.timers.tick(500);assert.equal(posted.length,3,'receipt and malformed observation do not acknowledge ready');
   const m=observation(0,{...binding,messageId:'none'},{conversation:{name:'空会话',messages:[],draft:''}});
@@ -269,7 +315,8 @@ test('synchronous first observation still sends mounted ready and installs no re
   const posted=[];
   const cleanup=bridge.connectNative({postMessage:json=>posted.push(JSON.parse(json)),
     onMessage:handler=>{handler(observation());return ()=>{};}},()=>{},()=>assert.fail('unexpected failure'));
-  assert.deepEqual(posted,[{type:'support.ready'}]);
+  assert.equal(posted[0].type,'support.ready');
+  assert.match(posted[0].bridgeId,/^[a-f0-9]{32}$/);
   t.mock.timers.tick(1000);assert.equal(posted.length,1);cleanup();
 });
 

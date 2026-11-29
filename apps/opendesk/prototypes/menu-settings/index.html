@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>菜单配置 · OpenDesk 交互样稿</title>
+  <link rel="stylesheet" href="panel.css">
+  <script defer src="panel.js"></script>
+</head>
+<body>
+  <main class="workspace">
+    <section class="panel" aria-labelledby="title">
+      <header>
+        <span class="tag">OpenDesk · 交互样稿</span>
+        <h1 id="title">菜单配置</h1>
+        <p>勾选要显示的项目，用箭头调整组内顺序。保存后，重新打开菜单即可看到新布局。</p>
+      </header>
+      <div class="groups" id="groups"></div>
+      <footer>
+        <p id="status" role="status" tabindex="-1"></p>
+        <div class="actions">
+          <button id="reset" type="button">恢复默认</button>
+          <button id="save" class="primary" type="button" disabled>保存</button>
+        </div>
+      </footer>
+    </section>
+    <aside class="preview" aria-labelledby="preview-title">
+      <h2 id="preview-title">已应用的菜单</h2>
+      <p>保存后更新此处。此样稿使用示例数据，不会修改 OpenDesk。</p>
+      <div id="preview"></div>
+    </aside>
+  </main>
+  <template id="setting-row">
+    <div class="setting-row">
+      <label><input type="checkbox"><span></span></label>
+      <div class="move"><button type="button" data-direction="up">↑</button><button type="button" data-direction="down">↓</button></div>
+    </div>
+  </template>
+</body>
+</html>

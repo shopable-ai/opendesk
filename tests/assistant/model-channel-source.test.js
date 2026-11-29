@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-await import('../../apps/opendesk/assistant/model-channel.js');
+await import('../../apps/ai-assistant/model-channel.js');
 
 const ModelChannel = globalThis.OpenDeskAssistantModelChannel;
 

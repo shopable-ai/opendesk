@@ -9,10 +9,11 @@ const load=async name=>{
 const app=await load('state.tsx'),bridge=await load('desktop.ts');
 const binding={generation:1,pid:321,windowId:456,customerId:'t1',messageId:'m1'};
 const obs=(revision=1,b=binding,observing=true)=>({type:'support.observation',revision,binding:b,observing,
-  conversation:{name:'本地测试',messages:[{id:b.messageId,who:'customer',text:'发票'}],draft:''}});
+  controlledSendAvailable:true,conversation:{name:'本地测试',messages:[{id:b.messageId,who:'customer',text:'发票'}],draft:''}});
 const status=(mode='enabled',b=binding)=>({type:'support.automationStatus',binding:b,mode,reason:'fixture',requests:2,queued:1,lastOutcome:'confirmed'});
 const act=(s,type,extra={})=>app.reducer(s,{type,...extra});
-const deliver=(s,message)=>act(s,'NATIVE_MESSAGE',{message});
+const deliver=(s,message)=>act(s,'NATIVE_MESSAGE',{message:message.type==='support.automationStatus'?
+  {controlSeq:s.nativeControlSeq,...message}:message});
 const initial=()=>deliver(app.createInitialState(true),obs());
 const consent=()=>act(act(initial(),'AUTO_REQUEST'),'AUTO_CONFIRM');
 
@@ -33,7 +34,7 @@ test('native consent is explicit and no command enables automatically or in brow
   assert.equal(app.automationRequest(s,{type:'AUTO_CONFIRM'}),null);
   assert.equal(deliver(s,status()),s,'unsolicited enabled cannot grant consent');
   s=act(s,'AUTO_REQUEST');assert.equal(s.consentPending,true);assert.equal(s.auto,false);
-  assert.deepEqual(app.automationRequest(s,{type:'AUTO_CONFIRM'}),{type:'support.automation',action:'enable',binding});
+  assert.deepEqual(app.automationRequest(s,{type:'AUTO_CONFIRM'}),{type:'support.automation',action:'enable',binding,controlSeq:1});
   s=act(s,'AUTO_CONFIRM');assert.equal(s.automation.mode,'enabling');assert.equal(s.auto,false);
   s=deliver(s,status());assert.equal(s.auto,true);assert.equal(s.automation.requests,2);
   assert.equal(app.automationRequest(app.createInitialState(),{type:'AUTO_CONFIRM'}),null);
@@ -45,7 +46,7 @@ test('status requires the entire current binding; session switch clears consent 
   for(const extra of [{generation:2},{pid:999},{windowId:999},{customerId:'t2'},{messageId:'old'}])
     assert.equal(deliver(s,status('enabled',{...binding,...extra})),s);
   const action={type:'NATIVE_MESSAGE',message:obs(2,{...binding,generation:2,customerId:'t2'})};
-  assert.deepEqual(app.automationRequest(s,action),{type:'support.automation',action:'takeover',binding});
+  assert.deepEqual(app.automationRequest(s,action),{type:'support.automation',action:'takeover',binding,controlSeq:2});
   const next=app.reducer(s,action);
   assert.equal(next.auto,false);assert.equal(next.consented,false);assert.equal(next.automation,null);
   assert.equal(deliver(next,status()),next);
@@ -60,7 +61,7 @@ test('pause, revoke, takeover and editing synchronously select the bound host co
     [{type:'AUTO_DISABLE'},'revoke'],[{type:'SETTING',key:'permission',value:false},'revoke'],
     [{type:'TAKEOVER'},'takeover'],[{type:'REPLY_EDIT',key:app.activeReplyKey(enabled)},'takeover'],
     [{type:'REPLY_TEXT',key:app.activeReplyKey(enabled),text:'人工编辑'},'takeover']]){
-    assert.deepEqual(app.automationRequest(enabled,action),{type:'support.automation',action:expected,binding});
+    assert.deepEqual(app.automationRequest(enabled,action),{type:'support.automation',action:expected,binding,controlSeq:2});
     const stopped=app.reducer(enabled,action);assert.equal(stopped.auto,false);
     assert.equal(deliver(stopped,status()),stopped,'late enabled never undoes human ownership');
     assert.equal(app.currentThread(stopped).draft,'');
@@ -72,7 +73,9 @@ test('pause, revoke, takeover and editing synchronously select the bound host co
 test('resume is explicit, locked cannot recover, revocation requires new consent',()=>{
   let s=act(deliver(consent(),status()),'AUTOMATION_PAUSE');
   assert.equal(s.automation.mode,'paused');
-  assert.deepEqual(app.automationRequest(s,{type:'AUTOMATION_RESUME'}),{type:'support.automation',action:'resume',binding});
+  assert.equal(app.automationRequest(s,{type:'AUTOMATION_RESUME'}),null,'wait for Host stop acknowledgement');
+  s=deliver(s,status('paused'));
+  assert.deepEqual(app.automationRequest(s,{type:'AUTOMATION_RESUME'}),{type:'support.automation',action:'resume',binding,controlSeq:3});
   s=act(s,'AUTOMATION_RESUME');assert.equal(s.auto,false);
   s=deliver(s,status());assert.equal(s.auto,true);
   s=act(s,'AUTO_DISABLE');assert.equal(s.consented,false);
@@ -103,8 +106,9 @@ test('new messages never reuse old status and observation loss sends takeover wi
 
 test('native fill claims human ownership but invalid and repeated fills issue no takeover',()=>{
   const s=deliver(consent(),status());
-  const action={type:'NATIVE_FILL',request:{type:'support.fillDraft',binding,requestId:'fill-auto-1',text:'人工稿',expectedDraft:''}};
-  assert.deepEqual(app.automationRequest(s,action),{type:'support.automation',action:'takeover',binding});
+  const action={type:'NATIVE_FILL',replyKey:app.activeReplyKey(s),
+    request:{type:'support.fillDraft',binding,requestId:'fill-auto-1',text:'人工稿',expectedDraft:''}};
+  assert.deepEqual(app.automationRequest(s,action),{type:'support.automation',action:'takeover',binding,controlSeq:2});
   const pending=app.reducer(s,action);
   assert.equal(pending.auto,false);assert.equal(pending.automation.mode,'paused');
   assert.equal(app.currentThread(pending).draft,'');assert.equal(pending.pendingFill.text,'人工稿');
@@ -161,4 +165,43 @@ test('focus invalidation stops, recovery generation does not resume, explicit re
   next=act(next,'AUTOMATION_RESUME');assert.equal(next.automation.mode,'enabling');
   next=deliver(next,status('enabled',recoveredBinding));
   assert.equal(next.auto,true);assert.equal(next.automation.mode,'enabled');
+});
+
+test('Host capability is explicit, and business changes preserve a visible live stop',()=>{
+  for(const extra of [{controlledSendAvailable:undefined},{controlledSendAvailable:false},{queryAvailable:true}]){
+    const s=deliver(app.createInitialState(true),{...obs(),...extra});
+    assert.equal(act(s,'AUTO_REQUEST'),s);
+  }
+  let s=consent();
+  s=act(s,'BUSINESS_ADD_STORE',{id:'fixture-secondary',name:'另一个数据店铺'});
+  s=act(s,'BUSINESS_STORE',{storeId:'fixture-secondary'});
+  assert.equal(s.storeId,'fixture-secondary');
+  assert.equal(s.automation.mode,'enabling');
+  assert.equal(s.consented,true);
+  assert.equal(app.automationRequest(s,{type:'TAKEOVER'}).action,'takeover');
+});
+
+test('late enable and stop acknowledgements cannot outrank the current command',()=>{
+  let s=act(consent(),'TAKEOVER');
+  assert.equal(deliver(s,{...status('enabled'),controlSeq:1}),s);
+  assert.equal(act(s,'AUTOMATION_RESUME'),s);
+  s=deliver(s,{...status('paused'),controlSeq:2,deliveryPending:true});
+  assert.equal(act(s,'AUTOMATION_RESUME'),s,'previous delivery has not settled');
+  s=deliver(s,{...status('paused'),controlSeq:2,statusSeq:3});
+  s=act(s,'AUTOMATION_RESUME');
+  assert.equal(s.automation.mode,'enabling');
+  assert.equal(deliver(s,{...status('paused'),controlSeq:2,statusSeq:4}),s);
+  assert.equal(deliver(s,{...status('enabled'),controlSeq:3,statusSeq:5}).auto,true);
+});
+
+test('unknown send crosses customers and survives revoke and observe',()=>{
+  let s=deliver(consent(),status());
+  const next={...binding,generation:2,customerId:'t2'};
+  s=deliver(s,obs(2,next));
+  s=deliver(s,{...status('locked'),controlSeq:1});
+  assert.equal(s.nativeSendResultUnknown,true);
+  s=act(s,'AUTO_DISABLE');s=deliver(s,obs(3,next));
+  assert.equal(s.nativeSendResultUnknown,true);
+  assert.equal(act(s,'AUTO_REQUEST'),s);assert.equal(act(s,'AUTOMATION_RESUME'),s);
+  assert.equal(deliver(s,status('enabled',next)),s);
 });

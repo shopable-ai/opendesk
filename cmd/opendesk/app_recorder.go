@@ -48,6 +48,7 @@ type appRecorderConfig struct {
 	ExperimentalUnsafeNativeExtensionCall bool
 	CustomUIHostPath                      string
 	MeasurementOpen                       func(context.Context) error
+	OnCustomUISession                     func(*customui.Session)
 }
 
 func newAppRecorder(shell *appshell.Shell, appPackage *appshell.Package, config appRecorderConfig, environment runtimeenv.Result, driver customui.Driver) *appRecorder {
@@ -160,8 +161,13 @@ func (r *appRecorder) request(ctx context.Context, executionID string) (pkgExecu
 		// Recorder is a separate execution, so it must not register automation.app
 		// against that same shell. Its first-party bridges are MeasurementOpen and
 		// the locale projection requested above.
-		AppShell:          nil,
-		OnCustomUISession: func(session *customui.Session) { r.setSession(executionID, session) },
+		AppShell: nil,
+		OnCustomUISession: func(session *customui.Session) {
+			if r.config.OnCustomUISession != nil {
+				r.config.OnCustomUISession(session)
+			}
+			r.setSession(executionID, session)
+		},
 		Artifacts:         artifacts,
 		Selection: pkgExecution.TerminalSelection{
 			Mode:       "quiet",

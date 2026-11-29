@@ -10,21 +10,47 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT_DIR}"
 DIST_DIR="${DIST_DIR:-${ROOT_DIR}/dist}"
-FINAL_APP_ROOT="${DIST_DIR}/OpenDesk.app"
+source "${ROOT_DIR}/scripts/macos_app_name.sh"
+# An unset value selects the official product. An explicit empty value builds
+# the Runtime template; a third-party package keeps its existing contract.
+APP_MODE_PACKAGE="${APP_MODE_PACKAGE-${ROOT_DIR}/apps/opendesk}"
+APP_FILENAME="${OPENDESK_PRODUCT_APP_NAME}"
+PROMPT_SHORTCUTS_PACKAGE="${ROOT_DIR}/examples/custom-ui/codex-prompt-shortcuts"
+PROMPT_SHORTCUTS_ID='com.opendesk.prompt-shortcuts.dev'
+if [[ "${APP_MODE_PACKAGE}" == "${PROMPT_SHORTCUTS_PACKAGE}" ]]; then
+  if [[ "${DIST_DIR}" == "${ROOT_DIR}/dist" ]]; then
+    echo 'Use a separate DIST_DIR for the standalone Prompt Shortcuts app.' >&2
+    exit 1
+  fi
+  BUNDLE_ID="${BUNDLE_ID:-${PROMPT_SHORTCUTS_ID}}"
+  APP_NAME="${APP_NAME:-提示词快捷栏}"
+  APP_FILENAME='提示词快捷栏.app'
+fi
+LEGACY_APP_ROOT=''
+if [[ "${APP_MODE_PACKAGE}" == "${ROOT_DIR}/apps/opendesk" ]]; then
+  LEGACY_APP_ROOT="${DIST_DIR}/${OPENDESK_TRANSITION_APP_NAME}"
+fi
+FINAL_APP_ROOT="${DIST_DIR}/${APP_FILENAME}"
 # Build/sign away from the last good bundle; publish only after verification.
 mkdir -p "${ROOT_DIR}/.runtime/build"
 BUILD_STAGE="$(mktemp -d "${ROOT_DIR}/.runtime/build/macos-app.XXXXXX")"
 BUILD_LOCK=""
+published=false
 cleanup_build() {
-  if [[ -e "${BUILD_STAGE}/previous.app" && ! -e "${FINAL_APP_ROOT}" ]]; then
-    mv "${BUILD_STAGE}/previous.app" "${FINAL_APP_ROOT}" || return 1
+  if [[ "${published}" == false ]]; then
+    if [[ -e "${BUILD_STAGE}/previous.app" ]]; then
+      mv "${BUILD_STAGE}/previous.app" "${FINAL_APP_ROOT}" || return 1
+    fi
+    if [[ -e "${BUILD_STAGE}/legacy.app" ]]; then
+      mv "${BUILD_STAGE}/legacy.app" "${LEGACY_APP_ROOT}" || return 1
+    fi
   fi
   chmod -R u+w "${BUILD_STAGE}"
   rm -rf "${BUILD_STAGE}"
   [[ -z "${BUILD_LOCK}" ]] || rmdir "${BUILD_LOCK}"
 }
 trap cleanup_build EXIT
-APP_ROOT="${BUILD_STAGE}/OpenDesk.app"
+APP_ROOT="${BUILD_STAGE}/${APP_FILENAME}"
 CONTENTS_DIR="${APP_ROOT}/Contents"
 MACOS_DIR="${CONTENTS_DIR}/MacOS"
 RESOURCES_DIR="${CONTENTS_DIR}/Resources"
@@ -41,7 +67,7 @@ APP_BUILDER_TEMPLATE_PATH="${APP_BUILDER_TEMPLATE_DIR}/template.json"
 PLIST_PATH="${CONTENTS_DIR}/Info.plist"
 APP_ICON_SOURCE="${ROOT_DIR}/public/icons/opendesk.icns"
 APP_ICON_NAME="OpenDesk.icns"
-BUNDLE_ID="${BUNDLE_ID:-com.opendesk.cli}"
+BUNDLE_ID="${BUNDLE_ID:-${OPENDESK_PRODUCT_BUNDLE_ID}}"
 APP_NAME="${APP_NAME:-OpenDesk}"
 VERSION_FILE="${ROOT_DIR}/VERSION"
 if [[ -z "${VERSION:-}" ]]; then
@@ -60,10 +86,24 @@ source "${ROOT_DIR}/scripts/macos_signing.sh"
 # Fail before compilation or replacement when the pinned identity is missing.
 macos_signing_load
 NATIVE_EXTENSIONS_SOURCE="${NATIVE_EXTENSIONS_SOURCE:-}"
-# An unset value is the official OpenDesk desktop distribution. Framework
-# maintainers can still opt out explicitly with APP_MODE_PACKAGE=, while an
-# absolute non-empty value stages a custom App Mode package.
-APP_MODE_PACKAGE="${APP_MODE_PACKAGE-${ROOT_DIR}/apps/opendesk}"
+# This bit records the builder's package choice. A custom package can use the
+# same manifest ID without receiving the built-in tool capability.
+if [[ -n "${LEGACY_APP_ROOT}" ]]; then
+  RUNTIME_VERSION_LDFLAGS+=" -X main.bundledProductMenuBuild=1"
+fi
+MENU_SETTINGS_PANEL_STAGE=''
+if [[ -n "${LEGACY_APP_ROOT}" ]]; then
+  MENU_SETTINGS_PANEL_STAGE="${BUILD_STAGE}/menu-settings.html"
+  bash "${APP_MODE_PACKAGE}/menu-settings/bundle.sh" > "${MENU_SETTINGS_PANEL_STAGE}"
+  MENU_SETTINGS_DIGEST="$(shasum -a 256 "${MENU_SETTINGS_PANEL_STAGE}" | awk '{print $1}')"
+  RUNTIME_VERSION_LDFLAGS+=" -X main.bundledMenuSettingsDigest=${MENU_SETTINGS_DIGEST}"
+  if [[ "${OPENDESK_MENU_SETTINGS_CANDIDATE:-}" == 1 ]]; then
+    RUNTIME_VERSION_LDFLAGS+=" -X main.bundledMenuSettingsCandidate=1"
+  fi
+elif [[ "${OPENDESK_MENU_SETTINGS_CANDIDATE:-}" == 1 ]]; then
+  printf 'OPENDESK_MENU_SETTINGS_CANDIDATE=1 requires the official App Mode package.\n' >&2
+  exit 1
+fi
 APPLE_VISION_SOURCE="${ROOT_DIR}/examples/native-extensions/macos-vision"
 MACOS_DEPLOYMENT_TARGET="${MACOS_DEPLOYMENT_TARGET:-12.0}"
 if [[ ! "${MACOS_DEPLOYMENT_TARGET}" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
@@ -87,6 +127,22 @@ if ! mkdir "${DIST_DIR}/.opendesk-build.lock"; then
 fi
 BUILD_LOCK="${DIST_DIR}/.opendesk-build.lock"
 
+if [[ -n "${LEGACY_APP_ROOT}" ]]; then
+  for existing in "${FINAL_APP_ROOT}" "${LEGACY_APP_ROOT}"; do
+    if [[ -e "$existing" || -L "$existing" ]] && ! macos_product_bundle_matches "$existing" "${BUNDLE_ID}"; then
+      printf 'Unrecognized bundle at %s; use a separate DIST_DIR for the official build.\n' "$existing" >&2
+      exit 1
+    fi
+  done
+else
+  transition="${DIST_DIR}/${OPENDESK_TRANSITION_APP_NAME}"
+  if [[ -e "${transition}" || -L "${transition}" ]] ||
+     macos_product_bundle_matches "${DIST_DIR}/${OPENDESK_PRODUCT_APP_NAME}" "${OPENDESK_PRODUCT_BUNDLE_ID}"; then
+    printf 'The official app already occupies %s; use a separate DIST_DIR for template or custom builds.\n' "${DIST_DIR}" >&2
+    exit 1
+  fi
+fi
+
 GO_BIN="${GO_BIN:-$(command -v go || true)}"
 if [[ -z "${GO_BIN}" ]]; then
   for candidate in \
@@ -107,7 +163,6 @@ fi
 # Release payloads must not retain this checkout's absolute source paths.
 # Besides making the bundle easier to move, -trimpath keeps provenance audits
 # focused on the staged artifact instead of the build machine.
-"${GO_BIN}" build -trimpath -ldflags "${RUNTIME_VERSION_LDFLAGS}" -o "${EXECUTABLE_STAGE}" ./cmd/opendesk
 "${GO_BIN}" build -trimpath -o "${BUILD_STAGE}/opendesk-ui-host" ./cmd/opendesk-ui-host
 "${GO_BIN}" build -trimpath -o "${BUILD_STAGE}/opendesk-status" ./cmd/opendesk-status
 
@@ -126,7 +181,6 @@ fi
 mkdir -p "${MACOS_DIR}" "${HELPERS_DIR}" "${RESOURCES_DIR}" \
   "${UI_HOST_APP}/Contents/MacOS" "${UI_HOST_APP}/Contents/Resources"
 
-cp "${EXECUTABLE_STAGE}" "${EXECUTABLE_PATH}"
 cp "${BUILD_STAGE}/opendesk-ui-host" "${UI_HOST_PATH}"
 cp "${BUILD_STAGE}/opendesk-status" "${STATUS_HELPER_PATH}"
 cp "${APP_ICON_SOURCE}" "${RESOURCES_DIR}/${APP_ICON_NAME}"
@@ -185,8 +239,43 @@ if [[ -n "${APP_MODE_PACKAGE}" ]]; then
   "${GO_BIN}" run ./scripts/tools/app-mode-payload \
     -source "${APP_MODE_PACKAGE}" \
     -destination "${RESOURCES_DIR}/AppMode"
+  if [[ -n "${MENU_SETTINGS_PANEL_STAGE}" ]]; then
+    install -d "${RESOURCES_DIR}/AppMode/menu-settings"
+    install -m 0644 "${MENU_SETTINGS_PANEL_STAGE}" "${RESOURCES_DIR}/AppMode/menu-settings/panel.html"
+  fi
   chmod -R go-w "${RESOURCES_DIR}/AppMode"
   printf 'Staged default App Mode package: %s\n' "${RESOURCES_DIR}/AppMode"
+fi
+
+if [[ "${APP_MODE_PACKAGE}" == "${PROMPT_SHORTCUTS_PACKAGE}" && "${BUNDLE_ID}" == "${PROMPT_SHORTCUTS_ID}" ]] &&
+   [[ "${MACOS_SIGNING_MODE}" == development || "${MACOS_SIGNING_MODE}" == release ]]; then
+  # Match readPinnedPromptManagerSources: sorted, top-level JavaScript files,
+  # each represented by its basename and content digest. Pin the staged bytes.
+  prompt_source_manifest="${BUILD_STAGE}/prompt-manager-sources"
+  (
+    export LC_ALL=C
+    shopt -s dotglob nullglob
+    cd "${RESOURCES_DIR}/AppMode"
+    for source in *.js; do
+      if [[ ! -f "${source}" || -L "${source}" || "${source}" == *:* ||
+            "${source}" == *$'\n'* || "${source}" == *$'\r'* ]]; then
+        printf 'Invalid staged Prompt Shortcuts JavaScript filename: %q\n' "${source}" >&2
+        exit 1
+      fi
+      digest="$(shasum -a 256 < "${source}")"
+      printf '%s:%s\n' "${source}" "${digest%% *}"
+    done
+  ) > "${prompt_source_manifest}"
+  prompt_sources_sha256="$(shasum -a 256 < "${prompt_source_manifest}" | awk '{print $1}')"
+  prompt_entry_sha256="$(shasum -a 256 < "${RESOURCES_DIR}/AppMode/app-mode.js" | awk '{print $1}')"
+  RUNTIME_VERSION_LDFLAGS+=" -X main.bundledPromptManagerSigningLeaf=${CODESIGN_IDENTITY} -X main.bundledPromptManagerEntrySHA256=${prompt_entry_sha256} -X main.bundledPromptManagerSources=${prompt_sources_sha256}"
+fi
+
+"${GO_BIN}" build -trimpath -ldflags "${RUNTIME_VERSION_LDFLAGS}" -o "${EXECUTABLE_STAGE}" ./cmd/opendesk
+cp "${EXECUTABLE_STAGE}" "${EXECUTABLE_PATH}"
+if [[ -n "${LEGACY_APP_ROOT}" ]]; then
+  # Keep linked App Mode processes out of the product's LaunchServices identity.
+  cp "${EXECUTABLE_STAGE}" "${HELPERS_DIR}/opendesk-linked-app"
 fi
 
 if [[ -n "${NATIVE_EXTENSIONS_SOURCE}" ]]; then
@@ -336,6 +425,14 @@ cat > "${PLIST_PATH}" <<EOF
 </plist>
 EOF
 
+if [[ "${APP_MODE_PACKAGE}" == "${PROMPT_SHORTCUTS_PACKAGE}" ]]; then
+  # The external app must not register as the generic OpenDesk protocol or
+  # document handler when Finder discovers the signed bundle.
+  for key in CFBundleURLTypes CFBundleDocumentTypes UTExportedTypeDeclarations; do
+    plutil -remove "${key}" "${PLIST_PATH}"
+  done
+fi
+
 test -x "${UI_HOST_PATH}" || { printf 'Canonical OpenDesk UI host is missing or not executable: %s\n' "${UI_HOST_PATH}" >&2; exit 1; }
 if [[ -e "${HELPERS_DIR}/clawdesk-ui-host" ]]; then
   printf 'Legacy ClawDesk UI host must not be staged in a current OpenDesk bundle: %s\n' "${HELPERS_DIR}/clawdesk-ui-host" >&2
@@ -346,13 +443,16 @@ macos_signing_sign_app "${APP_ROOT}" "${BUNDLE_ID}"
 
 # Keep the previous verified app until the new app is fully signed. Never
 # patch the contents of a running installed app as a build shortcut.
+physical_dist="$(cd "${DIST_DIR}" && pwd -P)"
+macos_require_idle_bundles "${physical_dist}/${APP_FILENAME}" "${physical_dist}/${OPENDESK_TRANSITION_APP_NAME}"
 if [[ -e "${FINAL_APP_ROOT}" ]]; then
   mv "${FINAL_APP_ROOT}" "${BUILD_STAGE}/previous.app"
 fi
-if ! mv "${APP_ROOT}" "${FINAL_APP_ROOT}"; then
-  [[ ! -e "${BUILD_STAGE}/previous.app" ]] || mv "${BUILD_STAGE}/previous.app" "${FINAL_APP_ROOT}"
-  exit 1
+if [[ -n "${LEGACY_APP_ROOT}" && -e "${LEGACY_APP_ROOT}" ]]; then
+  mv "${LEGACY_APP_ROOT}" "${BUILD_STAGE}/legacy.app"
 fi
+mv "${APP_ROOT}" "${FINAL_APP_ROOT}"
+published=true
 cp "${FINAL_APP_ROOT}/Contents/Helpers/opendesk-status" "${DIST_DIR}/opendesk-status"
 # A signed binary cannot contain a resource with its own final digest: sealing
 # that resource changes the signature again. Keep the final digest beside it.
@@ -363,10 +463,10 @@ STATUS_HELPER_PATH="${APP_ROOT}/Contents/Helpers/opendesk-status"
 INSPECTOR_WEB_PATH="${APP_ROOT}/Contents/Resources/inspector_web"
 
 # Keep the documented ./dist/opendesk entry point, but execute the signed
-# payload inside OpenDesk.app. TCC responsibility still depends on the actual
+# payload inside the bundle. TCC responsibility still depends on the actual
 # launch/owner chain; this symlink alone does not grant CLI child permissions.
 rm -f "${DIST_DIR}/opendesk"
-ln -s "OpenDesk.app/Contents/MacOS/opendesk" "${DIST_DIR}/opendesk"
+ln -s "${APP_FILENAME}/Contents/MacOS/opendesk" "${DIST_DIR}/opendesk"
 
 printf 'Built binary: %s\n' "${DIST_DIR}/opendesk"
 printf 'Built custom UI host: %s\n' "${UI_HOST_PATH}"

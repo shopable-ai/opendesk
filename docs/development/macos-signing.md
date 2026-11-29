@@ -58,7 +58,11 @@ Go 未加入 PATH 时可显式指定，例如本机现有工具链：
 GO_BIN="$HOME/.local/opt/go1.25.13-amd64/bin/go" ./scripts/build_macos_app.sh
 ```
 
-默认产物为 `dist/OpenDesk.app`。builder 先在 `.runtime/build/` 完成编译、嵌套 Mach-O 签名和严格
+官方 `apps/opendesk` 的默认产物为 `dist/OpenDesk.app`。包内显示名称仍为 **OpenDesk**，
+`CFBundleIdentifier` 仍为 `com.opendesk.cli`，App Mode Manifest ID 仍为 `com.opendesk.desktop`，用户数据路径不变。
+显式空值 `APP_MODE_PACKAGE=` 或指定自定义包时，构建输出仍为通用 `OpenDesk.app`。如果已有官方构建，给这类构建使用单独的 `DIST_DIR`，以免改写 CLI 入口和配套文件。
+
+builder 先在 `.runtime/build/` 完成编译、嵌套 Mach-O 签名和严格
 验证，再替换输出中的旧 bundle；同一输出目录同时只接受一个构建。失败不会报告成功，也不自动
 换证书、跳过签名或回退 ad-hoc。配置缺失、指纹错误、私钥不可用或证书过期时，恢复原身份并重试。
 遗留 build lock 必须先确认没有活跃构建再处理，不自动抢占其他构建。
@@ -67,13 +71,15 @@ GO_BIN="$HOME/.local/opt/go1.25.13-amd64/bin/go" ./scripts/build_macos_app.sh
 ./scripts/open_macos_app.sh
 ```
 
-启动器只读取公有证书指纹并验证当前配置要求，不要求私钥在线、不解锁钥匙串；安装后可用
-`OPENDESK_APP=/Applications/OpenDesk.app ./scripts/open_macos_app.sh`。
-`run_macos_stable.sh` 仍是 CLI 执行入口；CLI 的责任进程链和权限可能与桌面 App 不同，不能用它的
+启动器默认打开 `dist/OpenDesk.app`，只读取公有证书指纹并验证当前配置要求，不要求私钥在线、不解锁钥匙串；安装后可用
+`OPENDESK_APP="/Applications/OpenDesk.app" ./scripts/open_macos_app.sh`。
+`run_macos_stable.sh` 默认使用同一个构建包，仍是 CLI 执行入口；CLI 的责任进程链和权限可能与桌面 App 不同，不能用它的
 权限结果代替已运行 App。`open` 返回成功仅代表启动请求受理，需核对真正 owner PID、加载路径和状态。
 
 构建本身不覆盖 `/Applications`，不结束任何运行任务。更新安装前先保存输入并正常退出原 App，
-核对没有其他服务正使用同一安装包，再把完整、验证过的 bundle 覆盖至固定位置并正常启动。
+核对没有其他服务正使用同一安装包，再通过 `bash scripts/install_macos_app.sh` 将完整、验证过的 bundle 安装到
+`/Applications/OpenDesk.app`。命令备份并移出同身份的过渡包 `/Applications/OpenDesk Personal Menu.app`。
+详见[升级与回退](../maintenance/opendesk-personal-menu-local.md#升级和回退)。
 不要在已签名 bundle 内替换某个文件，也不要为了更新创建随机 Bundle ID、路径或权限重置脚本。
 
 ## 首次迁移与系统权限
@@ -94,7 +100,7 @@ GO_BIN="$HOME/.local/opt/go1.25.13-amd64/bin/go" ./scripts/build_macos_app.sh
 ## 不同构建的连续性与真实升级验收
 
 ```bash
-./scripts/check_macos_signing_continuity.sh /absolute/build-A/OpenDesk.app /absolute/build-B/OpenDesk.app
+./scripts/check_macos_signing_continuity.sh "/absolute/build-A/OpenDesk.app" "/absolute/build-B/OpenDesk.app"
 ```
 
 检查器要求主程序字节确实不同，验证 A/B 完整签名，然后导出 A 的 designated requirement，

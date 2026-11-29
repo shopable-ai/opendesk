@@ -8,12 +8,12 @@ async function notifyIconLive() {
   const context = await readJSON(CONTEXT);
   if (context.environment.os !== 'Darwin') fail('macOS notify icon live test requires Darwin');
   const installed = absolutePath(String(Execution.env.OPENDESK_BINARY || '/Applications/OpenDesk.app/Contents/MacOS/opendesk'));
-  await assertExecutable(installed, 'installed OpenDesk.app executable');
-  if (!installed.endsWith('/OpenDesk.app/Contents/MacOS/opendesk')) fail(`notify-icon-live requires the executable inside OpenDesk.app: ${installed}`);
+  await assertExecutable(installed, 'installed OpenDesk app executable');
+  if (!installed.endsWith('.app/Contents/MacOS/opendesk')) fail(`notify-icon-live requires the executable inside the installed OpenDesk app: ${installed}`);
   const digest = await sha256(installed);
   await updateContext((value) => {
     value.binary = {
-      path: installed, sha256: digest, buildSource: 'installed OpenDesk.app executable',
+      path: installed, sha256: digest, buildSource: 'installed OpenDesk app executable',
       provenance: 'installed_app', originalPath: installed, originalSha256: digest,
     };
   });

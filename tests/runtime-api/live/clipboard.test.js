@@ -1,11 +1,11 @@
 (() => {
-  const { assert, equal } = RuntimeAPITest;
+  const { assert, equal, expectThrow } = RuntimeAPITest;
   RuntimeAPITest.test({
     name: 'clipboard text, rich formats, true clear, and global helpers restore operator state',
     tier: 'live',
     covers: [
       'clipboard.copy', 'clipboard.paste', 'clipboard.clear', 'clipboard.read', 'clipboard.write',
-      'clipboard.getFormats', 'clipboard.getCapabilities', 'global.copyToClipboard', 'global.getClipboard',
+      'clipboard.getFormats', 'clipboard.getCapabilities', 'clipboard.stageText', 'global.copyToClipboard', 'global.getClipboard',
     ],
   }, async () => {
     const original = clipboard.read();
@@ -37,6 +37,33 @@
       equal(rich.files[0], fixturePath);
       equal(clipboard.getFormats().length, 5);
       equal(clipboard.getCapabilities().watcher.api, 'Events.on');
+      if (clipboard.getCapabilities().platform === 'darwin') {
+        const staged = clipboard.stageText('暂存 😀\n第二行');
+        try {
+          equal(staged.isCurrent(), true);
+          equal(clipboard.paste(), '暂存 😀\n第二行');
+          await expectThrow(() => clipboard.stageText('nested'), 'TEMPORARY_BUSY');
+        } finally {
+          const restored = staged.restore();
+          ownedChangeCount = restored ? clipboard.read({ formats: [] }).changeCount : null;
+          equal(restored, true);
+        }
+        equal(staged.isCurrent(), false);
+        equal(staged.restore(), false);
+        const again = clipboard.read();
+        for (const key of ['text', 'html', 'rtfBase64', 'pngBase64']) equal(again[key], rich[key]);
+        equal(again.files.join('\n'), rich.files.join('\n'));
+
+        const replaced = clipboard.stageText('do not restore over a new copy');
+        try {
+          ownedChangeCount = clipboard.write({ text: second }).changeCount;
+          equal(replaced.isCurrent(), false);
+          equal(replaced.restore(), false);
+          equal(clipboard.paste(), second);
+        } finally {
+          if (replaced.restore()) ownedChangeCount = clipboard.read({ formats: [] }).changeCount;
+        }
+      }
       await clipboard.clear();
       ownedChangeCount = clipboard.read({ formats: [] }).changeCount;
       equal(clipboard.getFormats().length, 0);

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -41,6 +42,7 @@ type windowsNativeHost struct {
 	done          chan struct{}
 	doneOnce      sync.Once
 	closed        bool
+	menuItems     []nativeMenuItem
 	menuState     map[string]MenuItemPatch
 	primaryItemID string
 	taskbarReset  uint32
@@ -48,7 +50,9 @@ type windowsNativeHost struct {
 
 var windowsAppShellHosts sync.Map
 
-func newPlatformNativeHost(appPackage *Package) (NativeHost, error) {
+var _ nativeMenuReplacer = (*windowsNativeHost)(nil)
+
+func newPlatformNativeHost(appPackage *Package, policy *ProductMenuPolicy) (NativeHost, error) {
 	primaryItemID := appPackage.Manifest.Tray.PrimaryAction
 	if primaryItemID != "opendesk.open" {
 		for _, item := range appPackage.Manifest.Tray.Menu {
@@ -58,8 +62,17 @@ func newPlatformNativeHost(appPackage *Package) (NativeHost, error) {
 			}
 		}
 	}
+	items := nativeMenuWithProductPolicy(appPackage.Manifest, policy)
+	return &windowsNativeHost{
+		appPackage: appPackage, command: make(chan windowsHostCommand, 64),
+		ready: make(chan error, 1), done: make(chan struct{}),
+		menuItems: items, menuState: windowsMenuState(items), primaryItemID: primaryItemID,
+	}, nil
+}
+
+func windowsMenuState(items []nativeMenuItem) map[string]MenuItemPatch {
 	state := make(map[string]MenuItemPatch)
-	visitNativeMenu(nativeMenuForManifest(appPackage.Manifest), func(item nativeMenuItem) {
+	visitNativeMenu(items, func(item nativeMenuItem) {
 		if item.Type == "separator" || item.ID == "" {
 			return
 		}
@@ -73,11 +86,23 @@ func newPlatformNativeHost(appPackage *Package) (NativeHost, error) {
 		}
 		state[item.ID] = MenuItemPatch{Label: &label, Enabled: &enabled, Visible: &visible}
 	})
-	return &windowsNativeHost{
-		appPackage: appPackage, command: make(chan windowsHostCommand, 64),
-		ready: make(chan error, 1), done: make(chan struct{}), menuState: state,
-		primaryItemID: primaryItemID,
-	}, nil
+	return state
+}
+
+func (h *windowsNativeHost) replaceMenu(ctx context.Context, items []nativeMenuItem) error {
+	state := windowsMenuState(items)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if h.closed || h.hwnd == 0 {
+		return ErrTornDown
+	}
+	// The next popup uses this projection and its state together. A popup
+	// already open keeps the command map it was built with.
+	h.menuItems, h.menuState = items, state
+	return nil
 }
 
 func (h *windowsNativeHost) Start(ctx context.Context, handler func(string, string)) error {
@@ -225,7 +250,11 @@ func (h *windowsNativeHost) showMenu() {
 	commands := make(map[uint32]string)
 	nextID := uint32(100)
 	h.mu.RLock()
-	insertWindowsMenuEntries(menu, nativeMenuForManifest(h.appPackage.Manifest), h.menuState, commands, &nextID)
+	items := h.menuItems
+	if IsOpenDeskProduct(h.appPackage.Manifest) {
+		items = visibleProductMenu(items, h.menuState)
+	}
+	insertWindowsMenuEntries(menu, items, h.menuState, commands, &nextID)
 	h.mu.RUnlock()
 	var point win.POINT
 	if !win.GetCursorPos(&point) {
@@ -249,16 +278,6 @@ func insertWindowsMenuEntries(menu win.HMENU, items []nativeMenuItem, state map[
 			position++
 			continue
 		}
-		if len(item.Children) > 0 {
-			submenu := win.CreatePopupMenu()
-			if submenu == 0 {
-				continue
-			}
-			insertWindowsMenuEntries(submenu, item.Children, state, commands, nextID)
-			insertWindowsSubmenu(menu, position, submenu, item.Label)
-			position++
-			continue
-		}
 		itemState := state[item.ID]
 		visible := itemState.Visible == nil || *itemState.Visible
 		if !visible {
@@ -269,6 +288,16 @@ func insertWindowsMenuEntries(menu win.HMENU, items []nativeMenuItem, state map[
 			label = *itemState.Label
 		}
 		enabled := itemState.Enabled == nil || *itemState.Enabled
+		if len(item.Children) > 0 {
+			submenu := win.CreatePopupMenu()
+			if submenu == 0 {
+				continue
+			}
+			insertWindowsMenuEntries(submenu, item.Children, state, commands, nextID)
+			insertWindowsSubmenu(menu, position, submenu, label, enabled)
+			position++
+			continue
+		}
 		commandID := *nextID
 		insertWindowsMenuItem(menu, position, commandID, label, enabled, false)
 		commands[commandID] = item.ID
@@ -277,14 +306,24 @@ func insertWindowsMenuEntries(menu win.HMENU, items []nativeMenuItem, state map[
 	}
 }
 
-func insertWindowsSubmenu(menu win.HMENU, position uint32, submenu win.HMENU, label string) {
-	text := syscall.StringToUTF16(label)
+func insertWindowsSubmenu(menu win.HMENU, position uint32, submenu win.HMENU, label string, enabled bool) {
+	text := windowsMenuLabel(label)
 	item := win.MENUITEMINFO{
 		CbSize:     uint32(unsafe.Sizeof(win.MENUITEMINFO{})),
-		FMask:      win.MIIM_STRING | win.MIIM_SUBMENU,
+		FMask:      win.MIIM_STRING | win.MIIM_SUBMENU | win.MIIM_STATE,
 		DwTypeData: &text[0], Cch: uint32(len(text) - 1), HSubMenu: submenu,
 	}
-	win.InsertMenuItem(menu, position, true, &item)
+	if !enabled {
+		item.FState = win.MFS_DISABLED
+	}
+	if !win.InsertMenuItem(menu, position, true, &item) {
+		win.DestroyMenu(submenu)
+	}
+}
+
+func windowsMenuLabel(label string) []uint16 {
+	label = strings.ReplaceAll(label, "\x00", "\uFFFD")
+	return syscall.StringToUTF16(strings.ReplaceAll(label, "&", "&&"))
 }
 
 func windowsTrayEventCode(lParam uintptr) uint32 { return uint32(lParam & 0xffff) }
@@ -317,7 +356,7 @@ func insertWindowsMenuItem(menu win.HMENU, position, command uint32, label strin
 		item.FMask = win.MIIM_FTYPE
 		item.FType = win.MFT_SEPARATOR
 	} else {
-		text := syscall.StringToUTF16(label)
+		text := windowsMenuLabel(label)
 		item.FMask = win.MIIM_ID | win.MIIM_STRING | win.MIIM_STATE
 		item.WID = command
 		item.DwTypeData = &text[0]
@@ -342,16 +381,7 @@ func (h *windowsNativeHost) drainCommands() {
 				h.mu.Lock()
 				state, ok := h.menuState[command.id]
 				if ok {
-					if command.patch.Label != nil {
-						state.Label = command.patch.Label
-					}
-					if command.patch.Enabled != nil {
-						state.Enabled = command.patch.Enabled
-					}
-					if command.patch.Visible != nil {
-						state.Visible = command.patch.Visible
-					}
-					h.menuState[command.id] = state
+					h.menuState[command.id] = mergeMenuItemPatch(state, command.patch)
 				}
 				h.mu.Unlock()
 				if !ok {

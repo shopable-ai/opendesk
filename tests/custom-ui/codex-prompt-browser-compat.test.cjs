@@ -1,7 +1,7 @@
 'use strict';
 // Schema/model integration only; no Browser UI, production storage, service or network.
 // From repository root:
-// OPENDESK_BROWSER_MODEL=/absolute/path/to/opendesk-browser/examples/sidebar-tools/prompt-shortcuts/trusted/model.js node --test tests/custom-ui/codex-prompt-browser-compat.test.cjs
+// OPENDESK_BROWSER_MODEL=/absolute/path/to/opendesk-browser/projects/prompt-shortcuts/trusted/model.js node --test tests/custom-ui/codex-prompt-browser-compat.test.cjs
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -14,7 +14,7 @@ const clone = value => JSON.parse(JSON.stringify(value));
 
 function setup() {
   // Reuse the existing memory-only UI harness without registering its tests.
-  // The harness evaluates the complete production main.js, replacing only main().
+  // The harness uses the production tool module.
   const harnessPath = path.join(__dirname, 'codex-prompt-shortcuts.test.cjs');
   const support = fs.readFileSync(harnessPath, 'utf8');
   const boundary = '\nconst model = harness();';
@@ -34,8 +34,8 @@ function setup() {
     browserRoot: root, browserSHA: git(['rev-parse', 'HEAD']),
     browserDirty: git(['status', '--porcelain=v1']), oraclePath: path.resolve(oraclePath),
     oracleSHA256: hash(oraclePath),
-    browserUISHA256: hash(path.join(root, 'examples/sidebar-tools/prompt-shortcuts/src/main.js')),
-    localMainSHA256: hash(path.resolve(__dirname, '../../examples/custom-ui/codex-prompt-shortcuts/main.js')),
+    browserUISHA256: hash(path.resolve(path.dirname(oraclePath), '../src/main.js')),
+    localToolSHA256: hash(path.resolve(__dirname, '../../examples/custom-ui/codex-prompt-shortcuts/tool.js')),
     node: process.version, browserUIImport: 'NOT RUN'
   } };
 }

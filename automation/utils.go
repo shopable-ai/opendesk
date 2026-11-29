@@ -14,6 +14,7 @@ import (
 
 	"github.com/dop251/goja"
 	"github.com/dop251/goja_nodejs/eventloop"
+	"opendesk/internal/macosbundle"
 	officialassets "opendesk/internal/officialassets"
 	"opendesk/pkg/appshell"
 	"opendesk/pkg/customui"
@@ -156,8 +157,9 @@ type InitJSOptions struct {
 	SQLiteProtectedPaths []string
 	// AppShell is set only by the explicit -app pipeline. It preserves the
 	// existing global App while enabling native automation.app in this Execution.
-	AppShell *appshell.Shell
-	OnReady  func(*RuntimeLifecycle)
+	AppShell      *appshell.Shell
+	PromptManager *PromptManagerBinding
+	OnReady       func(*RuntimeLifecycle)
 }
 
 // RuntimeLifecycle exposes only teardown-safe resources to the runtime owner.
@@ -184,6 +186,7 @@ type RuntimeLifecycle struct {
 	SQLite         *SQLiteRuntime
 	Recorder       *RecorderRuntime
 	BrowserDOM     *BrowserDOMRuntime
+	Clipboard      *Clipboard
 }
 
 // Wait joins host workers after their execution context has been cancelled.
@@ -245,6 +248,9 @@ func (l *RuntimeLifecycle) Wait() {
 // CancelAsync discards pending host callbacks after the execution context is
 // cancelled. It is called by the runtime owner before EventLoop.Terminate.
 func (l *RuntimeLifecycle) CancelAsync() {
+	if l != nil && l.Clipboard != nil {
+		l.Clipboard.closeStaging()
+	}
 	if l != nil && l.BrowserDOM != nil {
 		l.BrowserDOM.Close()
 	}
@@ -842,7 +848,7 @@ func getExecutableDirWithSink(sink EventSink) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to get executable path: %v", err)
 	}
-	execDir := filepath.Dir(execPath)
+	execDir := filepath.Dir(macosbundle.MainExecutableForLinkedApp(execPath))
 	emitRuntimeLog(sink, "debug", fmt.Sprintf("Executable directory: %s", execDir), nil)
 	return execDir, nil
 }
@@ -1100,7 +1106,7 @@ func InitJSWithOptions(runtime *goja.Runtime, opts InitJSOptions) error {
 	appWindowQuery := registerAppWindowQuery(runtime, opts, windowManager, windowMethods)
 	runtime.Set("window", windowMethods)
 
-	registerClipboard(runtime, opts)
+	clipboard := registerClipboard(runtime, opts)
 	appRuntime := registerApp(runtime, opts)
 	notificationsRuntime := registerNotifications(runtime, opts)
 	commandRuntime := registerCommand(runtime, opts)
@@ -1307,7 +1313,7 @@ func InitJSWithOptions(runtime *goja.Runtime, opts InitJSOptions) error {
 		return fmt.Errorf("failed to register window.watchAppWindow: %w", err)
 	}
 	if opts.OnReady != nil {
-		opts.OnReady(&RuntimeLifecycle{Timers: timer, HTTP: httpClient, Sound: sound, UI: uiRuntime, GlobalShortcut: globalShortcut, Events: events, AppWindowWatch: appWindowWatch, AppWindowQuery: appWindowQuery, ScreenCapture: screenCapture, App: appRuntime, AppShell: appShellRuntime, Accessibility: accessibilityRuntime, Notifications: notificationsRuntime, Command: commandRuntime, AudioPatterns: audioPatterns, FileJSON: fileJSON, FileSystem: fileSystem, SQLite: sqliteRuntime, Recorder: recorderRuntime, BrowserDOM: browserDOMRuntime})
+		opts.OnReady(&RuntimeLifecycle{Timers: timer, HTTP: httpClient, Sound: sound, UI: uiRuntime, GlobalShortcut: globalShortcut, Events: events, AppWindowWatch: appWindowWatch, AppWindowQuery: appWindowQuery, ScreenCapture: screenCapture, App: appRuntime, AppShell: appShellRuntime, Accessibility: accessibilityRuntime, Notifications: notificationsRuntime, Command: commandRuntime, AudioPatterns: audioPatterns, FileJSON: fileJSON, FileSystem: fileSystem, SQLite: sqliteRuntime, Recorder: recorderRuntime, BrowserDOM: browserDOMRuntime, Clipboard: clipboard})
 	}
 	recorderReady = true
 	return nil

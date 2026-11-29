@@ -7,7 +7,10 @@
   const OBFUSCATION_KEY = 'OpenDeskOfficialShell/v1';
   const HTTPS_URL_PATTERN = /^https:\/\/[^\s/?#\\]+(?:[/?#][^\s]*)?$/;
   const HTTPS_ORIGIN_PATTERN = /^https:\/\/[^\s/?#\\]+\/?$/;
-  const CORE_ACTIONS = Object.freeze(['home', 'help', 'customize', 'examples', 'apiDocs']);
+  const SUPPORT_MENU_ID_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+  const SUPPORT_MENU_LABEL_KEY_PATTERN = /^menu\.[A-Za-z0-9][A-Za-z0-9._-]*$/;
+  const SUPPORT_MENU_REFERENCES = Object.freeze(['home', 'help', 'customize']);
+  const CORE_ACTIONS = Object.freeze([...SUPPORT_MENU_REFERENCES, 'examples', 'apiDocs']);
   const REQUIRED_CONFIG_ACTIONS = Object.freeze(['home', 'help', 'customize', 'marketplace', 'upgrade']);
   const OPTIONAL_CONFIG_ACTIONS = Object.freeze(['examples', 'apiDocs']);
   const CONFIG_ACTIONS = Object.freeze([...REQUIRED_CONFIG_ACTIONS, ...OPTIONAL_CONFIG_ACTIONS]);
@@ -36,9 +39,9 @@
     flowDistribution: null,
   });
 
-  function checksum16(text) {
+  function checksum16(bytes) {
     let sum = 0;
-    for (let index = 0; index < text.length; index++) sum = (sum + text.charCodeAt(index)) & 0xffff;
+    for (let index = 0; index < bytes.length; index++) sum = (sum + bytes.charCodeAt(index)) & 0xffff;
     return sum.toString(16).padStart(4, '0');
   }
 
@@ -166,10 +169,39 @@
     return Object.freeze({resolver, metadataBaseUrl, artifactBaseUrl, releaseRoots: Object.freeze(releaseRoots)});
   }
 
+  function validateSupportMenu(value) {
+    if (!Array.isArray(value)) throw new Error('official shell supportMenu must be an array');
+    const seen = new Set();
+    const rows = [];
+    for (const row of value) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error('official shell supportMenu row must be an object');
+      for (const field of Object.keys(row)) {
+        if (!['id', 'labelKey', 'url'].includes(field)) throw new Error('official shell supportMenu contains unknown field: ' + field);
+      }
+      const {id} = row;
+      const labelKey = row.labelKey ?? '';
+      const url = row.url ?? '';
+      if (typeof id !== 'string' || !SUPPORT_MENU_ID_PATTERN.test(id)) throw new Error('official shell supportMenu contains an invalid id');
+      if (seen.has(id)) throw new Error('official shell supportMenu contains duplicate ID: ' + id);
+      seen.add(id);
+      if (typeof labelKey !== 'string' || typeof url !== 'string') throw new Error('official shell supportMenu labelKey and url must be strings: ' + id);
+      if (SUPPORT_MENU_REFERENCES.includes(id)) {
+        if (labelKey || url) throw new Error('official shell supportMenu reference cannot set labelKey or url: ' + id);
+        rows.push(Object.freeze({id}));
+      } else {
+        const target = url.replace(/^[\s\u0085]+|[\s\u0085]+$/g, '');
+        if (!SUPPORT_MENU_LABEL_KEY_PATTERN.test(labelKey)) throw new Error('official shell supportMenu requires a menu labelKey: ' + id);
+        if (!HTTPS_URL_PATTERN.test(target) || target.includes('\u0085')) throw new Error('official shell supportMenu requires an https URL: ' + id);
+        rows.push(Object.freeze({id, labelKey, url: target}));
+      }
+    }
+    return Object.freeze(rows);
+  }
+
   function validateConfig(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('official shell config must be an object');
     for (const name of Object.keys(value)) {
-      if (name !== 'schemaVersion' && name !== 'actions' && name !== 'analytics' && name !== 'flowDistribution') throw new Error(`official shell config contains unknown field: ${name}`);
+      if (!['schemaVersion', 'actions', 'supportMenu', 'analytics', 'flowDistribution', 'browserExtensionStoreUrl'].includes(name)) throw new Error(`official shell config contains unknown field: ${name}`);
     }
     if (value.schemaVersion !== CONFIG_SCHEMA_VERSION) throw new Error('official shell config schemaVersion is unsupported');
     if (!value.actions || typeof value.actions !== 'object' || Array.isArray(value.actions)) throw new Error('official shell config actions must be an object');
@@ -199,6 +231,13 @@
       schemaVersion: CONFIG_SCHEMA_VERSION,
       actions: Object.freeze(actions),
     };
+    if (value.supportMenu != null) normalized.supportMenu = validateSupportMenu(value.supportMenu);
+    if (value.browserExtensionStoreUrl != null) {
+      if (typeof value.browserExtensionStoreUrl !== 'string') throw new Error('official shell config browserExtensionStoreUrl must be a string');
+      const url = value.browserExtensionStoreUrl.trim();
+      if (url && !HTTPS_URL_PATTERN.test(url)) throw new Error('official shell config browserExtensionStoreUrl only accepts https URL');
+      if (url) normalized.browserExtensionStoreUrl = url;
+    }
     if (Object.prototype.hasOwnProperty.call(value, 'analytics')) {
       normalized.analytics = validateAnalytics(value.analytics);
     }
@@ -213,8 +252,10 @@
     if (lines.length !== 2) throw new Error('official shell config must contain a header and payload');
     const header = lines[0].split(':');
     if (header.length !== 2 || header[0] !== CONFIG_MAGIC || !/^[0-9a-f]{4}$/i.test(header[1])) throw new Error('official shell config header is invalid');
-    const decoded = decodeHexPayload(lines[1]);
-    if (checksum16(decoded) !== header[1].toLowerCase()) throw new Error('official shell config checksum mismatch');
+    const bytes = decodeHexPayload(lines[1]);
+    if (checksum16(bytes) !== header[1].toLowerCase()) throw new Error('official shell config checksum mismatch');
+    // ODCFG1 checksums UTF-8 bytes. Escape literal percent signs during decoding.
+    const decoded = decodeURIComponent(bytes.replace(/[%\x80-\xff]/g, byte => '%' + byte.charCodeAt(0).toString(16)));
     return validateConfig(JSON.parse(decoded));
   }
 
@@ -285,6 +326,13 @@
       configFormat = 'fallback';
     }
 
+    const supportActions = new Map();
+    for (const row of config.supportMenu || []) {
+      if (SUPPORT_MENU_REFERENCES.includes(row.id)) continue;
+      const id = 'opendesk.support.' + row.id;
+      supportActions.set(id, Object.freeze({id, labelKey: row.labelKey, title: '链接', visible: true, url: row.url}));
+    }
+
     function resolveName(actionId) {
       const id = String(actionId || '');
       for (const name of Object.keys(ACTION_DEFINITIONS)) if (ACTION_DEFINITIONS[name].id === id) return name;
@@ -293,7 +341,7 @@
 
     function getAction(actionId) {
       const name = resolveName(actionId);
-      if (!name) return null;
+      if (!name) return supportActions.get(actionId) || null;
       const definition = ACTION_DEFINITIONS[name];
       const configured = config.actions[name] || FALLBACK_CONFIG.actions[name];
       return Object.freeze({id: definition.id, label: definition.label, title: definition.title, placeholder: definition.placeholder, visible: configured.visible, url: configured.url});

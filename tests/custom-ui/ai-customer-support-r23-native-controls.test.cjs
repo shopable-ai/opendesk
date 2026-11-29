@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const source=fs.readFileSync(require('node:path').join(__dirname,'ai-customer-support-r23-native.js'),'utf8');
-const helper=source.slice(source.indexOf('  async function reactSnapshot('),source.indexOf('  const tree='))+source.slice(source.indexOf('  async function clickReact('),source.indexOf('\n  try{\n    // The foreground-only'));
+const helper=source.slice(source.indexOf('  async function reactSnapshot('),source.indexOf('  const tree='))+source.slice(source.indexOf('  async function clickReact('),source.indexOf('\n  const fillLabel='));
 
 function harness(options={}){
   const calls=[],windows=[],snapshots=[],ref={id:'owned-ref'};let finds=0;

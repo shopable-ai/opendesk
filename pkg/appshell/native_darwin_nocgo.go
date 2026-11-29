@@ -4,6 +4,6 @@ package appshell
 
 import "fmt"
 
-func newPlatformNativeHost(*Package) (NativeHost, error) {
+func newPlatformNativeHost(*Package, *ProductMenuPolicy) (NativeHost, error) {
 	return nil, fmt.Errorf("App Mode on macOS requires cgo/AppKit")
 }

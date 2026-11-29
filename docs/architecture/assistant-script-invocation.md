@@ -157,7 +157,7 @@ main.js：加载 Calculator 模块及 assistant 模块
       → 真实计算器操作、显示区读数、结果文字
 ```
 
-源文件：[controller](../../apps/opendesk/assistant/controller.js)、[session](../../apps/opendesk/assistant/session.js)、[task-service](../../apps/opendesk/assistant/task-service.js)、[model-channel](../../apps/opendesk/assistant/model-channel.js)、[store](../../apps/opendesk/assistant/store.js)、[Calculator](../../apps/opendesk/capabilities/calculator.js)。
+源文件：[controller](../../apps/ai-assistant/controller.js)、[session](../../apps/ai-assistant/session.js)、[task-service](../../apps/ai-assistant/task-service.js)、[model-channel](../../apps/ai-assistant/model-channel.js)、[store](../../apps/ai-assistant/store.js)、[Calculator](../../apps/ai-assistant/calculator.js)。
 
 当前模型生成的是参数，不是新 JS。两个 task 为 `calculator.pressAndRead` 和 `calculator.twoStage`；能力定义为 `calculator.basic` / `1.0.0`。实际关联是加载对象引用、任务白名单和显式函数分支，不是检索用户脚本，也不受 Script Runner 当前选择影响。
 
@@ -232,7 +232,7 @@ Flow Runner 选择实际 entry
 
 | 内容 | 归属 | 规则 |
 | --- | --- | --- |
-| `apps/opendesk/assistant/task-service.js` | 仍是 Calculator 两任务、固定 schema、`codex-analysis` Planner 和 calculator.execute | 通用四类资产入口、作者态或自然语言 Flow Catalog 已完成 |
+| `apps/ai-assistant/task-service.js` | 仍是 Calculator 两任务、固定 schema、`codex-analysis` Planner 和 calculator.execute | 通用四类资产入口、作者态或自然语言 Flow Catalog 已完成 |
 | `polyfills/008-ai-runtime.js` 的 profile 校验与选择、runCodex、runOwnedCommand | P0 只接受 analysis；使用 Command owner、stdin、exec JSONL、独立 invocation、read-only、skip-git、ephemeral、ignore-user-config；不传 CLI `--profile` | 已有受管作者权限、实时事件持久化、线程恢复、Skills/MCP 作者集成 |
 | 同文件 resolveAgentSelection/pathWithin | allowedCwd 检查 CLI cwd，路径归一化及作用域比较 | 文件读取沙箱、符号链接边界或“选一个文件只能读一个文件”已经实现 |
 | `docs/api/agent.md` | 公共字段和选择顺序；getCapabilities 不启动 CLI、不检验版本或真实登录 | configured/executableFound 等于 authenticated/available |
@@ -357,7 +357,7 @@ Calculator 在通用路径真实通过后再迁为同路示例；本轮不搬文
 | 五视角模拟交叉评审、评分、硬否决、行为反例与未验证项 | [验收合同](../quality/assistant-authoring-reuse-acceptance.md) |
 | 方法与工件复用 | [共享 Skill 合同](../frameworks/agent-to-recipe-skill-contract.md)、[Agent 工作流](../../workflows/agent-to-recipe/WORKFLOW.md)、[Human 工作流](../../workflows/human-to-recipe/README.md) |
 | 既有安装／授权 owner | [Flow 分发模型](execution/flow-distribution-installation.md)、[商业交付台账](../plans/commercialization/subscription-entitlement-delivery.md) |
-| UI 与阅读导航 | [对话工作台](conversational-task-workspace.md)、[assistant README](../../apps/opendesk/assistant/README.md) |
+| UI 与阅读导航 | [对话工作台](conversational-task-workspace.md)、[assistant README](../../apps/ai-assistant/README.md) |
 
 有界纠偏：旧文档中“制作绑定项目、一个主工作区、单 JS 必须有轻量项目”不再适用；开发者可选 projectRef、历史代码中的 project 字段、原有 UI 功能和有证据的历史调用链保留。旧 `.runtime/automation-authoring` 示例不是允许删除未完成资料的政策。旧研究记录或历史版本的 CLI/profile 语法不作为当前执行命令，采用本次官方核验并继续绑定实际安装版本。
 

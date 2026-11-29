@@ -1,196 +1,249 @@
-import React, { useEffect, useState } from 'react';
-import { ExternalLink, ListFilter, Sparkles, Upload } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowLeft, Search } from 'lucide-react';
 import { useWorkbench } from '../state';
-import { isCustomerId, type CustomerId } from '../domain/catalog';
-import { effectiveEntities } from '../domain/business';
-import { parseHistoryFile, profileMarkdown, type FactStatus } from '../domain/history';
-import { IconButton, PanelScroll, useCopy } from '../components/Common';
+import { parseCustomerProfile, profileForConversation, profileKey, readCustomerProfile, shopCustomers,
+  type CustomerProfile, type ProfileEntry } from '../domain/customer-profile';
+import { PanelScroll } from '../components/Common';
+import { openLinkedProfile, rememberProfileLink, savedProfileLink, supportsProfileDrop, supportsProfilePicker,
+  type ProfileFileLink } from '../domain/profile-file-link';
+import { CustomerCrmSummary } from './CustomerCrmSummary';
+import { CustomerMarkdown, ProfileFilePicker, type ReadResult } from './CustomerMarkdown';
+import flagshipFirst from '../../fixtures/customer-profiles/store-demo/demo+t1.md';
+import flagshipSecond from '../../fixtures/customer-profiles/store-demo/demo+t2.md';
+import outletFirst from '../../fixtures/customer-profiles/store-outlet/demo+t1.md';
 
-type Page='detail'|'directory';
-type DocMode='render'|'source';
-const statuses: [FactStatus,string][]=[['confirmed','已确认信息'],['candidate','待核实线索'],['dismissed','已忽略信息']];
-const named=(id:string,region:boolean,threads:{id:string;name:string}[])=>{
-  const t=threads.find(t=>t.id===id);
-  return (t?.name||id)+(region?' · 演示地区':'');
-};
+type FileProfile={data:CustomerProfile; filename:string; readAt:string};
+const sampleFiles=new Map([
+  [profileKey({storeId:'store-demo',sourceId:'demo',customerId:'t1'}),flagshipFirst],
+  [profileKey({storeId:'store-demo',sourceId:'demo',customerId:'t2'}),flagshipSecond],
+  [profileKey({storeId:'store-outlet',sourceId:'demo',customerId:'t1'}),outletFirst]
+]);
+const emptyProfile:CustomerProfile={preferences:[],contacts:[]};
+
 export function CustomerView(){
-  const {state,dispatch}=useWorkbench(),copy=useCopy();
-  const [page,setPage]=useState<Page>('detail'),[selected,setSelected]=useState<CustomerId>('t1');
-  const [docMode,setDocMode]=useState<DocMode>('render'),[query,setQuery]=useState(''),[directoryQuery,setDirectoryQuery]=useState('');
-  const [filter,setFilter]=useState('all'),[dirFilter,setDirFilter]=useState('all'),[dirFilterOpen,setDirFilterOpen]=useState(false);
-  const [expanded,setExpanded]=useState<string[]>([]),[importOpen,setImportOpen]=useState(false);
-  const [externalOpen,setExternalOpen]=useState(false),[externalUrl,setExternalUrl]=useState('');
-  const [links,setLinks]=useState<Record<string,string>>({});
-  useEffect(()=>{
-    setPage('detail');setSelected(state.threadId);setDocMode('render');setExternalOpen(false);
-    setExpanded([]);setDirFilterOpen(false);
-  },[state.threadId]);
-  const crm=effectiveEntities(state.business,state.storeId,'customer').filter(e=>(e.data as {conversationId:string|null}).conversationId===selected);
-  const name=named(selected,state.nicknameMode==='region',state.threads);
-  const allFacts=state.facts.filter(f=>f.customerId===selected);
-  const history=state.history[selected]||[];
-  const customerMessages=history.flatMap(session=>session.messages.filter(m=>m.role==='customer')
-    .map(m=>({...m,sessionId:session.sessionId})));
-  const confirmed=allFacts.filter(f=>f.status==='confirmed').length;
-  const candidates=allFacts.filter(f=>f.status==='candidate').length;
-  const facts=allFacts.filter(f=>(filter==='all'?f.status!=='dismissed':f.status===filter)&&
-    [f.category,f.value,f.evidence,f.sessionId].join(' ').toLowerCase().includes(query.toLowerCase().trim()));
-  const markdown=profileMarkdown(name,selected,state.threadId,state.history,state.facts);
-  const matches=state.threads.filter(t=>{
-    const fs=state.facts.filter(f=>f.customerId===t.id);
-    const excerpts=state.history[t.id].flatMap(s=>s.messages.map(m=>m.text)).join(' ');
-    const search=[t.name,t.id,...fs.map(f=>f.value),excerpts].join(' ').toLowerCase().includes(directoryQuery.toLowerCase().trim());
-    const status=dirFilter==='all'||(dirFilter==='current'&&t.id===state.threadId)||
-      (dirFilter==='confirmed'&&fs.some(f=>f.status==='confirmed'))||
-      (dirFilter==='candidate'&&fs.some(f=>f.status==='candidate'));
-    return search&&status;
-  });
-  async function importFile(file?:File){
-    if(!file)return;
-    try{
-      if(file.size>524288||!file.name.toLowerCase().endsWith('.json'))throw Error('仅支持 512KB 以内的历史演示 JSON');
-      const history=parseHistoryFile(await file.text());
-      dispatch({type:'IMPORT_HISTORY',history,epoch:state.historyImportEpoch});
-    }catch(e){const message=e instanceof Error?e.message:'格式错误';
-      dispatch({type:'IMPORT_ERROR',kind:'history',message,epoch:state.historyImportEpoch});}
-  }
-  function selectCustomer(id:string){
-    if(!isCustomerId(id))return;
-    setSelected(id);setPage('detail');setDocMode('render');setExpanded([]);setFilter('all');setQuery('');
-  }
-  function handleExternal(){
-    const url=links[selected];
-    if(url){window.open(url,'_blank','noopener,noreferrer');return;}
-    setExternalOpen(open=>!open);
-  }
-  function saveExternal(){
-    try{
-      const address=new URL(externalUrl.trim());
-      if(address.protocol!=='https:'||!address.hostname||address.username||address.password||externalUrl.length>2048)throw Error('invalid');
-      setLinks(old=>({...old,[selected]:address.href}));setExternalOpen(false);
-      window.open(address.href,'_blank','noopener,noreferrer');
-      dispatch({type:'TOAST',message:'已请求打开外部编辑页面，不传输档案数据'});
-    }catch{dispatch({type:'TOAST',message:'请输入安全的 HTTPS 编辑地址'});}
-  }
-  function clear(){
-    if(!window.confirm('确认清空 '+name+' 的演示历史和提取信息？此操作不可撤销，但不影响其他客户。'))return;
-    dispatch({type:'CLEAR_PROFILE',customerId:selected});
-    dispatch({type:'TOAST',message:'当前客户演示档案已清空'});
-  }
-  return <PanelScroll className="profile-scroll">
-    <section className="crm-summary" aria-label="店铺客户资料"><strong>店铺 CRM 资料 · 待核实</strong>
-      {crm.length===1?<><p>{(crm[0].data as {name:string}).name} · {crm[0].id}</p>
-        <small>{(crm[0].data as {tags:string[]}).tags.join(' · ')||'暂无标签'}</small>
-        <p>{(crm[0].data as {notes:string}).notes||'暂无备注'}</p><small>{crm[0].sourceId} · {crm[0].updatedAt}</small></>:
-        <p>当前测试会话没有唯一客户映射。</p>}
-      <small>以下历史与提取信息属于虚构会话；不自动合并为 CRM 事实。原生会话没有店铺绑定。</small>
-      <button className="business-manage-link" onClick={()=>dispatch({type:'TAB',tab:'settings'})}>管理客户与同步来源</button>
+  const {state}=useWorkbench();
+  return state.native?<PanelScroll className="profile-scroll">
+    <section className="profile-card" aria-label="客户档案">
+      <h2>当前会话暂无档案</h2>
+      <p>当前桌面演示尚未把原生会话与店铺客户关联。可在离线预览中体验本地档案维护。</p>
     </section>
-    {page==='directory'?<section className="profile-screen" aria-label="客户档案列表">
+  </PanelScroll>:<LocalProfiles/>;
+}
+
+function LocalProfiles(){
+  const {state}=useWorkbench();
+  const [directory,setDirectory]=useState(false);
+  const [selectedKey,setSelectedKey]=useState<string|null>(null);
+  const [query,setQuery]=useState('');
+  const [lastThread,setLastThread]=useState(state.threadId);
+  const [lastEpoch,setLastEpoch]=useState(state.businessEpoch);
+  const [lastTab,setLastTab]=useState(state.tab);
+  const [files,setFiles]=useState(new Map<string,FileProfile>());
+  const [links,setLinks]=useState(new Map<string,ProfileFileLink|null>());
+  const [feedback,setFeedback]=useState<ReadResult>();
+  const [maintenanceOpen,setMaintenanceOpen]=useState(false);
+  const [reading,setReading]=useState(false);
+  const request=useRef(0);
+  const back=useRef<HTMLButtonElement>(null);
+  const search=useRef<HTMLInputElement>(null);
+  const scroll=useRef<HTMLDivElement>(null);
+  const lastRow=useRef<{key:string;top:number}|null>(null);
+  const restoreFocus=useRef(false);
+
+  if(lastThread!==state.threadId||lastEpoch!==state.businessEpoch){
+    setLastThread(state.threadId);setLastEpoch(state.businessEpoch);
+    setDirectory(false);setSelectedKey(null);setMaintenanceOpen(false);setFeedback(undefined);setReading(false);
+  }
+  if(lastTab!==state.tab){
+    setLastTab(state.tab);setReading(false);setMaintenanceOpen(false);
+  }
+  const customers=shopCustomers(state.business,state.storeId);
+  const storeName=state.business.stores.find(store=>store.id===state.storeId)?.name??state.storeId;
+  const current=profileForConversation(customers,state.threadId);
+  const customer=selectedKey?customers.find(item=>profileKey(item)===selectedKey):current;
+  const identity=customer?profileKey(customer):'';
+  const loaded=files.get(identity);
+  const link=links.get(identity);
+  // Preview fixtures are tied to the original CRM identity and never follow a replaced slot.
+  const sample=sampleFiles.get(identity);
+  const profile=loaded?.data??(sample&&customer?parseCustomerProfile(sample,customer):emptyProfile);
+  const conversation=customer&&current&&profileKey(current)===identity?
+    state.threads.find(thread=>thread.id===state.threadId)?.name:undefined;
+
+  useLayoutEffect(()=>{
+    return ()=>{request.current++;};
+  },[identity,directory,state.businessEpoch,state.threadId,state.tab]);
+
+  useEffect(()=>{
+    if(!identity||(!supportsProfileDrop&&!supportsProfilePicker))return;
+    let active=true;
+    void savedProfileLink(identity).then(value=>{
+      if(active&&value)setLinks(previous=>previous.has(identity)?previous:new Map(previous).set(identity,value));
+    },()=>{});
+    return ()=>{active=false;};
+  },[identity]);
+
+  useLayoutEffect(()=>{
+    if(scroll.current)scroll.current.scrollTop=directory?lastRow.current?.top??0:0;
+    if(!restoreFocus.current)return;
+    restoreFocus.current=false;
+    const row=Array.from(scroll.current?.querySelectorAll<HTMLButtonElement>('button[data-profile-key]')??[])
+      .find(button=>button.dataset.profileKey===lastRow.current?.key);
+    (directory?row??search.current:back.current)?.focus({preventScroll:true});
+  },[directory,identity]);
+
+  function navigate(key?:string|null){
+    restoreFocus.current=true;
+    if(key&&directory)lastRow.current={key,top:scroll.current?.scrollTop??0};
+    setDirectory(key===undefined);setSelectedKey(key??null);
+    setMaintenanceOpen(false);setFeedback(undefined);setReading(false);
+  }
+
+  async function read(file:File):Promise<ReadResult>{
+    if(!customer)return {error:true,message:'请先选择客户。'};
+    const attempt=++request.current;
+    setReading(true);
+    setFeedback(undefined);
+    const stale={error:true,message:'读取已取消。请按当前店铺和客户重新选择。'};
+    let result:ReadResult;
+    try{
+      const data=await readCustomerProfile(file,customer);
+      if(attempt!==request.current)return stale;
+      setFiles(previous=>new Map(previous).set(identity,{
+        data,filename:file.name,readAt:new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})
+      }));
+      result={message:'已读取 '+file.name+'。'};
+    }catch(error){
+      if(attempt!==request.current)return stale;
+      result={error:true,message:'读取未通过。'+(error instanceof Error?error.message:'请检查文件后再试。')+
+        (loaded?' 仍显示上次读取的档案。':'')};
+    }
+    setReading(false);setFeedback(result);
+    return result;
+  }
+
+  async function reloadLink():Promise<ReadResult>{
+    if(!link)return {error:true,message:'请先关联原文件。'};
+    const attempt=++request.current;
+    setReading(true);setFeedback(undefined);
+    const stale={error:true,message:'读取已取消。请按当前店铺和客户重新选择。'};
+    try{
+      const file=await openLinkedProfile(link);
+      return attempt===request.current?read(file):stale;
+    }catch{
+      if(attempt!==request.current)return stale;
+      const result={error:true,message:'无法读取已关联的 '+link.name+'。请允许读取、恢复原文件，或断开关联后重新选择。'};
+      setReading(false);setFeedback(result);
+      return result;
+    }
+  }
+
+  async function attachLink(acquire:()=>Promise<ProfileFileLink|undefined>):Promise<ReadResult>{
+    const attempt=++request.current;
+    try{
+      const selected=await acquire();
+      if(!selected)return {message:'请选择一个 Markdown 文件。'};
+      const file=await selected.getFile();
+      if(attempt!==request.current)return {error:true,message:'客户已切换，文件未关联。'};
+      const result=await read(file);
+      if(result.error)return result;
+      setLinks(previous=>new Map(previous).set(identity,selected));
+      try{await rememberProfileLink(identity,selected);}
+      catch{return {message:'已关联 '+file.name+'。浏览器未能记住关联，当前页面内仍可重读。'};}
+      return {message:'已关联 '+file.name+'。外部保存后可直接重读原文件。'};
+    }catch(error){
+      return {message:error instanceof DOMException&&error.name==='AbortError'?
+        '已取消关联。':'无法关联这个文件。仍可用「读取档案」选择本地文件。'};
+    }
+  }
+
+  async function unlink():Promise<ReadResult>{
+    setLinks(previous=>new Map(previous).set(identity,null));
+    try{await rememberProfileLink(identity,undefined);}
+    catch{return {error:true,message:'当前页面已断开。浏览器未能移除记住的关联。'};}
+    return {message:'已断开关联。可以重新选择档案。'};
+  }
+
+  const term=query.trim().toLowerCase();
+  const matches=customers.filter(item=>[item.name,item.customerId,item.sourceId].some(value=>value.toLowerCase().includes(term)));
+  return <PanelScroll className="profile-scroll" scrollRef={scroll}>
+    {directory?<section aria-label="客户档案列表">
       <div className="profile-directory-toolbar">
-        <label className="profile-directory-search"><span aria-hidden="true">⌕</span>
-          <input aria-label="搜索全部客户档案" type="search" value={directoryQuery} onChange={e=>setDirectoryQuery(e.target.value)} placeholder="搜索客户或档案内容"/></label>
-        <div className="profile-directory-filter-wrap">
-          <button className="profile-directory-filter-button" type="button" aria-label="筛选客户" aria-expanded={dirFilterOpen} onClick={()=>setDirFilterOpen(v=>!v)}>
-            <ListFilter size={16}/></button>
-          {dirFilterOpen&&<div className="profile-directory-filter-popover" role="group" aria-label="客户档案筛选">
-            <strong>筛选客户</strong>{([['all','全部客户'],['confirmed','有已确认信息'],['candidate','有待核实线索'],['current','仅当前会话']] as const)
-              .map(([value,label])=><button type="button" key={value} className={dirFilter===value?'on':''} aria-pressed={dirFilter===value}
-                onClick={()=>{setDirFilter(value);setDirFilterOpen(false);}}>{label}</button>)}</div>}
-        </div>
+        <label className="profile-directory-search"><Search size={15} aria-hidden="true"/>
+          <input ref={search} type="search" value={query} onChange={event=>setQuery(event.target.value)}
+            aria-label="搜索客户姓名或编号" placeholder="搜索客户姓名或编号"/>
+        </label>
       </div>
-      <div className="profile-directory-meta"><span className="profile-directory-count">找到 {matches.length} 位 · 共 {state.threads.length} 位</span>
-        <button className="profile-nav-link" onClick={()=>selectCustomer(state.threadId)}>当前会话</button></div>
-      <div className="profile-directory-list">{matches.length?matches.map(t=>{
-        const fs=state.facts.filter(f=>f.customerId===t.id);
-        const approved=fs.filter(f=>f.status==='confirmed'),pending=fs.filter(f=>f.status==='candidate');
-        const messages=state.history[t.id].flatMap(s=>s.messages).filter(m=>m.role==='customer');
-        return <button className="profile-directory-row" key={t.id} onClick={()=>selectCustomer(t.id)}>
-          <span className="profile-directory-avatar">{t.name.slice(0,1)}</span>
-          <span className="profile-directory-main"><strong>{named(t.id,state.nicknameMode==='region',state.threads)}</strong>
-            {t.id===state.threadId&&<span className="profile-directory-current">当前会话</span>}
-            <span className="profile-directory-sub">{approved.length} 已确认 · {pending.length} 待确认 · {messages.length} 条历史原话</span>
-            <span className="profile-directory-excerpt">{approved[0]?.value||pending[0]?.value||'暂无已整理的偏好信息'}</span></span>
-          <span className="profile-directory-arrow">›</span>
+      <p className="profile-directory-count" role="status">{storeName} · {matches.length} 位客户</p>
+      {matches.length?matches.map(item=>{
+        const key=profileKey(item),isCurrent=current&&profileKey(current)===key;
+        return <button type="button" className="profile-directory-row" key={key} data-profile-key={key} onClick={()=>navigate(key)}>
+          <span className="profile-directory-avatar" aria-hidden="true">{Array.from(item.name)[0]}</span>
+          <span className="profile-directory-main">
+            <strong>{item.name}</strong>{isCurrent&&<span className="profile-directory-current">当前会话</span>}
+            <span className="profile-directory-sub">{storeName} · 客户号 {item.customerId} · 来源 {item.sourceId}</span>
+          </span>
+          <span className="profile-directory-arrow" aria-hidden="true">›</span>
         </button>;
-      }):<p className="profile-empty">没有匹配的客户档案。</p>}</div>
-    </section>:<section className="profile-screen" aria-label="客户档案详情">
-      <div className="profile-nav"><button className="profile-nav-back" onClick={()=>setPage('directory')}>← 客户列表</button>
-        <span className={'profile-current-chip'+(selected===state.threadId?'':' other')}>{selected===state.threadId?'当前会话':'浏览其他客户'}</span></div>
-      <div className="profile-head"><div className="profile-avatar">{name.slice(0,1)}</div>
-        <div className="profile-who"><b>{name}</b><span>#{selected} · 客户历史档案</span></div><span className="profile-demo">演示数据</span></div>
-      <p className="profile-subline">{selected===state.threadId?
-        '此档案已与当前模拟聊天会话匹配。历史线索须人工核实；不参与自动发送。':
-        '这是其他客户的历史档案，不影响当前聊天或其推荐回复。'}</p>
-      <div className="profile-doc-toolbar"><div className="profile-doc-tabs" role="tablist" aria-label="客户档案文档视图">
-        {([['render','预览'],['source','Markdown']] as const).map(([value,label])=><button role="tab" type="button"
-          key={value} aria-selected={docMode===value} tabIndex={docMode===value?0:-1} className={docMode===value?'on':''}
-          onClick={()=>setDocMode(value)} onKeyDown={e=>{
-            if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
-            e.preventDefault();setDocMode(value==='render'?'source':'render');
-          }}>{label}</button>)}</div>
-        <button type="button" className="profile-external-link" title="在外部网站编辑客户档案" aria-label="配置或打开外部编辑页面"
-          aria-expanded={externalOpen} onClick={handleExternal}><ExternalLink size={16}/></button></div>
-      {externalOpen&&<div className="profile-external-config">
-        <label>外部编辑页面 URL（HTTPS）</label><div className="profile-external-inputrow">
-        <input type="url" value={externalUrl} onChange={e=>setExternalUrl(e.target.value)}
-          placeholder="https://your-editor.example/profile" aria-label="客户档案外部编辑地址"/>
-        <button onClick={saveExternal}>保存并打开</button></div>
-        <p>只保存于当前页面内存，不发送客户档案或附加客户参数。</p></div>}
-      {docMode==='source'?<div className="profile-source-surface">
-        <div className="profile-source-tools"><span>当前客户档案的 Markdown 文本</span><button onClick={()=>void copy(markdown,'Markdown')}>复制</button></div>
-        <textarea readOnly spellCheck={false} value={markdown} aria-label="客户档案 Markdown 只读源码"/>
-        <p>源文件预览由当前演示数据生成，尚未保存为 .md 文件。</p>
-      </div>:<div className="profile-render-surface">
-        <div className="profile-tools">
-          <label className="profile-search"><span aria-hidden="true">⌕</span>
-          <input type="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="查找档案内容" aria-label="搜索此客户档案"/></label>
-          <IconButton icon={Upload} title="导入历史会话" onClick={()=>setImportOpen(v=>!v)}/>
-          <IconButton icon={Sparkles} title="根据演示规则提取关键语料" onClick={()=>dispatch({type:'EXTRACT_FACTS'})}/>
+      }):<p className="profile-muted">本店没有匹配的客户。</p>}
+    </section>:<section aria-label="客户档案详情">
+      <nav className="profile-nav" aria-label="档案导航">
+        <button ref={back} type="button" className="profile-nav-back" onClick={()=>navigate()}>
+          <ArrowLeft size={15} aria-hidden="true"/>客户列表
+        </button>
+        {current&&identity!==profileKey(current)&&<button type="button" className="profile-nav-link" onClick={()=>navigate(null)}>返回当前会话</button>}
+      </nav>
+      {customer?<div key={identity}>
+        <CustomerCrmSummary customer={customer} storeName={storeName} conversation={conversation}/>
+        <div className="profile-controls profile-file-actions">
+          {link?<button type="button" className="profile-button" aria-disabled={reading}
+            onClick={()=>{if(!reading)void reloadLink();}}>{loaded?'重新读取原文件':'读取原文件'}</button>:
+            <ProfileFilePicker label={loaded?'重新读取':'读取档案'} onRead={read} busy={reading} onCancel={()=>setFeedback({
+            message:loaded?'已取消。仍显示上次读取的档案。':'已取消读取。'
+          })}/>}
+          <button type="button" className="profile-button" aria-haspopup="dialog" onClick={()=>setMaintenanceOpen(true)}>
+            维护文件
+          </button>
         </div>
-        {importOpen&&<div className="profile-import" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();void importFile(e.dataTransfer.files[0]);}}>
-          <b>导入历史会话 JSON</b><p>按 customerId 归入对应客户。仅在当前演示中处理，不上传、不持久化。</p>
-          <label className="profile-filelabel">选择 JSON 文件
-            <input type="file" accept=".json,application/json" onChange={e=>{void importFile(e.target.files?.[0]);e.target.value='';}}/></label>
-          <p role="status" className="profile-import-result">{state.historyImportStatus||'导入后点击 ✦ 提取可审查的关键语料。'}</p></div>}
-        <article className="profile-markdown" aria-label="Markdown 风格客户档案正文">
-          <h3>客户摘要</h3><p className="profile-summary">{confirmed?
-            '已人工确认 '+confirmed+' 条信息；还有 '+candidates+' 条来自历史对话的线索待核实。':
-            '有 '+candidates+' 条历史语料线索，尚无人工确认的偏好或服务约束。'}</p>
-          <div className="profile-filterbar"><span className="profile-stats">{confirmed} 已确认 · {candidates} 待确认</span>
-            <select aria-label="筛选档案确认状态" value={filter} onChange={e=>setFilter(e.target.value)}>
-              {([['all','全部线索'],['confirmed','已确认'],['candidate','待确认'],['dismissed','已忽略']] as const)
-                .map(([value,label])=><option value={value} key={value}>{label}</option>)}</select></div>
-          <div className="profile-facts-markdown" aria-live="polite">
-            {!facts.length&&<p className="profile-empty">当前条件下没有档案内容。可导入历史对话后提取。</p>}
-            {statuses.map(([status,heading])=>{
-              const group=facts.filter(f=>f.status===status);if(!group.length)return null;
-              return <section key={status}><h3>{heading}</h3><ul className="profile-md-list">{group.map(f=>{
-                const open=expanded.includes(f.id);
-                return <li className="profile-md-fact" key={f.id}>
-                  <div className="profile-fact-heading"><span className="profile-fact-value"><strong>{f.category}：</strong>{f.value}</span>
-                    <span className={'profile-fact-status '+f.status}>{status==='confirmed'?'已确认':status==='candidate'?'待确认':'已忽略'}</span></div>
-                  <button className="profile-evidence-link" aria-expanded={open} onClick={()=>setExpanded(ids=>open?ids.filter(id=>id!==f.id):[...ids,f.id])}>
-                    {open?'收起来源':'查看原话与来源'}</button>
-                  {open&&<div className="profile-fact-source"><blockquote>“{f.evidence}”</blockquote>
-                    <small>{f.at||'日期未提供'} · {f.sessionId} / {f.messageId} · {f.method}</small>
-                    <div className="profile-actions">{(status==='candidate'?
-                      [['confirmed','确认信息'],['dismissed','忽略']] as const:
-                      status==='dismissed'?[['candidate','恢复待确认']] as const:
-                      [['candidate','撤回确认'],['dismissed','忽略']] as const).map(([next,label])=>
-                      <button key={next} className={next==='confirmed'?'approve':''} onClick={()=>dispatch({type:'FACT_STATUS',id:f.id,customerId:selected,status:next})}>{label}</button>)}</div>
-                  </div>}
-                </li>;
-              })}</ul></section>;
-            })}
-          </div>
-          <h3>历史对话</h3><details className="profile-history"><summary>查看客户原话 <span>{customerMessages.length} 条</span></summary>
-            {customerMessages.slice(-12).reverse().map(m=><div className="profile-excerpt" key={m.sessionId+'/'+m.messageId}>
-              <strong>{m.at||'日期未提供'} · {m.sessionId}</strong><span>{m.text}</span></div>)}</details>
-          <p className="profile-privacy-note">仅记录有原话依据的客户信息；候选线索不会自动用于发送，也不推断敏感属性。</p>
-        </article>
-        <button className="profile-clear" onClick={clear}>清空此客户的演示档案</button>
-      </div>}
+        <p className="profile-file-status">
+          {loaded?<><strong>{loaded.filename}</strong> · 上次读取 {loaded.readAt}</>:link?<>已关联 <strong>{link.name}</strong>。请选择读取原文件。</>:
+            sample?'当前显示示例档案。':'尚未读取这位客户的文件。可在「维护文件」下载模板。'}
+        </p>
+        {(!maintenanceOpen||reading)&&<p role={!reading&&feedback?.error?'alert':'status'}
+          className={'profile-feedback'+(feedback?.message.startsWith('已读取 ')?' profile-read-confirmation':'')}>
+          {reading?'正在读取文件…':feedback?.message}
+        </p>}
+        <section className="profile-card" aria-labelledby="profile-preferences">
+          <h3 id="profile-preferences">客户偏好</h3>
+          {profile.preferences.length?<ProfileEntries entries={profile.preferences}/>:<p className="profile-muted">暂无已记录的偏好。</p>}
+        </section>
+        <section className="profile-card" aria-labelledby="profile-contacts">
+          <h3 id="profile-contacts">重要沟通</h3>
+          {profile.contacts.length?<ProfileEntries entries={profile.contacts.slice(0,2)}/>:<p className="profile-muted">暂无沟通摘记。</p>}
+          {profile.contacts.length>2&&<details className="profile-more"><summary>更早的沟通（{profile.contacts.length-2} 条）</summary>
+            <ProfileEntries entries={profile.contacts.slice(2)}/>
+          </details>}
+        </section>
+        {maintenanceOpen&&<CustomerMarkdown customer={customer} storeName={storeName} filename={loaded?.filename}
+          onRead={read} linkName={link?.name} onReload={link?reloadLink:undefined} onAttach={attachLink} onUnlink={unlink}
+          onClose={()=>setMaintenanceOpen(false)}/>}
+      </div>:<section className="profile-card">
+        <h2>当前会话暂无档案</h2>
+        <p>请从客户列表选择客户。可在设置的业务资料中核对会话关联。</p>
+      </section>}
     </section>}
   </PanelScroll>;
+}
+
+function ProfileEntries({entries}:{entries:ProfileEntry[]}){
+  return <ul className="profile-entries">{entries.map(entry=><li key={JSON.stringify([entry.date,entry.source,entry.text])}>
+    <span>{entry.text}</span>
+    <div className="profile-entry-source">
+      <small><time dateTime={entry.date}>{entry.date}</time> · {entry.source}</small>
+      {entry.quote&&<details>
+        <summary aria-label={'查看原话 '+entry.source}>查看原话</summary>
+        <blockquote className="profile-quote">{entry.quote}</blockquote>
+      </details>}
+    </div>
+  </li>)}</ul>;
 }

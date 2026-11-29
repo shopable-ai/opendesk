@@ -71,6 +71,18 @@ $desktopRuntimePath = Join-Path $OutputDirectory 'opendesk-desktop.exe'
 $uiOutputDirectory = Join-Path $OutputDirectory 'ui-host'
 New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 
+$desktopLdflags = "$runtimeVersionLdflags -H=windowsgui"
+if ($AppModePackage) {
+    if (![IO.Path]::IsPathRooted($AppModePackage)) {
+        $AppModePackage = Join-Path $root $AppModePackage
+    }
+    $AppModePackage = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($AppModePackage))
+    $productAppModePackage = [IO.Path]::GetFullPath((Join-Path $root 'apps/opendesk'))
+    if ($AppModePackage -eq $productAppModePackage) {
+        $desktopLdflags += ' -X main.bundledWindowsLinkMenuBuild=1'
+    }
+}
+
 $previousGOOS = $env:GOOS
 $previousGOARCH = $env:GOARCH
 
@@ -87,7 +99,7 @@ try {
         throw "OpenDesk runtime was not produced at $runtimePath"
     }
 
-    & go build -trimpath -ldflags "$runtimeVersionLdflags -H=windowsgui" -o $desktopRuntimePath ./cmd/opendesk
+    & go build -trimpath -ldflags $desktopLdflags -o $desktopRuntimePath ./cmd/opendesk
     if ($LASTEXITCODE -ne 0) {
         throw "OpenDesk desktop Windows build failed ($LASTEXITCODE)."
     }
@@ -111,10 +123,6 @@ try {
     }
 
     if ($AppModePackage) {
-        if (![IO.Path]::IsPathRooted($AppModePackage)) {
-            $AppModePackage = Join-Path $root $AppModePackage
-        }
-        $AppModePackage = [IO.Path]::GetFullPath($AppModePackage)
         if (-not (Test-Path -LiteralPath $AppModePackage -PathType Container)) {
             throw "App Mode package directory does not exist: $AppModePackage"
         }

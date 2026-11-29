@@ -38,9 +38,11 @@ test('concurrent knowledge reads cannot exceed the shared 150-entry limit',()=>{
   const first=parseKnowledgeFile(knowledgeFile(100),'first.json',7,7);
   const second=parseKnowledgeFile(knowledgeFile(100),'second.json',7,7);
   state=reducer(state,{type:'IMPORT_KNOWLEDGE',entries:first,epoch:token});
+  const previousToast=state.toast;
   state=reducer(state,{type:'IMPORT_KNOWLEDGE',entries:second,epoch:token});
   assert.equal(state.knowledge.length,107,'reject the entire second file');
-  assert.match(state.toast.message,/150/);
+  assert.match(state.knowledgeImportError,/150/);
+  assert.equal(state.toast,previousToast,'report the failure inline once');
 });
 
 test('knowledge read started before reset cannot restore discarded data',()=>{

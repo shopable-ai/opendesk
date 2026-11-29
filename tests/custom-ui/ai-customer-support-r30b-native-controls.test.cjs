@@ -14,6 +14,7 @@ function harness(options={}){
   const context=vm.createContext({
     assert:(ok,message)=>{if(!ok)throw Error(message);},idle:async()=>{},sleep:async()=>{},
     wait:async predicate=>{for(let i=0;i<2;i++)if(await predicate())return;throw Error('readback timeout');},
+    chat:async()=>{if(options.focusError)throw options.focusError;},
     panel:{getState:async()=>({visible:true})},assistant:async()=>{
       const current={...w,...options.window?.(windows.length)};windows.push(current);return current;
     },
@@ -68,6 +69,11 @@ test('an offscreen control scrolls into the exact panel before one PID press',as
   const h=harness();await h.run();
   assert.deepEqual(h.calls.map(c=>c.kind),['move','wheel','mouse']);
   const press=h.calls.at(-1);assert.equal(press.pid,42);assert.ok(press.y>10&&press.y<630);
+});
+test('loss of the owned chat foreground stops before reading controls or sending input',async()=>{
+  const h=harness({focusError:Error('Owned chat identity/focus changed')});
+  await assert.rejects(h.run,/identity\/focus changed/);
+  assert.deepEqual(h.snapshots,[]);assert.deepEqual(h.calls,[]);
 });
 test('an unobserved scroll is never followed by input or another scroll',async()=>{
   const h=harness({scrollNoChange:true});await assert.rejects(h.run,/readback timeout/);
@@ -181,7 +187,7 @@ test('an offscreen unselected answer version scrolls, presses once and reads che
 function readingHarness(options={}){
   const calls=[],treesRead=[],w={pid:42,handle:80,x:10,y:10,width:380,height:620};
   const bounds={x:30,y:200,width:300,height:100,coordinateSpace:'screen'};
-  let value='实际 AI 原文',reads=0,trees=0,windows=0,sectionReads=0;
+  let value='实际 AI 原文',reads=0,trees=0,windows=0,sectionReads=0,sectionFinds=0;
   const ctx=vm.createContext({
     assert:(ok,message)=>assert.ok(ok,message),idle:async()=>{},log:()=>{},
     assistant:async()=>({...w,...options.window?.(++windows)}),
@@ -190,7 +196,7 @@ function readingHarness(options={}){
       if(within.id==='section'){
         assert.equal(values,true);
         const error=options.sectionError?.(++sectionReads);if(error)throw error;
-        return {complete:options.complete??true,truncated:false,root:{name:within.name,children:[
+        return {complete:options.complete??true,truncated:false,root:{role:'group',name:options.sectionName??within.name,children:[
           {value:within.name.startsWith('审核')?'req-1 · 版本、生效期及适用条件':'可以选的类型还挺全的'}]}};
       }
       assert.equal(values,false,'React whole tree must never request value');
@@ -200,12 +206,17 @@ function readingHarness(options={}){
       return {complete:options.complete??true,truncated:false,root:{children:[editor,
         {role:'group',name:'审核元数据 req-1',children:[{value:'req-1 · 版本、生效期及适用条件'}]},
         {role:'group',name:'来源原文 doc-1 req-1',children:[{value:'可以选的类型还挺全的'}]},
-        ...(options.duplicateSection?[{name:'审核元数据 req-1'}]:[])]}};
+        ...(options.duplicateSection?[{role:'group',name:'审核元数据 req-1'}]:[])]}};
     },
     File:{join:(...parts)=>parts.join('/'),writeJSON:async(p,data)=>calls.push({kind:'evidence',data})},
     evidence:'/mock',getRender:()=>({replyText:value}),
     Accessibility:{
-      find:async(selector,scope)=>{calls.push({kind:'find',selector,scope});return selector.role==='textField'?{id:'editor'}:{id:'section',name:selector.name};},
+      find:async(selector,scope)=>{
+        calls.push({kind:'find',selector,scope,treeCount:treesRead.length});
+        if(selector.role==='textField')return {id:'editor'};
+        const error=options.sectionFindError?.(++sectionFinds);if(error)throw error;
+        return {id:'section',name:selector.name};
+      },
       read:async()=>{
         calls.push({kind:'read'});reads++;
         return {properties:{role:'textField',name:'编辑知识建议',focused:true,value,
@@ -265,6 +276,21 @@ test('review value reads are confined to the unique source section, never the wh
   assert.deepEqual(h.calls.map(c=>c.kind),['find','release','find','release']);
   assert.equal(h.treesRead.filter(r=>r.values).length,2);
   assert.ok(h.treesRead.filter(r=>r.values).every(r=>r.within.id==='section'));
+  assert.deepEqual(h.treesRead.map(r=>r.values),[false,true,false,true]);
+  assert.deepEqual(h.calls.filter(c=>c.kind==='find').map(c=>c.treeCount),[1,3]);
+  assert.ok(h.calls.filter(c=>c.kind==='find').every(c=>c.selector.role==='group'));
+});
+test('stale calibration during find preflights the exact source again before reading',async()=>{
+  const stale=Object.assign(Error('stale calibration'),{code:'STALE_TARGET',actionState:'not_started'});
+  const h=readingHarness({sectionFindError:n=>n===1?stale:null});
+  await h.section('审核元数据 req-1');
+  assert.deepEqual(h.calls.map(c=>c.kind),['find','find','release']);
+  assert.deepEqual(h.treesRead.map(r=>r.values),[false,false,true]);
+});
+test('source snapshot rooted at a different section is rejected',async()=>{
+  const h=readingHarness({sectionName:'审核元数据 req-2'});
+  await assert.rejects(()=>h.section('审核元数据 req-1'),/Source section changed/);
+  assert.deepEqual(h.calls.map(c=>c.kind),['find','release']);
 });
 test('a stale read-only source ref is released and found once within a fresh exact window',async()=>{
   const stale=Object.assign(Error('stale calibration'),{code:'STALE_TARGET',actionState:'not_started'});

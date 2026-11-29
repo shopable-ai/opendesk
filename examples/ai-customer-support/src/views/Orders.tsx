@@ -24,7 +24,6 @@ export function OrdersView(){
         <SearchField value={query} onChange={setQuery} placeholder="订单号 / 商品 / SKU" label="搜索当前客户订单"/>
         <select aria-label="订单状态筛选" value={status} onChange={e=>setStatus(e.target.value)}>
           {statuses.map(x=><option key={x} value={x}>{x==='all'?'全部状态':x}</option>)}</select></div>
-      <button className="business-manage-link" onClick={()=>dispatch({type:'TAB',tab:'settings'})}>管理订单来源与客户映射</button>
       <div className="product-summary" role="status">{state.permission?thread.name+' · '+list.length+' / '+all.length+' 笔待核实订单':'当前身份或模拟授权不可用'}</div>
       <div className="order-list">{!state.permission?<Empty>已停止引用订单，请先确认客户身份和授权。</Empty>:
         list.length?list.map(o=><button type="button" className="order-row" key={o.orderId} onClick={()=>open(o.orderId)} aria-label={'查看订单 '+o.orderId}>

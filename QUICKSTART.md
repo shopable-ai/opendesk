@@ -38,18 +38,20 @@ JavaScript API 见 `docs/api/automation-app.md`。
 
 ## 1. macOS Desktop 安装与第一次使用
 
-### 已经拿到 `OpenDesk.app`
+### 已经拿到 OpenDesk.app
 
-1. 在 Finder 中把 `OpenDesk.app` 拖到“应用程序”目录。只保留并长期使用一个固定副本，例如：
+1. 先退出正在运行的 OpenDesk。将核验过签名的 `OpenDesk.app` 拖到“应用程序”目录，后续升级在同一路径替换完整包：
 
    ```text
    /Applications/OpenDesk.app
    ```
 
-2. 启动：
+   如果有之前安装的 `OpenDesk Personal Menu.app`，按[升级与回退](docs/maintenance/opendesk-personal-menu-local.md#升级和回退)核对身份并备份移出“应用程序”，只保留一个官方安装副本。
+
+2. 在 Finder 中双击 **OpenDesk**，或从任意目录运行：
 
    ```bash
-   open /Applications/OpenDesk.app
+   open "/Applications/OpenDesk.app"
    ```
 
    当前官方发行构建默认把 `apps/opendesk` 打包到：
@@ -71,13 +73,11 @@ JavaScript API 见 `docs/api/automation-app.md`。
       + Developer / Official actions
    ```
 
-   所以“OpenDesk.app 只启动固定 `60844` HTTP/Scheduler、没有业务窗口”属于旧模型，不要再按
-   这个模型判断启动是否成功。主窗口关闭/隐藏也不等于 Quit；正式退出由 OpenDesk Tray/Menu
-   的退出动作负责。
+   固定端口 `60844` 的 HTTP/Scheduler 后台入口与此桌面启动路径分开。关闭或隐藏主窗口不会退出 App；请使用 OpenDesk 菜单的退出动作。
 
 3. 第一次截图、录制或控制其他应用时，按 macOS 提示授予对应权限。长期使用时权限应绑定固定的
-   `/Applications/OpenDesk.app`（当前 Bundle ID `com.opendesk.cli`），而不是 Terminal、Codex 或
-   临时 `go run` 二进制。权限说明见
+   `/Applications/OpenDesk.app`，避免把权限授予仅用于启动脚本的 Terminal、Codex 或临时 `go run` 二进制。
+   包内显示名仍为 **OpenDesk**，Bundle ID `com.opendesk.cli`、Manifest ID `com.opendesk.desktop` 和用户数据路径均不变。权限说明见
    [`docs/implementation/macos/automation-config.md`](docs/implementation/macos/automation-config.md)。
 
 ### 从源码构建并安装
@@ -95,8 +95,9 @@ dist/opendesk
 dist/OpenDesk.app
 ```
 
-官方 builder 在 `APP_MODE_PACKAGE` 未显式覆盖时默认选择 `apps/opendesk`，并只把该 package 的
-release runtime payload 放入 bundle。验证源码 package：
+官方 builder 在 `APP_MODE_PACKAGE` 未设置时选择 `apps/opendesk`，只将其发行所需的 Runtime 资源放入 bundle。
+显式空值或自定义包路径仍输出通用 `OpenDesk.app`；如果输出目录已有官方构建，必须为此类构建指定单独的 `DIST_DIR`。
+验证源码 package：
 
 ```bash
 ./dist/opendesk app validate apps/opendesk --json
@@ -105,13 +106,13 @@ release runtime payload 放入 bundle。验证源码 package：
 启动本次构建：
 
 ```bash
-open dist/OpenDesk.app
+open "dist/OpenDesk.app"
 ```
 
 安装到 `/Applications` 后可验证图标资源、Info.plist 和签名：
 
 ```bash
-APP_BUNDLE=/Applications/OpenDesk.app bash scripts/test_app_icons.sh
+APP_BUNDLE="/Applications/OpenDesk.app" bash scripts/test_app_icons.sh
 ```
 
 ### 开发时显式运行官方 App Mode
@@ -148,7 +149,7 @@ Inspector 不授予脚本执行、Scheduler、MCP 或通用 Runtime 权限。更
 如果希望通过已安装 App 的固定 macOS 身份执行，可以把参数传给 bundle executable：
 
 ```bash
-open -n /Applications/OpenDesk.app --args -script /absolute/path/to/task.js -timeout 30
+open -n "/Applications/OpenDesk.app" --args -script /absolute/path/to/task.js -timeout 30
 ```
 
 ### 可选：安装全局 `opendesk` 命令
@@ -160,8 +161,8 @@ bash scripts/install_macos_cli.sh
 ```
 
 它默认写入 `~/.local/bin/opendesk`，不会复制主程序，也不会改写 shell 配置或覆盖别的同名
-命令。这个启动器始终执行 `/Applications/OpenDesk.app/Contents/MacOS/opendesk`，因此替换同一路径
-下的新版 App 后无需重新安装命令。
+命令。该启动器默认执行 `/Applications/OpenDesk.app/Contents/MacOS/opendesk`，
+因此在同一路径升级 App 后无需重新安装命令。若已安装的受管理启动器仍指向旧包，迁移应用后从仓库根目录用 `bash scripts/install_macos_cli.sh --update` 刷新一次。
 
 确认 `~/.local/bin` 已在 PATH 后，可直接运行：
 
@@ -496,7 +497,7 @@ dist/OpenDesk.app
 启动：
 
 ```bash
-open dist/OpenDesk.app
+open "dist/OpenDesk.app"
 ```
 
 需要重新处理权限时查看：

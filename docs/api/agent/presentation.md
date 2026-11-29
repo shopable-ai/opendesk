@@ -123,7 +123,7 @@ docType: index
 | 精确方法；主要输入 → 输出（签名） | 解决的问题 | 副作用；适用限制 | 契约获取 |
 | --- | --- | --- | --- |
 | `automation.app.getCapabilities(): OpenDeskAppShellCapabilities;` | 可选的 execution-context / capability 探测；主要用于共享代码和兼容性判断。 | 观察/查询；可能读取敏感数据，不等于业务完成；继承本节限制 | [automation.app.getCapabilities](../automation-app.md#automationappgetcapabilities)；`read automation-app automation.app.getCapabilities` |
-| `automation.app.onAction(handler: (event: OpenDeskAppActionEvent) => void \| Promise<void>): () => void;` | 接收当前 App Shell 分发的 Tray/Menu、activation 与 second-instance action。 | 需核对正文；不能假定无副作用；继承本节限制 | [automation.app.onAction](../automation-app.md#automationapponactionhandler)；`read automation-app automation.app.onAction` |
+| `automation.app.onAction(handler: (event: OpenDeskAppActionEvent) => void \| Promise<void>, options?: { guardQuit?: boolean }): () => void;` | 接收当前 App Shell action，可选接管用户退出请求。 | 需核对正文；不能假定无副作用；继承本节限制 | [automation.app.onAction](../automation-app.md#automationapponactionhandler)；`read automation-app automation.app.onAction` |
 | `automation.app.quit(): Promise<void>;` | 请求当前 App Mode 应用沿统一 Execution 生命周期退出。 | 需核对正文；不能假定无副作用；继承本节限制 | [automation.app.quit](../automation-app.md#automationappquit)；`read automation-app automation.app.quit` |
 | `automation.app.updateMenuItem(id: string, patch: OpenDeskAppMenuItemPatch): Promise<void>;` | 更新 Manifest 中一个已经存在的菜单项显示状态。 | 有：输入/应用或系统状态改变；继承本节限制 | [automation.app.updateMenuItem](../automation-app.md#automationappupdatemenuitemid-patch)；`read automation-app automation.app.updateMenuItem` |
 
@@ -147,6 +147,6 @@ docType: index
 
 - `types/global.d.ts` SHA-256 `1cf9e19b27cd13fb50d7147713d1a2a67c2176a0be2de6791a2e325b5519da8c`
 
-- `docs/api/automation-app.md` SHA-256 `318c012272dc807e232c74fff45b0f4b4d7ae686fd280b676a58306a31a896db`
+- `docs/api/automation-app.md` SHA-256 `a222ce64c8200b69241699234c8e6852db414d06107fc64ce493fba59dc758f1`
 
-- `types/automation-app.d.ts` SHA-256 `6ca829f14acbc642ac9b22a26bced22ee8a7f53ff97b5b9231b1ff80a126b688`
+- `types/automation-app.d.ts` SHA-256 `3c94cb2b192b5d0e06d028e047ccc5999672799a1c3397ae64744d104e547d80`

@@ -15,9 +15,10 @@ import (
 // callbacks for the stable locale action IDs are consumed here and never reach
 // the business JavaScript action sink.
 type localizedNativeHost struct {
-	inner    NativeHost
-	manifest Manifest
-	manager  *localization.Manager
+	inner       NativeHost
+	manifest    Manifest
+	manager     *localization.Manager
+	productMenu *ProductMenuPolicy
 
 	opMu sync.Mutex
 	mu   sync.Mutex
@@ -25,10 +26,9 @@ type localizedNativeHost struct {
 
 	closed            bool
 	runtimeLabelOwned map[string]bool
-	debugDetailed     bool
 }
 
-func newLocalizedNativeHost(manifest Manifest, inner NativeHost, manager *localization.Manager) NativeHost {
+func newLocalizedNativeHost(manifest Manifest, inner NativeHost, manager *localization.Manager, policy *ProductMenuPolicy) NativeHost {
 	if inner == nil || manager == nil || !IsOpenDeskProduct(manifest) {
 		return inner
 	}
@@ -36,6 +36,7 @@ func newLocalizedNativeHost(manifest Manifest, inner NativeHost, manager *locali
 		inner:             inner,
 		manifest:          manifest,
 		manager:           manager,
+		productMenu:       policy,
 		runtimeLabelOwned: make(map[string]bool),
 	}
 }
@@ -90,19 +91,62 @@ func (h *localizedNativeHost) UpdateMenuItem(ctx context.Context, id string, pat
 		return ErrTornDown
 	}
 	if patch.Label != nil {
-		if id == ActionProductDebugNormal || id == ActionProductDebugDetailed {
-			checked := labelIsChecked(*patch.Label)
-			if checked {
-				h.debugDetailed = id == ActionProductDebugDetailed
-			}
-			label := localizedDebugLabel(id, checked)
-			patch.Label = &label
-		} else {
+		h.runtimeLabelOwned[id] = true
+	}
+	h.mu.Unlock()
+	return h.inner.UpdateMenuItem(ctx, id, patch)
+}
+
+// nativeMenuReplacer accepts a complete projected menu. The AppKit host
+// publishes it on the main thread without replacing the status item.
+type nativeMenuReplacer interface {
+	replaceMenu(context.Context, []nativeMenuItem) error
+}
+
+func (h *localizedNativeHost) replaceProductMenu(ctx context.Context, policy *ProductMenuPolicy, overrides map[string]MenuItemPatch) error {
+	h.opMu.Lock()
+	defer h.opMu.Unlock()
+	h.mu.Lock()
+	closed := h.closed
+	h.mu.Unlock()
+	if closed {
+		return ErrTornDown
+	}
+	host, ok := h.inner.(nativeMenuReplacer)
+	if !ok {
+		return errors.New("native personal menu refresh is unavailable")
+	}
+	items := nativeMenuWithProductPolicy(h.manifest, policy)
+	applyRuntimeMenuPatches(items, overrides)
+	if err := host.replaceMenu(ctx, items); err != nil {
+		return err
+	}
+	h.productMenu = policy
+	h.mu.Lock()
+	for id, patch := range overrides {
+		if patch.Label != nil {
 			h.runtimeLabelOwned[id] = true
 		}
 	}
 	h.mu.Unlock()
-	return h.inner.UpdateMenuItem(ctx, id, patch)
+	return nil
+}
+
+func applyRuntimeMenuPatches(items []nativeMenuItem, overrides map[string]MenuItemPatch) {
+	for i := range items {
+		item := &items[i]
+		patch := overrides[item.ID]
+		if patch.Label != nil {
+			item.Label = *patch.Label
+		}
+		if patch.Enabled != nil {
+			item.Enabled = patch.Enabled
+		}
+		if patch.Visible != nil {
+			item.Visible = patch.Visible
+		}
+		applyRuntimeMenuPatches(item.Children, overrides)
+	}
 }
 
 func (h *localizedNativeHost) Teardown(ctx context.Context) error {
@@ -138,7 +182,9 @@ func (h *localizedNativeHost) OpenFlowFiles(ctx context.Context) ([]string, erro
 }
 
 func (h *localizedNativeHost) BrowserPrompt(ctx context.Context, prompt BrowserPrompt) (BrowserChoice, error) {
-	if host, ok := h.inner.(BrowserPromptHost); ok { return host.BrowserPrompt(ctx, prompt) }
+	if host, ok := h.inner.(BrowserPromptHost); ok {
+		return host.BrowserPrompt(ctx, prompt)
+	}
 	return BrowserChoice{}, fmt.Errorf("native Browser dialog is unavailable on this platform")
 }
 
@@ -179,26 +225,19 @@ func (h *localizedNativeHost) switchLocale(ctx context.Context, preference strin
 	}
 
 	var refreshErrors []error
-	visitNativeMenu(nativeMenuForManifest(h.manifest), func(item nativeMenuItem) {
+	visitNativeMenu(nativeMenuWithProductPolicy(h.manifest, h.productMenu), func(item nativeMenuItem) {
 		if item.Type == "separator" || item.ID == "" {
 			return
 		}
 
 		h.mu.Lock()
 		runtimeOwned := h.runtimeLabelOwned[item.ID]
-		debugDetailed := h.debugDetailed
 		h.mu.Unlock()
 		if runtimeOwned {
 			return
 		}
 
 		label := item.Label
-		switch item.ID {
-		case ActionProductDebugNormal:
-			label = localizedDebugLabel(item.ID, !debugDetailed)
-		case ActionProductDebugDetailed:
-			label = localizedDebugLabel(item.ID, debugDetailed)
-		}
 		if err := h.inner.UpdateMenuItem(ctx, item.ID, MenuItemPatch{Label: &label}); err != nil {
 			refreshErrors = append(refreshErrors, fmt.Errorf("refresh menu item %s: %w", item.ID, err))
 		}
@@ -217,21 +256,4 @@ func localePreferenceForAction(action string) (string, bool) {
 	default:
 		return "", false
 	}
-}
-
-func labelIsChecked(label string) bool {
-	return strings.HasPrefix(strings.TrimSpace(label), "✓")
-}
-
-func localizedDebugLabel(id string, checked bool) string {
-	key, fallback := "menu.debugNormal", "普通"
-	if id == ActionProductDebugDetailed {
-		key, fallback = "menu.debugDetailed", "详细"
-	}
-	label := strings.TrimSpace(translatedProductLabel(key, fallback))
-	label = strings.TrimSpace(strings.TrimPrefix(label, "✓"))
-	if checked {
-		return "✓ " + label
-	}
-	return label
 }

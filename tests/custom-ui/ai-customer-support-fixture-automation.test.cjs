@@ -15,10 +15,10 @@ function harness(options={}){
   }
   const target={pid:42,exePath:'/fake/OpenDeskSupportChat'};
   const win={...target,handle:80,isForeground:true};
-  const native={customerId:'t1',messages:[],draft:''};
+  const native={customerId:'t1',messages:[],draft:'',epoch:0};
   const adapter=ctx.OpenDeskSupportNative.create(target);
   const actions=[],reads=[],published=[],logs=[],timers=new Map();
-  let time=0,nextTimer=0,sequence=0,authority=true,automation;
+  let time=0,nextTimer=0,sequence=0,controlSeq=0,authority=true,automation;
   const clock={now:()=>time,
     setTimeout:(fn,ms)=>{const id=++nextTimer;timers.set(id,{at:time+ms,fn});return id;},
     clearTimeout:id=>timers.delete(id)};
@@ -27,6 +27,8 @@ function harness(options={}){
     const snapshot={complete:true,truncated:false,backend:'fake-native',requestId:'read-'+reads.length,root:{children:[
       {identifier:'support.session',value:native.customerId+' · '+names[native.customerId]},
       {identifier:'support.draft.'+native.customerId,value:native.draft},
+      {identifier:'support.fixture.draft-command-v1',value:JSON.stringify({version:1,epoch:native.epoch,
+        active:win.isForeground,pid:win.pid,windowId:win.handle,customerId:native.customerId,arrivals:[]})},
       ...native.messages.map(m=>({identifier:'support.message.'+m.id+'.'+m.who,
         value:(m.who==='agent'?'客服':'客户')+' · '+m.id+'\n'+m.text})),
     ]}};
@@ -54,6 +56,7 @@ function harness(options={}){
     },
     action:async request=>{
       request.guard();actions.push({kind:request.kind,text:request.text,scope:clone(request.scope)});
+      if(request.kind==='send'&&!options.explicitDelivery)request.beginDelivery();
       if(options.action)return options.action(request,env);
       if(request.kind==='draft'){
         native.draft=request.text;
@@ -66,8 +69,8 @@ function harness(options={}){
     publish:async message=>published.push(clone(message)),
     log:(event,payload)=>logs.push({event,payload:clone(payload)}),
   });
-  async function command(action,binding=adapter.current.binding){
-    await automation.handle({type:'support.automation',action,binding:clone(binding)});
+  async function command(action,binding=adapter.current.binding,seq=++controlSeq){
+    await automation.handle({type:'support.automation',action,binding:clone(binding),controlSeq:seq});
   }
   async function advance(ms){
     const end=time+ms;
@@ -93,6 +96,55 @@ test('explicit enable baselines existing native history; only a later event send
   h.message();await h.advance(600);
   assert.deepEqual(h.actions.map(a=>a.kind),['draft','send']);
   assert.equal(h.automation.status().lastOutcome,'confirmed');
+});
+
+for(const report of [false,true])test('A → B → A invalidates queued automation even when only the return epoch is visible: '+report,async()=>{
+  const h=harness();await h.command('enable');h.message();
+  const initial=h.adapter.current.binding;
+  assert.equal(h.automation.status().queued,1);
+  // Neither transient window is published. Only the independent native epoch
+  // changes, while the visible customer, full transcript and draft are equal.
+  h.native.epoch+=2;
+  if(report)h.ingest();
+  await h.advance(600);
+  assert.equal(h.adapter.current.binding.customerId,initial.customerId);
+  assert.ok(h.adapter.current.binding.generation>initial.generation);
+  assert.deepEqual(h.actions,[],'old authority must not perform a draft write or send');
+  assert.equal(h.automation.status().queued,0);assert.equal(h.automation.status().mode,'paused');
+  await h.command('enable');assert.equal(h.automation.status().mode,'paused','an existing paused grant requires explicit resume');
+  await h.command('resume');await h.advance(2000);
+  assert.deepEqual(h.actions,[],'explicit resume must form a new baseline without replay');
+  h.message();await h.advance(600);
+  assert.deepEqual(h.actions.map(a=>a.kind),['draft','send'],'only a fresh post-baseline turn is eligible');
+});
+
+for(const internalRevoke of [false,true])test('revocation survives ABA and refuses resume with the latest live binding: '+internalRevoke,async()=>{
+  const h=harness();await h.command('enable');h.message();
+  if(internalRevoke)h.automation.revoke();else await h.command('revoke');
+  assert.equal(h.automation.status().mode,'revoked');
+  h.native.epoch+=2;h.ingest();
+  h.automation.pause();h.automation.takeover();
+  await h.command('resume');h.message();await h.advance(2000);
+  assert.equal(h.automation.status().mode,'revoked');
+  assert.deepEqual(h.actions,[],'ABA or a fresh binding cannot recreate revoked authorization');
+  await h.command('enable');await h.advance(2000);
+  assert.equal(h.automation.status().mode,'enabled');assert.deepEqual(h.actions,[],'new consent baselines previous history');
+  h.message();await h.advance(600);
+  assert.deepEqual(h.actions.map(a=>a.kind),['draft','send'],'only a post-consent turn can be submitted');
+});
+
+test('a different live customer seen only on a fresh read retires consent permanently',async()=>{
+  const h=harness();await h.command('enable');h.message();
+  const aMessages=h.native.messages;
+  h.native.customerId='t2';h.native.messages=[];h.native.epoch++;
+  await h.advance(600); // Callback refresh sees B; no normal ingest has happened.
+  assert.equal(h.adapter.current.binding.customerId,'t2');
+  assert.equal(h.automation.status().mode,'paused');
+  h.native.customerId='t1';h.native.messages=aMessages;h.native.epoch++;h.ingest();
+  await h.command('resume');await h.advance(2000);
+  assert.equal(h.automation.status().mode,'paused');assert.deepEqual(h.actions,[]);
+  await h.command('enable');await h.advance(2000);
+  assert.equal(h.automation.status().mode,'enabled');assert.deepEqual(h.actions,[],'fresh consent never replays previous messages');
 });
 
 for(const field of ['customer','window']){
@@ -282,11 +334,42 @@ for(const outcome of ['failed','unknown','throw','unconfirmed']){
   });
 }
 
-test('draft action exception locks before send and cannot be retried by resume',async()=>{
+test('failure before native send submission does not invent unknown delivery or retry automatically',async()=>{
   const h=harness({action:async()=>{throw Error('draft write may have occurred');}});
   await h.command('enable');h.message();await h.advance(600);
-  assert.deepEqual(h.actions.map(a=>a.kind),['draft']);assert.equal(h.automation.status().mode,'locked');
-  await h.command('resume');h.message();await h.advance(20000);assert.equal(h.actions.length,1);
+  assert.deepEqual(h.actions.map(a=>a.kind),['draft']);assert.equal(h.automation.status().mode,'paused');
+  assert.equal(h.automation.status().deliveryPending,false);
+  h.message();await h.advance(20000);assert.equal(h.actions.length,1);
+});
+
+test('stop while still enabling fences the baseline and a late prior enable packet',async()=>{
+  const held=deferred(),h=harness({onRead:(_env,n)=>n===1?held.promise:undefined});
+  const enable=h.command('enable');await settle();
+  assert.equal(h.automation.status().mode,'enabling');
+  await h.command('takeover');
+  held.resolve();await enable;
+  await h.command('enable',h.adapter.current.binding,1);
+  h.message();await h.advance(20000);
+  assert.equal(h.automation.status().mode,'paused');
+  assert.equal(h.published.at(-1).controlSeq,2);
+  assert.equal(h.actions.length,0);
+});
+
+for(const submitted of [false,true])test('stop at the native delivery boundary: '+submitted,async()=>{
+  const held=deferred(),h=harness({explicitDelivery:true,action:async(request,env)=>{
+    if(request.kind==='draft'){env.native.draft=request.text;return {status:'draft-verified'};}
+    if(submitted)request.beginDelivery();
+    await held.promise;
+    if(!submitted)request.beginDelivery();
+    throw Error('test delayed terminal');
+  }});
+  await h.command('enable');h.message();await h.advance(600);
+  assert.equal(h.automation.status().deliveryPending,submitted);
+  await h.command('takeover');
+  if(submitted){await h.command('resume');assert.equal(h.automation.status().mode,'paused');}
+  held.resolve();await settle();
+  assert.equal(h.automation.status().mode,submitted?'locked':'paused');
+  if(submitted){await h.command('revoke');await h.command('enable');assert.equal(h.automation.status().mode,'locked');}
 });
 
 test('stale stop command can pause the same scope, but stale enable/resume cannot grant authority',async()=>{

@@ -234,7 +234,7 @@ Windows consumer release 尚缺的关键 closure：
 
 ```bash
 python3 -m unittest discover -s tests/distribution -p test_platform_payload.py -v
-python3 scripts/verify_platform_payload.py --target macos --root dist/OpenDesk.app
+python3 scripts/verify_platform_payload.py --target macos --root "dist/OpenDesk.app"
 ```
 
 Windows：

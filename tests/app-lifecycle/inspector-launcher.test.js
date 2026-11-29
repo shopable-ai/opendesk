@@ -10,7 +10,7 @@ const sourceFile = path.resolve(__dirname, '..', '..', 'apps', 'opendesk', 'insp
 vm.runInThisContext(fs.readFileSync(sourceFile, 'utf8'), {filename: sourceFile});
 const InspectorLauncher = globalThis.OpenDeskInspectorLauncher;
 
-function harness(url, os = 'darwin') {
+function harness(url, os = 'darwin', openError = null) {
   const commands = [];
   const notifications = [];
   const errors = [];
@@ -22,6 +22,7 @@ function harness(url, os = 'darwin') {
     command: {
       async run(command, args, options) {
         commands.push({command, args, options});
+        if (openError) throw openError;
         return {code: 0};
       },
     },
@@ -71,4 +72,11 @@ test('rejects missing or non-loopback Inspector URLs without starting another se
     assert.match(String(f.notifications[0].message), /Inspector/);
     assert.equal(f.notifications[0].timeoutMs, 5000);
   }
+});
+
+test('Inspector surfaces the browser opener failure', async () => {
+  const error = Object.assign(new Error('Open failed'), {stderr: 'No browser available'});
+  const f = harness('http://127.0.0.1:53127/accessibility-workbench/', 'darwin', error);
+  await assert.rejects(f.launcher.open('tray-menu'), /Open failed/);
+  assert.equal(f.notifications[0].message, '无法在浏览器中打开 Inspector：No browser available');
 });

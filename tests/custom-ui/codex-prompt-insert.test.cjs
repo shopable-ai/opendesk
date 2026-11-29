@@ -26,7 +26,9 @@ async function harness() {
   const ref = Object.freeze({ kind: 'AccessibilityElementRef', id: 'owned', role: 'textField' });
   const state = { target: clone(target), active: clone(target), field, complete: true,
     truncated: false, extra: [], missing: false, reads: 0, snapshots: 0, readOptions: [],
-    clipboard: '', pointer: { x: 300, y: 450 } };
+    clipboard: '', pointer: { x: 300, y: 450 },
+    focusedControl: { role: 'button', nativeRole: 'AXButton', name: 'Fixture control',
+      identifier: 'fixture-control', focused: true, children: [] } };
   const calls = [], hooks = {};
   const runtime = {
     window: {
@@ -36,11 +38,12 @@ async function harness() {
     Accessibility: {
       async snapshot(options) {
         assert.deepEqual(clone(options.within), target);
-        assert.ok(options.properties.includes('value'));
+        assert.ok(options.properties.includes('focused'));
         state.snapshots++;
         await hooks.snapshot?.();
+        const controls = field.focused === false && state.focusedControl ? [clone(state.focusedControl)] : [];
         return { complete: state.complete, truncated: state.truncated,
-          root: { role: 'window', children: [...(state.missing ? [] : [clone(field)]), ...clone(state.extra)] } };
+          root: { role: 'window', children: [...(state.missing ? [] : [clone(field)]), ...controls, ...clone(state.extra)] } };
       },
       async find(s, options) {
         assert.ok(Object.keys(s).every(key => s[key] === field[key])); assert.deepEqual(clone(options.within), target);
@@ -61,7 +64,6 @@ async function harness() {
     } },
     mouse: { getPos() { return clone(state.pointer); }, async clickPoint(point) {
       calls.push(['focus', point]); field.focused = true;
-      await hooks.focus?.();
     } },
     clipboard: {
       copy(body) { calls.push(['copy', body]); state.clipboard = body; hooks.copy?.(); },
@@ -81,6 +83,7 @@ async function harness() {
 }
 const pasted = h => h.calls.filter(c => Array.isArray(c) && c[0] === 'type');
 const focused = h => h.calls.filter(c => Array.isArray(c) && c[0] === 'focus');
+const mutations = h => h.calls.filter(c => c !== 'find' && c !== 'release');
 
 for(const inputMode of ['strict'])
 test('unqualified Codex model refuses '+inputMode+' before target access, ref preparation or input',async()=>{
@@ -103,15 +106,10 @@ async function pasteHarness(draft='') {
   h.field.textInputState={unit:'utf16',selection:{location:draft.length,length:0},
     composition:'unknown',markedRange:null};
   h.runtime.System={delay:async()=>{await h.hooks.delay?.();}};
-  const combine=async(...keys)=>{
-    if(keys.join('+')==='Meta+ArrowDown'){
-      h.calls.push(['end']);
-      h.field.textInputState.selection={location:h.field.value.length,length:0};
-      await h.hooks.end?.();return;
-    }
+  h.runtime.keyboard.combination=async(...keys)=>{
+    h.calls.push(['unexpected-keys',...keys]);
     assert.fail('unexpected key input: '+keys.join('+'));
   };
-  h.runtime.keyboard.combination=combine;
   h.runtime.keyboard.type=async text=>{
     h.calls.push(['type',text]);
     if(h.hooks.paste)return h.hooks.paste(text);
@@ -123,28 +121,184 @@ async function pasteHarness(draft='') {
   return h;
 }
 
+async function transportHarness(inputMethod, editorModel='plain') {
+  const h=editorModel==='opencode'?await opencodePasteHarness():await pasteHarness('draft ');
+  h.state.clipboard='original';
+  h.runtime.System.getPlatformInfo=()=>({os:'darwin'});
+  const combine=h.runtime.keyboard.combination, type=h.runtime.keyboard.type;
+  h.runtime.clipboard.stageText=text=>{
+    h.hooks.stage?.();
+    const original=h.state.clipboard;h.state.clipboard=text;h.calls.push('stage');
+    return {isCurrent:()=>h.state.clipboard===text,restore:()=>{
+      h.calls.push('restore');h.hooks.restore?.();
+      if(h.state.clipboard!==text)return false;
+      h.state.clipboard=original;return true;
+    }};
+  };
+  h.runtime.keyboard.combination=async(...keys)=>{
+    if(keys.join('+')!=='Meta+V')return combine(...keys);
+    h.calls.push('paste');
+    const consume=async()=>{await type(h.state.clipboard);h.calls.pop();};
+    if(h.hooks.consume)return h.hooks.consume(consume);
+    await consume();
+  };
+  h.inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',inputMethod,editorModel});
+  return h;
+}
+
+for(const [method, model, body, usesPaste] of [
+  ['type','plain','文字\n第二行 😀',false], ['paste','plain','正文',true],
+  ['auto','plain','single line',false], ['auto','plain','first\nsecond',true],
+  ['auto','opencode','single line',true],
+])test('transport '+method+' '+model+' '+JSON.stringify(body),async()=>{
+  const h=await transportHarness(method,model);
+  const result=await h.inserter.insert(body);
+  assert.equal(result.status,'inserted');
+  assert.equal(model==='opencode'?h.logical:h.field.value,(model==='plain'?'draft ':'')+body);
+  assert.equal(h.state.clipboard,'original');
+  assert.equal(h.calls.includes('stage'),usesPaste);assert.equal(h.calls.includes('paste'),usesPaste);
+  assert.equal(h.calls.includes('restore'),usesPaste);assert.equal(pasted(h).length,usesPaste?0:1);
+});
+
+for(const method of ['type','paste','auto'])test('confirmed non-text focus never activates the composer or stages text: '+method,async()=>{
+  const h=await transportHarness(method);
+  h.field.focused=false;h.field.textInputState=null;
+  h.state.pointer={x:20,y:40};
+  const result=await h.inserter.insert('完整正文 😀\n第二行');
+  assert.equal(result.status,'rejected');assert.equal(result.code,'NO_INPUT_FOCUS');
+  assert.equal(result.actionState,'not_started');assert.equal(result.phase,'preflight');
+  assert.equal(h.field.value,'draft ');assert.equal(h.state.clipboard,'original');
+  assert.deepEqual(mutations(h),[]);
+});
+
+test('desktop toolbar focuses a blank OpenCode editor and subsequent clicks use its existing caret',async()=>{
+  const h=await transportHarness('auto','opencode');
+  h.field.focused=false;
+  h.field.textInputState=null;
+  const clickPoint=h.runtime.mouse.clickPoint;
+  h.runtime.mouse.clickPoint=async point=>{
+    await clickPoint(point);
+    h.field.textInputState={unit:'utf16',selection:{location:0,length:0},composition:'unknown'};
+  };
+  const inserter=h.createRuntimeInserter({...h.options,layout:undefined,inputMode:'paste',
+    inputMethod:'auto',editorModel:'opencode',focusEditor:true});
+  for(const text of ['总结','润色',' 下一步 😀 e\u0301\n  结束  ']){
+    const result=await inserter.insert(text);
+    assert.equal(result.code,'TEXT_OBSERVED');
+  }
+  assert.equal(h.logical,'总结润色 下一步 😀 e\u0301\n  结束  ');
+  assert.equal(focused(h).length,1);
+  assert.equal(h.calls.filter(call=>call==='paste').length,3);
+  assert.equal(h.state.clipboard,'original');
+});
+
+for(const scenario of ['ambiguous editor','window switch','changed selection'])
+test('desktop toolbar leaves the draft untouched after '+scenario,async()=>{
+  const h=await transportHarness('paste');
+  h.field.focused=false;
+  h.field.textInputState.selection={location:0,length:2};
+  if(scenario==='ambiguous editor')h.hooks.find=()=>{throw fail('AMBIGUOUS_TARGET');};
+  if(scenario==='window switch')h.hooks.read=()=>{h.state.active.pid=99;};
+  if(scenario==='changed selection'){
+    const clickPoint=h.runtime.mouse.clickPoint;
+    h.runtime.mouse.clickPoint=async point=>{
+      await clickPoint(point);
+      h.field.textInputState.selection={location:2,length:0};
+    };
+  }
+  const inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',inputMethod:'paste',focusEditor:true});
+  const result=await inserter.insert('BODY');
+  assert.equal(result.code,{'ambiguous editor':'AMBIGUOUS_TARGET','window switch':'NOT_FOREGROUND',
+    'changed selection':'CARET_CHANGED'}[scenario]);
+  assert.equal(h.field.value,'draft ');
+  assert.equal(h.state.clipboard,'original');
+  assert.equal(h.calls.includes('paste'),false);
+  assert.equal(focused(h).length,scenario==='changed selection'?1:0);
+});
+
+for(const uncertain of ['other-editor','unknown','ambiguous','incomplete','regained','same-window-switch','switched'])
+test('unfocused editor is not proof for copying: '+uncertain,async()=>{
+  const h=await transportHarness('paste');h.field.focused=false;
+  const otherEditor={role:'textField',nativeRole:'AXTextField',identifier:'other',focused:true,children:[]};
+  if(uncertain==='other-editor'||uncertain==='ambiguous')h.state.extra.push(otherEditor);
+  if(uncertain==='other-editor')h.state.focusedControl=null;
+  if(uncertain==='unknown')h.state.focusedControl.focused=null;
+  if(uncertain==='incomplete')h.state.complete=false;
+  if(uncertain==='regained')h.hooks.snapshot=()=>{h.field.focused=true;};
+  if(uncertain==='same-window-switch')h.hooks.read=()=>{
+    if(h.state.snapshots>0){h.state.focusedControl=null;h.state.extra=[otherEditor];}
+  };
+  if(uncertain==='switched')h.hooks.snapshot=()=>{h.state.active.pid=99;};
+  const result=await h.inserter.insert('body');
+  assert.equal(result.status,'rejected');assert.notEqual(result.code,'NO_INPUT_FOCUS');
+  if(uncertain==='same-window-switch')assert.equal(result.code,'FOCUS_CHANGED');
+  assert.equal(h.state.clipboard,'original');assert.equal(h.field.value,'draft ');
+  assert.deepEqual(mutations(h),[]);
+});
+
+for(const method of ['type','paste'])test('replaces only the focused UTF-16 selection: '+method,async()=>{
+  const h=await transportHarness(method),body='中文\n😀';
+  h.field.value='left😀 selected🚀 right';
+  h.field.textInputState.selection={location:'left😀 '.length,length:'selected🚀'.length};
+  const result=await h.inserter.insert(body);
+  assert.equal(result.verified,true);assert.equal(h.field.value,'left😀 '+body+' right');
+  assert.deepEqual(mutations(h),method==='paste'?['stage','paste','restore']:[['type',body]]);
+  assert.equal(h.state.clipboard,'original');
+});
+
+test('paste remains staged until complete readback, including delayed partial values',async()=>{
+  const h=await transportHarness('paste');let waits=0,consume;
+  h.hooks.consume=fn=>{h.field.value='draft B';consume=fn;};
+  h.hooks.delay=async()=>{
+    assert.equal(h.state.clipboard,'BODY');
+    if(++waits===3){h.field.value='draft ';await consume();}
+  };
+  assert.equal((await h.inserter.insert('BODY')).verified,true);
+  assert.equal(h.field.value,'draft BODY');assert.equal(waits,3);assert.equal(h.state.clipboard,'original');
+});
+
+for(const method of ['auto','paste'])test(method+' stops when the clipboard cannot be saved without trying another transport',async()=>{
+  const h=await transportHarness(method);h.hooks.stage=()=>{throw fail('UNSUPPORTED_FORMAT');};
+  const result=await h.inserter.insert('BODY\nTAIL');
+  assert.equal(result.code,'UNSUPPORTED_FORMAT');assert.equal(result.actionState,'not_started');
+  assert.deepEqual(mutations(h),[]);assert.equal(h.state.clipboard,'original');
+  assert.equal(h.field.value,'draft ');
+});
+
+for(const scenario of ['cancel','focus-after-staging','caret-after-staging','changed-before-dispatch','changed-after-dispatch','key-error','readback-timeout','restore-error'])
+test('paste cleanup: '+scenario,async()=>{
+  const h=await transportHarness('paste');
+  if(scenario==='cancel')h.hooks.stage=()=>{void h.inserter.dispose();};
+  if(scenario==='focus-after-staging')h.hooks.stage=()=>{h.field.focused=false;};
+  if(scenario==='caret-after-staging')h.hooks.stage=()=>{h.field.textInputState.selection.location=0;};
+  if(scenario==='changed-before-dispatch')h.hooks.read=()=>{if(h.calls.includes('stage'))h.state.clipboard='new copy';};
+  if(scenario==='changed-after-dispatch')h.hooks.consume=async consume=>{await consume();h.state.clipboard='new copy';};
+  if(scenario==='key-error')h.hooks.consume=()=>{throw fail('KEY_FAILED');};
+  if(scenario==='readback-timeout')h.hooks.consume=()=>{};
+  if(scenario==='restore-error')h.hooks.restore=()=>{throw fail('RESTORE_FAILED');};
+  const result=await h.inserter.insert('BODY');
+  const expected={cancel:'STALE_TARGET','focus-after-staging':'FOCUS_CHANGED','caret-after-staging':'CARET_CHANGED',
+    'changed-before-dispatch':'CLIPBOARD_CHANGED','changed-after-dispatch':'VERIFIED_TEXT',
+    'key-error':'KEY_FAILED','readback-timeout':'READBACK_MISMATCH','restore-error':'VERIFIED_TEXT'};
+  assert.equal(result.code,expected[scenario]);assert.equal(pasted(h).length,0);
+  const prevented=['cancel','focus-after-staging','caret-after-staging','changed-before-dispatch'].includes(scenario);
+  assert.deepEqual(mutations(h),prevented?['stage','restore']:['stage','paste','restore']);
+  if(prevented){assert.equal(result.actionState,'not_started');assert.equal(h.field.value,'draft ');}
+  if(scenario==='restore-error')assert.equal(result.clipboardRestore,'failed');
+  else assert.equal(h.state.clipboard,scenario.startsWith('changed-')?'new copy':'original');
+  if(['key-error','readback-timeout'].includes(scenario))assert.equal((await h.inserter.insert('BODY')).code,'INPUT_BLOCKED');
+});
+
 // Measured Codex model; this remains a dependency simulation, not native proof.
 async function codexPasteHarness(draft='',name='随心输入') {
   const h=await pasteHarness(draft);h.logical=draft;
   h.field.name=name;h.field.nativeRole='AXTextArea';
   const project=()=>{h.field.value=h.logical||name+'\n';};project();
-  const combine=async(...keys)=>{
-    const range=h.field.textInputState.selection;
-    if(keys.join('+')==='Meta+ArrowDown'){
-      h.calls.push(['end']);h.field.textInputState.selection={location:h.logical.length,length:0};
-      await h.hooks.end?.();return;
-    }
-    if(keys.join('+')==='ArrowRight'){
-      h.calls.push(['right']);if(range.location<h.logical.length)range.location++;return;
-    }
-    assert.fail('unexpected key input: '+keys.join('+'));
-  };
-  h.runtime.keyboard.combination=combine;
   h.runtime.keyboard.type=async text=>{
-    const range=h.field.textInputState.selection;assert.equal(range.length,0);
+    const range=h.field.textInputState.selection;
     h.calls.push(['type',text]);
     if(h.hooks.paste)return h.hooks.paste(text);
-    h.logical=h.logical.slice(0,range.location)+text+h.logical.slice(range.location);
+    h.logical=h.logical.slice(0,range.location)+text+h.logical.slice(range.location+range.length);
     h.field.textInputState.selection={location:range.location+text.length,length:0};project();
   };
   h.inserter=h.createRuntimeInserter({...h.options,layout:undefined,inputMode:'paste',editorModel:'codex',
@@ -157,20 +311,19 @@ for(const draft of ['', '  原稿 😀 e\u0301\n\t尾部  ', '\n',name+'\n'])
 test('Codex focused paste preserves exact text and unknown IME '+JSON.stringify({name,draft}),async()=>{
   const h=await codexPasteHarness(draft,name),body='  正文 😀 e\u0301\n\t  ';
   const result=await h.inserter.insert(body);
-  assert.equal(result.code,'VERIFIED_TEXT');assert.equal(result.verified,true);
+  assert.equal(result.code,draft?'VERIFIED_TEXT':'READBACK_MISMATCH');
+  assert.equal(result.actionState,draft?'acknowledged':'unknown');
   assert.equal(h.logical,draft+body);assert.equal(h.field.value,draft+body);
   assert.equal(h.field.textInputState.composition,'unknown');
-  assert.deepEqual(pasted(h),[['type',body]]);assert.equal(focused(h).length,0);
-  assert.equal(h.calls.some(c=>Array.isArray(c)&&['end','right'].includes(c[0])),false);
-  assert.equal(h.state.snapshots,0);assert.equal(h.state.reads,3);
+  assert.deepEqual(mutations(h),[['type',body]]);
+  assert.equal(h.state.snapshots,0);assert.equal(h.state.reads,draft?3:22);
 });
 
 test('Codex consecutive middle-caret inserts do not move the caret or add separators',async()=>{
   const h=await codexPasteHarness('前😀e\u0301 尾  ');h.field.textInputState.selection.location=5;
   for(const body of ['BODY',' NEXT'])assert.equal((await h.inserter.insert(body)).verified,true);
   assert.equal(h.logical,'前😀e\u0301BODY NEXT 尾  ');
-  assert.deepEqual(pasted(h),[['type','BODY'],['type',' NEXT']]);
-  assert.equal(focused(h).length,0);assert.equal(h.calls.some(c=>Array.isArray(c)&&c[0]==='end'),false);
+  assert.deepEqual(mutations(h),[['type','BODY'],['type',' NEXT']]);
 });
 
 test('Codex literal placeholder text at caret zero is never stripped from the draft',async()=>{
@@ -180,45 +333,41 @@ test('Codex literal placeholder text at caret zero is never stripped from the dr
   assert.deepEqual(pasted(h),[['type','BODY']]);
 });
 
-for(const focus of [false,true])for(const draft of ['', '原稿 😀\n  ','随心输入\n'])
-test('Codex fallback distinguishes empty placeholder and literal draft '+JSON.stringify({focus,draft}),async()=>{
-  const h=await codexPasteHarness(draft);h.field.focused=focus;
-  if(focus)h.field.textInputState.selection={location:0,length:Math.min(draft.length,2)};
-  const result=await h.inserter.insert('BODY');assert.equal(result.verified,true);
-  assert.equal(h.logical,draft+(draft?'\n\n':'')+'BODY');
-  assert.deepEqual(pasted(h),[['type',(draft?'\n\n':'')+'BODY']]);
-  assert.equal(focused(h).length,focus?0:1);
+test('Codex cannot verify an overwrite that resembles replacing an empty placeholder',async()=>{
+  const h=await codexPasteHarness('随心输入\n');h.field.textInputState.selection.location=0;
+  h.hooks.paste=text=>{h.field.value=text;h.field.textInputState.selection.location=text.length;};
+  const result=await h.inserter.insert('BODY');
+  assert.equal(result.code,'READBACK_MISMATCH');assert.equal(result.actionState,'unknown');
+  assert.equal((await h.inserter.insert('BODY')).code,'INPUT_BLOCKED');
+  assert.deepEqual(mutations(h),[['type','BODY']]);
 });
 
-for(const change of ['name','native-role','active-ime','marked-range','selection','draft-before-paste','caret-before-paste'])
-test('Codex rejects '+change+' without paste or retrying a mutation',async()=>{
+for(const focus of [false,true])for(const draft of ['', '原稿 😀\n  ','随心输入\n'])
+test('Codex preserves placeholder-shaped draft and edits only a focused selection '+JSON.stringify({focus,draft}),async()=>{
+  const h=await codexPasteHarness(draft);h.field.focused=focus;
+  const length=Math.min(draft.length,2);
+  h.field.textInputState.selection={location:0,length};
+  const result=await h.inserter.insert('BODY');
+  assert.equal(result.code,focus?(draft?'VERIFIED_TEXT':'READBACK_MISMATCH'):'NO_INPUT_FOCUS');
+  assert.equal(result.actionState,focus?(draft?'acknowledged':'unknown'):'not_started');
+  assert.equal(h.logical,focus?'BODY'+draft.slice(length):draft);
+  assert.deepEqual(mutations(h),focus?[['type','BODY']]:[]);
+});
+
+for(const change of ['name','native-role','active-ime','marked-range','selection','draft-before-input','caret-before-input','focus-before-input'])
+test('Codex rejects '+change+' before dispatch without authorizing a copy',async()=>{
   const h=await codexPasteHarness('draft');
   if(change==='name')h.field.name='Search';
   if(change==='native-role')h.field.nativeRole='AXTextField';
   if(change==='active-ime')h.field.textInputState.composition='active';
   if(change==='marked-range')h.field.textInputState.markedRange={location:0,length:1};
   if(change==='selection')h.field.textInputState.selection.location=100;
-  if(change==='draft-before-paste')h.hooks.read=()=>{if(h.state.reads===2)h.field.value='other draft';};
-  if(change==='caret-before-paste')h.hooks.read=()=>{if(h.state.reads===2)h.field.textInputState.selection.location=0;};
+  if(change==='draft-before-input')h.hooks.read=()=>{if(h.state.reads===2)h.field.value='other draft';};
+  if(change==='caret-before-input')h.hooks.read=()=>{if(h.state.reads===2)h.field.textInputState.selection.location=0;};
+  if(change==='focus-before-input')h.hooks.read=()=>{if(h.state.reads===2)h.field.focused=false;};
   const result=await h.inserter.insert('BODY');
   assert.equal(result.status,'rejected');assert.equal(result.actionState,'not_started');
-  assert.equal(pasted(h).length,0);assert.equal(focused(h).length,0);
-});
-
-test('Codex fallback refuses a collapsed caret short of the complete draft endpoint',async()=>{
-  const h=await codexPasteHarness('original');h.field.textInputState.selection={location:0,length:2};
-  h.hooks.end=()=>{h.field.textInputState.selection={location:3,length:0};};
-  assert.equal((await h.inserter.insert('BODY')).code,'CARET_UNVERIFIED');
-  assert.equal(pasted(h).length,0);assert.equal(h.logical,'original');
-  const count=h.calls.length;assert.equal((await h.inserter.insert('BODY')).code,'INPUT_BLOCKED');
-  assert.equal(h.calls.length,count);
-});
-
-test('Codex refuses false empty placeholder when a boundary key advances through real text',async()=>{
-  const h=await codexPasteHarness('随心输入\n');h.field.focused=false;
-  h.hooks.end=()=>{h.field.textInputState.selection={location:0,length:0};};
-  assert.equal((await h.inserter.insert('BODY')).code,'CARET_UNVERIFIED');
-  assert.equal(pasted(h).length,0);assert.equal(h.logical,'随心输入\n');
+  assert.notEqual(result.code,'NO_INPUT_FOCUS');assert.deepEqual(mutations(h),[]);
 });
 
 for(const value of ['BODY','draftBODY!','unchanged','throws'])
@@ -243,7 +392,7 @@ test('Codex requires measured native role and depth 64 before target access',asy
 });
 
 test('Codex unnamed discovery and prepared reference retain depth 64 with no preflight input',async()=>{
-  const h=await codexPasteHarness();
+  const h=await codexPasteHarness('existing draft');
   const snapshot=h.runtime.Accessibility.snapshot,find=h.runtime.Accessibility.find;
   h.runtime.Accessibility.snapshot=async options=>{assert.equal(options.maxDepth,64);return snapshot(options);};
   h.runtime.Accessibility.find=async(...args)=>{assert.equal(args[1].maxDepth,64);return find(...args);};
@@ -283,24 +432,16 @@ async function claudePasteHarness(draft='',options={}) {
       if(h.hooks.copyText)h.hooks.copyText();else if(h.logical||editorModel!=='opencode')h.state.clipboard=h.logical;
       return;
     }
-    if(keys.join('+')==='Meta+ArrowDown'){
-      h.calls.push(['end']);h.field.textInputState.selection={location:length(h.logical),length:0};
-      await h.hooks.end?.();return;
-    }
-    if(keys.join('+')==='ArrowRight'){
-      const r=h.field.textInputState.selection;
-      if(r.location<length(h.logical))r.location++;return;
-    }
+    h.calls.push(['unexpected-keys',...keys]);
     assert.fail('unexpected key input: '+keys.join('+'));
   };
   h.runtime.keyboard.combination=combine;
   h.runtime.keyboard.type=async text=>{
-    assert.equal(h.field.textInputState.selection.length,0);
     h.calls.push(['type',text]);
     if(h.hooks.paste)return h.hooks.paste(text);
-    const offset=h.field.textInputState.selection.location;
-    const index=editorModel==='claude-code'?Array.from(h.logical).slice(0,offset).join('').length:offset;
-    h.logical=h.logical.slice(0,index)+text+h.logical.slice(index);
+    const {location:offset,length:selected}=h.field.textInputState.selection;
+    const toIndex=n=>editorModel==='claude-code'?Array.from(h.logical).slice(0,n).join('').length:n;
+    h.logical=h.logical.slice(0,toIndex(offset))+text+h.logical.slice(toIndex(offset+selected));
     h.field.value=projection(h.logical);
     h.field.textInputState.selection={location:offset+length(text),length:0};
   };
@@ -309,6 +450,128 @@ async function claudePasteHarness(draft='',options={}) {
 }
 const opencodePasteHarness=(draft='',trailingAX=false)=>claudePasteHarness(draft,{editorModel:'opencode',
   projection:text=>!text?'\n':text+(trailingAX?'\n':'')});
+
+test('the OpenCode menu binding never discovers a replacement editor in the same window',async()=>{
+  const h=await opencodePasteHarness();
+  let searches=0;
+  let swapped=false;
+  const find=h.runtime.Accessibility.find,read=h.runtime.Accessibility.read;
+  h.runtime.Accessibility.find=async(...args)=>{searches++;return find(...args);};
+  h.runtime.Accessibility.read=async(...args)=>{
+    const value=await read(...args);
+    return swapped?{properties:{...value.properties,identifier:'replacement-composer'}}:value;
+  };
+  h.inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',editorModel:'opencode',pinEditor:true,expectedWindow:h.target});
+  await h.inserter.prepare();
+  swapped=true;
+  const result=await h.inserter.insert('BODY');
+  assert.equal(result.code,'SCENE_CHANGED');
+  assert.equal(result.actionState,'not_started');
+  assert.equal((await h.inserter.insert('BODY')).code,'SCENE_CHANGED');
+  assert.equal(searches,1);
+  assert.deepEqual(pasted(h),[]);
+});
+
+test('OpenCode rejects an invalidated editor reference before typing in a replacement draft',async()=>{
+  const h=await opencodePasteHarness();
+  const {Accessibility}=h.runtime;
+  const find=Accessibility.find,read=Accessibility.read;
+  let pinned,searches=0,invalidated=false;
+  Accessibility.find=async(...args)=>{
+    const ref=await find(...args);
+    if(++searches===1)pinned=ref;
+    return ref;
+  };
+  Accessibility.read=async(ref,...args)=>{
+    if(invalidated&&ref===pinned)throw fail('STALE_TARGET',{actionState:'not_started'});
+    return read(ref,...args);
+  };
+  const inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',editorModel:'opencode',pinEditor:true,expectedWindow:h.target});
+  await inserter.prepare();
+  assert.ok(pinned);
+  invalidated=true;
+  const result=await inserter.insert('BODY');
+  assert.equal(result.status,'rejected');assert.notEqual(result.code,'NO_INPUT_FOCUS');
+  assert.equal(result.actionState,'not_started');
+  assert.equal(searches,1);
+  assert.deepEqual(mutations(h),[]);
+});
+
+test('the pinned OpenCode composer survives confirmed non-text focus until a fresh focused click',async()=>{
+  const h=await opencodePasteHarness('draft');h.field.focused=false;
+  h.inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',editorModel:'opencode',pinEditor:true,expectedWindow:h.target});
+  await h.inserter.prepare();
+  assert.equal((await h.inserter.insert('skip')).code,'NO_INPUT_FOCUS');
+  assert.deepEqual(h.calls,['find']);assert.equal(h.logical,'draft');
+  h.field.focused=true;
+  assert.equal((await h.inserter.insert('BODY')).code,'TEXT_OBSERVED');
+  assert.equal(h.logical,'draftBODY');assert.deepEqual(h.calls,['find',['type','BODY']]);
+  await h.inserter.dispose();assert.equal(h.calls.at(-1),'release');
+});
+
+test('macOS OpenCode preserves internal line breaks with soft breaks instead of Unicode LF',async()=>{
+  const h=await transportHarness('type','opencode');
+  await h.runtime.keyboard.type('prefix suffix');
+  h.calls.length=0;
+  h.field.textInputState.selection.location=7;
+  const type=h.runtime.keyboard.type,combine=h.runtime.keyboard.combination;
+  h.runtime.keyboard.type=text=>{assert.doesNotMatch(text,/[\r\n]/);return type(text);};
+  h.runtime.keyboard.combination=async(...keys)=>{
+    if(keys.join('+')!=='Shift+Enter')return combine(...keys);
+    h.calls.push('soft-break');await type('\n');
+  };
+  const body='第一行\n\n  e\u0301 🧪\n尾部  ';
+  assert.equal((await h.inserter.insert(body)).code,'TEXT_OBSERVED');
+  assert.equal(h.logical,'prefix '+body+'suffix');
+  assert.equal(h.calls.filter(c=>c==='soft-break').length,3);
+  assert.equal(h.state.clipboard,'original');
+  assert.equal(h.copyCount,0);
+});
+
+test('macOS OpenCode stops after an unacknowledged soft break without typing the rest',async()=>{
+  const h=await transportHarness('type','opencode');
+  h.runtime.keyboard.combination=async(...keys)=>{assert.deepEqual(keys,['Shift','Enter']);};
+  const r=await h.inserter.insert('first\nsecond');
+  assert.equal(r.code,'READBACK_MISMATCH');assert.equal(r.actionState,'unknown');
+  assert.deepEqual(pasted(h),[['type','first']]);
+  assert.equal((await h.inserter.insert('first\nsecond')).code,'INPUT_BLOCKED');
+});
+
+test('macOS OpenCode allows delayed AX publication after one keyboard dispatch',async()=>{
+  const h=await transportHarness('type','opencode');
+  const body='草稿 😀';let pending,polls=0;
+  h.hooks.paste=text=>{pending=text;};
+  h.hooks.delay=()=>{
+    if(++polls!==24)return;
+    h.field.value=pending;
+    h.field.textInputState.selection={location:pending.length,length:0};
+  };
+  const result=await h.inserter.insert(body);
+  assert.equal(result.code,'TEXT_OBSERVED');
+  assert.equal(result.verified,false);
+  assert.deepEqual(pasted(h),[['type',body]]);
+  assert.equal(h.state.clipboard,'original');
+});
+
+for(const body of ['first\r\nsecond','trailing\n'])
+test('macOS OpenCode refuses non-exact direct line endings before input '+JSON.stringify(body),async()=>{
+  const h=await transportHarness('type','opencode');
+  const r=await h.inserter.insert(body);
+  assert.equal(r.code,'OPENCODE_LINE_ENDING_REQUIRES_PASTE');assert.equal(r.actionState,'not_started');
+  assert.deepEqual(mutations(h),[]);assert.equal(h.state.clipboard,'original');assert.equal(h.logical,'');
+});
+
+test('OpenCode stops its multiline input when the target changes after a text event',async()=>{
+  const h=await opencodePasteHarness('prefix');
+  const type=h.runtime.keyboard.type;
+  h.runtime.keyboard.type=async text=>{await type(text);h.target.title='replacement window';};
+  const r=await h.inserter.insert('first\nsecond');
+  assert.equal(r.code,'TARGET_CHANGED');assert.equal(r.actionState,'unknown');
+  assert.equal(h.logical,'prefixfirst');
+  assert.deepEqual(pasted(h),[['type','first']]);
+  assert.equal((await h.inserter.insert('first\nsecond')).code,'INPUT_BLOCKED');
+});
+
 for(const editorModel of ['claude-code','opencode'])
 for(const draft of ['', '\n', '  原稿 😀 e\u0301\n', '原稿😀', 'a\n\nb'])
 test(editorModel+' direct paste preserves logical whitespace despite AX projection '+JSON.stringify(draft),async()=>{
@@ -317,8 +580,9 @@ test(editorModel+' direct paste preserves logical whitespace despite AX projecti
   assert.equal(result.code,'TEXT_OBSERVED');assert.equal(result.verified,false);
   assert.equal(result.actionState,'acknowledged');
   assert.equal(h.logical,draft+body);
-  assert.deepEqual(pasted(h),[['type',body]]);assert.equal(h.copyCount,0);
-  assert.equal(h.calls.some(c=>Array.isArray(c)&&['end','read-copy','select-all-for-copy','focus'].includes(c[0])),false);
+  if(editorModel==='claude-code')assert.deepEqual(pasted(h),[['type',body]]);
+  assert.equal(h.copyCount,0);
+  assert.ok(mutations(h).every(c=>Array.isArray(c)&&c[0]==='type'));
   assert.equal(h.state.clipboard,'');
 });
 
@@ -332,38 +596,40 @@ test(editorModel+' consecutive direct pastes preserve the middle caret without o
   }
   assert.equal(h.logical,'prefix BODY NEXTsuffix');assert.equal(h.copyCount,0);
   assert.equal(h.field.textInputState.selection.location,16);
-  assert.deepEqual(pasted(h),[['type','BODY'],['type',' NEXT']]);
-  assert.equal(h.calls.some(c=>Array.isArray(c)&&['end','read-copy','select-all-for-copy','focus'].includes(c[0])),false);
+  assert.deepEqual(mutations(h),[['type','BODY'],['type',' NEXT']]);
+});
+
+for(const editorModel of ['claude-code','opencode'])
+test(editorModel+' cannot acknowledge input from a mere selection collapse',async()=>{
+  const h=await claudePasteHarness('keep selected tail',{editorModel});
+  h.field.textInputState.selection={location:5,length:8};
+  h.hooks.paste=()=>{h.field.textInputState.selection={location:13,length:0};};
+  const result=await h.inserter.insert('BODY');
+  assert.equal(result.code,'READBACK_MISMATCH');assert.equal(result.actionState,'unknown');
+  assert.equal(h.logical,'keep selected tail');
+  assert.equal((await h.inserter.insert('BODY')).code,'INPUT_BLOCKED');
+  assert.deepEqual(mutations(h),[['type','BODY']]);
 });
 
 for(const actual of ['unchanged','partial'])
-test('web fallback unknown input preserves clipboard and never dispatches twice: '+actual,async()=>{
-  const h=await claudePasteHarness('original');h.field.focused=false;
+test('focused web input with uncertain dispatch preserves clipboard and never dispatches twice: '+actual,async()=>{
+  const h=await claudePasteHarness('original');
   h.state.clipboard='user clipboard';
   h.hooks.paste=()=>{if(actual==='partial')h.field.value='partial';throw fail('TIMEOUT');};
   const result=await h.inserter.insert('BODY');
   assert.equal(result.status,'blocked');assert.equal(result.actionState,'unknown');
-  assert.equal(h.state.clipboard,'user clipboard');assert.equal(pasted(h).length,1);
+  assert.equal(h.state.clipboard,'user clipboard');assert.deepEqual(mutations(h),[['type','BODY']]);
   const count=h.calls.length;assert.equal((await h.inserter.insert('BODY')).code,'INPUT_BLOCKED');
   assert.equal(h.calls.length,count);assert.equal(h.copyCount,0);
 });
 
 for(const trailingAX of [false,true])for(const actual of ['', '\n','  原稿 😀 e\u0301\n','a\n\nb',' '])
-test('OpenCode unfocused fallback preserves draft and separator '+JSON.stringify({actual,trailingAX}),async()=>{
+test('OpenCode with confirmed non-text focus preserves the exact draft '+JSON.stringify({actual,trailingAX}),async()=>{
   const h=await opencodePasteHarness(actual,trailingAX),body='  正文 😀\n尾  ';
   h.field.focused=false;
-  assert.equal((await h.inserter.insert(body)).code,'TEXT_OBSERVED');
-  assert.equal(h.logical,actual+(actual?'\n\n':'')+body);
-  assert.deepEqual(pasted(h),[['type',(actual?'\n\n':'')+body]]);
-  assert.equal(h.copyCount,0);assert.equal(focused(h).length,1);
-});
-
-test('OpenCode fallback refuses an apparent zero endpoint when Right still advances',async()=>{
-  const h=await opencodePasteHarness('\n');h.field.focused=false;
-  h.hooks.end=()=>{h.field.textInputState.selection={location:0,length:0};};
-  const r=await h.inserter.insert('body');
-  assert.equal(r.code,'CARET_UNVERIFIED');assert.equal(r.actionState,'unknown');assert.equal(pasted(h).length,0);
-  assert.equal((await h.inserter.insert('body')).code,'INPUT_BLOCKED');
+  const result=await h.inserter.insert(body);
+  assert.equal(result.code,'NO_INPUT_FOCUS');assert.equal(result.actionState,'not_started');
+  assert.equal(h.logical,actual);assert.deepEqual(mutations(h),[]);
 });
 
 test('plain focused newline is preserved without adding a separator',async()=>{
@@ -379,15 +645,16 @@ test('plain collapsed caret inserts body at exact UTF-16 offset '+location,async
   const result=await h.inserter.insert(body);
   assert.equal(result.verified,true);
   assert.equal(h.field.value,draft.slice(0,location)+body+draft.slice(location));
-  assert.deepEqual(pasted(h),[['type',body]]);
-  assert.equal(h.calls.some(c=>Array.isArray(c)&&c[0]==='end'),false);
-  assert.equal(h.state.snapshots,0);assert.equal(focused(h).length,0);
+  assert.deepEqual(mutations(h),[['type',body]]);assert.equal(h.state.snapshots,0);
 });
 
 for(const value of ['prefixBODYsuffix!','BODY'])
 test('plain readback requires exact whole value: '+value,async()=>{
   const h=await pasteHarness('prefixsuffix');h.field.textInputState.selection.location=6;
-  h.hooks.paste=()=>{h.field.value=value;};
+  h.hooks.paste=()=>{
+    h.field.value=value;
+    h.field.textInputState.selection={location:Math.min(10,value.length),length:0};
+  };
   assert.equal((await h.inserter.insert('BODY')).code,'READBACK_MISMATCH');
   assert.equal((await h.inserter.insert('BODY')).code,'INPUT_BLOCKED');
   assert.equal(pasted(h).length,1);
@@ -400,13 +667,14 @@ test('unknown editor model fails closed before desktop observations',async()=>{
   assert.equal(h.state.snapshots,0);
 });
 
-test('ordinary paste focuses only the measured editor then clears a nonempty selection by moving to end',async()=>{
-  const h=await pasteHarness('do not replace');h.field.focused=false;
-  h.field.textInputState.selection={location:2,length:5};
+test('confirmed non-text focus leaves the unfocused composer selection alone',async()=>{
+  const h=await transportHarness('paste');h.field.focused=false;
+  const selection={location:0,length:5};h.field.textInputState.selection=clone(selection);
   const result=await h.inserter.insert('正文');
-  assert.equal(result.verified,true);assert.equal(focused(h).length,1);
-  assert.equal(h.calls.filter(c=>Array.isArray(c)&&c[0]==='end').length,1);
-  assert.equal(h.field.value,'do not replace\n\n正文');
+  assert.equal(result.code,'NO_INPUT_FOCUS');assert.equal(result.actionState,'not_started');
+  assert.equal(h.field.focused,false);assert.deepEqual(mutations(h),[]);
+  assert.equal(h.field.value,'draft ');assert.deepEqual(h.field.textInputState.selection,selection);
+  assert.equal(h.state.clipboard,'original');
 });
 
 test('ordinary paste verifies async acceptance and permits editor height growth after paste',async()=>{
@@ -417,11 +685,12 @@ test('ordinary paste verifies async acceptance and permits editor height growth 
   assert.equal(h.field.value,'first\nsecond');assert.equal(pasted(h).length,1);
 });
 
-test('ordinary paste tolerates focus-driven editor reflow on the same scoped reference',async()=>{
-  const h=await pasteHarness('original');h.field.focused=false;
-  h.hooks.focus=()=>{h.field.bounds.y-=20;h.field.bounds.height+=20;};
-  assert.equal((await h.inserter.insert('body')).verified,true);
-  assert.equal(h.field.value,'original\n\nbody');assert.equal(pasted(h).length,1);
+test('typing tolerates editor reflow after initial verification on the same focused reference',async()=>{
+  const h=await pasteHarness('original');
+  const verifyContext=async()=>{h.field.bounds.y-=20;h.field.bounds.height+=20;};
+  const helper=h.createRuntimeInserter({...h.options,inputMode:'paste',verifyContext});
+  assert.equal((await helper.insert('body')).verified,true);
+  assert.equal(h.field.value,'originalbody');assert.deepEqual(mutations(h),[['type','body']]);
 });
 
 for(const reason of ['active-composition','marked-range','missing-selection','invalid-range','disabled'])
@@ -438,31 +707,35 @@ test('ordinary paste rejects '+reason+' before any input',async()=>{
   assert.equal(h.field.value,'draft');assert.equal(h.state.clipboard,'');
 });
 
-test('fallback refuses a concurrently edited draft before submitting paste',async()=>{
-  const h=await pasteHarness('draft');h.field.focused=false;
+test('guarded paste refuses a concurrently edited draft before staging',async()=>{
+  const h=await transportHarness('paste');
   h.hooks.read=()=>{if(h.state.reads===2)h.field.value='user changed draft';};
-  assert.equal((await h.inserter.insert('body')).code,'DRAFT_CHANGED');
-  assert.equal(pasted(h).length,0);assert.equal(h.field.value,'user changed draft');
+  const result=await h.inserter.insert('body');
+  assert.equal(result.code,'DRAFT_CHANGED');assert.equal(result.actionState,'not_started');
+  assert.deepEqual(mutations(h),[]);assert.equal(h.field.value,'user changed draft');
+  assert.equal(h.state.clipboard,'original');
 });
 
 for(const model of ['plain','codex','claude-code','opencode'])
-for(const focus of [false,true])
-test('Unicode input never accesses clipboard on success '+JSON.stringify({model,focus}),async()=>{
+test('focused Unicode input never accesses clipboard: '+model,async()=>{
   const h=model==='codex'?await codexPasteHarness('draft'):
     model==='plain'?await pasteHarness('draft'):await claudePasteHarness('draft',{editorModel:model});
-  h.field.focused=focus;h.state.clipboard='user clipboard';
-  Object.assign(h.runtime.clipboard,{copy(){assert.fail('clipboard write');},paste(){assert.fail('clipboard probe');}});
+  h.state.clipboard='user clipboard';
+  Object.assign(h.runtime.clipboard,{copy(){assert.fail('clipboard write');},paste(){assert.fail('clipboard probe');},
+    stageText(){assert.fail('clipboard staging');}});
   const body='  中文 😀 e\u0301\n\t尾  ';
   const result=await h.inserter.insert(body);
   assert.equal(result.status,'inserted');assert.equal(result.verified,!['claude-code','opencode'].includes(model));
-  assert.equal(h.logical??h.field.value,'draft'+(focus?'':'\n\n')+body);
-  assert.equal(h.state.clipboard,'user clipboard');assert.equal(pasted(h).length,1);
+  assert.equal(h.logical??h.field.value,'draft'+body);
+  assert.equal(h.state.clipboard,'user clipboard');
+  assert.deepEqual(mutations(h),model==='opencode'?
+    [['type','  中文 😀 e\u0301'],['type','\n'],['type','\t尾  ']]:[['type',body]]);
 });
 
 test('missing Unicode transport rejects without falling back to paste',async()=>{
-  const h=await pasteHarness();delete h.runtime.keyboard.type;
+  const h=await transportHarness('type');delete h.runtime.keyboard.type;
   assert.equal((await h.inserter.insert('body')).code,'INPUT_UNAVAILABLE');
-  assert.equal(h.calls.length,0);assert.equal(h.state.clipboard,'');
+  assert.deepEqual(mutations(h),[]);assert.equal(h.state.clipboard,'original');
 });
 
 test('ordinary paste rechecks foreground after its initial field read',async()=>{
@@ -473,28 +746,24 @@ test('ordinary paste rechecks foreground after its initial field read',async()=>
   assert.equal(pasted(h).length,0);assert.equal(h.field.value,'');
 });
 
-for(const reason of ['paste-throws','wrong-result','unchanged-result','lost-focus','release-fails','focus-commits-ime','caret-changes-draft'])
-test('ordinary paste latches unknown after '+reason+' and never retries',async()=>{
+for(const reason of ['input-throws','wrong-result','unchanged-result','lost-foreground','lost-editor-focus','release-fails','ime-appears'])
+test('ordinary input latches unknown after '+reason+' and never retries',async()=>{
   const h=await pasteHarness('original');
-  if(reason==='paste-throws')h.hooks.paste=()=>{throw fail('BACKEND_FAILED');};
+  if(reason==='input-throws')h.hooks.paste=()=>{throw fail('BACKEND_FAILED');};
   if(reason==='wrong-result')h.hooks.paste=()=>{h.field.value='unexpected';};
   if(reason==='unchanged-result')h.hooks.paste=()=>{};
-  if(reason==='lost-focus')h.hooks.paste=()=>{h.state.active.pid=99;};
+  if(reason==='lost-foreground')h.hooks.paste=text=>{h.field.value+=text;h.state.active.pid=99;};
+  if(reason==='lost-editor-focus')h.hooks.paste=text=>{h.field.value+=text;h.field.focused=false;};
   if(reason==='release-fails')h.hooks.release=()=>{throw fail('STALE_TARGET');};
-  if(reason==='focus-commits-ime'){
-    h.field.focused=false;h.hooks.focus=()=>{h.field.value+='composition';};
-  }
-  if(reason==='caret-changes-draft'){
-    h.field.textInputState.selection={location:0,length:1};h.hooks.end=()=>{h.field.value+='concurrent';};
-  }
+  if(reason==='ime-appears')h.hooks.paste=()=>{h.field.textInputState.composition='active';};
   const result=await h.inserter.insert('body');
   assert.equal(result.status,'blocked');assert.equal(result.actionState,'unknown');
   const count=h.calls.length;
   assert.equal((await h.inserter.insert('again')).code,'INPUT_BLOCKED');
-  assert.equal(h.calls.length,count);assert.ok(pasted(h).length<=1);
+  assert.equal(h.calls.length,count);assert.deepEqual(mutations(h),[['type','body']]);
 });
 
-test('ordinary paste serializes repeated clicks and permits a later explicit append after success',async()=>{
+test('ordinary input refuses overlapping clicks and permits a fresh click at the resulting caret',async()=>{
   const h=await pasteHarness();let complete,started;
   const ready=new Promise(resolve=>{started=resolve;});
   h.hooks.paste=async text=>{started();await new Promise(resolve=>{complete=resolve;});h.field.value+=text;h.field.textInputState.selection.location=h.field.value.length;};
@@ -903,11 +1172,12 @@ test('focused common path qualifies context once, reads without bounds and avoid
   assert.ok(h.state.readOptions.every(o=>!o.properties.includes('bounds')));
 });
 
-test('a changed measured editor after context qualification cannot be clicked',async()=>{
-  const h=await pasteHarness('original');h.field.focused=false;
-  const verifyContext=async()=>{h.field.bounds.y++;};
+test('a changed editor identity after context qualification prevents input',async()=>{
+  const h=await pasteHarness('original');
+  const verifyContext=async()=>{h.field.identifier='replacement-composer';};
   const result=await h.createRuntimeInserter({...h.options,inputMode:'paste',verifyContext}).insert('body');
-  assert.equal(result.code,'LAYOUT_CHANGED');assert.equal(focused(h).length,0);
+  assert.equal(result.code,'FIELD_CHANGED');assert.equal(result.actionState,'not_started');
+  assert.deepEqual(mutations(h),[]);assert.equal(h.field.value,'original');
 });
 
 for(const changed of ['selected-target','foreground','field-identity'])
@@ -1006,16 +1276,17 @@ test('paste rejects unsafe body without observation '+JSON.stringify(body?.lengt
   assert.equal(h.state.reads,0);assert.equal(h.state.snapshots,0);assert.deepEqual(h.calls,[]);
 });
 
-for(const editorModel of ['plain','claude-code','opencode'])
-test(editorModel+' focused selection falls back to end without replacing selected draft',async()=>{
-  const h=editorModel==='plain'?await pasteHarness('keep selected tail'):
-    await claudePasteHarness('keep selected tail',{editorModel});
-  h.field.textInputState.selection={location:5,length:8};
-  assert.equal((await h.inserter.insert('BODY')).verified,editorModel==='plain');
-  assert.equal(editorModel==='plain'?h.field.value:h.logical,'keep selected tail\n\nBODY');
-  assert.deepEqual(pasted(h),[['type','\n\nBODY']]);assert.equal(focused(h).length,0);
-  const pasteIndex=h.calls.findIndex(c=>Array.isArray(c)&&c[0]==='type');
-  assert.equal(h.calls.slice(0,pasteIndex).filter(c=>Array.isArray(c)&&c[0]==='end').length,1);
+for(const editorModel of ['codex','claude-code','opencode'])
+test(editorModel+' replaces only the focused selection and preserves both sides',async()=>{
+  const prefix='keep😀 ',selected='选中🚀',suffix=' tail',draft=prefix+selected+suffix,body='中文 😀';
+  const h=editorModel==='codex'?await codexPasteHarness(draft):await claudePasteHarness(draft,{editorModel});
+  const length=text=>editorModel==='claude-code'?Array.from(text).length:text.length;
+  h.field.textInputState.selection={location:length(prefix),length:length(selected)};
+  const result=await h.inserter.insert(body);
+  assert.equal(result.code,editorModel==='codex'?'VERIFIED_TEXT':'TEXT_OBSERVED');
+  assert.equal(h.logical,prefix+body+suffix);
+  assert.deepEqual(h.field.textInputState.selection,{location:length(prefix+body),length:0});
+  assert.deepEqual(mutations(h),[['type',body]]);
 });
 
 test('prepare failure releases no unowned ref and permits a fresh preparation',async()=>{
@@ -1041,19 +1312,20 @@ test('prepared ref cannot authorize a replacement target and is released',async(
   assert.equal(pasted(h).length,0);assert.equal(h.field.value,'draft');
 });
 
-for(const point of ['focus','caret'])
-test('dispose during fallback '+point+' blocks paste and prevents retry',async()=>{
-  const h=await pasteHarness('draft');
-  if(point==='focus'){
-    h.field.focused=false;h.hooks.focus=()=>h.inserter.dispose();
+for(const point of ['no-focus snapshot','focused selection recheck'])
+test('dispose during '+point+' prevents input and a copy receipt',async()=>{
+  const h=await transportHarness('paste');
+  if(point==='no-focus snapshot'){
+    h.field.focused=false;h.hooks.snapshot=()=>h.inserter.dispose();
   }else{
     h.field.textInputState.selection={location:0,length:2};
-    h.hooks.end=()=>h.inserter.dispose();
+    h.hooks.read=()=>h.state.reads>1?h.inserter.dispose():undefined;
   }
   const result=await h.inserter.insert('body');
-  assert.equal(result.status,'blocked');assert.equal(result.actionState,'unknown');
-  assert.equal(pasted(h).length,0);assert.equal(h.field.value,'draft');
+  assert.equal(result.status,'rejected');assert.equal(result.actionState,'not_started');
+  assert.notEqual(result.code,'NO_INPUT_FOCUS');assert.deepEqual(mutations(h),[]);
+  assert.equal(h.field.value,'draft ');assert.equal(h.state.clipboard,'original');
   assert.equal(h.calls.filter(c=>c==='release').length,1);
   const calls=h.calls.length;
-  assert.equal((await h.inserter.insert('again')).code,'INPUT_BLOCKED');assert.equal(h.calls.length,calls);
+  assert.equal((await h.inserter.insert('again')).code,'STALE_TARGET');assert.equal(h.calls.length,calls);
 });

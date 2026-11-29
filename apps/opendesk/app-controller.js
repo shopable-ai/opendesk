@@ -12,7 +12,6 @@
     const settings = options || {};
     const appRuntime = settings.appRuntime || (global.automation && global.automation.app);
     const flowRunner = settings.flowRunner;
-    const assistant = settings.assistant;
     const schedulerCenter = settings.schedulerCenter;
     const runtimeLog = settings.runtimeLog;
     const permissionsCenter = settings.permissionsCenter;
@@ -26,15 +25,13 @@
     let started = false;
     let handledActions = 0;
     let failedActions = 0;
+    let quitPending = false;
 
     if (!appRuntime || typeof appRuntime.onAction !== 'function') {
       throw new Error('OpenDesk product controller requires automation.app.onAction()');
     }
     if (!flowRunner || typeof flowRunner.open !== 'function') {
       throw new Error('OpenDesk product controller requires Flow Runner');
-    }
-    if (!assistant || typeof assistant.open !== 'function') {
-      throw new Error('OpenDesk product controller requires AI Assistant');
     }
     if (!schedulerCenter
       || typeof schedulerCenter.open !== 'function'
@@ -57,10 +54,23 @@
       }
     }
 
-    async function dispatch(event) {
+    async function requestAppQuit() {
+      if (quitPending) return;
+      quitPending = true;
+      try {
+        await appRuntime.quit();
+      } finally {
+        quitPending = false;
+      }
+    }
+
+    async function dispatch(event, restoreFocus) {
       if (!event || !event.id) return false;
       const source = event.source || event.id;
       switch (event.id) {
+        case 'app.quit-requested':
+          await requestAppQuit();
+          return true;
         case 'opendesk.activity.suspend':
           try {
             await beforeProductSurface(`native:${source}`);
@@ -68,20 +78,15 @@
             await acknowledgeNativeActivity();
           }
           return true;
-        case 'promotions.restore':
-          if (!promotions || typeof promotions.restore !== 'function') return false;
-          await promotions.restore();
-          return true;
         case 'opendesk.open':
         case 'flow-runner.open':
         // Existing App Shell action ID retained for installed clients.
         case 'runner.open':
           await flowRunner.open(source);
           return true;
-        case 'assistant.open':
-        case 'opendesk.assistant.open':
-          await beforeProductSurface('assistant-window');
-          await assistant.open(source);
+        case 'opendesk.flow-runner.hidden':
+          if (typeof flowRunner.toolbarHidden === 'function') await flowRunner.toolbarHidden();
+          if (promotions) await promotions.setFlowRunnerSurface(null);
           return true;
         case 'scheduler.open':
         case 'scheduler.center':
@@ -100,7 +105,13 @@
         case 'runtime.log':
           if (!runtimeLog || typeof runtimeLog.open !== 'function') return false;
           await beforeProductSurface('runtime-log-window');
-          await runtimeLog.open(source);
+          if (restoreFocus) await runtimeLog.open(source, restoreFocus);
+          else await runtimeLog.open(source);
+          return true;
+        case 'opendesk.api-docs':
+        case 'opendesk.examples':
+          if (typeof flowRunner.activateOfficialAction !== 'function') return false;
+          await flowRunner.activateOfficialAction(event.id, {notifyOnSuccess: false});
           return true;
         case 'permissions.open':
           if (!permissionsCenter || typeof permissionsCenter.open !== 'function') return false;
@@ -111,33 +122,29 @@
           await beforeProductSurface('about-window');
           await about.open(source);
           return true;
-        default:
+        default: {
           if (developerTools
             && typeof developerTools.activate === 'function'
             && [
               'opendesk.status',
               'opendesk.inspector.open',
               'opendesk.logs.open',
-              'opendesk.debug.normal',
-              'opendesk.debug.detailed',
             ].includes(event.id)) {
             await beforeProductSurface('developer-tool');
             await developerTools.activate(event.id, source);
             return true;
           }
-          if (officialShell
-            && typeof officialShell.activate === 'function'
-            && [
-              'opendesk.home',
-              'opendesk.help',
-              'opendesk.customize',
-              'opendesk.examples',
-              'opendesk.api-docs',
-            ].includes(event.id)) {
-            await officialShell.activate(event.id);
-            return true;
-          }
-          return false;
+          if (!officialShell || typeof officialShell.activate !== 'function') return false;
+          const isBuiltInSupportAction = ['opendesk.home', 'opendesk.help', 'opendesk.customize'].includes(event.id);
+          const isConfiguredTraySupportAction = event.source === 'tray-menu'
+            && typeof event.id === 'string'
+            && event.id.startsWith('opendesk.support.')
+            && typeof officialShell.getAction === 'function'
+            && officialShell.getAction(event.id);
+          if (!isBuiltInSupportAction && !isConfiguredTraySupportAction) return false;
+          await officialShell.activate(event.id);
+          return true;
+        }
       }
     }
 
@@ -152,12 +159,10 @@
         const details = errorDetails(error);
         if (logger && typeof logger.error === 'function') {
           let prefix = '[APP_ACTION]';
-          if (action === 'assistant.open' || action === 'opendesk.assistant.open') prefix = '[ASSISTANT]';
           if (action === 'scheduler.open' || action === 'scheduler.new') prefix = '[SCHEDULER_CENTER]';
           if (action === 'inspector.open' || action === 'opendesk.inspector.open') prefix = '[INSPECTOR]';
           if (action === 'opendesk.about') prefix = '[ABOUT]';
           if (action === 'opendesk.activity.suspend') prefix = '[PRODUCT_ACTIVITY]';
-          if (action === 'promotions.restore') prefix = '[PROMOTIONS]';
           logger.error(`${prefix} action=${action} stage=dispatch message=${JSON.stringify(details.message)} stack=${JSON.stringify(details.stack)}`);
         }
         return false;

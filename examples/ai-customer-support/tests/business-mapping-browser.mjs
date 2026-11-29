@@ -179,7 +179,7 @@ try{
   await button('保存处理方案').click();await button('启用方案 '+customerSource).click();
   await button('使用方案并预检').click();await review.waitFor();
   // Switching shops invalidates a pending preview and resets the editor binding.
-  await field('数据店铺').selectOption('store-outlet');await openMappings();
+  await field('资料范围').selectOption('store-outlet');await openMappings();
   await review.waitFor({state:'hidden'});await disabled('保存处理方案');await disabled('使用方案并预检');
   assert.equal(await mapping.locator('.mapping-saved .business-record').count(),0);
   assert.equal(await field('模拟聊天草稿').inputValue(),'');
@@ -189,8 +189,9 @@ try{
   assert.equal(await mapping.locator('.mapping-saved .business-record').count(),0);
   await button('← 返回').click();await page.getByRole('tab',{name:'商品',exact:true}).click();
   assert.equal(await button('查看商品：'+title+' · '+sample.sku).count(),0);
-  await field('数据店铺').selectOption('store-demo');await draft(manualDraft);
   await button('打开设置').click();await openMappings();
+  await field('资料范围').selectOption('store-demo');await draft(manualDraft);
+  await openMappings();
   assert.equal(await mapping.locator('.mapping-saved .business-record').count(),2);
   await button('载入方案 '+customerSource).click();
   // Loading a saved configuration intentionally replaces input with its fictional sample.

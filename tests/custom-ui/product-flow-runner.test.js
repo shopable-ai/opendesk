@@ -314,6 +314,23 @@ test('product Open action keeps the toolbar visible without opening the prepared
   assert.equal(harness.windows[0].showCount, 1, 'the dedicated list action must still open the list window');
 });
 
+test('developer reference actions notify the user about missing configuration and launch failures', async () => {
+  const harness = createHarness();
+  const loaded = loadProductRunner(harness);
+  const missing = {status: 'pending', message: 'API 文档暂不可用。'};
+  const officialShell = {
+    getAction(id) { return {title: id === 'opendesk.api-docs' ? 'API 文档' : '示例代码', visible: true}; },
+    async activate(id) {
+      if (id === 'opendesk.api-docs') return missing;
+      throw Object.assign(new Error('Open failed'), {stderr: 'No browser available'});
+    },
+  };
+  const runner = loaded.api.create({officialShell});
+  await runner.activateOfficialAction('opendesk.api-docs', {notifyOnSuccess: false});
+  await runner.activateOfficialAction('opendesk.examples', {notifyOnSuccess: false});
+  assert.deepEqual(harness.notifications, [missing.message, '无法打开参考资料：示例代码 · No browser available']);
+});
+
 test('product Flow Runner injects one title into the main window and FloatingWindow', async () => {
   const harness = createHarness();
   const loaded = loadProductRunner(harness);
@@ -447,9 +464,16 @@ test('product Recipe permission failure updates the same toast with remediation'
   assert.equal(harness.notifications.length, 1);
   assert.equal(harness.toastUpdates.length, 1);
   assert.match(harness.toastUpdates[0].message, /缺少“辅助功能”权限/);
+  assert.match(harness.toastUpdates[0].message, /^运行失败/);
   assert.match(harness.toastUpdates[0].caption, /系统权限/);
   assert.equal(harness.toastUpdates[0].level, 'error');
   assert.equal(runner.state().latestExecution.status, 'failed');
+  const confirmedBlock = harness.runnerOptions.failureFeedback('calculator.js', denied, true);
+  assert.match(confirmedBlock.text, /^未能启动.*打开系统权限/);
+  assert.equal(confirmedBlock.permission, '辅助功能');
+  const ambiguous = harness.runnerOptions.failureFeedback('calculator.js', new Error('Accessibility operation failed'), false);
+  assert.match(ambiguous.text, /^运行失败.*运行日志/);
+  assert.equal(ambiguous.permission, null);
 });
 
 test('product Recipe permission failure accepts native PascalCase permission reports', async () => {

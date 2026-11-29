@@ -196,6 +196,45 @@ try {
     assert.equal(await page.getByRole('button',{name:'查看关联商品：轻量连帽外套'}).count(),0,
       'product clue must follow the current customer message');
   });
+  await scenario('knowledge-browsing-is-independent-of-the-conversation', async page => {
+    await page.getByRole('tab',{name:'知识库',exact:true}).click();
+    const knowledge=page.getByRole('tabpanel',{name:'知识库'});
+    const search=knowledge.getByRole('searchbox');
+    const count=knowledge.getByRole('status');
+    const rows=knowledge.locator('.kb-rich-entry');
+    assert.equal(await count.innerText(),'');
+    assert.equal(await rows.count(),7);
+    assert.equal(await rows.first().locator('.kb-rich-meta').innerText(),'售后');
+    await search.fill('退款期限是多少');
+    assert.equal(await count.innerText(),'找到 1 条知识');
+    const refund=knowledge.getByRole('button',{name:/^签收后几天可以申请退款/});
+    await refund.press('Enter');
+    assert.equal(await refund.getAttribute('aria-expanded'),'true');
+    assert.match(await knowledge.locator('.kb-rich-detail').innerText(),/签收后 7 天内[\s\S]*demo\/after-sales\.json/);
+    await page.getByRole('button',{name:'发票 · 精确',exact:true}).click();
+    await page.getByRole('button',{name:'暂停观察',exact:true}).click();
+    assert.equal(await search.inputValue(),'退款期限是多少');
+    assert.equal(await count.innerText(),'找到 1 条知识');
+    assert.equal(await refund.getAttribute('aria-expanded'),'true');
+    await search.fill('电子发票');
+    assert.equal(await rows.count(),1);
+    assert.match(await rows.first().innerText(),/^如何申请电子发票/);
+    await search.fill('没有这条知识');
+    assert.equal(await count.innerText(),'没有符合条件的知识。');
+    assert.equal(await rows.count(),0);
+    await search.fill('');
+    assert.equal(await count.innerText(),'');
+    await knowledge.getByRole('button',{name:'筛选知识'}).click();
+    await knowledge.getByRole('button',{name:'已停用',exact:true}).click();
+    assert.equal(await rows.count(),1);
+    assert.equal(await count.innerText(),'找到 1 条知识');
+    assert.equal(await rows.first().locator('.kb-rich-meta').innerText(),'活动 · 已停用');
+    await knowledge.getByRole('button',{name:'清除筛选'}).click();
+    await knowledge.getByRole('button',{name:'筛选知识'}).click();
+    await knowledge.getByRole('combobox',{name:'筛选适用范围'}).selectOption('特定场景');
+    assert.equal(await rows.count(),1);
+    assert.equal(await rows.first().locator('.kb-rich-meta').innerText(),'套餐 · 仅适用 A 方案');
+  });
   await scenario('knowledge-conflict-diagnostic', async page => {
     await page.getByRole('tab',{name:'知识库',exact:true}).click();
     await page.getByRole('button',{name:'导入知识'}).click();
@@ -206,29 +245,32 @@ try {
     await page.locator('#odiv-knowledge input[type="file"]').setInputFiles({
       name:'conflict.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({entries}))
     });
-    await page.getByRole('status').filter({hasText:'导入 2 条'}).waitFor();
+    await page.locator('#odiv-knowledge .kb-rich-entry').filter({hasText:'结果乙'}).waitFor();
     await page.getByRole('textbox',{name:'自定义客户提问'}).fill('冲突演示问题');
     await page.getByRole('button',{name:'发送问题'}).click();
-    await page.getByRole('status').filter({hasText:'当前消息：知识冲突'}).waitFor();
+    const knowledge=page.getByRole('tabpanel',{name:'知识库'});
+    assert.equal(await knowledge.getByRole('status').innerText(),'');
+    assert.equal(await knowledge.locator('.kb-rich-entry').count(),9);
     await page.getByRole('tab',{name:'推荐回复',exact:true}).click();
-    assert.match(await page.locator('#odiv-reply .hit').first().innerText(),/知识冲突/);
+    const conflictStatus=page.locator('#odiv-reply').getByRole('status').filter({hasText:'知识有冲突 · 需核实'});
+    assert.equal(await conflictStatus.count(),1,'conflict is stated once');
+    assert.equal(await page.locator('#odiv-reply .reply-knowledge-trigger').count(),0,'conflict has no available evidence');
     assert.equal(await page.locator('#odiv-options .option-wrap').count(),2,
       'conflicting knowledge only yields clarification and handoff');
   });
-  await scenario('knowledge-history-import-and-theme', async page => {
+  await scenario('knowledge-and-read-only-customer-profile', async page => {
     await page.getByRole('tab', { name:'知识库' }).click();
     await page.getByRole('button', { name:'导入知识' }).click();
     await page.locator('#odiv-knowledge input[type="file"]').setInputFiles(join(root, 'fixtures', 'knowledge-demo.json'));
     await page.waitForFunction(() => document.querySelectorAll('#odiv-knowledge .kb-rich-entry').length === 15);
     assert.equal(await page.locator('#odiv-knowledge .kb-rich-entry').count(), 15);
     await page.getByRole('tab', { name:'客户档案' }).click();
-    await page.getByRole('button', { name:'导入历史会话' }).click();
-    await page.locator('#odiv-customer input[type="file"]').setInputFiles(join(root, 'fixtures', 'customer-history-demo.json'));
-    await page.getByText('已导入，请点击 ✦ 提取关键信息').waitFor();
-    await page.getByRole('button', { name:'根据演示规则提取关键语料' }).click();
-    assert.equal(await page.locator('#odiv-customer .profile-markdown').isVisible(), true);
-    await page.getByRole('button', { name:'切换明暗主题' }).click();
-    assert.equal(await page.locator('#od-r12').getAttribute('data-theme'), 'dark');
+    const fixture=join(root,'fixtures','customer-profiles','store-demo','demo+t1.md');
+    await page.locator('#odiv-customer input[type="file"]').setInputFiles(fixture);
+    await page.getByText('已读取 demo+t1.md。',{exact:true}).waitFor({state:'attached'});
+    await page.getByText('口味：辣椒另放',{exact:true}).waitFor();
+    assert.equal(await page.locator('#odiv-customer textarea, #odiv-customer [contenteditable]').count(),0);
+    assert.equal(await page.getByRole('button',{name:'整理聊天摘记'}).count(),0);
   });
   await scenario('auth-pause-invalid-file-empty-and-refresh', async page => {
     await page.getByRole('button', { name:'打开设置' }).click();
@@ -253,7 +295,7 @@ try {
       name:'invalid.json', mimeType:'application/json', buffer:Buffer.from('{"entries":[')
     });
     assert.equal(await page.locator('#odiv-knowledge').isVisible(), true, 'invalid file does not blank panel');
-    await page.getByRole('status').filter({hasText:'导入失败'}).first().waitFor();
+    await page.getByRole('alert').filter({hasText:'JSON 格式有误'}).waitFor();
     await page.getByRole('tab', { name:'商品' }).click();
     await page.getByRole('searchbox', { name:'搜索商品名称型号和规格' }).fill('THIS-DOES-NOT-EXIST');
     assert.equal(await page.locator('#odiv-products .product-row').count(), 0);
@@ -288,8 +330,11 @@ try {
     page.once('dialog',dialog=>dialog.accept());
     await fill.click();
     assert.match(await draft.inputValue(),/签收后 7 天/);
+    const receipt=page.getByRole('status',{name:'聊天草稿状态'});
+    assert.match(await receipt.innerText(),/已填入并回读模拟草稿 · 未发送/);
     await page.locator('#od-contacts button').filter({hasText:'陈先生'}).click();
     assert.equal(await draft.inputValue(),'');
+    assert.match(await receipt.innerText(),/尚未填入聊天草稿/);
     await page.getByRole('tab',{name:'订单',exact:true}).click();
     await page.getByRole('button',{name:'查看订单 OD-DEMO-2001'}).click();
     await draft.fill('陈先生自己的草稿');
@@ -304,47 +349,39 @@ try {
   await scenario('knowledge-markdown-and-rejected-files', async page => {
     await page.getByRole('tab',{name:'知识库',exact:true}).click();
     await page.getByRole('button',{name:'导入知识',exact:true}).click();
+    const knowledge=page.getByRole('tabpanel',{name:'知识库'});
     const input=page.locator('#odiv-knowledge input[type="file"]');
     await input.setInputFiles({name:'care.md',mimeType:'text/markdown',buffer:Buffer.from('## 清洗方法\n请手洗并自然晾干。')});
+    await page.getByRole('status').filter({hasText:'已导入 1 条知识'}).waitFor();
+    assert.doesNotMatch(await knowledge.innerText(),/导入 1 条|共 8 条/);
     await page.getByRole('button',{name:/清洗方法/}).click();
     assert.match(await page.locator('#odiv-knowledge .kb-rich-detail').innerText(),/care.md/);
     assert.match(await page.locator('#odiv-knowledge .kb-rich-detail').innerText(),/默认只提供推荐/);
+    assert.doesNotMatch(await page.locator('#odiv-knowledge .kb-rich-detail').innerText(),/同义问题/);
     for(const [name,body,reason] of [['bad-types.json',JSON.stringify([{question:{x:1},answer:'答案'}]),'字段类型不符合要求'],
       ['too-large.json','x'.repeat(262145),'文件超过 256KB'],
       ['unsupported.txt','## 应被拒绝的问题\n这是有效的 Markdown 答案。','仅支持 256KB 内的 JSON / Markdown']]){
       await input.setInputFiles({name,mimeType:'text/plain',buffer:Buffer.from(body)});
-      await page.getByRole('status').filter({hasText:reason}).waitFor();
+      await knowledge.getByRole('alert').filter({hasText:reason}).waitFor();
+      assert.equal(await page.getByRole('status').filter({hasText:reason}).count(),0);
       assert.equal(await page.locator('#odiv-knowledge .kb-rich-entry').count(),8,'rejected file must not change accepted knowledge');
     }
   });
-  await scenario('history-conflict-keeps-reviewed-evidence', async page => {
+  await scenario('profile-rejected-read-keeps-active-customer', async page => {
     await page.getByRole('tab',{name:'客户档案',exact:true}).click();
-    await page.getByRole('button',{name:'导入历史会话',exact:true}).click();
     const input=page.locator('#odiv-customer input[type="file"]');
-    const file=text=>({name:'review.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({
-      schemaVersion:1,format:'opendesk.ai-customer-support.customer-history-demo',demo:true,
-      customers:[{customerId:'t1',sessions:[{sessionId:'review',messages:[{messageId:'review-1',role:'customer',text}]}]}]
-    }))});
-    await input.setInputFiles(file('我更喜欢黑色。'));
-    await page.locator('.profile-import-result').filter({hasText:'已导入'}).waitFor();
-    await page.getByRole('button',{name:'根据演示规则提取关键语料'}).click();
-    const fact=page.locator('.profile-md-fact').filter({hasText:'偏好黑色'});
-    await fact.getByRole('button',{name:'查看原话与来源'}).click();
-    await fact.getByRole('button',{name:'确认信息'}).click();
-    assert.match(await fact.innerText(),/已确认/);
-    await input.setInputFiles(file('我更喜欢蓝色。'));
-    await page.locator('.profile-import-result').filter({hasText:'导入失败'}).waitFor();
-    assert.match(await fact.innerText(),/我更喜欢黑色/);
-    assert.match(await fact.innerText(),/已确认/);
-    await page.locator('#od-contacts button').filter({hasText:'陈先生'}).click();
-    await page.locator('.profile-who').filter({hasText:'#t2'}).waitFor();
-    await fact.waitFor({state:'detached'});
-    assert.equal(await page.locator('.profile-md-fact').filter({hasText:'偏好黑色'}).count(),0);
-    await page.screenshot({path:join(screenshots,'history-import-isolation.png')});
-    await page.locator('#od-contacts button').filter({hasText:'林女士'}).click();
-    await page.locator('.profile-who').filter({hasText:'#t1'}).waitFor();
-    await fact.waitFor();
-    assert.match(await fact.innerText(),/已确认/,'switching customers must preserve the original reviewed fact');
+    const fixtures=join(root,'fixtures','customer-profiles');
+    await input.setInputFiles(join(fixtures,'store-demo','demo+t1.md'));
+    await page.getByText('已读取 demo+t1.md。',{exact:true}).waitFor({state:'attached'});
+    await input.setInputFiles(join(fixtures,'store-outlet','demo+t1.md'));
+    await page.getByRole('alert').filter({hasText:'这是另一家店的档案'}).waitFor();
+    await page.getByText('口味：辣椒另放',{exact:true}).waitFor();
+    assert.equal(await page.getByText('取货：到店自提',{exact:true}).count(),0);
+    await page.getByRole('button',{name:'客户列表',exact:true}).click();
+    await page.locator('.profile-directory-row').filter({hasText:'客户号 t2'}).click();
+    assert.equal(await page.getByText('口味：辣椒另放',{exact:true}).count(),0);
+    await input.setInputFiles(join(fixtures,'store-demo','demo+t1.md'));
+    await page.getByRole('alert').filter({hasText:'客户编号或来源不符'}).waitFor();
   });
   await scenario('automatic-unknown-readback-stops-session', async page => {
     await page.getByRole('button',{name:'打开设置'}).click();

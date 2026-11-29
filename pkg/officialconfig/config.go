@@ -57,9 +57,9 @@ type AnalyticsQueue struct {
 }
 
 type AnalyticsNetwork struct {
-	RequestTimeoutMs int `json:"requestTimeoutMs"`
-	FlushIntervalMs  int `json:"flushIntervalMs"`
-	MaxRetries       int `json:"maxRetries"`
+	RequestTimeoutMs  int `json:"requestTimeoutMs"`
+	FlushIntervalMs   int `json:"flushIntervalMs"`
+	MaxRetries        int `json:"maxRetries"`
 	ShutdownTimeoutMs int `json:"shutdownTimeoutMs"`
 }
 
@@ -89,10 +89,12 @@ type FlowDistribution struct {
 }
 
 type Config struct {
-	SchemaVersion    int               `json:"schemaVersion"`
-	Actions          map[string]Action `json:"actions"`
-	Analytics        *Analytics        `json:"analytics,omitempty"`
-	FlowDistribution *FlowDistribution `json:"flowDistribution,omitempty"`
+	SchemaVersion            int               `json:"schemaVersion"`
+	Actions                  map[string]Action `json:"actions"`
+	SupportMenu              []SupportMenuItem `json:"supportMenu,omitzero"`
+	BrowserExtensionStoreURL string            `json:"browserExtensionStoreUrl,omitempty"`
+	Analytics                *Analytics        `json:"analytics,omitempty"`
+	FlowDistribution         *FlowDistribution `json:"flowDistribution,omitempty"`
 }
 
 // ParseSource parses the developer-owned plaintext source configuration.
@@ -158,6 +160,12 @@ func Validate(config Config) error {
 		if coreActions[name] && !action.Visible {
 			return fmt.Errorf("official config core action %q cannot be hidden", name)
 		}
+	}
+	if err := validateSupportMenu(config.SupportMenu); err != nil {
+		return err
+	}
+	if storeURL := strings.TrimSpace(config.BrowserExtensionStoreURL); storeURL != "" && !httpsURLPattern.MatchString(storeURL) {
+		return fmt.Errorf("official config browserExtensionStoreUrl only accepts https URL")
 	}
 	if config.Analytics != nil {
 		if err := validateAnalytics(*config.Analytics); err != nil {
@@ -489,7 +497,14 @@ func normalize(config Config) Config {
 		}
 		distribution = &copy
 	}
-	return Config{SchemaVersion: SchemaVersion, Actions: actions, Analytics: analytics, FlowDistribution: distribution}
+	return Config{
+		SchemaVersion:            SchemaVersion,
+		Actions:                  actions,
+		SupportMenu:              normalizeSupportMenu(config.SupportMenu),
+		BrowserExtensionStoreURL: strings.TrimSpace(config.BrowserExtensionStoreURL),
+		Analytics:                analytics,
+		FlowDistribution:         distribution,
+	}
 }
 
 func checksum16(payload []byte) uint16 {

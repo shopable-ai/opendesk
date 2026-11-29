@@ -4,20 +4,23 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { build } from 'esbuild';
+import { createHash } from 'node:crypto';
 
 const root=resolve(import.meta.dirname,'..');
 const query=runInNewContext(readFileSync(join(root,'desktop/query-api-adapter.js'),'utf8')+
-  ';OpenDeskSupportQueryAPI',Object.create(null));
+  ';OpenDeskSupportQueryAPI',{TextEncoder});
 const config=query.config({port:18082,projectId:'approved-demo',modelProvider:'auto'});
 const binding={generation:1,pid:321,windowId:456,customerId:'t1',messageId:'outside-1'};
 const ctx={requestId:'ai-1',binding,question:'请问如何查询物流？'};
+const source='可以在订单详情查看物流轨迹。';
+const sourceHash=createHash('sha256').update(JSON.stringify(source)).digest('hex');
 const body=(change={})=>({status:200,data:{code:0,message:'ok',data:{
   request_id:'ai-1',product_slug:'approved-demo',actual_product_slug:'approved-demo',
   requested_product_slug:'approved-demo',delivery_mode_applied:'draft',
   delivery_status:'draft_only',direct_reply_allowed:false,
   review_answer:'可以在订单详情查看物流轨迹。',selected_answer_strategy:'rag_rewrite',
   coverage_status:'full',coverage:{status:'full',locked_hits:[
-    {knowledge_id:'faq-123',answer_hash:'a'.repeat(64)}]},
+    {knowledge_id:'faq-123',answer_hash:sourceHash,status:'hit',source_original:source}]},
   model_call_counts:{total_provider_requests:1},model_provider:'openai-compatible',
   reply_segments:[{type:'text',text:'A'},{type:'text',text:'B'},{type:'image',url:'https://example.com'}],
   ...change}}});
@@ -126,8 +129,14 @@ test('late, switched, revoked and duplicate AI results never replace current sug
   const good=json(query.convert(config,ctx,body()));
   assert.equal(deliver(s,{...good,requestId:'other'}),s);
   const ready=deliver(s,good);
-  assert.equal(state.activeOptions(ready).length,1);
+  assert.equal(state.activeOptions(ready).length,2);
   assert.equal(state.activeOptions(ready)[0].text,good.candidates[0].text);
+  assert.equal(state.activeOptions(ready)[1].id,'human');
+  assert.equal(state.nativeReplyNeedsChoice(ready),true);
+  const unchosenKey=state.activeReplyKey(ready);
+  assert.equal(state.reducer(ready,{type:'REPLY_EDIT',key:unchosenKey}),ready);
+  assert.equal(state.reducer(ready,{type:'REPLY_TEXT',key:unchosenKey,text:'待审稿不能直接改写'}),ready);
+  assert.equal(state.canFillNativeDraft(ready,state.activeReplyText(ready)),false);
   assert.equal(deliver(ready,good),ready);
   const switched=deliver(s,observation(2,{...binding,generation:2,customerId:'t2',messageId:'outside-2'}));
   assert.equal(switched.ai,null);assert.equal(deliver(switched,good),switched);
@@ -136,6 +145,79 @@ test('late, switched, revoked and duplicate AI results never replace current sug
   const paused=state.reducer(s,{type:'SETTING',key:'paused',value:true});
   assert.equal(paused.ai,null);assert.equal(deliver(paused,good),paused);
   assert.ok(state.activeOptions(s).every(x=>!x.text.includes('演示规则')));
+});
+
+test('choosing the unedited manual draft while waiting keeps it selected after Query is ready',()=>{
+  let s=deliver(state.createInitialState(true),{...observation(),queryAvailable:true,queryEligible:true});
+  s=state.reducer(s,{type:'NATIVE_AI_QUERY',request:{type:'support.aiQuery',requestId:'ai-1',binding},automatic:true});
+  const key=state.activeReplyKey(s),text=state.activeReplyText(s);
+  assert.equal(state.activeReply(s).name,'人工核实');
+  assert.equal(state.nativeFallbackNeedsChoice(s),true);
+  assert.equal(state.canFillNativeDraft(s,text),false);
+  s=state.reducer(s,{type:'REPLY_CHOICE',key:state.latestKey(s),id:'human'});
+  assert.equal(state.canFillNativeDraft(s,text),true);
+  s=deliver(s,json(query.convert(config,ctx,body())));
+  assert.equal(state.activeReplyKey(s),key);
+  assert.equal(state.activeReplyText(s),text);
+  assert.equal(s.edits[key],undefined);
+  assert.equal(state.nativeReplyResult(s),null);
+  assert.equal(state.canFillNativeDraft(s,text),true);
+});
+
+test('manual draft edits stay independent of multiple Query candidates and colliding IDs on recheck',()=>{
+  const start=(s,id)=>state.reducer(s,{type:'NATIVE_AI_QUERY',request:{type:'support.aiQuery',requestId:id,binding}});
+  const choose=(s,id)=>state.reducer(s,{type:'REPLY_CHOICE',key:state.latestKey(s),id});
+  const good=json(query.convert(config,ctx,body())),candidate=good.candidates[0];
+  let s=deliver(state.createInitialState(true),observation());
+  const key=state.activeReplyKey(s),text='我先核对这笔订单的物流信息。';
+  s=state.reducer(s,{type:'REPLY_TEXT',key,text});
+  s=start(s,'ai-1');
+  assert.equal(s.nativeReplyVersions.length,0);
+  s=deliver(s,{...good,candidates:[
+    {...candidate,id:'human'}, {...candidate,id:':human'}, {...candidate,id:'ai-2:human'}
+  ]});
+  const firstVersions=s.nativeReplyVersions;
+  assert.equal(firstVersions.length,3);
+  assert.deepEqual(firstVersions.map(version=>version.candidateId),['human',':human','ai-2:human']);
+  assert.ok(firstVersions.every(version=>version.id!=='human'&&version.result.requestId==='ai-1'));
+  assert.equal(state.activeReplyKey(s),key);
+  assert.equal(state.activeReplyText(s),text);
+  assert.equal(state.nativeReplyResult(s),null);
+  s=choose(s,firstVersions[0].id);
+  assert.equal(state.activeReplyText(s),candidate.text);
+  assert.equal(state.nativeReplyResult(s).requestId,'ai-1');
+  s=choose(s,'human');
+  s=deliver(start(s,'ai-2'),{...good,requestId:'ai-2',candidates:[{...candidate,id:'human',text:'第二版知识稿'}]});
+  const ids=state.activeOptions(s).map(option=>option.id);
+  assert.equal(ids.length,5);
+  assert.equal(new Set(ids).size,ids.length);
+  assert.deepEqual(s.nativeReplyVersions.slice(0,3),firstVersions);
+  assert.equal(state.activeReplyKey(s),key);
+  assert.equal(state.activeReplyText(s),text);
+  assert.equal(state.nativeReplyResult(s),null);
+  const next=s.nativeReplyVersions.at(-1);
+  s=choose(s,next.id);
+  assert.equal(state.activeReplyText(s),'第二版知识稿');
+  assert.equal(state.nativeReplyResult(s).requestId,'ai-2');
+  assert.equal(next.candidateId,'human');
+  assert.equal(state.activeReplyText(choose(s,'human')),text);
+});
+
+test('no service and non-ready results leave the manual option without Query provenance',()=>{
+  const initial=deliver(state.createInitialState(true),observation());
+  const good=json(query.convert(config,ctx,body()));
+  const waiting=state.reducer(initial,{type:'NATIVE_AI_QUERY',request:{type:'support.aiQuery',requestId:'ai-1',binding}});
+  const outputs=[initial,...['partial','conflict','unavailable'].map(retrievalStatus=>deliver(waiting,{
+    ...good,status:retrievalStatus==='unavailable'?'error':'blocked',retrievalStatus,candidates:[],
+    errorCode:'QUERY_UNAVAILABLE'
+  }))];
+  for(const s of outputs){
+    assert.deepEqual(state.activeOptions(s).map(option=>option.id),['human']);
+    assert.equal(state.nativeReplyResult(s),null);
+    assert.equal(s.nativeReplyVersions.length,0);
+    assert.equal(state.canFillNativeDraft(s,''),false);
+  }
+  assert.deepEqual(outputs.slice(1).map(s=>s.ai.status),['blocked','blocked','error']);
 });
 
 test('manual editing while AI waits keeps the human reply and rejects the late result',()=>{
@@ -198,6 +280,7 @@ test('R30C requery preserves the selected human draft and keeps new versions opt
   const start=(s,id)=>state.reducer(s,{type:'NATIVE_AI_QUERY',request:{type:'support.aiQuery',requestId:id,binding}});
   s=deliver(start(s,'ai-1'),json(query.convert(config,ctx,body())));
   const key=state.activeReplyKey(s),oldId=state.activeReply(s).id;
+  s=state.reducer(s,{type:'REPLY_CHOICE',key:state.latestKey(s),id:oldId});
   s=state.reducer(s,{type:'REPLY_TEXT',key,text:'最后人工稿'});
   s=start(s,'ai-2');
   assert.equal(state.activeReplyText(s),'最后人工稿','NATIVE_AI_QUERY must not erase edits');
@@ -207,6 +290,7 @@ test('R30C requery preserves the selected human draft and keeps new versions opt
   s=deliver(s,nextResult);
   assert.equal(state.activeReplyText(s),'最后人工稿');
   assert.equal(state.nativeReplyResult(s).requestId,'ai-1');
+  assert.deepEqual(s.nativeReplyVersions.map(version=>version.retired),[false,false]);
   const option=state.activeOptions(s).find(x=>x.text==='第二版建议');
   assert.ok(option);assert.notEqual(option.id,oldId);
   s=state.reducer(s,{type:'REPLY_CHOICE',key:state.latestKey(s),id:option.id});
@@ -239,11 +323,12 @@ test('R30C waiting, failure, cancellation and editing preserve earlier human tex
   }
 });
 
-test('pause and resume generations retain the human draft but revoke old request authority',()=>{
+test('pause and resume preserve the edited knowledge draft for review and revoke old authority',()=>{
  let s=deliver(state.createInitialState(true),observation());
  s=state.reducer(s,{type:'NATIVE_AI_QUERY',request:{type:'support.aiQuery',requestId:'ai-1',binding}});
  const result=json(query.convert(config,ctx,body()));s=deliver(s,result);
  const key=state.activeReplyKey(s);
+ s=state.reducer(s,{type:'REPLY_CHOICE',key:state.latestKey(s),id:state.activeReply(s).id});
  s=state.reducer(s,{type:'REPLY_TEXT',key,text:'暂停前的人工稿'});
  s=state.reducer(s,{type:'NATIVE_AI_QUERY',request:{type:'support.aiQuery',requestId:'ai-2',binding}});
  s=state.reducer(s,{type:'SETTING',key:'paused',value:true});
@@ -252,7 +337,12 @@ test('pause and resume generations retain the human draft but revoke old request
  s=deliver(s,observation(3,{...binding,generation:3}));
  assert.equal(state.activeReplyText(s),'暂停前的人工稿');assert.equal(state.activeReplyKey(s),key);
  assert.equal(s.ai,null);assert.equal(s.nativeReplyVersions.length,1);
+ assert.equal(s.nativeReplyVersions[0].retired,true);
+ assert.equal(state.canFillNativeDraft(s,state.activeReplyText(s)),false);
+ assert.equal(state.canCopyNativeReply(s,s.binding,key),false);
  assert.equal(deliver(s,{...result,requestId:'ai-2'}),s);
  const changed=deliver(s,{...observation(4,{...binding,generation:4}),conversation:{...observation().conversation,messages:[{id:binding.messageId,who:'customer',text:'同 ID 不同正文'}]}});
- assert.equal(changed.nativeReplyVersions.length,0);assert.notEqual(state.activeReplyText(changed),'暂停前的人工稿');
+ assert.equal(changed.nativeReplyVersions[0].retired,true);
+ assert.equal(state.activeReplyText(changed),'暂停前的人工稿');
+ assert.equal(state.canFillNativeDraft(changed,state.activeReplyText(changed)),false);
 });

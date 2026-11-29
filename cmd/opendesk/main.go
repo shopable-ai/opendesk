@@ -265,6 +265,7 @@ func appModeRequested(args []string) bool {
 // Config holds the application configuration
 type Config struct {
 	AppPath                               string
+	bundledAppMode                        bool
 	FlowDocumentPaths                     []string
 	ScriptPath                            string
 	ScriptText                            string
@@ -469,6 +470,7 @@ func main() {
 	if config.AppPath == "" && (len(commandLineArgs()) == 0 || len(config.FlowDocumentPaths) > 0) {
 		if defaultAppMode := bundledAppModePath(); defaultAppMode != "" {
 			config.AppPath = defaultAppMode
+			config.bundledAppMode = true
 			// A staged App Mode package is the trusted desktop entry point. Keep
 			// its integrated Recorder usable when LaunchServices/Start Menu
 			// cannot pass the explicit CLI capture flag. The OS-level input

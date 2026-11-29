@@ -21,22 +21,23 @@ function harness(options = {}) {
   const permissionCalls = [];
   const errors = [];
   const runtimeLogCalls = [];
+  const runtimeLogTriggers = [];
   const developerCalls = [];
+  const officialReferenceCalls = [];
   const appRuntime = {
     onAction(callback) {
       subscriptions++;
       listener = callback;
       return () => { unsubscriptions++; listener = null; };
     },
+    quit: options.quit,
   };
   const flowRunner = {
+    async activateOfficialAction(id, settings) { officialReferenceCalls.push({id, settings}); },
     async open(source) {
       flowRunnerCalls.push(source);
       if (options.rejectFlowRunnerSource === source) throw new Error('flow runner action rejected');
     },
-  };
-  const assistant = {
-    async open() {},
   };
   const schedulerCenter = {
     async open(source) { schedulerOpenCalls.push(source); },
@@ -57,13 +58,13 @@ function harness(options = {}) {
   const controller = ProductAppController.create({
     appRuntime,
     flowRunner,
-    assistant,
     schedulerCenter,
     inspectorLauncher,
     permissionsCenter,
     about,
-    runtimeLog: {async open(source) { runtimeLogCalls.push(source); }},
+    runtimeLog: {async open(source, trigger) { runtimeLogCalls.push(source); runtimeLogTriggers.push(trigger); }},
     developerTools: {async activate(id) { developerCalls.push(id); }},
+    createPromptShortcuts: options.createPromptShortcuts,
     logger: {error(message) { errors.push(String(message)); }},
   });
   return {
@@ -78,7 +79,9 @@ function harness(options = {}) {
     inspectorCalls,
     permissionCalls,
     runtimeLogCalls,
+    runtimeLogTriggers,
     developerCalls,
+    officialReferenceCalls,
     errors,
     get subscriptions() { return subscriptions; },
     get unsubscriptions() { return unsubscriptions; },
@@ -89,6 +92,38 @@ async function settle() {
   await new Promise(resolve => setImmediate(resolve));
   await new Promise(resolve => setImmediate(resolve));
 }
+
+const promptAction = {id: 'opendesk.prompt-shortcuts', source: 'tray-menu'};
+const quitAction = {id: 'app.quit-requested', source: 'tray-menu'};
+
+test('the retired menu action cannot open the tool or block product actions', async () => {
+  let attempts = 0;
+  const f = harness({createPromptShortcuts() { attempts++; }});
+  f.controller.start();
+  f.dispatch(promptAction);
+  f.dispatch({id: 'scheduler.open', source: 'tray-menu'});
+  await settle();
+  assert.equal(attempts, 0);
+  assert.deepEqual(f.schedulerOpenCalls, ['tray-menu']);
+  assert.equal(f.controller.state().failedActions, 0);
+});
+
+test('native Quit calls the product shutdown once and a failed Quit can be retried', async () => {
+  let quits = 0, rejectQuit;
+  const f = harness({quit() {
+    if (++quits === 1) return new Promise((_, reject) => { rejectQuit = reject; });
+  }});
+  f.controller.start();
+  f.dispatch(quitAction);
+  f.dispatch(quitAction);
+  await settle();
+  assert.equal(quits, 1);
+  rejectQuit(new Error('fixture'));
+  await settle();
+  f.dispatch(quitAction);
+  await settle();
+  assert.equal(quits, 2);
+});
 
 test('routes Scheduler Center, Inspector and Permissions Center actions through one durable controller', async () => {
   const f = harness();
@@ -106,17 +141,26 @@ test('routes Scheduler Center, Inspector and Permissions Center actions through 
   assert.equal(f.unsubscriptions, 0);
 });
 
-test('routes Runtime Log and nested developer actions through the same App Shell listener', async () => {
+test('routes main-window Runtime Log and permissions independently of native menu dispatch', async () => {
   const f = harness();
   f.controller.start();
   f.dispatch({id: 'runtime.log', source: 'tray-menu'});
   f.dispatch({id: 'opendesk.status', source: 'tray-menu'});
   f.dispatch({id: 'opendesk.inspector.open', source: 'tray-menu'});
   f.dispatch({id: 'opendesk.debug.detailed', source: 'tray-menu'});
+  f.dispatch({id: 'opendesk.api-docs', source: 'tray-menu'});
+  f.dispatch({id: 'opendesk.examples', source: 'tray-menu'});
+  const restoreFocus = () => {};
+  assert.equal(await f.controller.dispatch({id: 'runtime.log', source: 'main-window'}, restoreFocus), true);
+  assert.equal(await f.controller.dispatch({id: 'permissions.open', source: 'main-window'}), true);
   await settle();
-  assert.deepEqual(f.runtimeLogCalls, ['tray-menu']);
-  assert.deepEqual(f.developerCalls, [
-    'opendesk.status', 'opendesk.inspector.open', 'opendesk.debug.detailed',
+  assert.deepEqual(f.runtimeLogCalls, ['tray-menu', 'main-window']);
+  assert.deepEqual(f.runtimeLogTriggers, [undefined, restoreFocus]);
+  assert.deepEqual(f.permissionCalls, ['main-window']);
+  assert.deepEqual(f.developerCalls, ['opendesk.status', 'opendesk.inspector.open']);
+  assert.deepEqual(f.officialReferenceCalls, [
+    {id: 'opendesk.api-docs', settings: {notifyOnSuccess: false}},
+    {id: 'opendesk.examples', settings: {notifyOnSuccess: false}},
   ]);
   assert.equal(f.subscriptions, 1);
 });
@@ -172,11 +216,11 @@ test('Inspector launch failures are isolated and use the Inspector log prefix', 
   assert.deepEqual(f.controller.state(), {started: true, handledActions: 1, failedActions: 1});
 });
 
-test('Developer tools delegate Inspector launch and keep local-only status, debug, and logs in the product process', async () => {
+test('Developer tools use the run log root and stop updating retired debug menu items', async () => {
   const originalDeveloperTools = globalThis.OpenDeskDeveloperTools;
   const menuUpdates = [];
   const inspectorCalls = [];
-  const detailModes = [];
+  let rootFolderOpens = 0;
   const controls = new Map();
   let statusWindowCreates = 0;
   try {
@@ -187,9 +231,8 @@ test('Developer tools delegate Inspector launch and keep local-only status, debu
       async updateMenuItem(id, patch) { menuUpdates.push({id, patch}); },
     };
     const runtimeLog = {
-      state() { return {detailMode: detailModes.at(-1) || 'normal', runRoot: '/data/runs'}; },
-      async setDetailMode(mode) { detailModes.push(mode); },
-      async openDirectory() { return '/data/runs'; },
+      state() { return {runRoot: '/data/runs'}; },
+      async openRootDirectory() { rootFolderOpens++; },
     };
     const tools = globalThis.OpenDeskDeveloperTools.create({
       appRuntime,
@@ -232,7 +275,8 @@ test('Developer tools delegate Inspector launch and keep local-only status, debu
     assert.equal(tools.state().inspectorScope, 'local-only');
     assert.equal(tools.state().inspectorAvailable, true);
     await tools.activate('opendesk.debug.detailed');
-    assert.deepEqual(detailModes, ['detailed']);
+    await tools.activate('opendesk.logs.open');
+    assert.equal(rootFolderOpens, 1);
     await tools.activate('opendesk.inspector.open', 'tray-menu');
     assert.deepEqual(inspectorCalls, ['tray-menu']);
     await Promise.all([
@@ -244,8 +288,7 @@ test('Developer tools delegate Inspector launch and keep local-only status, debu
     assert.equal(controls.get('executionId').at(-1).text, 'app-001');
     assert.equal(controls.get('flowRunner').at(-1).text, '已显示');
     assert.equal(controls.get('inspectorScope').at(-1).text, '仅本机 loopback');
-    assert.equal(menuUpdates.some(update => update.id.includes('.lan.')), false);
-    assert.ok(menuUpdates.some(update => update.id === 'opendesk.debug.detailed' && update.patch.label === '✓ 详细'));
+    assert.deepEqual(menuUpdates, []);
   } finally {
     if (originalDeveloperTools === undefined) delete globalThis.OpenDeskDeveloperTools;
     else globalThis.OpenDeskDeveloperTools = originalDeveloperTools;
@@ -273,10 +316,18 @@ test('Runtime Log reads canonical artifacts, tails detailed events, and rebuilds
   const windows = [];
   const windowSpecs = [];
   const controls = new Map();
+  let restores = 0;
+  let openerError = null;
+  let tailError = null;
+  const failedReads = new Map();
+  const notices = [];
   try {
     globalThis.File = {
       join: (...parts) => path.posix.join(...parts),
       stat(filename) {
+        if (filename === schedulerRun && directories.has(filename)) {
+          return {type: 'directory', modifiedAt: '2026-09-12T11:01:01Z'};
+        }
         if (directories.has(filename)) return {type: 'directory'};
         if (contents.has(filename)) return {type: 'file', size: contents.get(filename).length};
         return null;
@@ -286,15 +337,20 @@ test('Runtime Log reads canonical artifacts, tails detailed events, and rebuilds
           ? Array.from(directories).filter(directory => directory !== root).map(directory => path.posix.basename(directory))
           : [];
       },
-      read(filename) { return contents.get(filename); },
+      read(filename) {
+        if (failedReads.has(filename)) throw failedReads.get(filename);
+        return contents.get(filename);
+      },
     };
     globalThis.Command = {async run(command, args, options) {
       commandCalls.push({command, args, options});
+      if (command === '/usr/bin/open' && openerError) throw openerError;
+      if (command === '/usr/bin/tail' && tailError) throw tailError;
       return {exitCode: 0, stdout: args.includes(`${run}/stdout.log`) ? 'tailed stdout' : '', stderr: ''};
     }};
     globalThis.System = {getPlatformInfo() { return {os: 'darwin'}; }};
     globalThis.OpenDeskProductPaths = {appDataRoot: '/data'};
-    globalThis.ui = {async createWindow(spec) {
+    globalThis.ui = {async toast(spec) { notices.push(spec); }, async createWindow(spec) {
       const closeHandlers = [];
       const win = {
         control(id) {
@@ -307,7 +363,7 @@ test('Runtime Log reads canonical artifacts, tails detailed events, and rebuilds
         },
         on(event, handler) { if (event === 'close') closeHandlers.push(handler); },
         async show() {},
-        async close() { for (const handler of closeHandlers) handler(); },
+        async close() { for (const handler of closeHandlers) await handler(); },
       };
       windowSpecs.push(spec);
       windows.push(win);
@@ -316,11 +372,14 @@ test('Runtime Log reads canonical artifacts, tails detailed events, and rebuilds
     const runtimeLogFile = path.resolve(__dirname, '..', '..', 'apps', 'opendesk', 'runtime-log.js');
     vm.runInThisContext(fs.readFileSync(runtimeLogFile, 'utf8'), {filename: runtimeLogFile});
     const runtimeLog = globalThis.OpenDeskRuntimeLog.create({
-      flowRunner: {state() { return {latestExecution: {entryPath: '/recipes/daily.js', logDir: run, status: 'failed'}}; }},
+      flowRunner: {state() { return {
+        latestExecution: {entryPath: '/recipes/daily.js', logDir: run, status: 'failed'},
+        flowRunner: {running: true},
+      }; }},
     });
     await Promise.all([
-      runtimeLog.open('test'),
-      runtimeLog.open('test'),
+      runtimeLog.open('main-window', () => { restores++; }),
+      runtimeLog.open('tray-menu'),
     ]);
     assert.equal(windows.length, 1);
     assert.doesNotMatch(windowSpecs[0].content.html, /<pre\b/i,
@@ -330,7 +389,16 @@ test('Runtime Log reads canonical artifacts, tails detailed events, and rebuilds
     assert.match(windowSpecs[0].content.html, /<p id="summary" class="log-output"><\/p>/);
     assert.equal(controls.get('automation').updates.at(-1).text, 'daily.js');
     assert.equal(controls.get('executionId').updates.at(-1).text, 'exec-001');
-    assert.equal(controls.get('runStatus').updates.at(-1).text, 'failed');
+    assert.equal(controls.get('runStatus').updates.at(-1).text, '失败');
+    assert.ok(windowSpecs[0].content.html.includes('<label for="logView">日志视图</label>'));
+    assert.ok(windowSpecs[0].content.html.includes('<select id="logView" aria-label="日志视图">'));
+    assert.ok(windowSpecs[0].content.html.includes('<section id="executionDetails" aria-label="当前显示的执行" hidden>'));
+    assert.ok(windowSpecs[0].content.html.includes('<section id="logPanels" class="logs" hidden>'));
+    assert.equal(controls.get('executionDetails').updates.at(-1).visible, true);
+    assert.equal(controls.get('logPanels').updates.at(-1).visible, true);
+    for (const panel of ['stdout', 'stderr', 'summary']) {
+      assert.ok(windowSpecs[0].content.html.includes('tabindex="0" aria-labelledby="' + panel + 'Label"'));
+    }
     assert.equal(controls.get('stdout').updates.filter(update => update.text !== undefined).at(-1).text, 'tailed stdout');
     assert.deepEqual(commandCalls[0], {
       command: '/usr/bin/tail',
@@ -338,10 +406,19 @@ test('Runtime Log reads canonical artifacts, tails detailed events, and rebuilds
       options: {timeout: 10000, maxOutputBytes: 256 * 1024, hideWindow: true},
     });
     assert.equal(controls.get('stderr').updates.filter(update => update.text !== undefined).at(-1).text, 'hello stderr');
+    tailError = Object.assign(new Error('Tail failed'), {stderr: 'Permission denied'});
+    await runtimeLog.refresh();
+    assert.equal(controls.get('stdout').updates.at(-1).text, '');
+    assert.equal(controls.get('stderr').updates.at(-1).text, 'hello stderr');
+    assert.match(controls.get('summary').updates.at(-1).text, /exec-001/);
+    assert.equal(controls.get('notice').updates.at(-1).visible, true);
+    assert.match(controls.get('notice').updates.at(-1).text, /stdout\.log · Permission denied/);
+    assert.match(runtimeLog.state().lastError, /Permission denied/);
+    tailError = null;
     directories.add(schedulerRun);
     contents.set(`${schedulerRun}/summary.json`, JSON.stringify({
       execution_id: 'scheduler-001', source: 'scheduler:file:scheduled.js',
-      script_snapshot_path: `${schedulerRun}/scheduled.js`, status: 'succeeded',
+      script_snapshot_path: `${schedulerRun}/scheduled.js`, status: 'timed_out',
       started_at: '2026-09-12T11:01:00Z', finished_at: '2026-09-12T11:01:01Z',
     }));
     contents.set(`${schedulerRun}/stdout.log`, 'scheduler stdout');
@@ -351,15 +428,73 @@ test('Runtime Log reads canonical artifacts, tails detailed events, and rebuilds
     assert.equal(runtimeLog.state().selectedDirectory, schedulerRun);
     assert.equal(controls.get('automation').updates.at(-1).text, 'scheduled.js');
     assert.equal(controls.get('executionId').updates.at(-1).text, 'scheduler-001');
-    await runtimeLog.setDetailMode('detailed');
-    await runtimeLog.refresh('detailed');
+    assert.equal(controls.get('runStatus').updates.at(-1).text, '已超时');
+    assert.equal(controls.get('notice').updates.at(-1).visible, false);
+    assert.equal(runtimeLog.state().lastError, '');
+    const summaryPath = schedulerRun + '/summary.json';
+    const agentSummaryPath = schedulerRun + '/agent_summary.json';
+    const validSummary = contents.get(summaryPath);
+    contents.set(summaryPath, '{');
+    contents.set(agentSummaryPath, '{}');
+    failedReads.set(agentSummaryPath, new Error('Summary read denied'));
+    await runtimeLog.refresh();
+    assert.match(controls.get('notice').updates.at(-1).text, /summary\.json · .+\nagent_summary\.json · Summary read denied/);
+    assert.equal(controls.get('stdout').updates.at(-1).text, 'scheduler stdout');
+    contents.set(summaryPath, validSummary);
+    contents.delete(agentSummaryPath);
+    failedReads.delete(agentSummaryPath);
+    await controls.get('logView').handlers.change({value: 'detailed'});
     assert.match(controls.get('summary').updates.filter(update => update.text !== undefined).at(-1).text, /Events tail/);
-    await runtimeLog.openDirectory();
+    const eventsPath = schedulerRun + '/events.ndjson';
+    failedReads.set(eventsPath, new Error('Events read denied'));
+    await runtimeLog.refresh();
+    assert.match(controls.get('notice').updates.at(-1).text, /events\.ndjson · Events read denied/);
+    assert.match(controls.get('summary').updates.at(-1).text, /scheduler-001/);
+    assert.equal(controls.get('stdout').updates.at(-1).text, 'scheduler stdout');
+    failedReads.delete(eventsPath);
+    assert.equal(controls.get('openDirectory').updates.at(-1).text, '打开所选日志目录');
+    await controls.get('openDirectory').handlers.click();
+    assert.deepEqual(commandCalls.at(-1).args, [schedulerRun]);
+    await runtimeLog.openRootDirectory();
+    assert.deepEqual(commandCalls.at(-1).args, [root]);
     assert.equal(commandCalls.at(-1).options.hideWindow, true);
+    openerError = Object.assign(new Error('open rejected'), {stderr: 'Access denied'});
+    await controls.get('openDirectory').handlers.click();
+    assert.match(controls.get('notice').updates.at(-1).text, /Access denied.*刷新记录/);
+    assert.equal(controls.get('tryRootDirectory').updates.at(-1).visible, true);
+    await assert.rejects(runtimeLog.openRootDirectory(), /open rejected/);
+    assert.match(notices.at(-1).message, /Access denied/);
+    openerError = null;
+    directories.delete(schedulerRun);
+    await controls.get('openDirectory').handlers.click();
+    assert.match(controls.get('notice').updates.at(-1).text, /目录不存在或已移动/);
+    await controls.get('tryRootDirectory').handlers.click();
+    assert.deepEqual(commandCalls.at(-1).args, [root]);
+    await runtimeLog.open('tray-menu');
+    assert.equal(windows.length, 1);
     await windows[0].close();
-    await runtimeLog.open('reopen');
+    assert.equal(restores, 1);
+    directories.delete(run);
+    const emptyRun = root + '/empty-run';
+    directories.add(emptyRun);
+    await runtimeLog.open('tray-menu');
     assert.equal(windows.length, 2);
     assert.equal(runtimeLog.state().detailMode, 'detailed');
+    assert.equal(controls.get('logView').updates.at(-1).value, 'detailed');
+    assert.equal(controls.get('automation').updates.at(-1).text, 'empty-run');
+    assert.equal(controls.get('runStatus').updates.at(-1).text, '未知');
+    assert.equal(controls.get('notice').updates.at(-1).text, '该次运行暂无可读取的日志。');
+    assert.equal(controls.get('executionDetails').updates.at(-1).visible, true);
+    await controls.get('openDirectory').handlers.click();
+    assert.deepEqual(commandCalls.at(-1).args, [emptyRun]);
+    directories.delete(emptyRun);
+    await runtimeLog.refresh();
+    assert.equal(controls.get('notice').updates.at(-1).text, '暂无执行记录。');
+    assert.equal(controls.get('executionDetails').updates.at(-1).visible, false);
+    assert.equal(controls.get('logPanels').updates.at(-1).visible, false);
+    assert.equal(controls.get('openDirectory').updates.at(-1).text, '打开运行日志根目录');
+    await windows[1].close();
+    assert.equal(restores, 1);
   } finally {
     for (const [key, value] of Object.entries(originals)) {
       if (value === undefined) delete globalThis[key]; else globalThis[key] = value;

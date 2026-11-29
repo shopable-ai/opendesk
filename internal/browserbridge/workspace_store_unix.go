@@ -324,14 +324,23 @@ func WorkspaceRevoke(id string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := revokeWorkspaceGrant(cfg, id); err != nil {
+		return nil, err
+	}
+	// The browser may immediately re-read the store on notification.
+	notifyWorkspaceChanged(cfg)
+	return map[string]any{"workspaceId": id, "revoked": true}, nil
+}
+
+func revokeWorkspaceGrant(cfg Installation, id string) error {
 	release, err := lockWorkspaceStore(cfg)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer release()
 	state, err := readWorkspaceStore(cfg)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for i, grant := range state.Workspaces {
 		if grant.WorkspaceID != id {
@@ -339,10 +348,7 @@ func WorkspaceRevoke(id string) (map[string]any, error) {
 		}
 		retireWorkspaceDevLeases(&state, directorySourceID(cfg, grant))
 		state.Workspaces = append(state.Workspaces[:i], state.Workspaces[i+1:]...)
-		if err := writeWorkspaceStore(cfg, state); err != nil {
-			return nil, err
-		}
-		return map[string]any{"workspaceId": id, "revoked": true}, nil
+		return writeWorkspaceStore(cfg, state)
 	}
-	return nil, filesFailure("E_FILES_ACCESS")
+	return filesFailure("E_FILES_ACCESS")
 }

@@ -462,8 +462,8 @@ func TestOpenDeskProductMenuUsesPrivateCompositionWithoutManifestSubmenus(t *tes
 		ID: OpenDeskProductPackageID,
 		Tray: TrayManifest{Enabled: true, Menu: []MenuItem{
 			{ID: "scheduler.center", Label: "计划中心", Action: "scheduler.center"},
-			{ID: "scheduler.new", Label: "新建计划…", Action: "scheduler.new"},
-			{ID: "runtime.log", Label: "运行日志", Action: "runtime.log"},
+			{ID: "scheduler.new", Label: "新建计划", LabelKey: "menu.newSchedule", Action: "scheduler.new"},
+			{ID: "open-runtime-log", Label: "运行日志", Action: "runtime.log"},
 		}},
 	}
 	manifest = EnsureRecorderMenu(manifest)
@@ -490,10 +490,10 @@ func TestOpenDeskProductMenuUsesPrivateCompositionWithoutManifestSubmenus(t *tes
 	}
 	walk(menu, "")
 	for _, want := range []string{
-		"显示主窗口", "录制自动化", "计划中心", "新建计划…", "运行日志",
-		"开发者 > 运行状态", "开发者 > "+measurementProductLabel(), "开发者 > 打开 Inspector",
-		"开发者 > 打开日志目录", "开发者 > 调试信息 > ✓ 普通", "开发者 > 调试信息 > 详细",
-		"帮助与服务 > OpenDesk 官网", "帮助与服务 > 帮助", "帮助与服务 > 定制", "退出",
+		"显示主窗口", "录制自动化", "计划中心", "新建计划", "开发者 > 运行日志",
+		"开发者 > 运行状态", "开发者 > " + measurementProductLabel(), "开发者 > 打开 Inspector",
+		"开发者 > 日志根目录", "设置 > 语言",
+		"帮助与服务 > 官网", "帮助与服务 > 帮助", "帮助与服务 > 定制", "退出",
 	} {
 		found := false
 		for _, path := range paths {
@@ -561,6 +561,22 @@ func TestManifestRejectsInvalidMenuModeCloseBehaviorAndSeparator(t *testing.T) {
 func TestManifestHideRequiresReopenPath(t *testing.T) {
 	input := strings.Replace(validManifestJSON(), `"primaryAction": "opendesk.open"`, `"primaryAction": "sync.now"`, 1)
 	if _, err := ParseManifest([]byte(input)); err == nil || !strings.Contains(err.Error(), "opendesk.open") {
+		t.Fatalf("expected reopen validation error, got %v", err)
+	}
+}
+
+func TestManifestAllowsHideWithoutTrayForSingleInstance(t *testing.T) {
+	manifest, err := ParseManifest([]byte(validManifestJSON()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.Tray = TrayManifest{}
+	manifest.SingleInstance = true
+	if err := manifest.Validate(); err != nil {
+		t.Fatalf("single-instance relaunch can reopen a trayless window: %v", err)
+	}
+	manifest.SingleInstance = false
+	if err := manifest.Validate(); err == nil || !strings.Contains(err.Error(), "singleInstance=true") {
 		t.Fatalf("expected reopen validation error, got %v", err)
 	}
 }

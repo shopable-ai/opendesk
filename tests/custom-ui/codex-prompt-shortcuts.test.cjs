@@ -7,12 +7,11 @@ const path = require('node:path');
 const { webcrypto } = require('node:crypto');
 
 // VM memory simulations only: no OpenDesk process, desktop, clipboard or OS writes.
-// Evaluate the SAME complete production script, replacing only its terminal entry.
-const mainPath = path.resolve(__dirname, '../../examples/custom-ui/codex-prompt-shortcuts/main.js');
-const source = fs.readFileSync(mainPath, 'utf8');
-const entry = /await main\(\);\s*$/;
-assert.ok(entry.test(source), 'expected terminal entry point');
-const executable = source.replace(entry, '');
+// Run the production module, expanding only its returned session for test access.
+const toolPath = path.resolve(__dirname, '../../examples/custom-ui/codex-prompt-shortcuts/tool.js');
+const toolSource = fs.readFileSync(toolPath, 'utf8');
+const sessionReturn = 'return {run:main,allowAppQuit,reveal,requestQuit,mainWindowReady};';
+assert.equal(toolSource.split(sessionReturn).length, 2, 'expected one session return');
 const clone = value => JSON.parse(JSON.stringify(value));
 const error = (code, extra = {}) => Object.assign(new Error(code), { code, ...extra });
 const prompt = { id: 'ps_12345678', body: '你好', label: '你好', name: '测试', enabled: true, order: 0 };
@@ -21,18 +20,23 @@ const library = () => ({ schemaVersion: 1, revision: 0, prompts: [clone(prompt)]
 const codex = () => ({ id: 'mac:101:501', pid: 101, handle: 501, title: 'Codex',
   exePath:'/fixture/Codex',x: 100, y: 100, width: 1000, height: 800, isForeground: true });
 
-async function harness(initial = library(), follow = true, mode, shared) {
+async function harness(initial = library(), follow = true, mode, shared, executionEnvironment = {}, sessionOptions = {}) {
   const root = '/virtual/.runtime/examples/custom-ui/codex-prompt-shortcuts';
   const file = root + '/library.json', lock = root + '/library.lock';
   const files = shared?.files || new Map([[file, JSON.stringify(initial)], ['/virtual/scripts/message-demo.json',
-    fs.readFileSync(path.join(path.dirname(mainPath), 'message-demo.json'), 'utf8')],
-    ['/virtual/scripts/targets.js', fs.readFileSync(path.join(path.dirname(mainPath), 'targets.js'), 'utf8')],
-    ['/virtual/scripts/lock.js', fs.readFileSync(path.join(path.dirname(mainPath), 'lock.js'), 'utf8')],
-    ['/virtual/scripts/recovery.js', fs.readFileSync(path.join(path.dirname(mainPath), 'recovery.js'), 'utf8')]]);
+    fs.readFileSync(path.join(path.dirname(toolPath), 'message-demo.json'), 'utf8')],
+    ['/virtual/scripts/targets.js', fs.readFileSync(path.join(path.dirname(toolPath), 'targets.js'), 'utf8')],
+    ['/virtual/scripts/lock.js', fs.readFileSync(path.join(path.dirname(toolPath), 'lock.js'), 'utf8')],
+    ['/virtual/scripts/recovery.js', fs.readFileSync(path.join(path.dirname(toolPath), 'recovery.js'), 'utf8')]]);
   const leases = shared?.leases || new Set();
   const calls = { reads: [], writes: [], creates: [], removes: [], copies: [],
     logs: [], toasts: [], notices: [], inserts: [], inserterOptions: [], discovers: [], confirms: [], appGets: [], current: [], gets: [], moves: [], hides: [] };
   const hooks = {};
+  if (sessionOptions.external) {
+    for (const name of ['manager-window.js', 'presentation.js']) {
+      files.set('/virtual/scripts/' + name, fs.readFileSync(path.join(path.dirname(toolPath), name), 'utf8'));
+    }
+  }
   const panels = [];
   const timers = new Map(),timerDelays=new Map(),watchers=new Map();
   const events = new Map();
@@ -54,8 +58,10 @@ async function harness(initial = library(), follow = true, mode, shared) {
       bounds: clone(spec.position.bounds || { x: 0, y: 0, ...spec.position.size }) };
     const panel = { spec, state,
       on: (type, fn) => on(listeners, type, fn),
+      emitMessage: value => emit(listeners, 'message', { windowId: spec.id, value }),
       getState: async () => clone(state),
-      show: async () => { Object.assign(state, { visible: true, onScreen: true, status: 'visible' });
+      show: async () => { if(hooks.beforeShow)await hooks.beforeShow(panel);
+        Object.assign(state, { visible: true, onScreen: true, status: 'visible' });
         if (hooks.show) await hooks.show(panel); return clone(state); },
       hide: async () => { calls.hides.push(spec.id);
         return Object.assign(state, { visible: false, onScreen: false, status: 'hidden' }); },
@@ -90,7 +96,7 @@ async function harness(initial = library(), follow = true, mode, shared) {
     return panel;
   }
   function NativeToolbar(options) {
-    const panel = makePanel({ id: 'nativeBar' + panels.length, kind: 'floating', native: true,
+    const panel = makePanel({ id: options.id ?? 'nativeBar' + panels.length, kind: 'floating', native: true,
       options: clone(options), position: { bounds: { x: options.position.x, y: options.position.y,
         width: 60, height: 88 } } }); // Simulated native geometry, not a Runtime claim.
     const buttons = new Map();
@@ -102,6 +108,7 @@ async function harness(initial = library(), follow = true, mode, shared) {
       panel.state.bounds.height=40+48*buttons.size;
     };
     panel.addSeparator = () => {};
+    panel.setPlacement = async placement => { panel.placement = clone(placement); };
     panel.updateButton = async (id, patch) => {
       assert.ok(buttons.has(id));
       if ('label' in patch) assert.ok(Array.from(patch.label).length > 0 &&
@@ -180,7 +187,13 @@ async function harness(initial = library(), follow = true, mode, shared) {
       if(hooks.createWindow)await hooks.createWindow(spec);
       return makePanel(spec);
     },
-      getCapabilities: () => ({ enabled: true, available: true }),
+      getCapabilities: () => ({ enabled: true, available: true,
+        window: { trustedWindow: sessionOptions.external === true } }),
+      createTrustedWindow: async spec => {
+        if (hooks.createTrustedWindow) await hooks.createTrustedWindow(spec);
+        const panel=makePanel(spec);
+        return Object.assign(panel, { postMessage: async value => hooks.trustedMessage?.(panel, clone(value)) });
+      },
       toast: async value => {
         if(hooks.toast)await hooks.toast(value);
         calls.toasts.push(clone(value));
@@ -195,11 +208,16 @@ async function harness(initial = library(), follow = true, mode, shared) {
       },
       closeAll: async () => { for (const panel of panels.slice()) await panel.close(); } },
     FloatingWindow: NativeToolbar,
-    Execution: {scriptDir:'/virtual/scripts',env:{OPENDESK_CODEX_SHORTCUTS_MODE:mode}},
+    path: path.posix,
+    Execution: {scriptDir:'/virtual/scripts',env:{OPENDESK_CODEX_SHORTCUTS_MODE:mode,...executionEnvironment}},
     // Persistent path selection and real migration are tested in storage.test;
     // keep these manager/interaction tests on their existing in-memory library.
-    OpenDeskPromptStorage:{initialize:async ({verified,empty})=>({dir:root,file,lockPath:lock,
-      status:'loaded',lockRecovery:[],data:verified(await context.File.readJSON(file,{defaultValue:empty()}))})},
+    OpenDeskPromptStorage:{initialize:async ({verified,empty,...options})=>{
+      calls.storageOptions=options;
+      return {dir:root,file,lockPath:lock,status:'loaded',lockRecovery:[],
+        sessionLease:{close(){calls.sessionReleased=true;}},
+        data:verified(await context.File.readJSON(file,{defaultValue:empty()}))};
+    }},
     OpenDeskPromptInsertion: {
       discoverRuntimeEditor: async options => { calls.discovers.push(clone(options));
         if(hooks.discover)return hooks.discover(options);
@@ -207,8 +225,10 @@ async function harness(initial = library(), follow = true, mode, shared) {
       calibrateRuntimeEditor: async () => { env.calibrated=true;if(hooks.calibrate)return hooks.calibrate();
         return {editorSelector:{role:'textField',identifier:'fixture-composer'},layout:{window:clone(env.active)}}; },
       createRuntimeInserter: options => { (calls.liveInserterOptions??=[]).push(options);
-        calls.inserterOptions.push(clone(options));hooks.inserterOptions?.(options);return {insert: async body => {
-        calls.inserts.push(body); return hooks.insert ? hooks.insert() : env.calibrated?{status:'inserted',verified:true,actionState:'acknowledged'}:
+        calls.inserterOptions.push(clone(options));hooks.inserterOptions?.(options);return {
+        prepare:async()=>{if(options.pinEditor)await hooks.preparePinned?.(options);},
+        dispose:async()=>{if(options.pinEditor)await hooks.disposePinned?.(options);},setOnPhase(){},insert: async (body,onNoInputFocus) => {
+        calls.inserts.push(body); return hooks.insert ? hooks.insert(onNoInputFocus) : env.calibrated?{status:'inserted',verified:true,actionState:'acknowledged'}:
           {status:'rejected',code:'INPUT_STATE_UNVERIFIABLE',actionState:'not_started'};
       }};}
     },
@@ -219,7 +239,7 @@ async function harness(initial = library(), follow = true, mode, shared) {
         role:'textField',identifier:'fixture-composer',enabled:true,children:[],
         bounds:{x:env.active.x+100,y:env.active.y+env.active.height-130,width:600,height:100,coordinateSpace:'screen'}}]}};
     }},
-    System: { delay: async ms => { if (hooks.delay) await hooks.delay(ms); } },
+    System: { getPlatformInfo:()=>({processId:901}),delay: async ms => { if (hooks.delay) await hooks.delay(ms); } },
     App: { list: () => clone(env.applications), get: target => {
       calls.appGets.push(clone(target));
       if(hooks.appGet)return hooks.appGet(target);
@@ -227,7 +247,14 @@ async function harness(initial = library(), follow = true, mode, shared) {
       return env.group && clone(env.group);
     } },
     window: {
-      getActiveWindow: async () => {if(hooks.forbidGlobal)assert.fail('global active');return clone(env.active);},
+      getCapabilities: () => ({ platform: hooks.windowPlatform }),
+      getActiveWindow: async () => {if(hooks.forbidGlobal)assert.fail('global active');
+        return hooks.active?hooks.active():clone(env.active);},
+      watchAppWindow: (scope,callback)=>{
+        if(hooks.watch)return hooks.watch(scope,callback);
+        watchers.set(scope.pid,callback);
+        return {capabilities:{backend:'test-native'},unsubscribe(){watchers.delete(scope.pid);}};
+      },
       getAppWindow: async scope => {if(hooks.scoped)return hooks.scoped(clone(scope));
         assert.deepEqual(clone(scope),{pid:101,exePath:'/fixture/Codex'});return clone(env.active);},
       get: async target => { calls.gets.push(clone(target));
@@ -248,7 +275,8 @@ async function harness(initial = library(), follow = true, mode, shared) {
     setTimeout: (fn,ms) => { const id = ++timerId; timers.set(id, fn);timerDelays.set(id,ms); return id; },
     clearTimeout: id => {timers.delete(id);timerDelays.delete(id);}, URL, TextEncoder, crypto: webcrypto
   };
-  const api = await vm.runInNewContext('(async()=>{\n' + executable + (follow===null?'':`\nfollowing=${follow};`) + `\nreturn {
+  const instrumented = toolSource.replace(sessionReturn, (follow===null?'':`following=${follow};`) + `return {
+    run:main, allowAppQuit, reveal, requestQuit, mainWindowReady,
     empty, verified, importBackup, frame, html, managerHTML, demoOptions, notice,
     persist, reconcile, rebuild, openManager, copy, codexWindow:targetWindow, initializeRecovery, checkpointRecovery,
     closeRecovery:()=>recovery?.close(), main: keepAlive => main(keepAlive===true), sync, setFollowing,
@@ -258,11 +286,14 @@ async function harness(initial = library(), follow = true, mode, shared) {
     state: () => ({data, baseline, writing, editDirty, editId, draft, resolution, following,pendingWrite,
       composerSample,composerPending:!!composerPending,codeScene,sceneVersion,sceneVerifiedVersion,sceneVerifiedAt}),
     manager: () => manager, bar: () => bar
-  };})()`, context, { filename: mainPath, timeout: 2000 });
+  };`);
+  if(sessionOptions.menuCommand)context.Command={run:(command,args,options)=>hooks.command(command,clone(args),clone(options))};
+  vm.runInNewContext(instrumented, context, {filename: toolPath, timeout: 2000});
+  const api = await context.OpenDeskPromptShortcuts.createSession({scriptDir:context.Execution.scriptDir,...sessionOptions});
   return { api, calls, hooks, env, executionEnv:context.Execution.env, panels, files, file, lock, leases, timers, timerDelays,events,watchers,
-    useRealInsertion(){vm.runInNewContext(fs.readFileSync(path.join(path.dirname(mainPath),'insert.js'),'utf8'),context);},
+    useRealInsertion(){vm.runInNewContext(fs.readFileSync(path.join(path.dirname(toolPath),'insert.js'),'utf8'),context);},
     installCodexEditor(draft=''){
-      // Native dependencies are simulated; main.js and insert.js are unchanged.
+      // Native dependencies are simulated; tool.js and insert.js perform the work.
       this.useRealInsertion();
       const field={role:'textField',nativeRole:'AXTextArea',name:'随心输入',identifier:'unqualified-composer',
         enabled:true,focused:true,value:draft||'随心输入\n',
@@ -282,17 +313,12 @@ async function harness(initial = library(), follow = true, mode, shared) {
       context.Accessibility.release=async r=>{assert.equal(r,ref);calls.editorReleases=(calls.editorReleases||0)+1;return true;};
       context.keyboard={combination:async(...keys)=>{
         (calls.editorKeys??=[]).push(keys);
-        if(keys.join('+')==='Meta+ArrowDown'){field.textInputState.selection={location:env.editorText.length,length:0};return;}
-        if(keys.join('+')==='ArrowRight'){
-          if(field.textInputState.selection.location<env.editorText.length)field.textInputState.selection.location++;
-          return;
-        }
         assert.fail('unexpected key input: '+keys.join('+'));
       },type:async text=>{
         (calls.editorTypes??=[]).push(text);
         if(hooks.editorPaste)return hooks.editorPaste(field);
-        const {location,length}=field.textInputState.selection;assert.equal(length,0);
-        env.editorText=env.editorText.slice(0,location)+text+env.editorText.slice(location);
+        const {location,length}=field.textInputState.selection;
+        env.editorText=env.editorText.slice(0,location)+text+env.editorText.slice(location+length);
         field.value=env.editorText;field.textInputState.selection={location:location+text.length,length:0};
       }};
       context.mouse={clickPoint:async point=>{(calls.editorFocus??=[]).push(clone(point));field.focused=true;}};
@@ -733,7 +759,7 @@ test('toolbar focus never activates a remembered target or pastes when it is not
   const h=await hostReady(true);
   h.hooks.scoped=()=>({...codex(),isForeground:false});await h.api.bar().click('p0');
   assert.deepEqual(h.calls.inserts,[]);
-  assert.deepEqual(h.calls.copies,[prompt.body]);
+  assert.deepEqual(h.calls.copies,[]);
   const receipt=JSON.parse(h.calls.logs.find(s=>s.startsWith('CODEX_SHORTCUT_INSERT=')).split('=')[1]);
   assert.equal(receipt.code,'NOT_FOREGROUND');assert.equal(receipt.actionState,'not_started');
 });
@@ -746,7 +772,7 @@ test('toolbar shows every enabled prompt without a paging button or unused slots
   assert.equal(bar.spec.options.theme, 'dark');
   assert.equal(bar.buttons.size, 2);
   assert.equal(bar.spec.options.toolbar,undefined);
-  assert.deepEqual(bar.buttons.get('settings').icon, {path:'assets/opendesk-logo.png',renderingMode:'original'});
+  assert.deepEqual(bar.buttons.get('settings').icon, {path:'/virtual/scripts/assets/opendesk-logo.png',renderingMode:'original'});
   assert.equal([...bar.buttons.keys()][0], 'settings');
   assert.match(bar.buttons.get('settings').label, /管理提示词/);
   assert.deepEqual(bar.buttons.get('p0').icon, {text:'你好'});
@@ -763,7 +789,7 @@ test('all enabled prompts are registered without pagination or a scroll viewport
   const doc = library();
   doc.prompts = Array.from({ length: 80 }, (_, i) => ({ ...prompt, id: 'ps_item_' + i,
     body: '正文' + i, label: '项' + i, order: i }));
-  const h = await harness(doc); await h.api.rebuild(); const bar = h.api.bar();
+  const h = await harness(doc,true,'copy'); await h.api.rebuild(); const bar = h.api.bar();
   assert.equal(bar.buttons.size,81);
   assert.equal(bar.buttons.has('next'),false);
   assert.equal(bar.state.bounds.height,3928);
@@ -781,7 +807,7 @@ test('empty library shows one disabled placeholder with management guidance', as
   assert.equal(h.api.bar().buttons.get('p0').label,'暂无启用的提示词，请在管理器中添加或导入');
 });
 test('native save updates existing buttons and retains toolbar identity', async () => {
-  const h = await harness(); await h.api.rebuild(); const bar = h.api.bar();
+  const h = await harness(library(),true,'copy'); await h.api.rebuild(); const bar = h.api.bar();
   await h.api.persist(next => { next.prompts[0].body = '新正文'; next.prompts[0].label = '新词'; });
   assert.equal(h.api.bar(), bar);
   assert.deepEqual(bar.buttons.get('p0').icon, {text:'新词'});
@@ -789,7 +815,7 @@ test('native save updates existing buttons and retains toolbar identity', async 
   assert.equal(h.panels.length, 1);
 });
 test('adding or disabling prompts rebuilds the native list and invalidates old callbacks',async()=>{
-  const h=await harness();await h.api.rebuild();const previous=h.api.bar();
+  const h=await harness(library(),true,'copy');await h.api.rebuild();const previous=h.api.bar();
   await h.api.persist(next=>{next.prompts.push({...prompt,id:'ps_added_01',body:'新增正文',label:'新增',order:1});});
   const expanded=h.api.bar();
   assert.notEqual(expanded,previous);assert.equal(previous.state.status,'closed');
@@ -837,7 +863,8 @@ test('failed partial native refresh stays hidden and blocked until a complete re
   assert.deepEqual(h.calls.copies, []);
   delete h.hooks.updateButton; await h.api.rebuild(); await bar.click('p0');
   assert.equal(bar.state.visible, true);
-  assert.deepEqual(h.calls.copies, [prompt.body]);
+  assert.deepEqual(h.calls.inserts, [prompt.body]);
+  assert.deepEqual(h.calls.copies, []);
 });
 test('an older pending sync cannot reveal a toolbar after partial refresh failure', async () => {
   const h=await harness(); await h.api.rebuild(); h.env.active.x+=100;
@@ -876,7 +903,7 @@ test('clipboard mismatch never reports success and a disabled item never copies'
 });
 test('copy feedback never mutates button labels or schedules a reset in the full list', async () => {
   const doc = library(); doc.prompts = Array.from({length:4}, (_,i) => ({...prompt,id:'ps_more_'+i,body:'正文'+i,label:'项'+i}));
-  const h = await harness(doc, false); await h.api.rebuild();
+  const h = await harness(doc, false, 'copy'); await h.api.rebuild();
   const original=clone(h.api.bar().buttons.get('p0').icon);
   h.hooks.updateButton=async()=>{throw error('COPY_MUST_NOT_UPDATE_BUTTON');};
   await h.api.bar().click('p0');
@@ -905,8 +932,9 @@ test('copy and image ad are separate reusable right-bottom native messages',asyn
   for(let i=0;i<12;i++)await h.api.bar().click('p0');
   assert.equal(h.calls.notices.length,2);
   const [feedback,ad]=h.calls.notices;
-  assert.match(feedback.options.message,/^已复制 · /);
-  assert.match(feedback.options.caption,/完整正文/);
+  assert.equal(feedback.options.message,'已复制，可直接粘贴');
+  assert.equal(feedback.options.caption,'');
+  assert.equal(feedback.options.level,'success');
   assert.equal(feedback.options.timeoutMs,2600);
   assert.equal(feedback.options.image,undefined);
   assert.match(ad.options.message,/^广告演示 · /);
@@ -922,7 +950,7 @@ test('copy and image ad are separate reusable right-bottom native messages',asyn
   assert.equal(h.calls.notices.filter(n=>!n.closed).length,2);
 });
 test('notification replacement is coalesced while native update is pending',async()=>{
-  const h=await harness(library(),false);await h.api.rebuild();await h.api.bar().click('p0');
+  const h=await harness(library(),false,'copy');await h.api.rebuild();await h.api.bar().click('p0');
   let release,started;const ready=new Promise(resolve=>{started=resolve;});
   h.hooks.noticeUpdate=async()=>{started();await new Promise(resolve=>{release=resolve;});delete h.hooks.noticeUpdate;};
   const first=h.api.notice('feedback',{message:'first',timeoutMs:2600});await ready;
@@ -1021,7 +1049,7 @@ test('explicit calibration hides own manager, records candidate target, and copy
   await bar.click('p0');
   assert.deepEqual(h.calls.inserts,[prompt.body]); assert.deepEqual(h.calls.copies,[]);
   await bar.click('settings');
-  assert.match(manager.control('deliveryMode').state.text,/点击检查追加条件.*失败复制全文/);
+  assert.match(manager.control('deliveryMode').state.text,/点击检查输入条件/);
   assert.equal(bar.state.visible,false);
   await manager.control('copyMode').emit('click');
   await manager.control('close').emit('click');
@@ -1176,7 +1204,7 @@ test('native toolbar close releases the terminal handle and exposes the existing
 });
 test('native close during a pending refresh cancels stale updates and permits recovery', async () => {
   for (const rejected of [false,true]) {
-    const h=await harness();await h.api.rebuild();const old=h.api.bar();
+    const h=await harness(library(),true,'copy');await h.api.rebuild();const old=h.api.bar();
     let updates=0;
     h.hooks.updateButton=async panel=>{
       updates++;await panel.close();
@@ -1187,7 +1215,7 @@ test('native close during a pending refresh cancels stale updates and permits re
     assert.equal(h.api.bar(),null);assert.ok(h.panel());
     delete h.hooks.updateButton;await h.api.rebuild();
     assert.notEqual(h.api.bar(),old);
-    await h.api.bar().click('p0');assert.deepEqual(h.calls.copies,['你好']);
+    await h.api.bar().click('p0');assert.deepEqual(h.calls.copies,[prompt.body]);
   }
 });
 test('closing during failed-refresh cleanup cancels stale hide failures', async () => {
@@ -1689,8 +1717,540 @@ test('default startup follows, registers lifecycle events, and hides on unrelate
   h.env.active={id:'other',pid:999,handle:888};await h.api.sync();
   assert.equal(h.api.bar().state.visible,false);
 });
+test('desktop App Mode rejects a stale click, follows the next window and fills its focused editor', async () => {
+  let permitted=true;
+  const h=await harness(library(),null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>permitted,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  h.installCodexEditor();
+  await h.api.main(false);
+  const bar=h.api.bar();
+  assert.equal(bar.spec.id,'promptToolbar');
+  assert.equal(bar.state.visible,true);
+  assert.equal(bar.state.bounds.x,416);
+  assert.ok(h.calls.logs.includes('CODEX_SHORTCUT_MODE=APP_TOOLBAR_FOLLOW'));
+  assert.ok(h.events.size>0);
+  const next={...codex(),id:'mac:101:502',handle:502,x:225};
+  h.env.active=next;
+  await bar.click('p0');
+  assert.deepEqual(h.calls.editorTypes??[],[]);
+  await h.api.sync(false,null,true);
+  assert.equal(h.api.bar(),bar);
+  assert.equal(bar.state.bounds.x,541);
+  await bar.click('p0');
+  assert.equal(h.env.editorText,prompt.body);
+  assert.deepEqual(h.calls.editorTypes,[prompt.body]);
+  assert.deepEqual(h.calls.copies,[]);
+  h.env.active={id:'other',pid:999,handle:888};
+  await h.api.sync();
+  assert.equal(bar.state.visible,false);
+  h.env.active=next;permitted=false;
+  await h.api.sync(false,null,true);
+  assert.equal(bar.state.visible,false);
+  await h.api.closeRecovery();
+});
+test('desktop App Mode waits for the first eligible window before completing startup', async () => {
+  const h=await harness(library(),null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  h.env.active={id:'other',pid:999,handle:888};
+  await h.api.run(false);
+  let ready=false;
+  const mounted=h.api.mainWindowReady.then(()=>{ready=true;});
+  await Promise.resolve();
+  assert.equal(ready,false);
+  assert.equal(h.api.bar().state.visible,false);
+  h.env.active=codex();
+  await h.api.sync(false,null,true);
+  await mounted;
+  assert.equal(h.api.bar().state.visible,true);
+  await h.api.closeRecovery();
+});
 test('unknown startup mode fails closed before observing desktop or writing the library', async () => {
   await assert.rejects(harness(library(),null,'typo'),{code:'INVALID_MODE'});
+});
+test('external launch opens the trusted manager with an existing library and no target', async () => {
+  const h = await harness(library(), null, undefined, undefined, {}, { external: true });
+  h.env.active = null;
+  await h.api.main(false);
+  const manager = h.panels.find(panel => panel.spec.id === 'codexManager1');
+  assert.equal(manager?.state.visible, true);
+  assert.equal(manager.spec.content.file, 'assets/manager.html');
+  assert.equal(manager.spec.content.basePath, undefined);
+  assert.equal(h.calls.storageOptions.migrateLegacy, false);
+  assert.deepEqual(h.calls.copies, []);
+  assert.deepEqual(h.calls.inserts, []);
+  assert.deepEqual(h.disk(), library());
+  await h.api.closeRecovery();
+});
+
+test('external launch reports rejected trusted content without opening a fallback', async () => {
+  const h = await harness(library(), null, undefined, undefined, {}, { external: true });
+  h.hooks.createTrustedWindow = () => { throw error('INVALID_SPEC'); };
+  await assert.rejects(h.api.main(false), { code: 'INVALID_SPEC' });
+  assert.equal(h.api.manager(), null);
+  await h.api.closeRecovery();
+});
+
+test('installed toolbar opens before its manager and preserves the latest draft on quit', async () => {
+  let appSettings;
+  const intervals = new Map();
+  const settingsContext = {
+    setInterval(fn) { const id=Symbol();intervals.set(id,fn);return id; },
+    clearInterval(id) { intervals.delete(id); }, console,
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(path.dirname(toolPath),'app-settings.js'),'utf8'),settingsContext);
+  const observed=[];
+  let permission=false,permissionReads=0,settingsOpens=0,exits=0;
+  appSettings=settingsContext.OpenDeskPromptAppSettings.create({identity:'isolation fixture',
+    verifyPermission(){permissionReads++;return permission;},
+    openSettings(){settingsOpens++;return {opened:['accessibility']};},
+    async quit(){exits++;},
+  });
+  const h=await harness(library(),null,undefined,undefined,{},{external:true,
+    appMode:{...appSettings,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  h.hooks.forbidGlobal=true;
+  let sequence=0,acceptSnapshot=true;
+  h.hooks.trustedMessage=async(panel,message)=>{
+    observed.push(message);
+    if(message.type==='freezeDraft'){
+      if(acceptSnapshot){
+        await panel.emitMessage({type:'input',id:'body',value:'最后一笔合成草稿',seq:++sequence});
+      }
+      await panel.emitMessage({type:'quitSnapshot',token:message.token,seq:sequence,ok:acceptSnapshot});
+    }
+  };
+  await h.api.main(false);
+  const bar=h.panels[0];
+  assert.equal(bar.spec.id,'promptToolbar');
+  assert.equal(bar.spec.options.orientation,'vertical');
+  assert.equal(bar.state.visible,true);
+  assert.equal(h.panels.length,1);
+  assert.equal(h.calls.storageOptions.userDataDir,'/isolated-app-data');
+  assert.equal(h.events.size,0);
+  assert.equal(permissionReads,0);
+  assert.deepEqual(h.calls.discovers,[]);
+  assert.deepEqual(h.calls.copies,[]);
+  await bar.click('p0');
+  assert.deepEqual(h.calls.copies,[prompt.body]);
+  assert.equal(h.panels.length,1);
+  await bar.hide();
+  await h.api.reveal();
+  assert.equal(bar.state.visible,true);
+  assert.equal(h.panels.length,1);
+  await bar.click('settings');
+  const native=h.panels[1];
+  assert.equal(native.spec.kind,'normal');
+  assert.equal(native.state.visible,true);
+  await native.emitMessage({type:'ready'});
+  const click=id=>native.emitMessage({type:'action',id});
+  const status=()=>observed.filter(x=>x.type==='automation').at(-1);
+  await click('settingsOpen');
+  assert.equal(status().status,'自动化：关闭');
+  assert.equal(permissionReads,0);
+  await click('automationEnable');
+  assert.equal(status().status,'自动化：等待授权');
+  assert.equal(settingsOpens,0);
+  await click('automationSettings');
+  assert.equal(settingsOpens,1);
+  await click('automationCancel');
+  permission=true;
+  await [...intervals.values()][0]();
+  assert.equal(status().status,'自动化：关闭');
+  await click('automationEnable');
+  await click('targetClaude');
+  assert.match(status().target,/Claude Code 尚未验证/);
+  permission=false;
+  await [...intervals.values()][0]();
+  assert.equal(status().status,'自动化：已暂停');
+  assert.match(status().detail,/权限已撤销/);
+  permission=true;
+  await [...intervals.values()][0]();
+  assert.match(status().detail,/仍需主动重新启用/);
+  assert.equal(status().visible.includes('targetChoices'),false);
+  await click('automationEnable');
+  assert.match(status().target,/选择要核对/);
+  await click('copySelected');
+  assert.deepEqual(h.calls.copies,[prompt.body,prompt.body]);
+  assert.deepEqual(h.calls.inserts,[]);
+  await click('close');
+  assert.equal(native.state.visible,false);
+  await h.api.reveal();
+  assert.equal(h.panels.length,2);
+  assert.equal(native.state.visible,false);
+  await bar.click('settings');
+  assert.equal(native.state.visible,true);
+  acceptSnapshot=false;
+  await h.api.requestQuit();
+  assert.equal(exits,0);
+  assert.equal(observed.at(-1).type,'quitState');
+  assert.equal(observed.at(-1).failed,true);
+  await click('quitCancel');
+  assert.equal(observed.at(-1).failed,false);
+  acceptSnapshot=true;
+  await h.api.requestQuit();
+  assert.equal(exits,1);
+  const recovered=h.calls.writes.filter(x=>x.target.includes('/draft-recovery/')).at(-1);
+  assert.equal(recovered.value.draft.body,'最后一笔合成草稿');
+  assert.equal(recovered.value.dirty,true);
+  assert.deepEqual(h.disk(),library());
+  await h.api.closeRecovery();
+});
+
+test('menu shows the same toolbar without a target, then follows and can be revealed again', async () => {
+  const initial=library();
+  initial.prompts[0].body='第一行\n第二行';
+  const h=await harness(initial,null,undefined,undefined,{
+    OPENDESK_APP_DATA_DIR:'/virtual/app-data'}, {hostManaged:true});
+  h.env.active=null;
+  await h.api.main();
+  const bar=h.api.bar();
+  assert.equal(bar.spec.options.orientation,'vertical');
+  assert.equal(bar.state.visible,true);
+  assert.deepEqual(bar.placement,{horizontal:'right',vertical:'center',margin:24,display:'active'});
+  assert.equal(h.api.manager(),null);
+  assert.ok(h.events.size>0);
+  assert.deepEqual(h.calls.copies,[]);assert.deepEqual(h.calls.inserts,[]);
+  assert.equal(h.calls.reads.some(name=>name.endsWith('/message-demo.json')),false);
+  assert.equal(h.calls.storageOptions.userDataDir,'/virtual/app-data/codex-prompt-shortcuts');
+  assert.equal(h.calls.storageOptions.migrateLegacy,false);
+  assert.equal(h.calls.storageOptions.holdSession,true);
+  await bar.click('p0');
+  assert.deepEqual(h.calls.copies,['第一行\n第二行']);
+  assert.deepEqual(h.calls.inserts,[]);
+  h.env.active=codex();await h.api.sync();
+  assert.equal(bar.state.visible,true);
+  assert.equal(bar.state.bounds.x,416);
+  h.env.active=null;await h.api.sync();assert.equal(bar.state.visible,false);
+  await h.api.reveal();await h.api.reveal();
+  assert.equal(h.api.bar(),bar);
+  assert.equal(bar.state.visible,true);
+  assert.equal(h.panels.filter(panel=>panel.spec.native).length,1);
+  h.env.active=codex();await h.api.sync();assert.equal(bar.state.visible,true);
+  assert.deepEqual(h.disk(),initial);
+});
+
+test('the status-menu toolbar follows both apps and repins only the verified OpenCode presentation',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true});
+  const cod=codex();
+  const first={...cod,id:'mac:103:501',pid:103,title:'OpenCode',exePath:'/Applications/OpenCode.app/Contents/MacOS/OpenCode'};
+  h.env.active=first;
+  h.hooks.appGet=({bundleId})=>{
+    const pid={'ai.opencode.desktop':first.pid,'com.openai.codex':cod.pid}[bundleId];
+    return pid?{identity:{kind:'bundleId',value:bundleId},pids:[pid],instances:[{pid}]}:null;
+  };
+  const prepared=[],disposed=[];
+  h.hooks.preparePinned=options=>prepared.push(options.expectedWindow.id);
+  h.hooks.disposePinned=options=>disposed.push(options.expectedWindow.id);
+  await h.api.main();
+  const bar=h.api.bar();
+  assert.equal(bar.state.visible,true);
+  assert.deepEqual(prepared,[first.id]);
+  h.env.active=cod;
+  await h.api.sync();
+  assert.equal(bar.state.visible,true);
+  assert.deepEqual(disposed,[first.id]);
+  const second={...first,id:'mac:103:502',handle:502,x:first.x+50};
+  h.env.active=second;await h.api.sync();
+  assert.equal(bar.state.visible,true);
+  assert.deepEqual(prepared,[first.id,second.id]);
+  h.env.active=first;await h.api.sync();
+  assert.equal(bar.state.visible,true);
+  assert.deepEqual(disposed,[first.id,second.id]);
+  assert.deepEqual(prepared,[first.id,second.id,first.id]);
+  h.env.active=null;await h.api.sync();
+  assert.equal(bar.state.visible,false);
+  await bar.click('p0');
+  assert.deepEqual(h.calls.inserts,[]);
+  h.env.active=first;await h.api.sync();
+  assert.equal(bar.state.visible,true);
+  assert.deepEqual(prepared,[first.id,second.id,first.id,first.id]);
+  h.env.active={...first,title:'Replacement scene'};await h.api.sync();
+  assert.equal(bar.state.visible,false);
+  assert.deepEqual(prepared,[first.id,second.id,first.id,first.id]);
+});
+
+test('the macOS status-menu toolbar follows the AX focused window rather than a frontmost same-app surface',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true});
+  const first=codex(),second={...first,id:'mac:101:503',handle:503,x:260};
+  const popup={...first,id:'mac:101:502',handle:502,x:470,width:330,height:270};
+  let focused=first;
+  h.hooks.windowPlatform='darwin';
+  h.hooks.active=()=>popup;
+  h.hooks.scoped=scope=>{
+    assert.deepEqual(scope,{pid:first.pid,exePath:first.exePath});
+    return focused;
+  };
+  await h.api.main();
+  const bar=h.api.bar();
+  assert.equal(bar.state.visible,true);
+  const x=bar.state.bounds.x;
+  assert.equal(x,first.x+316);
+  focused=second;
+  h.hooks.move=(panel,x,y)=>{
+    assert.equal(panel.state.visible,false,'hide the old frame before placing it at a verified replacement');
+    Object.assign(panel.state.bounds,{x,y});
+  };
+  const hint=h.watchers.get(first.pid)({reasons:['focused-window-changed'],active:true});
+  assert.equal(bar.state.visible,true,'a bare focus hint cannot distinguish a repeat click from a switch');
+  await hint;await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(bar.state.visible,true);
+  assert.equal(bar.state.bounds.x-x,second.x-first.x);
+  focused=null;await h.api.sync();
+  assert.equal(bar.state.visible,false);
+});
+
+test('the macOS status-menu toolbar stays visible when the same target window is clicked again',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true});
+  const target=codex();
+  h.hooks.windowPlatform='darwin';h.hooks.scoped=()=>target;
+  await h.api.main();
+  const bar=h.api.bar(),before=clone(bar.state),hides=h.calls.hides.length;
+  let shows=0;h.hooks.show=()=>{shows++;};
+  h.watchers.get(target.pid)({reasons:['focused-window-changed','main-window-changed'],active:true});
+  assert.equal(bar.state.visible,true,'do not hide while confirming the same window');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(bar.state,before);
+  assert.equal(h.calls.hides.length,hides);
+  assert.equal(shows,0);
+});
+
+test('macOS external follow also selects AX focus over a layer in the target app',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {external:true});
+  const focused=codex(),layer={...focused,id:'mac:101:502',handle:502,x:470};
+  h.hooks.windowPlatform='darwin';h.hooks.active=()=>layer;h.hooks.scoped=()=>focused;
+  assert.equal((await h.api.codexWindow(false)).id,focused.id);
+});
+
+test('the macOS prompt button keeps the pinned target when the toolbar leads the window list',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true});
+  const target={...codex(),title:'OpenCode',exePath:'/Applications/OpenCode.app/Contents/MacOS/OpenCode'};
+  h.env.active=target;
+  h.env.applications=[{bundleId:'ai.opencode.desktop'}];
+  h.env.group={identity:{kind:'bundleId',value:'ai.opencode.desktop'},pids:[target.pid,900,901]};
+  h.hooks.windowPlatform='darwin';
+  let exact=target,reads=0;
+  h.hooks.scoped=scope=>{
+    assert.deepEqual(scope,{pid:target.pid,exePath:target.exePath});
+    reads++;return exact;
+  };
+  await h.api.main();
+  const bar=h.api.bar(),before=clone(bar.state),hides=h.calls.hides.length;
+  let shows=0;h.hooks.show=()=>{shows++;};
+  h.env.active={...target,id:'mac:900:700',pid:bar.state.hostPid,handle:bar.state.nativeWindowId};
+  h.hooks.current=()=>assert.fail('a WindowServer layer or cached window cannot prove AX focus');
+  h.hooks.insert=()=>({status:'inserted',verified:true,actionState:'acknowledged'});
+  const readBefore=reads;
+  h.watchers.get(target.pid)({reasons:['focused-window-changed'],active:true});
+  await bar.click('p0');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(reads>readBefore);
+  assert.deepEqual(h.calls.inserts,[prompt.body]);
+  assert.deepEqual(bar.state,before);
+  assert.equal(h.calls.hides.length,hides);
+  assert.equal(shows,0);
+
+  exact={...target,isForeground:false};
+  await bar.click('p0');
+  assert.deepEqual(h.calls.inserts,[prompt.body],'do not write when the external target loses focus');
+
+  exact=target;h.env.active=target;await h.api.sync();
+  for(const own of [{pid:bar.state.hostPid,handle:701},{pid:901,handle:702}]){
+    const beforeRead=reads;
+    h.env.active={...target,...own,id:'mac:'+own.pid+':'+own.handle};
+    await h.api.sync();
+    assert.equal(reads,beforeRead,'other windows of OpenDesk must not borrow the external target');
+    assert.equal(bar.state.visible,false);
+    h.env.active=target;await h.api.sync();assert.equal(bar.state.visible,true);
+  }
+});
+
+for(const reasons of [['focused-ui-element-changed'],['layout-changed'],null])
+test('the macOS status-menu toolbar rechecks Claude scenes in the same window: '+(reasons||'guard'),async()=>{
+  const h=await macMenuClaudeHarness(),bar=h.api.bar(),win=h.env.active;
+  const trigger=async()=>{
+    if(reasons)h.watchers.get(win.pid)({reasons,active:true});
+    else{
+      h.env.now+=1001;
+      const [id,tick]=Array.from(h.timers).find(([key])=>h.timerDelays.get(key)===250);
+      h.timers.delete(id);await tick();
+    }
+    await new Promise(resolve=>setImmediate(resolve));
+  };
+  const hides=h.calls.hides.length;let shows=0;h.hooks.show=()=>{shows++;};
+  await trigger();
+  assert.equal(bar.state.visible,true);assert.equal(h.calls.hides.length,hides);assert.equal(shows,0);
+  h.hooks.composer=()=>claudeCodeTree(win,false);
+  await trigger();assert.equal(bar.state.visible,false,'same-window Cowork must hide the Code toolbar');
+  h.hooks.composer=()=>claudeCodeTree(win,true);
+  await trigger();assert.equal(bar.state.visible,true,'return to Code restores the toolbar');
+});
+
+test('the macOS status-menu toolbar hides a stale frame while confirming a resize, then resumes following',async()=>{
+  const h=await macMenuClaudeHarness(),bar=h.api.bar(),before=clone(bar.state);
+  const hides=h.calls.hides.length,notify=h.watchers.get(h.env.active.pid);
+  h.env.active={...h.env.active,x:h.env.active.x+24,y:h.env.active.y+16};
+  notify({reasons:['window-moved'],active:true});await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.calls.hides.length,hides,'a pure translation stays visible');
+  assert.equal(bar.state.bounds.x,before.bounds.x+24);
+  let enter,release;
+  const started=new Promise(resolve=>{enter=resolve;}),held=new Promise(resolve=>{release=resolve;});
+  h.hooks.composer=async()=>{enter();await held;return claudeCodeTree(h.env.active);};
+  h.env.active={...h.env.active,height:h.env.active.height+80};
+  notify({reasons:['window-resized'],active:true});await started;
+  try{assert.equal(bar.state.visible,false,'confirmed geometry must revoke the old frame before a slow scene read');}
+  finally{release();}
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(bar.state.visible,true);
+  assert.equal(bar.state.nativeWindowId,before.nativeWindowId);
+  assert.ok(bar.state.bounds.y>before.bounds.y+16);
+});
+
+test('macOS menu identifies bundle targets without globally scanning windows or apps',async()=>{
+  const data=library();data.settings.appBundleId='com.openai.codex';
+  const h=await harness(data,null,undefined,undefined,{}, {hostManaged:true,menuCommand:true});
+  const first=codex();let bundle='com.openai.codex',exact=first;
+  h.hooks.windowPlatform='darwin';h.hooks.forbidGlobal=true;
+  h.hooks.command=async(command,args,options)=>{
+    assert.equal(command,'/usr/bin/lsappinfo');assert.equal(options.emitOutput,false);
+    if(args[0]==='front')return {stdout:'ASN:0x0-0x123:\n'};
+    assert.deepEqual(args,['info','-only','pid','-only','bundleID','-only','executablePath','ASN:0x0-0x123:']);
+    return {stdout:'"pid"=101\n"CFBundleIdentifier"="'+bundle+'"\n"CFBundleExecutablePath"="/fixture/Codex"\n'};
+  };
+  h.hooks.scoped=({pid,exePath})=>{
+    assert.deepEqual({pid,exePath},{pid:first.pid,exePath:first.exePath});return exact;
+  };
+  await h.api.main();const bar=h.api.bar();
+  assert.equal(bar.state.visible,true);
+  bundle='ai.opencode.desktop';await h.api.sync();
+  assert.equal(bar.state.visible,false,'the configured bundle is the only target');
+  bundle='com.openai.codex';exact={...first,exePath:'/fixture/Other'};
+  await h.api.sync();assert.equal(bar.state.visible,false,'a LaunchServices hint cannot replace exact window verification');
+  exact=first;await h.api.sync();assert.equal(bar.state.visible,true);
+  assert.deepEqual(h.calls.appGets,[],'automatic presentation must not block on App.get');
+});
+
+test('the macOS status-menu watcher can hide on deactivation while an earlier focus read is pending',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true});
+  const first=codex();
+  h.hooks.windowPlatform='darwin';
+  h.hooks.scoped=()=>first;
+  await h.api.main();
+  const bar=h.api.bar(),notify=h.watchers.get(first.pid);
+  let startRead,releaseRead,inFlight;
+  const reading=new Promise(resolve=>{startRead=resolve;});
+  h.hooks.scoped=()=>new Promise(resolve=>{releaseRead=resolve;startRead();});
+  function deliver(reasons,active){
+    // Runtime holds the subscription slot until the callback Promise settles.
+    if(inFlight)return false;
+    const result=notify({reasons,active});
+    if(result?.then)inFlight=Promise.resolve(result).finally(()=>{inFlight=null;});
+    return true;
+  }
+  assert.equal(deliver(['app-activated'],true),true);
+  await reading;
+  try{
+    assert.equal(bar.state.visible,true);
+    h.env.active=null;
+    assert.equal(deliver(['app-deactivated'],false),true,'native delivery does not wait for an AX read');
+    assert.equal(bar.state.visible,false,'deactivation hides without waiting for the read');
+  }finally{
+    h.hooks.scoped=()=>null;
+    releaseRead(first);
+    await inFlight;
+  }
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(bar.state.visible,false,'the late previous window cannot show the toolbar again');
+});
+
+test('a native macOS menu move follows the window without waiting for the polling guard',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true});
+  const first=codex();let focused=first;
+  h.hooks.windowPlatform='darwin';h.hooks.scoped=()=>focused;
+  await h.api.main();const bar=h.api.bar(),before=bar.state.bounds.x;
+  const hides=h.calls.hides.length;
+  focused={...first,x:first.x+31};h.env.active=focused;
+  h.watchers.get(first.pid)({reasons:['window-moved'],active:true});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(bar.state.visible,true);
+  assert.equal(bar.state.bounds.x-before,31);
+  assert.equal(h.calls.hides.length,hides,'translation must not flash the toolbar');
+});
+
+test('menu mode with an empty library opens the editor only from the toolbar icon and exits cleanly', async () => {
+  const h=await harness({...library(),prompts:[]},null,undefined,undefined,{}, {hostManaged:true});
+  let waiting;
+  const ready=new Promise(resolve=>{waiting=resolve;});
+  h.hooks.waitUntilClosed=panel=>new Promise(resolve=>{
+    panel.on('close',resolve);waiting();
+  });
+  const run=h.api.main(true);
+  await Promise.race([ready,run]);
+  const bar=h.api.bar();
+  assert.equal(h.api.manager(),null);
+  assert.equal(bar.state.visible,true);
+  assert.match(h.calls.toasts[0].message,/暂无启用/);
+  await bar.click('settings');
+  const manager=h.api.manager();
+  assert.equal(manager.state.visible,true);assert.equal(bar.state.visible,false);
+  await manager.control('quit').emit('click');
+  await run;
+  assert.equal(h.calls.sessionReleased,true);
+  assert.ok([...h.events.values()].every(listeners=>listeners.length===0));
+  assert.ok(h.panels.every(panel=>panel.state.status==='closed'));
+});
+
+test('product Quit keeps live edits on cancel and closes only tool windows on discard', async () => {
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true});
+  let signal;
+  const ready=new Promise(resolve=>{signal=resolve;});
+  h.hooks.waitUntilClosed=panel=>new Promise(resolve=>{panel.on('close',resolve);signal();});
+  const run=h.api.run();
+  await Promise.race([ready,run]);
+  await h.api.bar().click('settings');
+  const editor=h.api.manager(), draft=await fillDraft(editor);
+  h.env.answers.push(false);
+  assert.equal(await h.api.allowAppQuit(),false);
+  await assertDraft(h,editor,draft);
+  assert.ok([...h.events.values()].some(listeners=>listeners.length>0));
+  assert.equal(h.calls.sessionReleased,undefined);
+  h.env.answers.push(true);
+  assert.equal(await h.api.allowAppQuit(),true);
+  await run;
+  assert.equal(h.calls.sessionReleased,true);
+  assert.ok([...h.events.values()].every(listeners=>listeners.length===0));
+  assert.deepEqual(h.disk(),library());
+});
+
+test('Quit offers to discard a recovered draft without opening the editor', async () => {
+  const previous=await harness(library(),false,'copy');
+  await previous.api.initializeRecovery();
+  await previous.api.openManager();
+  const body='上次未保存的草稿\n第二行';
+  await input(previous.panel(),'body',body);
+  previous.leases.clear(); // Simulate the kernel releasing locks after a crash.
+  const h=await harness(library(),null,undefined,previous,{}, {hostManaged:true});
+  let signal;
+  const ready=new Promise(resolve=>{signal=resolve;});
+  h.hooks.waitUntilClosed=panel=>new Promise(resolve=>{panel.on('close',resolve);signal();});
+  const run=h.api.run();
+  await Promise.race([ready,run]);
+  assert.equal(h.api.state().draft.body,body);
+  h.env.answers.push(false);
+  assert.equal(await h.api.allowAppQuit(),false);
+  assert.equal(h.api.state().draft.body,body);
+  assert.equal(h.api.manager(),null);
+  assert.equal(h.api.bar().state.visible,true);
+  h.env.answers.push(true);
+  assert.equal(await h.api.allowAppQuit(),true);
+  await run;
+  assert.equal(h.api.manager(),null);
+  assert.equal(h.calls.confirms.length,2);
+  assert.equal(h.calls.sessionReleased,true);
+  const reopened=await harness(library(),null,undefined,h,{}, {hostManaged:true});
+  await reopened.api.initializeRecovery();
+  assert.equal(reopened.api.state().draft,null);
+  assert.equal(reopened.api.state().resolution,null);
+  assert.deepEqual(reopened.disk(),library());
+  await reopened.api.closeRecovery();
 });
 test('relative default uses sidebar 300 plus gap 16, recenters on resize and clamps offsets', async () => {
   const {api}=await model, win={x:100,y:100,width:900,height:700};
@@ -1731,15 +2291,18 @@ test('configured app membership never admits unrelated windows in the toolbar ho
   h.env.active.handle--;
   assert.ok(await h.api.codexWindow());
 });
-for(const code of ['EXISTING_DRAFT','SELECTION_UNREADABLE','TARGET_CHANGED','LAYOUT_CHANGED','VALUE_UNREADABLE']){
-  test('insertion preflight '+code+' automatically copies full Unicode prompt with reason',async()=>{
+const noFocusReceipt={status:'rejected',code:'NO_INPUT_FOCUS',actionState:'not_started',phase:'preflight'};
+function confirmedNoFocus(copy){copy();return noFocusReceipt;}
+for(const code of ['EXISTING_DRAFT','SELECTION_UNREADABLE','TARGET_CHANGED','LAYOUT_CHANGED','VALUE_UNREADABLE',
+    'FOCUS_CHANGED','FOCUS_UNVERIFIED','UNSUPPORTED_FORMAT','RESTORE_FAILED','NO_INPUT_FOCUS']){
+  test('an unproven no-focus callback or insertion refusal never copies: '+code,async()=>{
     const doc=library();doc.prompts[0].body='长草稿提示 🚀\n中文 e\u0301 '+ '正文'.repeat(200);
     const h=await editorHarness(doc,false);await h.api.rebuild();await h.api.openManager();
     await h.panel().control('calibrate').emit('click');
     h.hooks.insert=()=>({status:'rejected',code,actionState:'not_started'});
     await h.api.bar().click('p0');
-    assert.deepEqual(h.calls.copies,[doc.prompts[0].body]);assert.equal(h.calls.inserts.length,1);
-    assert.ok(h.calls.toasts.some(t=>t.message.includes(code)&&t.message.includes('已复制完整正文')));
+    assert.deepEqual(h.calls.copies,[]);assert.equal(h.calls.inserts.length,1);
+    assert.ok(h.calls.toasts.every(t=>t.level!=='success'));
   });
 }
 test('thrown input helper latches unknown, preserves clipboard and warns',async()=>{
@@ -1786,7 +2349,7 @@ for(const receipt of [
 test('failed fallback clipboard readback never reports copied or confirmed input',async()=>{
   const h=await editorHarness(library(),false);await h.api.rebuild();await h.api.openManager();
   await h.panel().control('calibrate').emit('click');
-  h.hooks.insert=()=>({status:'rejected',code:'EXISTING_DRAFT',actionState:'not_started'});
+  h.hooks.insert=confirmedNoFocus;
   h.hooks.clipboardRead=()=> 'someone changed clipboard';
   await h.api.bar().click('p0');
   assert.ok(!h.calls.logs.some(s=>s.startsWith('CODEX_SHORTCUT_COPIED=')));
@@ -2085,10 +2648,10 @@ test('scoped follow polls only the selected process and cleans up on disable/qui
 
 
 for(const override of ['', 'com.openai.codex'])
-test('real main and insertion helper wire default Codex paste, override '+override,async()=>{
+test('real main and insertion helper wire Codex direct input, override '+override,async()=>{
   const doc=library();doc.settings.appBundleId=override;
   doc.prompts[0].body='  合成正文 😀 e\u0301\n\t尾部  ';
-  const h=await harness(doc,false);h.installCodexEditor('prefix suffix');
+  const h=await harness(doc,false,undefined,undefined,{OPENDESK_SHORTCUTS_INPUT_METHOD:'type'});h.installCodexEditor('prefix suffix');
   h.hooks.composer=()=>assert.fail('focused Codex must not rediscover through a relative hint');
   await h.api.setFollowing(true);await h.api.rebuild();const bar=h.api.bar();
   assert.equal(bar.buttons.size,2);assert.equal(bar.state.visible,true);
@@ -2106,10 +2669,39 @@ test('real main and insertion helper wire default Codex paste, override '+overri
   assert.equal(bar.buttons.get('p0').icon.text,prompt.label);assert.deepEqual(h.disk(),doc);
 });
 
+for(const scenario of ['stable','same-window focus change','window switch'])
+test('real toolbar callback copies full prompt only with stable non-text focus: '+scenario,async()=>{
+  const doc=library(),draft='原草稿 😀 不可修改';
+  doc.prompts[0].body='  合成正文 🚀 e\u0301\n\t结尾  ';
+  const h=await harness(doc,false),field=h.installCodexEditor(draft);
+  field.focused=false;
+  h.env.clipboard='previous';
+  let snapshots=0;
+  h.hooks.composer=()=>{
+    snapshots++;
+    if(scenario==='window switch')h.env.active={...h.env.active,id:'other',handle:302};
+    const textFocused=scenario==='same-window focus change'&&snapshots===2;
+    return {complete:true,truncated:false,root:{role:'window',children:[{role:'button',nativeRole:'AXButton',focused:!textFocused,children:[]},
+      {role:'textField',nativeRole:'AXTextField',focused:textFocused,children:[]}]}};
+  };
+  await h.api.setFollowing(true);await h.api.rebuild();
+  const bar=h.api.bar();assert.equal(bar.state.visible,true);
+  await bar.buttons.get('p0').callback();
+  const shouldCopy=scenario==='stable';
+  assert.deepEqual(h.calls.copies,shouldCopy?[doc.prompts[0].body]:[]);
+  assert.equal(h.env.clipboard,shouldCopy?doc.prompts[0].body:'previous');
+  assert.equal(h.env.editorText,draft);
+  assert.equal(h.calls.editorFocus,undefined);
+  assert.equal(h.calls.editorKeys,undefined);
+  assert.equal(h.calls.editorTypes,undefined);
+  assert.equal(h.calls.toasts.some(t=>t.level==='success'&&t.message==='已复制，可直接粘贴'&&t.caption===''),shouldCopy);
+});
+
 for(const inputMode of ['strict','paste'])for(const identity of ['bundle','system-path','user-path','profile-id'])
 test('real main selects Codex '+inputMode+' through '+identity+' without using plain semantics',async()=>{
   const doc=library();doc.prompts[0].body='  原样复制 😀 e\u0301\n\t  ';
-  const h=await harness(doc,false),config='/virtual/codex-candidate.json';h.installCodexEditor();
+  const draft='已有草稿 😀';
+  const h=await harness(doc,false,undefined,undefined,{OPENDESK_SHORTCUTS_INPUT_METHOD:'type'}),config='/virtual/codex-candidate.json';h.installCodexEditor(draft);
   const exePath=identity==='user-path'?'/Users/shopme/Applications/ChatGPT.app/Contents/MacOS/ChatGPT':
     identity==='profile-id'?'/fixture/Codex':'/Applications/ChatGPT.app/Contents/MacOS/ChatGPT';
   h.env.active={...codex(),exePath};
@@ -2127,9 +2719,9 @@ test('real main selects Codex '+inputMode+' through '+identity+' without using p
   assert.equal(bar.state.visible,true);assert.equal(bar.buttons.size,2);
   for(let i=0;i<2;i++)await bar.buttons.get('p0').callback();
   assert.deepEqual(h.calls.copies,inputMode==='strict'?[doc.prompts[0].body,doc.prompts[0].body]:[]);
-  assert.equal(h.calls.toasts.filter(t=>t.message?.includes('CODEX_EDITOR_UNQUALIFIED')).length,inputMode==='strict'?2:0);
+  assert.equal(h.calls.toasts.filter(t=>t.level==='success'&&t.message==='已复制，可直接粘贴').length,inputMode==='strict'?2:0);
   assert.equal(h.calls.logs.some(s=>s.includes('"status":"inserted"')),inputMode==='paste');
-  assert.equal(h.env.editorText,inputMode==='paste'?doc.prompts[0].body.repeat(2):'');
+  assert.equal(h.env.editorText,draft+(inputMode==='paste'?doc.prompts[0].body.repeat(2):''));
   assert.equal(!!h.calls.editorFinds?.length,inputMode==='paste');
   assert.deepEqual(h.disk(),doc);
   await h.api.openManager();const manager=h.panel();
@@ -2139,7 +2731,7 @@ test('real main selects Codex '+inputMode+' through '+identity+' without using p
     await manager.control('calibrate').emit('click');
     assert.equal(manager.state.visible,true);assert.equal(h.api.state().composerSample,null);
     assert.ok(h.calls.toasts.some(t=>t.level==='error'&&t.message?.includes('Codex 输入区尚未资格化')));
-  }else assert.match(manager.control('deliveryMode').state.text,/不发送/);
+  }else assert.match(manager.control('deliveryMode').state.text,/有焦点的目标框.*无输入焦点时复制/);
 });
 
 test('real main latches uncertain Codex paste globally and never copies over pending input',async()=>{
@@ -2296,27 +2888,40 @@ test('calibrated composer expires when switching '+replacement+' instead of hidi
   assert.equal(h.calls.liveInserterOptions.at(-1).expectedWindow.id,next.id);
 });
 
-for(const replacement of ['application','window','title'])
-test('a click reselects the foreground '+replacement+' before a delayed follow notification',async()=>{
+for(const scoped of [false,true])for(const replacement of ['application','window','title'])
+test('a stale OpenCode toolbar click rejects a changed '+replacement+' (scoped '+scoped+')',async()=>{
   const h=await harness(library(),false),config='/virtual/click-switch.json';
-  const first=codex(),next={...codex(),id:replacement==='title'?first.id:'mac:202:502',
+  const first={...codex(),exePath:'/Applications/OpenCode.app/Contents/MacOS/OpenCode'};
+  const next={...first,id:replacement==='title'?first.id:'mac:202:502',
     handle:replacement==='title'?first.handle:502,title:'Changed conversation',
     pid:replacement==='application'?202:101,
-    exePath:replacement==='application'?'/fixture/OpenCode':first.exePath};
-  h.files.set(config,JSON.stringify({schemaVersion:1,scopes:[
-    {pid:101,exePath:first.exePath,profile:'codex'},
-    ...(replacement==='application'?[{pid:202,exePath:next.exePath,profile:'opencode'}]:[]),
-  ]}));
-  h.executionEnv.OPENDESK_SHORTCUTS_TARGET_CONFIG=config;
-  h.hooks.forbidGlobal=true;
+    exePath:replacement==='application'?'/Applications/ChatGPT.app/Contents/MacOS/ChatGPT':first.exePath};
+  h.env.active=first;
+  if(scoped){
+    h.files.set(config,JSON.stringify({schemaVersion:1,scopes:[
+      {pid:101,exePath:first.exePath,profile:'opencode'},
+      ...(replacement==='application'?[{pid:202,exePath:next.exePath,profile:'codex'}]:[]),
+    ]}));
+    h.executionEnv.OPENDESK_SHORTCUTS_TARGET_CONFIG=config;
+    h.hooks.forbidGlobal=true;
+  }else h.hooks.appGet=({bundleId})=>{
+    const pid=bundleId==='ai.opencode.desktop'?101:bundleId==='com.openai.codex'&&replacement==='application'?202:0;
+    return pid?{identity:{kind:'bundleId',value:bundleId},pids:[pid],instances:[{pid}]}:null;
+  };
   h.hooks.scoped=scope=>scope.pid===h.env.active?.pid?clone(h.env.active):null;
   await h.api.setFollowing(true);await h.api.rebuild();
+  assert.equal(h.api.bar().state.visible,true);
   h.env.active=next;
+  await h.api.bar().click('p0');
+  assert.deepEqual(h.calls.inserts,[]);
+  assert.deepEqual(h.calls.copies,[]);
+  assert.ok(h.calls.logs.some(s=>s.includes('"code":"TARGET_CHANGED"')&&s.includes('"actionState":"not_started"')));
+  await new Promise(resolve=>setImmediate(resolve));await h.api.sync();
   h.hooks.insert=()=>{
     const options=h.calls.liveInserterOptions.at(-1);
     assert.equal(options.expectedWindow.id,next.id);
     assert.equal(options.expectedWindow.title,next.title);
-    assert.equal(options.editorModel,replacement==='application'?'opencode':'codex');
+    assert.equal(options.editorModel,replacement==='application'?'codex':'opencode');
     return {status:'inserted',verified:true,actionState:'acknowledged'};
   };
   await h.api.bar().click('p0');
@@ -2326,7 +2931,7 @@ test('a click reselects the foreground '+replacement+' before a delayed follow n
 
 for(const scoped of [false,true])
 test('three simultaneous apps and two windows each route real insertion independently, scoped '+scoped,async()=>{
-  const h=await harness(library(),false),apps=[
+  const h=await harness(library(),false,undefined,undefined,{OPENDESK_SHORTCUTS_INPUT_METHOD:'type'}),apps=[
     {model:'codex',bundleId:'com.openai.codex',path:'/Applications/ChatGPT.app/Contents/MacOS/ChatGPT'},
     {model:'claude-code',bundleId:'com.anthropic.claudefordesktop',path:'/Applications/Claude.app/Contents/MacOS/Claude'},
     {model:'opencode',bundleId:'ai.opencode.desktop',path:'/Applications/OpenCode.app/Contents/MacOS/OpenCode'},
@@ -2354,10 +2959,10 @@ test('three simultaneous apps and two windows each route real insertion independ
   };
   await h.api.setFollowing(true);await h.api.rebuild();const bar=h.api.bar();
   const counts=new Map();
-  // Both notification-first and click-before-notification paths, including return.
-  for(const [index,win] of [...windows,windows[0],windows[2],windows[4]].entries()){
+  // Route through each window only after the toolbar has confirmed its position.
+  for(const win of [...windows,windows[0],windows[2],windows[4]]){
     h.env.active=win;
-    if(index%2===0)await h.api.sync();
+    await h.api.sync();
     await bar.click('p0');await new Promise(resolve=>setImmediate(resolve));await h.api.sync();
     counts.set(win.id,(counts.get(win.id)||0)+1);
     assert.equal(bar.state.visible,true);
@@ -2376,17 +2981,18 @@ test('three simultaneous apps and two windows each route real insertion independ
   assert.ok(Array.from(refs.values()).every(ref=>ref.released),'all window-bound refs released');
 });
 
-test('foreground reselection errors are not started and do not latch later qualified input',async()=>{
-  const h=await harness(library(),false),config='/virtual/reselection-error.json';
+test('foreground reselection errors preserve the clipboard and do not latch later paste input',async()=>{
+  const h=await harness(library(),false,undefined,undefined,{OPENDESK_SHORTCUTS_INPUT_METHOD:'paste'}),config='/virtual/reselection-error.json';
   h.files.set(config,JSON.stringify({schemaVersion:1,scope:{pid:101,exePath:codex().exePath,profile:'codex'}}));
   h.executionEnv.OPENDESK_SHORTCUTS_TARGET_CONFIG=config;
   await h.api.setFollowing(true);await h.api.rebuild();
   h.hooks.scoped=()=>{throw error('TIMEOUT');};await h.api.bar().click('p0');
-  assert.deepEqual(h.calls.inserts,[]);assert.deepEqual(h.calls.copies,[prompt.body]);
+  assert.deepEqual(h.calls.inserts,[]);assert.deepEqual(h.calls.copies,[]);
   assert.ok(h.calls.logs.some(s=>s.includes('"code":"TIMEOUT","actionState":"not_started"')));
   delete h.hooks.scoped;
   h.hooks.insert=()=>({status:'inserted',verified:true,actionState:'acknowledged'});
   await h.api.bar().click('p0');assert.equal(h.calls.inserts.length,1);
+  assert.equal(h.calls.liveInserterOptions.at(-1).inputMethod,'paste');
 });
 
 test('automatic app qualification completing after follow is disabled cannot revive a cached target',async()=>{
@@ -2444,6 +3050,17 @@ async function claudeHarness() {
   await h.api.setFollowing(true);await h.api.rebuild();
   return h;
 }
+async function macMenuClaudeHarness(){
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true});
+  h.env.active={...codex(),title:'Claude',exePath:'/Applications/Claude.app/Contents/MacOS/Claude'};
+  h.env.applications=[{bundleId:'com.anthropic.claudefordesktop'}];
+  h.env.group={identity:{kind:'bundleId',value:'com.anthropic.claudefordesktop'},pids:[h.env.active.pid]};
+  h.hooks.windowPlatform='darwin';h.hooks.scoped=()=>clone(h.env.active);
+  h.hooks.composer=()=>claudeCodeTree(h.env.active);
+  await h.api.main();
+  assert.equal(h.api.bar().state.visible,true);
+  return h;
+}
 test('Claude Code scene controls visibility and uses the measured pane above the composer',async()=>{
   const h=await claudeHarness(),bar=h.api.bar(),win=h.env.active;
   assert.equal(bar.state.visible,true);
@@ -2498,7 +3115,7 @@ test('Claude read-only check uses its qualified deep selector instead of pointer
   assert.equal(h.calls.discovers[0].maxDepth,64);
   assert.equal(h.calls.discovers[0].editorSelector.name,'Prompt');
   assert.equal(h.api.bar().state.visible,true);
-  assert.ok(h.calls.toasts.some(t=>t.message?.includes('追加并读回，不会发送')||t.text?.includes('追加并读回，不会发送')));
+  assert.ok(h.calls.toasts.some(t=>t.message?.includes('目标框有焦点时才会写入')||t.text?.includes('目标框有焦点时才会写入')));
 });
 
 
@@ -2712,6 +3329,74 @@ test('a focus hint hides an actual replacement before its slow scene read',async
   assert.equal(bar.state.visible,true);
 });
 
+test('default focus observation hides the old toolbar while an earlier scene read is held',async()=>{
+  const h=await harness(library(),false),bundleId='com.anthropic.claudefordesktop';
+  h.env.active={...codex(),title:'Claude',exePath:'/Applications/Claude.app/Contents/MacOS/Claude'};
+  h.env.applications=[{bundleId}];
+  h.env.group={identity:{kind:'bundleId',value:bundleId},pids:[101],instances:[{pid:101}]};
+  h.hooks.scoped=scope=>scope.pid===h.env.active?.pid&&scope.exePath===h.env.active.exePath?clone(h.env.active):null;
+  h.hooks.composer=()=>claudeCodeTree(h.env.active);
+  await h.api.setFollowing(true);await h.api.rebuild();
+  const bar=h.api.bar(),old=clone(h.env.active);
+  assert.equal(bar.state.visible,true);
+  let enter,release;
+  const ready=new Promise(resolve=>{enter=resolve;}),held=new Promise(resolve=>{release=resolve;});
+  h.hooks.composer=async()=>{enter();await held;return claudeCodeTree(old);};
+  const pending=h.api.sync();await ready;
+  h.env.active={...codex(),pid:303,handle:903,id:'mac:303:903',exePath:'/fixture/Unrelated'};
+  await h.events.get('window.focused')[0]({data:{window:old}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(bar.state.visible,false,'authoritative focus change must not wait for scene qualification');
+  release();await pending;
+  assert.equal(bar.state.visible,false,'late scene cannot restore the old toolbar');
+});
+
+test('a burst of native move hints retains the first pending frame deadline',async()=>{
+  const h=await claudeHarness();h.installWatcher();await h.api.setFollowing(true);
+  const notify=h.watchers.get(101);
+  notify({reasons:['window-moved'],active:true,sequence:1});
+  const next=h.timers.keys().next().value;
+  assert.equal(h.timerDelays.get(next),16);
+  for(let sequence=2;sequence<=12;sequence++)notify({reasons:['window-moved'],active:true,sequence});
+  assert.deepEqual(Array.from(h.timers.keys()),[next],'ongoing drag must not postpone the frame indefinitely');
+});
+
+test('superseded native hints cannot hide a newer verified toolbar',async()=>{
+  const h=await claudeHarness();h.installWatcher();await h.api.setFollowing(true);
+  const notify=h.watchers.get(101),bar=h.api.bar(),hides=h.calls.hides.length;
+  notify({reasons:['app-activated'],active:true,sequence:10});
+  notify({reasons:['app-deactivated'],active:false,sequence:9});
+  notify({reasons:['app-deactivated'],active:false,sequence:10});
+  assert.equal(bar.state.visible,true);assert.equal(h.calls.hides.length,hides);
+});
+
+test('an expired explicit process scope does not bind a recycled PID at the same executable',async()=>{
+  const h=await claudeHarness();h.installWatcher();await h.api.setFollowing(true);
+  const bar=h.api.bar();
+  h.watchers.get(101)({reasons:['target-invalidated'],active:false,sequence:1});
+  h.env.active={...h.env.active,id:'mac:101:608',handle:608};
+  await h.api.sync();
+  assert.equal(bar.state.visible,false);
+  await h.api.setFollowing(true);
+  assert.equal(bar.state.visible,true,'explicit scope reload permits a fresh observation');
+});
+
+test('a native show that settles after a default focus loss cannot restore the old toolbar',async()=>{
+  const h=await harness();await h.api.setFollowing(true);await h.api.rebuild();
+  const bar=h.api.bar();
+  bar.state.visible=bar.state.onScreen=false;
+  let entered,release;
+  const ready=new Promise(resolve=>{entered=resolve;}),held=new Promise(resolve=>{release=resolve;});
+  const nativeShow=bar.show;
+  bar.show=async()=>{entered();await held;return nativeShow();};
+  const pending=h.api.sync();await ready;
+  h.env.active=null;
+  await h.events.get('window.focused')[0]({});
+  assert.equal(bar.state.visible,false);
+  release();await pending;
+  assert.equal(bar.state.visible,false,'visibility must be reconciled after the older command settles');
+});
+
 test('a layout hint rejects a changed Code page and does not reuse a held scene result',async()=>{
   const h=await claudeHarness();h.installWatcher();await h.api.setFollowing(true);
   const bar=h.api.bar(),old=clone(h.env.active);let enter,release,first=true;
@@ -2808,6 +3493,278 @@ test('a late native show completion cannot hide a newer detached visibility owne
   assert.equal(bar.state.visible,true);assert.equal(h.calls.hides.length,hides);
 });
 
+test('manager cannot become visible ahead of an outstanding toolbar show',async()=>{
+  const h=await claudeHarness(),bar=h.api.bar();bar.state.visible=false;bar.state.onScreen=false;
+  let enter,release;
+  const ready=new Promise(resolve=>{enter=resolve;}),held=new Promise(resolve=>{release=resolve;});
+  h.hooks.beforeShow=async panel=>{if(panel===bar){enter();await held;}};
+  h.hooks.show=panel=>{if(panel!==bar)assert.equal(bar.state.visible,false,'manager presentation must follow the last toolbar hide');};
+  const placement=h.api.sync();await ready;
+  const manager=h.api.openManager();await new Promise(resolve=>setImmediate(resolve));
+  const managerWonEarly=h.api.manager()?.state.visible===true;
+  release();await Promise.all([placement,manager]);
+  assert.equal(managerWonEarly,false);
+  assert.equal(h.api.manager().state.visible,true);assert.equal(bar.state.visible,false);
+});
+
+for(const scoped of [false,true])test((scoped?'scoped':'default')+' identity observation bypasses a held translation',async()=>{
+  const h=scoped?await claudeHarness():await harness(library(),false);
+  if(!scoped){await h.api.setFollowing(true);await h.api.rebuild();}
+  const bar=h.api.bar();assert.equal(bar.state.visible,true);
+  let enter,release,first=true;
+  const ready=new Promise(resolve=>{enter=resolve;}),held=new Promise(resolve=>{release=resolve;});
+  h.hooks.move=async(panel,x,y)=>{if(first){first=false;enter();await held;}
+    Object.assign(panel.state.bounds,{x,y});};
+  const guard=()=>{const [id,callback]=h.timers.entries().next().value;h.timers.delete(id);return callback();};
+  const event=type=>Promise.all(h.events.get(type).map(handler=>handler({})));
+  h.env.active.x+=40;
+  const movement=scoped?guard():event('window.moved');await ready;
+  h.env.active={...h.env.active,id:'mac:101:502',handle:502,x:h.env.active.x+150};
+  const switched=scoped?guard():event('window.focused');
+  await new Promise(resolve=>setImmediate(resolve));
+  const hiddenBeforeOldMoveReturns=!bar.state.visible;
+  release();await Promise.all([movement,switched]);await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(hiddenBeforeOldMoveReturns,true,'the old frame stays hidden while the stale native mutation settles');
+  assert.equal(bar.state.visible,true);
+  assert.equal(bar.state.bounds.x,h.env.active.x+(scoped?304:316));
+});
+
+test('default guard hides a followed toolbar when polling Events emits no focus-loss hint',async()=>{
+  const h=await harness(library(),false);await h.api.setFollowing(true);await h.api.rebuild();
+  const bar=h.api.bar();assert.equal(bar.state.visible,true);
+  const timer=Array.from(h.timers).find(([id])=>h.timerDelays.get(id)===250);
+  assert.ok(timer,'a bounded independent guard must exist');
+  h.env.active=null;
+  h.timers.delete(timer[0]);await timer[1]();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(bar.state.visible,false);
+});
+
+test('default follow recovers from an absent target without waiting for an Events hint',async()=>{
+  const h=await harness(library(),false),target=clone(h.env.active);
+  h.env.active=null;
+  await h.api.setFollowing(true);await h.api.rebuild();
+  const bar=h.api.bar();assert.equal(bar.state.visible,false);
+  h.env.active=target;
+  const [id,fn]=Array.from(h.timers).find(([id])=>h.timerDelays.get(id)===250);
+  h.timers.delete(id);await fn();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(bar.state.visible,true,'an independent guard must find a new target even while hidden');
+});
+
+for(const scoped of [false,true])test((scoped?'scoped':'default')+' stalled foreground read expires the bound frame',async()=>{
+  const h=scoped?await claudeHarness():await harness(library(),false);
+  if(!scoped){await h.api.setFollowing(true);await h.api.rebuild();}
+  const bar=h.api.bar(),tick=ms=>{
+    const [id,fn]=Array.from(h.timers).find(([id])=>h.timerDelays.get(id)===ms);
+    h.timers.delete(id);return fn();
+  };
+  let enter,release;
+  const ready=new Promise(resolve=>{enter=resolve;}),held=new Promise(resolve=>{release=resolve;});
+  const old=clone(h.env.active);
+  h.hooks[scoped?'scoped':'active']=async()=>{enter();await held;return old;};
+  const read=tick(250);await ready;
+  await tick(scoped?600:400);
+  assert.equal(bar.state.visible,false);
+  release();await read;
+  assert.equal(bar.state.visible,false,'an expired snapshot cannot reattach the frame');
+});
+
+for(const scoped of [false,true])test((scoped?'scoped':'default')+' foreground timeout admits a fresh observation before the old read returns',async()=>{
+  const h=scoped?await claudeHarness():await harness(library(),false);
+  if(!scoped){await h.api.setFollowing(true);await h.api.rebuild();}
+  const tick=ms=>{
+    const entry=Array.from(h.timers).find(([id])=>h.timerDelays.get(id)===ms);
+    if(!entry)return;
+    const [id,fn]=entry;h.timers.delete(id);return fn();
+  };
+  const bar=h.api.bar(),old=clone(h.env.active);
+  let enter,release,first=true;
+  const ready=new Promise(resolve=>{enter=resolve;}),held=new Promise(resolve=>{release=resolve;});
+  h.hooks[scoped?'scoped':'active']=async()=>{
+    if(first){first=false;enter();await held;return old;}
+    return clone(h.env.active);
+  };
+  const read=tick(250);await ready;
+  await tick(scoped?600:400);await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(bar.state.visible,false);
+  h.env.active={...old,id:'mac:101:502',handle:502,x:old.x+180};
+  await tick(250);await new Promise(resolve=>setImmediate(resolve));
+  const visibleBeforeRelease=bar.state.visible;
+  const xBeforeRelease=bar.state.bounds.x;
+  release();await read;await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(visibleBeforeRelease,true,'a still-running old read must not block recovery');
+  assert.equal(xBeforeRelease,h.env.active.x+(scoped?304:316));
+  assert.equal(bar.state.bounds.x,xBeforeRelease,'late completion cannot restore the old window');
+});
+
+test('foreground watchdog does not build a queue of native reads during an extended stall',async()=>{
+  const h=await harness(library(),false);
+  await h.api.setFollowing(true);await h.api.rebuild();
+  const tick=ms=>{
+    const entry=Array.from(h.timers).find(([id])=>h.timerDelays.get(id)===ms);
+    if(!entry)return;
+    const [id,fn]=entry;h.timers.delete(id);return fn();
+  };
+  const bar=h.api.bar(),old=clone(h.env.active),releases=[];
+  h.hooks.active=()=>new Promise(resolve=>releases.push(resolve));
+  const held=[];
+  for(let i=0;i<4;i++){
+    held.push(tick(250));
+    await tick(400);await new Promise(resolve=>setImmediate(resolve));
+  }
+  assert.equal(releases.length,2,'bound uncancellable native reads across watchdog timeouts');
+  assert.equal(bar.state.visible,false);
+  releases[0](old);await new Promise(resolve=>setImmediate(resolve));
+  h.env.active={...old,id:'mac:101:502',handle:502,x:old.x+180};
+  delete h.hooks.active;
+  await tick(250);await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(bar.state.bounds.x,h.env.active.x+316);
+  assert.equal(bar.state.visible,true);
+  releases[1](old);await Promise.all(held);
+});
+
+test('an aging Code scene does not block the first pure translation',async()=>{
+  const h=await claudeHarness(),bar=h.api.bar();
+  const before=clone(bar.state.bounds),hides=h.calls.hides.length;
+  h.env.now=h.api.state().sceneVerifiedAt+1001;h.env.active.x+=40;
+  let enter,release;
+  const ready=new Promise(resolve=>{enter=resolve;}),held=new Promise(resolve=>{release=resolve;});
+  h.hooks.composer=async()=>{enter();await held;return claudeCodeTree(h.env.active);};
+  const [id,callback]=h.timers.entries().next().value;h.timers.delete(id);await callback();await ready;
+  assert.equal(bar.state.visible,true);assert.equal(bar.state.bounds.x,before.x+40);
+  assert.equal(h.calls.hides.length,hides);
+  release();await new Promise(resolve=>setImmediate(resolve));
+});
+
+test('a stalled scoped host state read does not stop foreground loss checks',async()=>{
+  const h=await claudeHarness(),bar=h.api.bar();
+  const tick=()=>{
+    const entry=Array.from(h.timers).find(([id])=>h.timerDelays.get(id)===250);
+    if(!entry)return;
+    h.timers.delete(entry[0]);return entry[1]();
+  };
+  const getState=bar.getState;
+  let enter,release,first=true;
+  const ready=new Promise(resolve=>{enter=resolve;}),held=new Promise(resolve=>{release=resolve;});
+  bar.getState=async()=>{if(first){first=false;enter();await held;}return getState();};
+  const stalled=tick();await ready;
+  h.env.active=null;
+  await tick();await new Promise(resolve=>setImmediate(resolve));
+  const hiddenBeforeRelease=!bar.state.visible;
+  release();await stalled;
+  assert.equal(hiddenBeforeRelease,true,'the foreground guard must keep running while host state is pending');
+});
+
+test('repeated foreground invalidations share a held toolbar hide',async()=>{
+  const h=await harness(library(),false);await h.api.setFollowing(true);await h.api.rebuild();
+  const bar=h.api.bar(),original=clone(h.env.active),hide=bar.hide;
+  let release,requests=0;
+  const held=new Promise(resolve=>{release=resolve;});
+  bar.hide=async()=>{requests++;if(requests===1)await held;return hide();};
+  const handler=h.events.get('window.focused')[0];
+  for(let i=0;i<8;i++){
+    const handle=710+i%2;
+    h.env.active={...original,id:'mac:101:'+handle,handle,x:original.x+40*(i+1)};
+    await handler({});
+  }
+  const queuedWhileHeld=requests;
+  release();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(queuedWhileHeld,1,'a slow host must not receive a hide for each obsolete owner');
+  assert.equal(bar.state.visible,true);
+  assert.equal(bar.state.bounds.x,h.env.active.x+316);
+});
+
+test('a stale show completing during a held hide needs a second hide before reusing the toolbar',async()=>{
+  const h=await harness(library(),false);await h.api.setFollowing(true);await h.api.rebuild();
+  const bar=h.api.bar(),hide=bar.hide,getState=bar.getState;
+  await hide();
+  let enterShow,releaseShow,releaseHide,requests=0;
+  const showing=new Promise(resolve=>{enterShow=resolve;}),showHeld=new Promise(resolve=>{releaseShow=resolve;});
+  const hideHeld=new Promise(resolve=>{releaseHide=resolve;});
+  h.hooks.beforeShow=async()=>{enterShow();await showHeld;};
+  bar.hide=async()=>{requests++;const state=await hide();if(requests===1)await hideHeld;return state;};
+  const placement=h.api.sync();await showing;
+  h.env.active=null;await h.events.get('window.focused')[0]({});
+  releaseShow();await new Promise(resolve=>setImmediate(resolve));
+  const submittedWhileHeld=requests;
+  const visibleReadbacks=[];
+  bar.getState=async()=>{const state=await getState();visibleReadbacks.push(state.visible);return state;};
+  releaseHide();await placement;
+  assert.equal(submittedWhileHeld,1,'serialize the follow-up hide behind the outstanding host request');
+  assert.equal(requests,2);
+  assert.equal(bar.state.visible,false);
+  assert.equal(visibleReadbacks.includes(true),false,'placement must wait for the hide that revokes the late show');
+});
+
+for(const scoped of [false,true])test(
+  (scoped?'scoped':'default')+' invalidation retries one transient hide failure without another focus change',async()=>{
+  const h=scoped?await claudeHarness():await harness(library(),false);
+  if(!scoped){await h.api.setFollowing(true);await h.api.rebuild();}
+  const bar=h.api.bar(),hide=bar.hide;
+  let requests=0;
+  bar.hide=async()=>{if(++requests===1)throw error('BACKEND_FAILED');return hide();};
+  h.env.active=null;
+  if(scoped){
+    const [id,tick]=Array.from(h.timers).find(([key])=>h.timerDelays.get(key)===250);
+    h.timers.delete(id);await tick();
+  }else await h.events.get('window.focused')[0]({});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(requests,2);
+  assert.equal(bar.state.visible,false);
+  assert.ok(h.calls.logs.some(l=>l.includes('BACKEND_FAILED')),'retain the transient error');
+});
+
+test('opening the manager shares the outstanding follow hide',async()=>{
+  const h=await harness(library(),false);await h.api.setFollowing(true);await h.api.rebuild();
+  const bar=h.api.bar(),hide=bar.hide;
+  let release,requests=0;
+  const held=new Promise(resolve=>{release=resolve;});
+  bar.hide=async()=>{if(++requests===1)await held;return hide();};
+  h.env.active=null;await h.events.get('window.focused')[0]({});
+  const opened=h.api.openManager();
+  await new Promise(resolve=>setImmediate(resolve));
+  const managerBeforeHide=h.api.manager(),submittedWhileHeld=requests;
+  release();await opened;
+  assert.equal(managerBeforeHide,null);
+  assert.equal(submittedWhileHeld,1);
+  assert.equal(requests,1);
+  assert.equal(bar.state.visible,false);
+  assert.equal(h.api.manager().state.visible,true);
+});
+
+test('persistent hide rejection stops placement and a later manager click can retry',async()=>{
+  const h=await harness(library(),false);await h.api.setFollowing(true);await h.api.rebuild();
+  const bar=h.api.bar(),initial=clone(bar.state.bounds),hide=bar.hide,old=h.env.active;
+  let requests=0,backendUnavailable=true;
+  bar.hide=async()=>{requests++;if(backendUnavailable)throw error('BACKEND_FAILED');return hide();};
+  const front=h.events.get('window.focused')[0];
+  h.env.active=null;await front({});await new Promise(resolve=>setImmediate(resolve));
+  h.env.active={...old,id:'mac:101:509',handle:509,x:old.x+100};
+  await front({});await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(requests,2,'guard and placement cannot spin on a rejecting host');
+  assert.deepEqual(bar.state.bounds,initial,'a received hide error cannot authorize a new frame');
+  backendUnavailable=false;
+  await h.api.openManager();
+  assert.equal(requests,3);
+  assert.equal(bar.state.visible,false);
+  assert.equal(h.api.manager().state.visible,true);
+});
+
+for(const menu of [false,true])test(
+  (menu?'menu reveal':'direct sync')+' does not fall back to a visible frame after terminal hide rejection',async()=>{
+  const h=menu?await harness(library(),null,undefined,undefined,{}, {hostManaged:true}):await harness(library(),false);
+  if(menu)await h.api.main();
+  else{await h.api.setFollowing(true);await h.api.rebuild();}
+  const bar=h.api.bar();
+  let hides=0,placements=0;
+  bar.hide=async()=>{hides++;throw error('BACKEND_FAILED');};
+  bar.setPlacement=async()=>{placements++;};
+  assert.equal(bar.state.visible,true);
+  h.env.active=null;
+  if(menu)await h.api.reveal();else await h.api.sync();
+  assert.equal(hides,2,'do not bypass the bounded hide sequence');
+  assert.equal(placements,0,'a failed hide must preclude detached placement');
+});
+
 test('another configured process focus hint does not dirty or hide the current owner',async()=>{
   const h=await claudeHarness(),config=h.executionEnv.OPENDESK_SHORTCUTS_TARGET_CONFIG;
   const value=JSON.parse(h.files.get(config));value.scopes=[value.scope,
@@ -2819,9 +3776,15 @@ test('another configured process focus hint does not dirty or hide the current o
   assert.equal(h.api.bar().state.visible,true);
 });
 
-test('unsupported native watch falls back and native close never recreates the toolbar',async()=>{
+test('a scope without a native lifetime watch fails closed and native close never recreates the toolbar',async()=>{
   const h=await claudeHarness();h.installWatcher();h.hooks.watch=()=>{throw error('NOT_SUPPORTED');};
-  await h.api.setFollowing(true);assert.ok(h.calls.logs.some(s=>s.includes('"backend":"polling"')));
+  await h.api.setFollowing(true);assert.equal(h.api.bar().state.visible,false);
+  let scopedReads=0;
+  h.hooks.scoped=()=>{scopedReads++;return clone(h.env.active);};
+  h.env.active={...h.env.active,id:'mac:101:608',handle:608};
+  const [degraded,tick]=h.timers.entries().next().value;h.timers.delete(degraded);await tick();
+  assert.equal(scopedReads,0,'bare PID and executable do not establish a process lifetime');
+  assert.equal(h.api.bar().state.visible,false);
   assert.ok(h.timers.size);delete h.hooks.watch;
   await h.api.setFollowing(true);const bar=h.api.bar();await bar.close();
   const count=h.panels.length;h.watchers.get(101)({reasons:['app-active-changed'],active:true});
@@ -2866,7 +3829,7 @@ test('scoped foreground guard hides during a held scene read and discards its la
   assert.equal(bar.state.visible,false,'late Code result cannot show an obsolete toolbar');
 });
 
-test('scoped geometry replacement cancels an old scene before any toolbar move',async()=>{
+test('scoped geometry replacement places the new frame before an obsolete AX read returns',async()=>{
   const h=await claudeHarness(),bar=h.api.bar();let entered,release,first=true;
   const ready=new Promise(resolve=>{entered=resolve;});
   const held=new Promise(resolve=>{release=resolve;});
@@ -2875,7 +3838,10 @@ test('scoped geometry replacement cancels an old scene before any toolbar move',
     return claudeCodeTree(h.env.active);};
   const pending=h.api.sync();await ready;h.env.active.x+=40;
   const [id,callback]=h.timers.entries().next().value;h.timers.delete(id);await callback();
-  assert.equal(bar.state.visible,false);release();await pending;
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(bar.state.visible,true,'a revoked read must not block a newly qualified frame');
+  assert.equal(bar.state.bounds.x,h.env.active.x+304);
+  release();await pending;await new Promise(resolve=>setImmediate(resolve));
   assert.equal(bar.state.visible,true);assert.equal(bar.state.bounds.x,h.env.active.x+304);
   assert.ok(h.calls.moves.slice(moves).every(m=>m.x===h.env.active.x+304));
 });
@@ -3101,13 +4067,14 @@ test('confirmed clicks share one busy gate and resume without notification or cl
 
 for(const result of [
   {status:'rejected',code:'MISSING_FIELD',actionState:'not_started'},
+  noFocusReceipt,
   {status:'inserted',code:'TEXT_OBSERVED',verified:false,actionState:'acknowledged'},
   {status:'blocked',code:'READBACK_MISMATCH',actionState:'unknown'},
 ])test('notification failure cannot copy again or repeat input '+result.code,async()=>{
   const h=await editorHarness(library(),false);await h.api.rebuild();await h.api.openManager();
   await h.panel().control('calibrate').emit('click');
   h.calls.toasts.length=0;
-  h.hooks.insert=()=>result;h.hooks.toast=async()=>{throw error('NOTIFY_FAILED');};
+  h.hooks.insert=result===noFocusReceipt?confirmedNoFocus:()=>result;h.hooks.toast=async()=>{throw error('NOTIFY_FAILED');};
   h.hooks.noticeUpdate=async()=>{throw error('NOTIFY_FAILED');};
   await h.api.bar().click('p0');
   assert.equal(h.calls.inserts.length,1);
@@ -3118,13 +4085,13 @@ for(const result of [
 test('fallback copy exception never claims copied and a later click remains usable',async()=>{
   const h=await editorHarness(library(),false);await h.api.rebuild();await h.api.openManager();
   await h.panel().control('calibrate').emit('click');
-  h.hooks.insert=()=>({status:'rejected',code:'MISSING_FIELD',actionState:'not_started'});
+  h.hooks.insert=confirmedNoFocus;
   h.hooks.copy=()=>{throw error('CLIPBOARD_FAILED');};
   await h.api.bar().click('p0');
-  assert.equal(h.calls.toasts.some(t=>t.message.includes('已复制完整正文')),false);
+  assert.equal(h.calls.toasts.some(t=>t.level==='success'),false);
   assert.ok(h.calls.toasts.some(t=>t.level==='error'&&t.message.includes('全文复制未确认')));
   delete h.hooks.copy;await h.api.bar().click('p0');
   assert.equal(h.calls.inserts.length,2);assert.equal(h.env.clipboard,prompt.body);
-  const toast=h.calls.toasts.find(t=>t.message.includes('未写入，已复制完整正文'));
+  const toast=h.calls.toasts.find(t=>t.level==='success'&&t.message==='已复制，可直接粘贴');
   assert.deepEqual(toast.position,{mode:'anchor',horizontal:'right',vertical:'bottom',margin:24,display:'active'});
 });

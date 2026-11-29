@@ -16,7 +16,7 @@ order: 210
 
 | 方法 | 用途 |
 | --- | --- |
-| `automation.app.onAction(handler)` | 接收当前 App Shell 分发的 Tray/Menu、activation 与 second-instance action。 |
+| `automation.app.onAction(handler, options?)` | 接收当前 App Shell action，可选接管用户退出请求。 |
 | `automation.app.updateMenuItem(id, patch)` | 更新 Manifest 中一个已经存在的菜单项显示状态。 |
 | `automation.app.quit()` | 请求当前 App Mode 应用沿统一 Execution 生命周期退出。 |
 | `automation.app.getCapabilities()` | 可选的 execution-context / capability 探测；主要用于共享代码和兼容性判断。 |
@@ -91,6 +91,7 @@ Manifest 中：
 ```ts
 automation.app.onAction(
   handler: (event: OpenDeskAppActionEvent) => void | Promise<void>,
+  options?: { guardQuit?: boolean },
 ): () => void;
 ```
 
@@ -99,6 +100,7 @@ automation.app.onAction(
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `handler` | `(event) => void \| Promise<void>` | 是 | 无 | 当前 Runtime 的 action handler。 |
+| `options.guardQuit` | `boolean` | 否 | `false` | 由此 handler 决定是否响应原生退出请求。每个 Execution 最多注册一个退出守卫。 |
 
 当前 `event` 至少包含：
 
@@ -109,7 +111,7 @@ interface OpenDeskAppActionEvent {
 }
 ```
 
-当前 source 包括 `tray-primary`、`tray-menu`、`second-instance` 与 `app-activation`。
+当前 source 包括 `tray-primary`、`tray-menu`、`second-instance`、`app-activation`，以及 macOS 退出守卫的 `window-menu`。
 
 **返回值**
 
@@ -119,8 +121,9 @@ interface OpenDeskAppActionEvent {
 
 - Handler 按注册顺序进入当前 Execution 的事件循环；不会为一个 Tray/Menu action 创建新的 Runtime。
 - Handler 返回 Promise 时 Runtime 会观察 rejection；同步抛错或 Promise rejection 进入当前 execution 的异步错误处理。
+- 注册 `guardQuit: true` 后，从原生状态菜单退出，或在 macOS 从窗口的应用菜单、⌘Q、Dock 退出时，仅向该守卫分发 `app.quit-requested`。应用继续运行；守卫可以先确认或保存草稿，之后用 `automation.app.quit()` 明确退出。回调返回或报错本身不会退出。取消订阅移除守卫。强制退出、系统终止和进程崩溃不受守卫承诺保护。
 - shutdown 开始后拒绝新的 listener，尚未进入 Runtime 的待分发 action 会停止继续进入业务代码。
-- 非函数参数抛 `INVALID_ARGUMENT`。
+- 非函数 handler、无效 options 或重复注册退出守卫抛 `INVALID_ARGUMENT`。
 - 非 App Mode execution 抛 `APP_MODE_DISABLED`。
 - 应用已进入退出阶段时抛 `APP_QUITTING`。
 
@@ -210,7 +213,7 @@ automation.app.quit(): Promise<void>;
 
 **行为与错误**
 
-- quit 请求是幂等的；它不启动另一个进程来“关闭当前应用”。
+- quit 请求是幂等的；它不启动另一个进程来“关闭当前应用”，也不会触发退出守卫。
 - 退出开始后不应再注册 action handler、更新菜单或启动新的业务工作。
 - App Shell、Custom UI、Tray/Menu、single-instance lease 和当前 Execution 沿统一生命周期释放；平台具体 teardown 顺序属于架构实现，不在 API Reference 展开。
 - 非 App Mode execution 返回/抛出 `APP_MODE_DISABLED`。
@@ -253,7 +256,8 @@ App Mode 中返回当前 App Shell / package 信息，当前契约包括：
   available: true,
   packageId: 'com.example.my-app',
   mainWindowId: 'main',
-  closeBehavior: 'hide'
+  closeBehavior: 'hide',
+  guardQuit: true
 }
 ```
 
@@ -268,6 +272,8 @@ App Mode 中返回当前 App Shell / package 信息，当前契约包括：
 ```
 
 调用方应以 `enabled` / `available` 作为能力判断；`reason` 是诊断说明，不是稳定错误码。不要通过 package path、process title 或其他实现细节猜测当前 execution 类型。
+
+`guardQuit: true` 表示当前 Runtime 支持注册退出守卫；它不表示已有守卫注册。
 
 **行为与错误**
 

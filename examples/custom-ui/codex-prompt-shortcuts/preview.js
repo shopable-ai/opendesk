@@ -1,5 +1,5 @@
 // From the repository root:
-// ./dist/OpenDesk.app/Contents/MacOS/opendesk -ui -script examples/custom-ui/codex-prompt-shortcuts/preview.js -console-mode script -log-dir .runtime/examples/custom-ui/codex-prompt-shortcuts-preview
+// ./dist/opendesk -ui -script examples/custom-ui/codex-prompt-shortcuts/preview.js -console-mode script -log-dir .runtime/examples/custom-ui/codex-prompt-shortcuts-preview
 // Appearance-only example: no external app/window access, prompt library,
 // clipboard, keyboard input, or business callbacks. Uses the native component
 // used by main.js; it does not implement a second prompt manager.

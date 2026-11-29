@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"opendesk/pkg/officialconfig"
 )
 
 const ManifestFileName = "opendesk.app.json"
@@ -36,16 +38,17 @@ var (
 )
 
 type Manifest struct {
-	SchemaVersion  int                          `json:"schemaVersion,omitempty"`
-	ID             string                       `json:"id"`
-	Version        string                       `json:"version,omitempty"`
-	Name           string                       `json:"name,omitempty"`
-	Runtime        RuntimeCompatibilityManifest `json:"runtime,omitempty"`
-	Entry          string                       `json:"entry"`
-	SingleInstance bool                         `json:"singleInstance"`
-	Window         WindowManifest               `json:"window"`
-	Tray           TrayManifest                 `json:"tray"`
-	Capabilities   []string                     `json:"capabilities,omitempty"`
+	SchemaVersion      int                          `json:"schemaVersion,omitempty"`
+	ID                 string                       `json:"id"`
+	Version            string                       `json:"version,omitempty"`
+	Name               string                       `json:"name,omitempty"`
+	Runtime            RuntimeCompatibilityManifest `json:"runtime,omitempty"`
+	Entry              string                       `json:"entry"`
+	SingleInstance     bool                         `json:"singleInstance"`
+	Window             WindowManifest               `json:"window"`
+	Tray               TrayManifest                 `json:"tray"`
+	Capabilities       []string                     `json:"capabilities,omitempty"`
+	productSupportMenu []officialconfig.SupportMenuItem
 }
 
 type RuntimeCompatibilityManifest struct {
@@ -347,8 +350,13 @@ func (m *Manifest) Validate() error {
 			}
 		}
 	}
-	if m.Window.CloseBehavior == "hide" && (!m.Tray.Enabled || m.Tray.PrimaryAction != ActionOpen) {
-		return fmt.Errorf("window.closeBehavior=hide requires tray.enabled=true and tray.primaryAction=%s", ActionOpen)
+	if m.Window.CloseBehavior == "hide" {
+		if m.Tray.Enabled && m.Tray.PrimaryAction != ActionOpen {
+			return fmt.Errorf("window.closeBehavior=hide requires tray.primaryAction=%s when tray is enabled", ActionOpen)
+		}
+		if !m.Tray.Enabled && !m.SingleInstance {
+			return errors.New("window.closeBehavior=hide requires singleInstance=true when tray is disabled")
+		}
 	}
 	return nil
 }
@@ -448,7 +456,7 @@ func (m Manifest) StatusOnlyMenuItem(itemID string) bool {
 }
 
 func EnsureRecorderMenu(manifest Manifest) Manifest {
-	if !manifest.Tray.Enabled {
+	if !manifest.Tray.Enabled || manifest.ID == OpenDeskAssistantPackageID {
 		return manifest
 	}
 	for _, item := range manifest.Tray.Menu {
@@ -595,4 +603,9 @@ func packageErrorActual(value string) string {
 
 func looksLikeWindowsDrivePath(value string) bool {
 	return len(value) >= 2 && ((value[0] >= 'A' && value[0] <= 'Z') || (value[0] >= 'a' && value[0] <= 'z')) && value[1] == ':'
+}
+
+// IsThirdPartyPackageID checks the product-owned linked-app identity boundary.
+func IsThirdPartyPackageID(id string) bool {
+	return len(id) <= 255 && id != OpenDeskProductPackageID && packageIDPattern.MatchString(id) && validPackageIDSegments(id)
 }

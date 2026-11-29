@@ -1,0 +1,143 @@
+package main
+
+import (
+	"archive/zip"
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"opendesk/internal/linkapp"
+	"opendesk/pkg/appshell"
+)
+
+func TestLinkedAppExecutableSeparatesMacOSIdentity(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents := filepath.Join(root, "OpenDesk.app", "Contents")
+	owner := filepath.Join(contents, "MacOS", "opendesk")
+	helper := filepath.Join(contents, "Helpers", "opendesk-linked-app")
+	if err := os.MkdirAll(filepath.Dir(helper), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := linkedAppExecutable(owner, "darwin"); got != "" || err == nil {
+		t.Fatalf("missing helper must not fall back to the main app: %q, %v", got, err)
+	}
+	if err := os.WriteFile(helper, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := linkedAppExecutable(owner, "darwin"); got != helper || err != nil {
+		t.Fatalf("got %q, %v; want bundled helper %q", got, err, helper)
+	}
+	if got, err := linkedAppExecutable(owner, "windows"); got != owner || err != nil {
+		t.Fatalf("Windows launcher changed: %q, %v", got, err)
+	}
+}
+
+func TestLinkedAppLaunchUsesDirectRuntimeAndLocalPath(t *testing.T) {
+	t.Setenv("OPENDESK_APP_DATA_DIR", "product-state")
+	t.Setenv("OPENDESK_APP_SCHEDULER_TOKEN", "product-token")
+	t.Setenv("LINK_APP_TEST_ENV", "ordinary")
+	runtimePath := filepath.Join(t.TempDir(), "OpenDesk Runtime")
+	packageRoot := filepath.Join(t.TempDir(), "local app & resources")
+	cmd := linkedAppCommand(runtimePath, packageRoot)
+	want := []string{runtimePath, "-app", packageRoot, "-console-mode", "script"}
+	if cmd.Path != runtimePath || !slices.Equal(cmd.Args, want) || cmd.Dir != filepath.Dir(runtimePath) {
+		t.Fatalf("unexpected launch: %q, %q, cwd %q", cmd.Path, cmd.Args, cmd.Dir)
+	}
+	for _, pair := range cmd.Env {
+		if strings.HasPrefix(strings.ToUpper(pair), "OPENDESK_") {
+			t.Fatal("product environment reached the linked app")
+		}
+	}
+	if !slices.Contains(cmd.Env, "LINK_APP_TEST_ENV=ordinary") {
+		t.Fatal("expected the ordinary process environment to remain available")
+	}
+	if got := displayLinkSource("https://example.test/releases/app.zip?token=private"); got != "https://example.test/releases/app.zip" {
+		t.Fatalf("unexpected source display: %q", got)
+	}
+}
+
+func TestLinkedAppInstallCanOpenWhenMenuRefreshFails(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("tests the macOS linked-app launch helper")
+	}
+	ctx := context.Background()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := linkapp.Open(ctx, root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archivePath := filepath.Join(root, "app.zip")
+	archive, err := os.Create(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	writer := zip.NewWriter(archive)
+	for name, content := range map[string]string{
+		"opendesk.app.json": "{\"schemaVersion\":1,\"id\":\"com.example.first-open\",\"name\":\"First Open\",\"version\":\"1.0.0\",\"entry\":\"main.js\",\"window\":{\"mainId\":\"main\",\"closeBehavior\":\"quit\"}}",
+		"main.js":           "throw Error('the test uses a launcher fixture')",
+	} {
+		file, err := writer.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := file.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	contents := filepath.Join(root, "OpenDesk.app", "Contents")
+	launcherPath := filepath.Join(contents, "Helpers", "opendesk-linked-app")
+	ownerPath := filepath.Join(contents, "MacOS", "opendesk")
+	for _, path := range []string{launcherPath, ownerPath} {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	launcher, err := os.ReadFile("/usr/bin/true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(launcherPath, launcher, 0700); err != nil {
+		t.Fatal(err)
+	}
+	app, err := appshell.LoadPackage(filepath.Join("..", "..", "apps", "opendesk"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The unstarted shell refuses replacement after Confirm saves the registry.
+	shell, err := appshell.New(app.Manifest, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller := &productLinkAppController{ctx: ctx, store: store, shell: shell, executable: ownerPath}
+	wizard := linkAppInstall{controller: controller, state: appshell.LinkAppInstallState{Stage: "source"}}
+	defer wizard.discardCandidate()
+	if state := wizard.handle(ctx, appshell.LinkAppInstallAction{Type: "check", Source: archivePath}); state.Stage != "review" {
+		t.Fatalf("package review failed: %+v", state)
+	}
+	if state := wizard.handle(ctx, appshell.LinkAppInstallAction{Type: "install"}); state.Stage != "result" || !state.MenuPending || len(state.MenuPath) != 0 || state.Review == nil || state.LaunchRequested {
+		t.Fatalf("unexpected result after menu refresh failure: %+v", state)
+	}
+	if state := wizard.handle(ctx, appshell.LinkAppInstallAction{Type: "launch"}); !state.LaunchRequested || !state.MenuPending {
+		t.Fatalf("persisted release could not launch while menu refresh was pending: %+v", state)
+	}
+	if state := controller.managerState(ctx, ""); len(state.Apps) != 1 || state.Apps[0].Key != wizard.installed.Current.Key || !state.Apps[0].Pinned {
+		t.Fatalf("saved release was not recoverable from the management view: %+v", state)
+	}
+}

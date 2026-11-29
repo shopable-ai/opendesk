@@ -20,7 +20,6 @@ export function ProductsView(){
           <option value="all">全部分类</option>{Array.from(new Set(products.map(p=>p.category))).map(c=><option key={c}>{c}</option>)}
         </select>
       </div>
-      <button className="business-manage-link" onClick={()=>dispatch({type:'TAB',tab:'settings'})}>管理商品与数据来源</button>
       <div className="product-summary">商品列表 · {visible.length} 件待核实资料</div>
       <div className="product-list">{visible.length===0?<Empty>{/^https?:\/\//i.test(query.trim())?'链接未对应演示商品；仅支持商品详情中复制的演示链接。':'没有符合当前搜索或分类的商品。'}</Empty>:visible.map(p=>
         <button type="button" className="product-row" key={p.id} onClick={()=>open(p.id)} aria-label={'查看商品：'+p.name+' · '+p.sku}>

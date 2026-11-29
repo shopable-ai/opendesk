@@ -1,0 +1,16 @@
+# Standalone AI Assistant App Mode runtime closure.
+opendesk.app.json
+main.js
+localization.js
+calculator.js
+store.js
+task-contract.js
+model-channel.js
+task-runtime.js
+task-service.js
+session.js
+controller.js
+assets/tray.ico
+assets/tray-template.png
+locales/zh-CN.json
+locales/en-US.json

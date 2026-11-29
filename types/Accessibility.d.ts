@@ -93,6 +93,8 @@ declare global {
   interface OpenDeskAccessibilityFindOptions extends OpenDeskAccessibilityTraversalOptions {
     /** Required: Accessibility never defaults to a whole-desktop traversal. */
     within: OpenDeskAccessibilityScope;
+    /** macOS, foreground WindowInfo only: after a complete miss, allow a process-wide Electron AX tree opt-in and retry. Default false. */
+    enableRendererAccessibility?: boolean;
   }
 
   type OpenDeskAccessibilityProperty =

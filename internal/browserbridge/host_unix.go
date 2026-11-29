@@ -45,6 +45,7 @@ type Host struct {
 	releaseConnection func()
 	releaseSocketLifecycle func()
 	ready bool
+	extensionVersion string
 	localDev bool
 	localDevMulti bool
 	localDevAccess bool
@@ -237,16 +238,17 @@ func (h *Host) serveLocal(c *localClient) {
 		subtle.ConstantTimeCompare([]byte(String(auth,"credential")),[]byte(h.cfg.ClientCredential))!=1{
 		return
 	}
-	h.mu.Lock();ready:=h.ready;dev:=h.localDev;multi:=h.localDevMulti;devAccess:=h.localDevAccess;devSource:=h.localDevSource;filesReady:=h.localFiles;servicesReady:=h.managedServices;h.mu.Unlock()
+	h.mu.Lock();ready:=h.ready;extensionVersion:=h.extensionVersion;dev:=h.localDev;multi:=h.localDevMulti;devAccess:=h.localDevAccess;devSource:=h.localDevSource;filesReady:=h.localFiles;servicesReady:=h.managedServices;h.mu.Unlock()
 	if err=h.sendLocal(c,MustEncode(map[string]any{
 		"v":1,"kind":"authenticated","browserReady":ready,
-		"connectionId":h.cfg.ConnectionID,"extensionId":h.cfg.ExtensionID,
+		"connectionId":h.cfg.ConnectionID,"extensionId":h.cfg.ExtensionID,"extensionVersion":extensionVersion,
 		"managedServicesVersion":func()int{if servicesReady{return ManagedServicesVersion};return 0}(),
 		"localDevVersion":func()int{if dev{return 1};return 0}(),
         "localDevMultiVersion":func()int{if multi{return 1};return 0}(),
         "localDevAccessVersion":func()int{if devAccess{return 1};return 0}(),
         "localDevSourceVersion":func()int{if devSource{return LocalDevSourceVersion};return 0}(),
         "localFilesVersion":func()int{if filesReady{return FilesVersion};return 0}(),
+		"desktopWorkspaceStatusVersion":desktopWorkspaceStatusVersion,
 	}));err!=nil{return}
 	_ = c.socket.SetReadDeadline(time.Now().Add(10*time.Second))
 	payload,err:=ReadLine(reader)
@@ -254,6 +256,11 @@ func (h *Host) serveLocal(c *localClient) {
 	f,err:=Decode(payload);if err!=nil{return}
 	if h.cfg.ConnectionID!="" { if err:=h.verifyInstallation();err!=nil{return} }
 	if Int(f,"v")!=1{return}
+	if String(f,"kind")==desktopWorkspacesList {h.serveDesktopWorkspaces(c,payload);return}
+	if String(f, "kind") == workspaceChanged {
+		h.serveWorkspaceChanged(c, payload)
+		return
+	}
 	if String(f,"kind")=="files-mcp.grant" || String(f,"kind")=="files-mcp.revoke" {h.serveFilesMCPControl(c,payload,reader);return}
 	if String(f,"kind")=="services.register" {h.serveManagedProvider(c,payload,reader);return}
 	if String(f,"kind")=="project.changed" {
@@ -372,7 +379,7 @@ func (h *Host) handleChrome(raw []byte) error {
 		if Int(f,"v")!=1 || String(f,"kind")!="welcome" ||
 			String(f,"extensionId")!=h.cfg.ExtensionID ||
 			String(f,"extensionVersion")==""{return errors.New("E_NATIVE_HANDSHAKE")}
-		h.mu.Lock();h.ready=true;h.managedServices=Int(f,"managedServicesVersion")==ManagedServicesVersion;h.localDev=Int(f,"localDevVersion")==1;h.localDevMulti=Int(f,"localDevMultiVersion")==1;h.localDevAccess=Int(f,"localDevAccessVersion")==1;h.localDevSource=Int(f,"localDevSourceVersion")==LocalDevSourceVersion;h.localFiles=Int(f,"localFilesVersion")==FilesVersion;h.mu.Unlock()
+		h.mu.Lock();h.ready=true;h.extensionVersion=String(f,"extensionVersion");h.managedServices=Int(f,"managedServicesVersion")==ManagedServicesVersion;h.localDev=Int(f,"localDevVersion")==1;h.localDevMulti=Int(f,"localDevMultiVersion")==1;h.localDevAccess=Int(f,"localDevAccessVersion")==1;h.localDevSource=Int(f,"localDevSourceVersion")==LocalDevSourceVersion;h.localFiles=Int(f,"localFilesVersion")==FilesVersion;h.mu.Unlock()
 		// The built-in Go provider never touches the disk before the browser
 		// has authorized Native and completed the exact welcome handshake.
 		// With no user file grants, keep Node's original disconnected state.

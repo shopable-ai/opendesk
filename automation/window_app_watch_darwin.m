@@ -4,6 +4,8 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <libproc.h>
 #import <pthread.h>
+#import <errno.h>
+#import <unistd.h>
 #import "window_app_watch_darwin.h"
 
 // One retained NSRunningApplication and AX application per subscription. Never
@@ -13,17 +15,29 @@ struct ODAppWindowWatch {
     pthread_mutex_t mutex;
     pthread_cond_t readyCondition;
     BOOL ready, closing, refresh;
-    int pid, error, active, statuses[13];
+    int pid, error, active, statuses[13], readyFD;
     char *path;
     struct proc_bsdinfo identity;
     uint32_t pending;
     CFRunLoopRef loop;
 };
 
+// Caller holds mutex. Publish one wake on an empty-to-pending transition;
+// if an old wake is still queued, processing it also consumes the new reasons.
+static void ODAppendHintLocked(ODAppWindowWatch *watch, uint32_t reason) {
+    const BOOL empty = watch->pending == 0;
+    watch->pending |= reason;
+    if (empty && reason) {
+        const char b = 1;
+        ssize_t n;
+        do { n = write(watch->readyFD, &b, 1); } while (n < 0 && errno == EINTR);
+    }
+}
+
 static void ODHint(ODAppWindowWatch *watch, uint32_t reason) {
     pthread_mutex_lock(&watch->mutex);
     if (!watch->closing) {
-        watch->pending |= reason;
+        ODAppendHintLocked(watch, reason);
         if (reason == 128u) watch->active = -1;
     }
     pthread_mutex_unlock(&watch->mutex);
@@ -48,8 +62,7 @@ static void ODHint(ODAppWindowWatch *watch, uint32_t reason) {
         if (!watch->closing) {
             watch->refresh = YES;
             watch->active = [value isKindOfClass:[NSNumber class]] ? (value.boolValue ? 1 : 0) : -1;
-            watch->pending |= 2u;
-            if (watch->active >= 0) watch->pending |= watch->active ? 512u : 1024u;
+            ODAppendHintLocked(watch, 2u | (watch->active < 0 ? 0u : (watch->active ? 512u : 1024u)));
         }
         pthread_mutex_unlock(&watch->mutex);
     } else ODHint(watch, 4u);
@@ -88,7 +101,7 @@ static void ODAXHint(AXObserverRef observer, AXUIElementRef element,
             reason = 2u | (active ? 512u : 1024u);
             watch->refresh = YES;
         }
-        watch->pending |= reason;
+        ODAppendHintLocked(watch, reason);
         // Rebinding is deferred to the RunLoop timer, never inside AX callback.
         if (reason == 8u || reason == 64u || reason == 8192u || reason == 16384u) watch->refresh = YES;
     }
@@ -138,7 +151,7 @@ static void ODPublishAXStatuses(ODAppWindowWatch *watch, const int *statuses) {
     pthread_mutex_lock(&watch->mutex);
     if (memcmp(&watch->statuses[2], statuses, 11 * sizeof(int)) != 0) {
         memcpy(&watch->statuses[2], statuses, 11 * sizeof(int));
-        if (!watch->closing) watch->pending |= 256u;
+        if (!watch->closing) ODAppendHintLocked(watch, 256u);
     }
     pthread_mutex_unlock(&watch->mutex);
 }
@@ -171,7 +184,7 @@ static void *ODWatchThread(void *context) {
         watch->loop = CFRunLoopGetCurrent();
         CFRetain(watch->loop);
         watch->refresh = YES;
-        watch->pending |= 1u;
+        ODAppendHintLocked(watch, 1u);
         watch->ready = YES;
         pthread_cond_signal(&watch->readyCondition);
         pthread_mutex_unlock(&watch->mutex);
@@ -263,11 +276,12 @@ static void *ODWatchThread(void *context) {
     return NULL;
 }
 
-ODAppWindowWatch *od_app_window_watch_start(int pid, const char *path, int *status) {
+ODAppWindowWatch *od_app_window_watch_start(int pid, const char *path, int ready_fd, int *status) {
     *status = 3;
     ODAppWindowWatch *watch = calloc(1, sizeof(*watch));
     if (!watch) return NULL;
     watch->pid = pid;
+    watch->readyFD = ready_fd;
     watch->path = strdup(path);
     if (!watch->path) { free(watch); return NULL; }
     char actual[PROC_PIDPATHINFO_MAXSIZE];

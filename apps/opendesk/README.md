@@ -103,6 +103,8 @@ contracts. Do not move product source merely to make a release bundle smaller.
 - `apps/opendesk/official-shell.js`: Homepage/Help/Customize metadata, protected
   product configuration, HTTPS-only navigation and future hidden commercial
   actions.
+- `apps/opendesk/promotions/**`: the built-in promotion card, display rules and
+  dismissal preferences. See the [promotion card behavior and ownership](../../docs/architecture/opendesk-promotions.md#产品行为与用户边界).
 - `apps/opendesk/main.js`: product composition root only.
 
 Every normal Recipe receives a separate standard JavaScript Execution, but the
@@ -163,7 +165,9 @@ The target toolbar is conceptually:
 
 `opendesk.marketplace` and `opendesk.upgrade` are reserved for future product
 stages and remain hidden until there is a real marketplace or Premium feature
-set. Official actions remain independent of recipe execution state.
+set. The macOS Apps submenu shows a disabled App Store entry below the install command.
+The store address is reserved in `configs/product.json` under `actions.marketplace.url`.
+Official actions remain independent of recipe execution state.
 
 Configuration is loaded from:
 
@@ -198,49 +202,73 @@ commercialization and future signed-config/OEM boundaries.
 
 ## Unified Tray target
 
-The official OpenDesk desktop product target is one App Shell and one system
-Tray/Menu owner:
+AI Assistant is distributed as an [optional Script App](../ai-assistant/README.md).
+
+The official OpenDesk desktop product uses one App Shell and one system menu.
+The macOS menu groups commands as follows.
 
 ```text
 显示主窗口
-----------------
 录制自动化
-AI 助手
+[已固定的小应用，最多四个]
 ----------------
 计划中心
-新建计划…
+新建计划
+----------------
+安装 Flow…
+小应用 >
+    安装小应用…
+    管理小应用…
 ----------------
 系统权限
-运行日志
-----------------
-示例代码
-API 文档
-----------------
+设置 >
+    语言 >
+    浏览器连接
 开发者 >
+    运行日志
     运行状态
+    日志根目录
     桌面测量
     打开 Inspector
-    打开日志目录
-    调试信息 > 普通 / 详细
-----------------
+    API 文档
+    示例代码
 帮助与服务 >
-    OpenDesk 官网
+    官网
     帮助
     定制
+关于
 ----------------
 退出
 ```
 
+On macOS, the first four registered apps are pinned when the new menu is first
+loaded. New installs fill free slots. Apps › Manage Apps… is the only menu
+entry for the full list and opens even when the list is empty. Use the row
+icons to open, pin, unpin, or remove apps. You can open any app in the list
+when all four pin slots are full. The install result shows the direct menu
+path for pinned apps and the Manage Apps path for unpinned apps. To replace
+an app, get its ZIP and use Install App to review and confirm the replacement.
+The app keeps its pin position and data. OpenDesk clears the superseded package after
+its running instances exit. If menu refresh fails after saving, you can still
+open the saved app from the installer. The Windows tray retains its Local Apps
+menu.
+
+See the [browser connection guide](../../docs/integrations/browser/desktop-browser-connection.zh-CN.md)
+for connecting the Chrome extension, authorizing one local script, or opening a
+local project directory.
+
+Runtime Log is also available from the main window when the Developer menu or
+its Runtime Log item is hidden. Select Normal or Detailed with Log View in the
+log window. The Developer menu opens the root folder for all runs.
+
 Menu labels follow the desktop convention that an ellipsis means the command
 still requires additional input or selection before it can complete. Direct
-window/page/mode entry points therefore do not use an ellipsis. `新建计划…` is
-the intentional exception because creating a schedule continues into a data-entry
-flow.
+window/page/mode entry points, including New Schedule, use plain labels.
 
 Ownership is intentionally split:
 
 - Show Main Window/Recorder/Quit are App Shell/framework-owned;
-- AI Assistant, Scheduler Center/New Schedule, System Permissions, Runtime Log,
+- Scheduler Center/New Schedule, System Permissions, Runtime Log,
   Examples and API Docs are package-declared product actions;
 - Developer and Help/Services are OpenDesk product-shell composition;
 - Recorder is not duplicated in `opendesk.app.json`;
@@ -275,7 +303,7 @@ tray.primaryAction = "opendesk.open"
 and focuses the existing window. It does not start another App execution,
 another toolbar or another Runtime.
 
-Closing/hiding the main UI is not Quit. Recorder, AI Assistant, Scheduler Center,
+Closing/hiding the main UI is not Quit. Recorder, Scheduler Center,
 System Permissions, Runtime Log, Examples/API Docs, Help/Customize and background
 scheduled/running automation must remain usable while the main UI is hidden.
 `退出` owns the actual app teardown.
@@ -301,9 +329,7 @@ OpenDesk Runtime Log UI: on demand
 CLI/development launch keeps the caller's Terminal and can use the existing
 console modes/debug settings.
 
-The planned `运行日志` window is a single-instance OpenDesk UI surface, not an
-embedded system Terminal and not a second Runtime. P0 should reuse existing
-execution artifacts such as:
+The Runtime Log window reuses existing execution artifacts, including:
 
 ```text
 stdout.log
@@ -349,16 +375,17 @@ gates remain enforced by the Recorder backend.
 
 ## macOS release staging
 
+From the repository root:
+
 ```bash
 ./scripts/build_macos_app.sh
 ```
 
-With `APP_MODE_PACKAGE` unset, the official builder selects this package by
-default, validates it, and stages only its release-closed runtime
-payload at:
+With `APP_MODE_PACKAGE` unset, the builder selects `apps/opendesk`, validates
+it, and stages only the runtime files needed by the release:
 
 ```text
-OpenDesk.app/Contents/Resources/AppMode/
+dist/OpenDesk.app/Contents/Resources/AppMode/
 ```
 
 For `apps/opendesk`, that file set must exactly match
@@ -366,6 +393,20 @@ For `apps/opendesk`, that file set must exactly match
 Launchpad launch with no `-app` argument discovers the bundled package
 automatically. Formal desktop launch should not create a Terminal. CLI can
 continue to call the signed bundle executable and inherit the caller Terminal.
+
+The official app installs and upgrades in place at
+`/Applications/OpenDesk.app`. Its internal display name stays
+**OpenDesk**, its `CFBundleIdentifier` stays `com.opendesk.cli`, and its Manifest
+ID stays `com.opendesk.desktop`. The writable data paths stay the same. Quit
+OpenDesk before replacing the full bundle. Move any legacy
+`/Applications/OpenDesk Personal Menu.app` with the same identity outside
+`/Applications` as a recoverable backup. See the
+[upgrade and rollback guide](../../docs/maintenance/opendesk-personal-menu-local.md#升级和回退).
+
+An explicitly empty `APP_MODE_PACKAGE=` builds the generic Runtime template,
+and an explicit custom package path stages a custom app. Both use the filename
+`OpenDesk.app`. Use a separate `DIST_DIR` if the output directory already holds
+the official build, because the CLI entry and companion files share that directory.
 
 ## Windows distribution target
 
@@ -413,7 +454,6 @@ Still to close for the broader desktop product contract:
   internal compatibility routing;
 - merge/preserve the required Developer/legacy product capabilities in the one
   App Mode Tray;
-- add/complete the single-instance `运行日志` window and product menu entry;
 - ensure formal desktop launch has no system Terminal/Console window;
 - ensure App-owned Recipe execution never creates extra console windows;
 - implement/verify the Windows GUI entry + CLI console entry split;

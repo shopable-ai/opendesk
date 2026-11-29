@@ -1,8 +1,10 @@
 // Repository root: ./examples/ai-customer-support/scripts/run-desktop.sh --verify
+// Unknown draft: OPENDESK_SUPPORT_DRAFT_UNKNOWN_MODE=unknown-written ./examples/ai-customer-support/scripts/run-desktop.sh --verify
+// Repeat in a fresh run with unknown-not-written; never replay a fill.
 // All actions target this run's independent fixture or its actual React window.
 // No reducer injection, simulated receipts, private DOM execution, or sends.
 (async function({panel,target,evidence,adapter,observe,idle,getRender,getBound,log}){
-  const results=[];let completed=false;
+  const results=[];let completed=false,draftUnknownMode='';
   const assert=(ok,message)=>{if(!ok)throw Error(message);};
   const check=(id,ok,actual)=>{const r={id,status:ok?'PASS':'FAIL',actual};results.push(r);log('check',r);assert(ok,id);};
   const wait=async(fn,label,timeout=12000)=>{
@@ -41,7 +43,7 @@
   const tree=async w=>Accessibility.snapshot({within:w,maxDepth:24,maxNodes:1800,properties:['role','name','identifier','value','actions','enabled','bounds']});
   const chat=async()=>{
     const w=await window.getAppWindow(target);
-    if(!w||w.handle!==getBound()?.handle){
+    if(!w||w.pid!==target.pid||w.exePath!==target.exePath||w.handle!==getBound()?.handle||!w.isForeground){
       const front=await window.getActiveWindow();
       log('test-focus-mismatch',{authorizedPid:target.pid,foreground:front?{pid:front.pid,exePath:front.exePath}:null});
       throw Error('Fixture identity/focus changed');
@@ -138,7 +140,96 @@
     },'independent scroll movement: '+node.name);
     return clickReact(name,role,action,{pid:w.pid,handle:w.handle,scrolls:scrolls+1});
   }
+  const fillLabel='→ 填入聊天草稿';
+  async function draftControls(label,enabled,locked=false){
+    const w=await assistantWindow();
+    const snapshot=await reactSnapshot(w,['role','name','enabled','bounds']);
+    const nodes=OpenDeskSupportNative.nodes(snapshot);
+    const fill=nodes.filter(n=>n.role==='button'&&n.name===fillLabel);
+    const visible=b=>b?.coordinateSpace==='screen'&&b.width>0&&b.height>0&&
+      b.x>=w.x&&b.y>=w.y&&b.x+b.width<=w.x+w.width&&b.y+b.height<=w.y+w.height;
+    let warning=null,statusTree=null;
+    if(locked&&nodes.some(n=>n.role==='group'&&n.name==='聊天草稿状态'&&visible(n.bounds))){
+      const ref=await Accessibility.find({name:'聊天草稿状态',role:'group'},{within:w,maxDepth:24,maxNodes:1800});
+      if(ref)try{
+        statusTree=await Accessibility.snapshot({within:ref,maxDepth:5,maxNodes:32,properties:['role','name','value']});
+        warning=OpenDeskSupportNative.nodes(statusTree).find(n=>[n.name,n.value].some(t=>typeof t==='string'&&/草稿结果待确认.*锁定填稿/.test(t)));
+      }finally{await Accessibility.release(ref);}
+    }
+    const good=fill.length===1&&fill[0].enabled===enabled&&visible(fill[0].bounds)&&(!locked||!!warning);
+    if(good)await File.writeJSON(File.join(evidence,'draft-controls-'+label+'.json'),{window:w,snapshot,statusTree});
+    return good;
+  }
+  async function unknownDraft(){
+    const launch=await File.readJSON(File.join(evidence,'launch.json'));
+    assert(launch.verify===true&&!launch.verifyAI&&!launch.verifyControlled&&!launch.queryApi&&
+      launch.draftUnknownMode===draftUnknownMode&&launch.pid===target.pid&&launch.exePath===target.exePath,
+    'Unknown draft mode is only allowed for the owned offline native gate');
+    const oracle=async()=>{
+      const o=await File.readJSON(File.join(evidence,'fixture-oracle.json'));
+      assert(o.fixture==='local-only-not-wechat'&&o.pid===target.pid&&o.windowNumber===getBound().handle&&
+        o.draftFaultMode===draftUnknownMode&&o.sendActions===0&&o.sendResults.length===0&&
+        o.sessions.every(row=>row.messages.every(m=>m.who==='customer')),'Incorrect oracle owner/mode or unexpected send');
+      return o;
+    };
+    const timeline=()=>{
+      const s=File.read(File.join(evidence,'events.jsonl'));
+      return s.slice(0,s.lastIndexOf('\n')+1).split('\n').filter(Boolean).map(line=>JSON.parse(line));
+    };
+    const receipts=()=>timeline().filter(row=>row.type==='draft-receipt').map(row=>row.receipt);
+    const expectedWritten=draftUnknownMode==='unknown-written';
+    const expectedBefore=await oracle();
+    assert(expectedBefore.session==='t1'&&expectedBefore.sessions.every(row=>row.draft===''&&row.messages.length===0)&&
+      expectedBefore.draftApplyActions===0&&expectedBefore.draftWrites===0&&expectedBefore.draftReceipt===null&&receipts().length===0,
+    'Unknown draft fault needs a fresh chat');
+    const binding=await message('合成验收：请核实本轮草稿结果。');
+    const text=getRender()?.replyText;
+    assert(typeof text==='string'&&text.trim().length>0&&text!==getRender().latestText,'Missing valid draft suggestion');
+    await wait(()=>draftControls('before-fault',true),'visible enabled fill before fault');
+    await clickReact(fillLabel); // One actual gesture; never replay it, even on timeout.
+    await wait(()=>receipts().length>0,'Host reports unknown draft');
+    const [receipt]=receipts(),after=await oracle(),ax=await parsed();
+    const writtenDraft=expectedWritten?text.trim():'';
+    check('host-unknown-and-independent-fixture-truth',receipts().length===1&&receipt.status==='unknown'&&
+      ['pid','windowId','customerId','messageId','generation'].every(k=>receipt.binding[k]===binding[k])&&
+      after.draftReceipt?.fillId==='direct-'+receipt.requestId&&
+      after.draftReceipt?.status===(expectedWritten?'applied':'refused')&&
+      after.draftApplyActions===1&&after.draftWrites===Number(expectedWritten)&&after.draft===writtenDraft&&
+      ax.draft===writtenDraft&&ax.customerId==='t1'&&after.sessions.filter(row=>row.session!=='t1').every(row=>row.draft===''),
+    {receipt,oracle:after,ax});
+    await wait(()=>draftControls('after-unknown',false,true),'visible draft lock immediately after unknown');
+    // A host may stop observation on this fault or leave it on. Exercise the
+    // real observation resume in either case. It must not grant write access.
+    if(adapter.current?.observing){
+      await clickReact('暂停观察');
+      await wait(()=>adapter.current?.observing===false,'explicit pause of observation');
+    }
+    await clickReact('恢复观察');
+    await wait(()=>adapter.current?.observing===true,'observe resumes after draft fault');
+    await act('support.clear-draft',{action:'invoke'});
+    await wait(async()=>(await oracle()).draft===''&&(await parsed()).draft==='','actual editor independently empty');
+    await observe();await idle();
+    const newBinding=await message('合成验收：这是新待答消息，不能补写之前的草稿。');
+    assert(newBinding.messageId!==binding.messageId&&newBinding.customerId==='t1','No new native actionable turn');
+    await wait(()=>adapter.current?.observing&&draftControls('observing-empty-new-turn',false,true),
+      'draft remains visibly disabled while observing with empty editor and fresh turn');
+    const until=Date.now()+3000;
+    let settled;
+    do{
+      await observe();await idle();
+      settled=await oracle();
+      assert(settled.draftApplyActions===1&&settled.draftWrites===Number(expectedWritten)&&receipts().length===1&&
+        settled.sessions.every(row=>row.draft==='')&&(await parsed()).draft==='',
+      'Fill was reattempted or repeated after restoring observation');
+      await sleep(150);
+    }while(Date.now()<until);
+    await wait(()=>draftControls('quiet-final',false,true),'draft lock persists');
+    check('observation-resumed-without-refill-or-send',adapter.current.observing&&settled.sendActions===0,
+      {mode:draftUnknownMode,binding:newBinding,oracle:settled});
+  }
   try{
+    draftUnknownMode=System.getEnv('OPENDESK_SUPPORT_DRAFT_UNKNOWN_MODE','');
+    assert(['','unknown-written','unknown-not-written'].includes(draftUnknownMode),'Invalid unknown draft mode');
     // The foreground-only observer cannot bind until this run's fixture is
     // active. Resolve and verify only the launcher-owned PID before activation.
     const initial=await window.get({pid:target.pid,title:'OpenDesk R2.3 Test Chat'});
@@ -151,6 +242,7 @@
     await wait(()=>adapter.current?.observing,'startup observation');
     check('trusted-react-mounted',getRender().binding.pid===target.pid,getRender());
     check('initial-native-empty',(await parsed()).messages.length===0,await parsed());
+    if(draftUnknownMode){await unknownDraft();completed=true;return;}
     const text='退款申请提交后如何查询进度？';
     const first=await message(text);
     check('native-message-to-react',getRender().latestText===text&&getRender().binding.messageId===first.messageId,getRender());
@@ -200,8 +292,7 @@
     const manual='人工草稿：请保留，不得覆盖';
     await act('support.draft.t2',{action:'setValue',value:manual});await observe();
     await wait(()=>getRender()?.draft===manual,'manual draft observed');
-    await clickReact('→ 填入聊天草稿');
-    await wait(()=>/refused/.test(getRender()?.receipt||''),'occupied draft refusal');
+    await wait(()=>draftControls('occupied',false),'occupied chat draft disables fill without attempting a write');
     check('manual-draft-preserved',(await parsed()).draft===manual,getRender());
     const sentinel=await ui.createWindow({id:'r23ScopeSentinel',title:'R23 Scope Sentinel',position:{mode:'absolute',bounds:{x:80,y:80,width:300,height:200}},content:{html:'<p>Owned focus safety test</p>'}});
     try{
@@ -242,6 +333,7 @@
     results.push({id:'gate-completion',status:'FAIL',error:String(error),code:error.code,actionState:error.actionState});
     throw error;
   }finally{
-    await File.writeJSON(File.join(evidence,'native-results.json'),{status:completed?'PASS':'FAIL',results});
+    await File.writeJSON(File.join(evidence,'native-results.json'),{status:completed?'PASS':'FAIL',
+      ...(draftUnknownMode?{coverage:'unknown-draft',draftUnknownMode}:{}),results});
   }
 })

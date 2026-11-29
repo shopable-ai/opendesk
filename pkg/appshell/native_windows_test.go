@@ -35,7 +35,7 @@ func TestWindowsNativeHostMapsReusablePrimaryActionToItemIdentity(t *testing.T) 
 		t.Fatal(err)
 	}
 	manifest.Tray.PrimaryAction = "sync.pause"
-	hostValue, err := newPlatformNativeHost(&Package{Manifest: manifest})
+	hostValue, err := newPlatformNativeHost(&Package{Manifest: manifest}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

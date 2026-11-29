@@ -754,6 +754,26 @@ static NSArray *CDVisibleAccessibilityChildren(NSArray<NSView *> *children) {
 }
 @end
 
+@interface CDHostWindow : NSWindow
+@property(nonatomic) BOOL routesManagedClose;
+@end
+
+@implementation CDHostWindow
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+	// WKWebView also processes key equivalents. Handle this window command
+	// before it reaches the web view, and share the title-bar close decision.
+	NSEventModifierFlags chord = NSEventModifierFlagCommand | NSEventModifierFlagShift |
+		NSEventModifierFlagControl | NSEventModifierFlagOption;
+	if (self.routesManagedClose && self.isKeyWindow && self.visible &&
+		(event.modifierFlags & chord) == NSEventModifierFlagCommand &&
+		[event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"w"]) {
+		if (!event.isARepeat) [self performClose:nil];
+		return YES;
+	}
+	return [super performKeyEquivalent:event];
+}
+@end
+
 // Measurement owns the full display-sized surface but must not become a
 // document window merely because it receives the bounded Measurement input.
 // A borderless nonactivating panel is absent from normal window cycling and
@@ -966,6 +986,7 @@ static NSArray *CDVisibleAccessibilityChildren(NSArray<NSView *> *children) {
 	@property(nonatomic, copy) NSString *interactionGroup;
 @property(nonatomic) BOOL closed;
 @property(nonatomic) BOOL programmaticClose;
+@property(nonatomic) BOOL managedClose;
 @property(nonatomic) BOOL miniaturizing;
 @property(nonatomic) BOOL hiddenByOwner;
 @property(nonatomic) uint64_t presentationOrder;
@@ -993,6 +1014,7 @@ static NSArray *CDVisibleAccessibilityChildren(NSArray<NSView *> *children) {
 - (void)stopMeasurementKeyboardMonitor;
 - (BOOL)fitHostDialogToContentLayout:(NSDictionary *)layout;
 - (void)failInitialNavigation:(NSError *)error;
+- (void)enableManagedClose;
 	- (void)refreshDragRegionsWithCompletion:(void (^)(NSError *error))completion;
 - (void)fileDropDidReceiveURLs:(NSArray<NSURL *> *)urls;
 @end
@@ -1565,6 +1587,12 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 }
 
 - (BOOL)windowShouldClose:(NSWindow *)sender {
+	if (!self.programmaticClose && self.managedClose) {
+		[self.webView callAsyncJavaScript:@"window.__opendeskTrustedReceive(nonce,json);"
+			arguments:@{@"nonce":self.trustedNonce, @"json":@"{\"v\":1,\"type\":\"closeRequest\"}"}
+			inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
+		return NO;
+	}
 	if (self.programmaticClose || ![self.appCloseBehavior isEqualToString:@"hide"]) return YES;
 	// A user X in App Mode hide policy keeps this exact NSWindow and its WKWebView
 	// alive. Programmatic/session close paths set programmaticClose and bypass it.
@@ -1573,7 +1601,17 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 	[sender orderOut:nil];
 	self.revision += 1;
 	CDSyncDockPresentation();
+	[self emitType:@"appWindowHidden" target:nil body:@{} reason:@"user"];
 	return NO;
+}
+
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
+	if (self.createRequestID.length) {
+		[self failInitialNavigation:[NSError errorWithDomain:@"OpenDeskTrusted" code:2 userInfo:@{NSLocalizedDescriptionKey:@"Web content process terminated during initialization"}]];
+	} else if (self.managedClose) {
+		self.programmaticClose = YES;
+		[self.window close];
+	}
 }
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
@@ -2042,7 +2080,7 @@ static void CDHandleCreate(NSDictionary *request, NSString *requestID) {
 		}
         window = panel;
 	} else {
-		Class windowClass = isHostDialog ? CDDialogWindow.class : NSWindow.class;
+		Class windowClass = isHostDialog ? CDDialogWindow.class : CDHostWindow.class;
 		window = [[windowClass alloc] initWithContentRect:frame styleMask:style backing:NSBackingStoreBuffered defer:NO];
 	}
 	window.title = (isMeasurement || isReferenceSelection) ? @"" : (spec[@"title"] ?: @"");
@@ -2418,6 +2456,18 @@ static void CDHandleRequest(NSDictionary *request) {
     }
     CDWindowController *controller = CDFindWindow(request, requestID, operation);
     if (!controller) return;
+	if ([operation isEqualToString:@"enableManagedClose"]) {
+		if (!controller.trustedSchemeHandler || ![controller.kind isEqualToString:@"normal"] ||
+			![controller.window isKindOfClass:CDHostWindow.class] ||
+			!(controller.window.styleMask & NSWindowStyleMaskClosable) || controller.presentationOrder != 0) {
+			CDFail(requestID, @"INVALID_SPEC", operation, controller.windowID, nil, @"managed close requires a new trusted window with native chrome");
+			return;
+		}
+		controller.managedClose = YES;
+		((CDHostWindow *)controller.window).routesManagedClose = YES;
+		CDRespond(requestID, NSNull.null);
+		return;
+	}
  if ([operation isEqualToString:@"postMessage"]) {
   NSString *json=request[@"payload"][@"json"];
   NSData *data=[json isKindOfClass:NSString.class] ? [json dataUsingEncoding:NSUTF8StringEncoding] : nil;

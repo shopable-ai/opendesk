@@ -187,14 +187,6 @@ func TestOpenDeskProductReleasePolicy(t *testing.T) {
 		"opendesk.app.json",
 		"main.js",
 		"localization.js",
-		"assistant/store.js",
-		"assistant/task-contract.js",
-		"assistant/model-channel.js",
-		"assistant/task-runtime.js",
-		"assistant/task-service.js",
-		"assistant/session.js",
-		"assistant/controller.js",
-		"capabilities/calculator.js",
 		"official-shell.js",
 		"product-analytics/client.js",
 		"product-analytics/integration.js",
@@ -241,6 +233,9 @@ func TestOpenDeskProductReleasePolicy(t *testing.T) {
 	}
 
 	for _, relative := range []string{
+		"tools/prompt-shortcuts",
+		"assistant",
+		"capabilities/calculator.js",
 		"README.md",
 		"recorder/embed.go",
 		"recorder/embed_test.go",

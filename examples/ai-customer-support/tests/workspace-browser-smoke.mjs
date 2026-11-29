@@ -11,8 +11,12 @@ const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CH
 const context=await browser.newContext({viewport:{width:1280,height:900}}),page=await context.newPage();
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
 const url=pathToFileURL(join(root,'preview/index.html')).href;
-const settings=()=>page.getByRole('button',{name:'打开设置',exact:true}).click();
 const button=name=>page.getByRole('button',{name,exact:true});
+const scope=page.getByRole('combobox',{name:'资料范围',exact:true});
+const settings=async()=>{
+ await button('打开设置').click();
+ await button('业务数据与同步').click();
+};
 const status=page.locator('.workspace-status');
 const rows=()=>page.evaluate(()=>new Promise((resolve,reject)=>{const r=indexedDB.open('opendesk-support-business-v1',1);r.onerror=()=>reject(Error('open'));r.onsuccess=()=>{const db=r.result,q=db.transaction('versions').objectStore('versions').getAll();q.onsuccess=()=>{db.close();resolve(q.result);};};}));
 try{
@@ -27,12 +31,12 @@ try{
  const backup=JSON.parse(saved[0].text);assert.ok(backup.stores.some(s=>s.id==='saved-shop'));
  assert.deepEqual(Object.keys(backup).sort(),['schemaVersion','format','revision','stores','records','overrides','cursors'].sort());
  await page.reload();await settings();assert.equal(await page.getByRole('checkbox',{name:'启用自动保存'}).isChecked(),false);
- assert.equal(await page.getByRole('combobox',{name:'数据店铺',exact:true}).locator('option[value="saved-shop"]').count(),0);
+ assert.equal(await scope.locator('option[value="saved-shop"]').count(),0);
  await button('刷新工作区版本').click();await status.filter({hasText:'已刷新'}).waitFor();
  page.once('dialog',d=>d.dismiss());await button('恢复工作区版本 1').click();await status.filter({hasText:'已取消恢复'}).waitFor();
- assert.equal(await page.getByRole('combobox',{name:'数据店铺',exact:true}).locator('option[value="saved-shop"]').count(),0);
+ assert.equal(await scope.locator('option[value="saved-shop"]').count(),0);
  page.once('dialog',d=>d.accept());await button('恢复工作区版本 1').click();await status.filter({hasText:'工作区已恢复'}).waitFor();
- assert.equal(await page.getByRole('combobox',{name:'数据店铺',exact:true}).locator('option[value="saved-shop"]').count(),1);
+ assert.equal(await scope.locator('option[value="saved-shop"]').count(),1);
  for(let i=0;i<4;i++){await button('保存工作区').click();await status.filter({hasText:'工作区已保存'}).waitFor();}
  saved=await rows();assert.equal(saved.length,3);assert.equal(Math.max(...saved.map(r=>r.generation)),5);
  // Corrupt only the latest saved payload; prior versions must remain restorable.
@@ -84,7 +88,7 @@ try{
  await addStore('late-after','发布期间新增店');await release();await status.filter({hasText:'当前修改尚未保存'}).waitFor();
  let delayed=await rows();let latest=delayed.sort((a,b)=>b.generation-a.generation)[0];
  assert.equal(JSON.parse(latest.text).stores.some(s=>s.id==='late-after'),false);
- assert.equal(await page.getByRole('combobox',{name:'数据店铺',exact:true}).locator('option[value="late-after"]').count(),1);
+ assert.equal(await scope.locator('option[value="late-after"]').count(),1);
  await button('保存工作区').click();await status.filter({hasText:'工作区已保存'}).waitFor();
  latest=(await rows()).sort((a,b)=>b.generation-a.generation)[0];assert.ok(JSON.parse(latest.text).stores.some(s=>s.id==='late-after'));
  // Controlled quota fault in a real transaction: no prior slot may be changed.
@@ -95,7 +99,7 @@ try{
  await status.filter({hasText:'保存失败或结果未知'}).waitFor();
  assert.equal(await page.getByRole('checkbox',{name:'启用自动保存'}).isChecked(),false);
  assert.deepEqual(await rows(),beforeFailure,'Quota abort must retain the prior committed versions');
- assert.equal(await page.getByRole('combobox',{name:'数据店铺',exact:true}).locator('option[value="quota-shop"]').count(),1);
+ assert.equal(await scope.locator('option[value="quota-shop"]').count(),1);
  await page.evaluate(()=>window.__restoreWorkspacePut());
  await page.setViewportSize({width:380,height:820});await page.locator('.business-workspace').scrollIntoViewIfNeeded();await page.screenshot({path:join(evidence,'workspace-380.png')});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));

@@ -3,12 +3,14 @@
 # Install a per-user, managed `opendesk` launcher for a fixed macOS App bundle.
 # The launcher deliberately execs the bundle executable rather than copying or
 # symlinking it, so macOS permissions and bundled helper discovery stay bound to
-# the same OpenDesk.app that the user installed in /Applications.
+# the same OpenDesk App bundle that the user installed.
 
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/macos_app_name.sh"
 readonly MANAGED_MARKER='# OpenDesk CLI launcher; managed by scripts/install_macos_cli.sh'
-readonly DEFAULT_APP_BUNDLE='/Applications/OpenDesk.app'
+readonly DEFAULT_APP_BUNDLE="/Applications/${OPENDESK_PRODUCT_APP_NAME}"
+readonly LEGACY_RUNTIME='/Applications/OpenDesk.app/Contents/MacOS/opendesk'
 
 operation=install
 app_bundle="${OPENDESK_APP_BUNDLE:-${DEFAULT_APP_BUNDLE}}"
@@ -17,7 +19,7 @@ adopt_legacy_launcher=false
 
 usage() {
   cat <<'EOF'
-Install a managed `opendesk` command for an installed OpenDesk.app.
+Install a managed opendesk command for an installed OpenDesk App bundle.
 
 Usage:
   bash scripts/install_macos_cli.sh [--app-bundle PATH] [--bin-dir PATH]
@@ -26,16 +28,19 @@ Usage:
   bash scripts/install_macos_cli.sh --uninstall [--bin-dir PATH]
 
 Defaults:
-  app bundle: /Applications/OpenDesk.app
+EOF
+  printf '  app bundle: %s\n' "${DEFAULT_APP_BUNDLE}"
+  cat <<'EOF'
   command directory: ~/.local/bin
 
-The installer only replaces a launcher bearing its managed marker. It refuses
-to overwrite a pre-existing command from another tool. --update is idempotent:
+By default the installer only replaces a launcher bearing its managed marker.
+It refuses to overwrite a command from another tool. --update is idempotent:
 the launcher always delegates to the selected App bundle, so replacing that App
 bundle updates the runtime without reinstalling the command.
 
---adopt-legacy-launcher is an explicit migration only for the exact temporary
-launcher emitted by an older OpenDesk setup. It does not adopt arbitrary files.
+--adopt-legacy-launcher also accepts the exact temporary launcher from an older
+OpenDesk setup or a symlink with the exact legacy OpenDesk runtime path as its
+target, even if the old bundle is gone. --uninstall removes only marked launchers.
 EOF
 }
 
@@ -52,11 +57,16 @@ is_managed_launcher() {
 
 is_adoptable_legacy_launcher() {
   local path="$1"
+  if [[ -L "${path}" ]]; then
+    # Compare the stored target byte for byte without resolving or following it.
+    readlink -n "${path}" | cmp -s - <(printf '%s' "${LEGACY_RUNTIME}")
+    return $?
+  fi
   [[ -f "${path}" && ! -L "${path}" ]] || return 1
   cmp -s "${path}" <(printf '%s\n' \
     '#!/bin/sh' \
     '# Stable global entry point for the fixed macOS application bundle.' \
-    'exec /Applications/OpenDesk.app/Contents/MacOS/opendesk "$@"')
+    "exec ${LEGACY_RUNTIME} \"\$@\"")
 }
 
 absolute_directory() {
@@ -175,11 +185,11 @@ fi
 exec "\${runtime}" "\$@"
 EOF
 chmod 755 "${tmp_launcher}"
-mv -f "${tmp_launcher}" "${target}"
+mv -fh "${tmp_launcher}" "${target}"
 trap - EXIT
 
 printf 'Installed managed OpenDesk CLI: %s\n' "${target}"
 printf 'Runtime: %s\n' "${runtime}"
 if [[ ":${PATH}:" != *":${bin_dir}:"* ]]; then
-  printf 'Add this directory to your shell PATH, then start a new shell:\n  export PATH="%s:$PATH"\n' "${bin_dir}"
+  printf 'Add this directory to your shell PATH, then start a new shell:\n  export PATH=%s:"$PATH"\n' "$(shell_single_quote "${bin_dir}")"
 fi

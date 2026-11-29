@@ -17,6 +17,7 @@ export async function checkHumanProtection(observation,result,text){
   s=deliver(start(s,result.requestId),result);
   assert.equal(s.ai?.status,result.status,'UI must accept the current result');
   const key=app.activeReplyKey(s);
+  s=app.reducer(s,{type:'REPLY_CHOICE',key:app.latestKey(s),id:app.activeReply(s).id});
   s=app.reducer(s,{type:'REPLY_TEXT',key,text});
   const assertHuman=()=>assert.equal(app.activeReplyText(s),text);
   assertHuman();

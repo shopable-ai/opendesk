@@ -13,8 +13,8 @@ async function expectCode(fn, code) {
   throw new Error('expected failure ' + code);
 }
 
-const contractFile = File.join(Execution.workdir, 'apps', 'opendesk', 'assistant', 'task-contract.js');
-const runtimeFile = File.join(Execution.workdir, 'apps', 'opendesk', 'assistant', 'task-runtime.js');
+const contractFile = File.join(Execution.workdir, 'apps', 'ai-assistant', 'task-contract.js');
+const runtimeFile = File.join(Execution.workdir, 'apps', 'ai-assistant', 'task-runtime.js');
 (0, eval)(File.read(contractFile) + '\n//# sourceURL=' + contractFile);
 (0, eval)(File.read(runtimeFile) + '\n//# sourceURL=' + runtimeFile);
 

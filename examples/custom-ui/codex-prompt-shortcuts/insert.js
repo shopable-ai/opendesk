@@ -7,7 +7,7 @@
 // This candidate needs readable AX textField value and live screen bounds. No
 // measured non-AX route is available here; this is not a product-wide AX policy.
 // textInputState is a native, explicit-only observation. It does not prove an
-// idle IME. The legacy paste policy uses ordinary Unicode input; strict mode
+// idle IME. The legacy paste policy allows ordinary input; strict mode
 // still requires an unavailable editor-directed compare-and-append transport.
 const properties = ['role', 'nativeRole', 'name', 'identifier', 'enabled', 'focused', 'value', 'bounds'];
 const windowKeys = ['id', 'pid', 'handle', 'title', 'exePath', 'x', 'y', 'width', 'height'];
@@ -43,8 +43,8 @@ async function guardTarget(getTarget, window, target, scope) {
   const active = await window.getActiveWindow();
   if (!same(target, active, windowKeys) || active.isForeground !== true) stop('NOT_FOREGROUND');
 }
-async function snapshotNodes(Accessibility, target, maxDepth=24) {
-  const snapshot = await Accessibility.snapshot({ within: target, properties,
+async function snapshotNodes(Accessibility, target, maxDepth=24, requested=properties) {
+  const snapshot = await Accessibility.snapshot({ within: target, properties:requested,
     timeout: 3000, maxDepth, maxNodes: 2000 });
   if (snapshot.complete !== true || snapshot.truncated !== false || !snapshot.root)
     stop('SEARCH_INCOMPLETE');
@@ -59,6 +59,7 @@ async function snapshotNodes(Accessibility, target, maxDepth=24) {
   return nodes;
 }
 const matchesSelector = (node, selector) => Object.keys(selector).every(k => node[k] === selector[k]);
+const nonTextFocus = new Set(['AXButton','AXCheckBox','AXRadioButton','AXPopUpButton','AXLink','AXMenuItem']);
 
 /** Read-only user-pointer calibration; throws an Error with code on rejection.
  * Caller instructs the user to point at the composer before invoking this.
@@ -151,13 +152,23 @@ function inputState(p) {
 
 // Ordinary input is intentionally a small desktop operation. Discovery proves
 // uniqueness once; read(ref) revalidates that exact native element. A focused
-// caret receives one Unicode text input only. The historical inputMode:'paste'
-// selects this ordinary-input policy; it no longer uses the clipboard at all.
-function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth=24, layout, expectedWindow,
-  window, Accessibility, scope, editorModel='plain', verifyContext, mouse, keyboard, delay, onPhase}) {
+// caret receives literal text. The historical inputMode:'paste' selects this
+// ordinary-input policy; inputMethod chooses the transport independently.
+function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth=24, layout, expectedWindow, pinEditor, enableRendererAccessibility,
+  window, Accessibility, scope, editorModel='plain', inputMethod='type', pasteModifier, openCodeSoftBreak, clipboard, verifyContext,
+  focusEditor, mouse, keyboard, delay, onPhase}) {
   let busy=false,blocked=false,prepared=null,preparing=null,disposed=false;
   const selector={...editorSelector};
   const emit=(phase,detail)=>{try{onPhase?.(phase,detail);}catch(_){}};
+  // A menu click must use the same live editor that was present when the
+  // toolbar opened. OpenCode can replace it without changing the native window.
+  const checkEditor=async ref=>{
+    try{
+      const {properties:p}=await Accessibility.read(ref,{properties:['role','nativeRole','name','identifier','enabled','focused'],timeout:1500});
+      if(p?.enabled===true&&matchesSelector(p,selector)&&(!nativeRole||p.nativeRole===nativeRole))return;
+    }catch(e){if(e.code==='PERMISSION_DENIED')throw e;}
+    stop('SCENE_CHANGED');
+  };
   const prepare=()=>{
     if(disposed||blocked||busy)return Promise.resolve();
     if(prepared)return Promise.resolve();
@@ -166,9 +177,13 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
       const target={...await getTarget()};validateTarget(target);
       if(expectedWindow&&!same(target,expectedWindow,windowKeys))stop('TARGET_CHANGED');
       if(target.isForeground!==true)stop('NOT_FOREGROUND');
-      const ref=await Accessibility.find(selector,{within:target,timeout:3000,maxDepth:searchDepth,maxNodes:2000});
+      const ref=await Accessibility.find(selector,{within:target,timeout:3000,maxDepth:searchDepth,maxNodes:2000,
+        ...(enableRendererAccessibility?{enableRendererAccessibility:true}:{})});
       if(!ref)stop('MISSING_FIELD');
-      if(disposed)await Accessibility.release(ref);else prepared={ref,target};
+      try{
+        if(pinEditor)await checkEditor(ref);
+        if(!disposed){prepared={ref,target};return;}
+      }finally{if(prepared?.ref!==ref)await Accessibility.release(ref);}
     })().finally(()=>{preparing=null;});
     return preparing;
   };
@@ -176,26 +191,29 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
     disposed=true;
     if(preparing)try{await preparing;}catch(_){}
     if(prepared){const {ref}=prepared;prepared=null;await Accessibility.release(ref);}
-  },async insert(body){
+  },async insert(body,onNoInputFocus,dispatch=fn=>fn()){
     const result=(status,code,actionState='not_started')=>({status,code,actionState});
     if(blocked)return result('blocked','INPUT_BLOCKED','unknown');
     if(busy)return result('rejected','BUSY');
+    if(!['type','paste','auto'].includes(inputMethod))return result('rejected','INVALID_INPUT_METHOD');
     if(!['plain','claude-code','opencode','codex'].includes(editorModel))return result('rejected','INVALID_EDITOR_MODEL');
     const codex=editorModel==='codex';
     if(codex&&(nativeRole!=='AXTextArea'||searchDepth!==64))return result('rejected','EDITOR_EVIDENCE_REQUIRED');
     if(typeof body!=='string'||!body.trim()||body.length>8192||
         /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(body))return result('rejected','UNSAFE_BODY');
+    // The contenteditable composer adds a placeholder line when a soft break
+    // ends the draft. Do not begin a direct write we cannot preserve exactly.
+    const requiresPaste=openCodeSoftBreak&&(/\r/.test(body)||body.endsWith('\n'));
     if(selector.role!=='textField'||Object.keys(selector).some(k=>!['role','name','identifier'].includes(k)||
         typeof selector[k]!=='string'||!selector[k])||
         !['name','identifier'].some(k=>selector[k])&&!(typeof nativeRole==='string'&&nativeRole)||
         !Number.isInteger(searchDepth)||searchDepth<1||searchDepth>64)return result('rejected','EDITOR_EVIDENCE_REQUIRED');
     busy=true;
-    let ref,attempted=false,phase='preflight',outcome;
+    let ref,preparedTarget,attempted=false,phase='preflight',outcome,staged;
     try{
-      if(typeof keyboard?.type!=='function'||typeof keyboard?.combination!=='function'||
-          typeof delay!=='function')stop('INPUT_UNAVAILABLE');
       emit('target-start');
-      const target={...await getTarget()};validateTarget(target);emit('target');
+      const target={...await getTarget()};validateTarget(target);
+      emit('target',{pid:target.pid,windowHandle:target.handle,foreground:target.isForeground===true});
       if(expectedWindow&&!same(target,expectedWindow,windowKeys))stop('TARGET_CHANGED');
       if(layout&&!same(target,layout.window,calibrationKeys))stop('LAYOUT_CHANGED');
       if(scope&&(!same(scope,target,['pid','exePath'])||Object.keys(scope).length!==2))stop('INVALID_TARGET');
@@ -218,9 +236,10 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
       if(disposed)stop('STALE_TARGET');
       if(prepared){
         emit('prepared-editor');
-        ref=prepared.ref;const observed=prepared.target;prepared=null;
-        if(!same(observed,target,windowKeys))stop('TARGET_CHANGED');
-      }else{emit('find-start');ref=await Accessibility.find(selector,{within:target,timeout:3000,maxDepth:searchDepth,maxNodes:2000});}
+        ({ref,target:preparedTarget}=prepared);prepared=null;
+        if(!same(preparedTarget,target,windowKeys))stop('TARGET_CHANGED');
+      }else if(pinEditor)stop('SCENE_CHANGED');
+      else{emit('find-start');ref=await Accessibility.find(selector,{within:target,timeout:3000,maxDepth:searchDepth,maxNodes:2000});}
       if(!ref)stop('MISSING_FIELD');emit('editor');
       let readCount=0;
       const read=async(initial=false,needsBounds=false)=>{
@@ -230,15 +249,16 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
           ...(needsBounds||initial&&layout?.editor?['bounds']:[]),'textInputState'],timeout:1500})).properties;
         emit('read-ready',{index,durationMs:Date.now()-startedAt});
         if(disposed)stop('STALE_TARGET');
-        if(!p||!matchesSelector(p,selector)||nativeRole&&p.nativeRole!==nativeRole)stop('FIELD_CHANGED');
+        if(!p||!matchesSelector(p,selector)||nativeRole&&p.nativeRole!==nativeRole)stop(pinEditor?'SCENE_CHANGED':'FIELD_CHANGED');
         if(codex&&!['随心输入','和 Codex 一起工作'].includes(p.name))stop('FIELD_CHANGED');
+        if(initial&&!needsBounds&&p.focused!==true)return p;
         if(p.enabled!==true)stop('FIELD_UNAVAILABLE');
         if(typeof p.value!=='string')stop('VALUE_UNREADABLE');
         if((needsBounds||initial&&layout?.editor)&&!withinWindow(target,p.bounds))stop('UNSAFE_BOUNDS');
         if(initial&&layout?.editor&&!same(relativeBounds(target,p.bounds),layout.editor,['x','y','width','height']))stop('LAYOUT_CHANGED');
         return p;
       };
-      const web=['claude-code','opencode'].includes(editorModel),projected=web||codex;
+      const web=['claude-code','opencode'].includes(editorModel);
       const state=p=>{
         const s=p.textInputState,r=s?.selection;
         if(s?.unit!=='utf16'||!r||!Number.isSafeInteger(r.location)||!Number.isSafeInteger(r.length)||
@@ -247,80 +267,132 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
         if(s.composition==='active'||s.markedRange?.length>0)stop('IME_ACTIVE');
         return r;
       };
-      // Qualify the page once, before reading the focused editor. There is no
-      // scene scan or asynchronous field read between the final guard and type.
-      emit('context-start');if(verifyContext)await verifyContext();emit('context-ready');
-      let field=await read(true);state(field);const raw=field.value;emit('field-read');
-      // Measured Codex empty AX value is its placeholder plus LF, with a real
-      // {0,0} selection. Nonempty AX values preserve UTF-16/whitespace exactly.
-      // Never trim or strip this string from an actual draft: after input we
-      // accept either the literal insertion or the proven empty representation.
-      const placeholder=codex&&raw===field.name+'\n';
-      const direct=field.focused===true&&state(field).length===0;
-      if(field.focused!==true){
+      const canPaste=pasteModifier&&typeof clipboard?.stageText==='function';
+      const canType=typeof keyboard?.type==='function';
+      const paste=inputMethod==='paste'||inputMethod==='auto'&&(!canType||editorModel==='opencode'||/[\r\n]/.test(body));
+      const requireTransport=()=>{
+        if(typeof keyboard?.combination!=='function'||typeof delay!=='function'||(paste?!canPaste:!canType))
+          stop('INPUT_UNAVAILABLE');
+        if(requiresPaste&&!paste)stop('OPENCODE_LINE_ENDING_REQUIRES_PASTE');
+      };
+      // Only this initial observation may authorize a copy. An unfocused
+      // composer alone proves nothing about another editor or an AX failure.
+      let field=await read(true);
+      emit('field-read',{focused:typeof field.focused==='boolean'?field.focused:null});
+      let contextVerified=false;
+      if(field.focused===false&&focusEditor){
+        requireTransport();
         if(typeof mouse?.clickPoint!=='function')stop('INPUT_UNAVAILABLE');
-        field=await read(false,true);state(field);
-        if(field.value!==raw)stop('DRAFT_CHANGED');
-        await guard();attempted=true;phase='focus';
-        await mouse.clickPoint({x:field.bounds.x+field.bounds.width/2,
-          y:field.bounds.y+field.bounds.height/2,coordinateSpace:'screen'});
-        field=await read();state(field);
-        if(field.value!==raw)stop('DRAFT_CHANGED');
-        if(field.focused!==true)stop('FOCUS_UNVERIFIED');
-      }
-      let range=state(field);
-      // Web AX values/offsets are not a faithful text-length oracle. One end
-      // key collapses selection without replacing any original draft. Plain
-      // editors already at the proven endpoint need no caret input at all.
-      if(!direct&&(projected||range.length||range.location!==raw.length)){
-        await guard();attempted=true;phase='caret';
-        await keyboard.combination('Meta','ArrowDown');
-        for(let i=0;i<10;i++){
-          field=await read();range=state(field);
-          if(field.value!==raw)stop('DRAFT_CHANGED');
-          if(field.focused!==true)stop('FOCUS_UNVERIFIED');
-          if(range.length===0&&(web||range.location===raw.length||placeholder&&range.location===0))break;
-          if(i===9)stop('CARET_UNVERIFIED');
-          await delay(25);
+        emit('context-start');if(verifyContext)await verifyContext();emit('context-ready');
+        contextVerified=true;
+        const candidate=await read(true,true);
+        if(candidate.focused!==false||candidate.value!==field.value)stop('FOCUS_CHANGED');
+        // An empty editor can omit its range while unfocused. If the editor
+        // reports a selection, require the same range after the focus click.
+        const emptyOpenCode=editorModel==='opencode'&&['','\u200b','\n'].includes(candidate.value);
+        const empty=emptyOpenCode||candidate.value===''||codex&&candidate.value===candidate.name+'\n';
+        const before=candidate.textInputState;
+        if(before?.composition==='active'||before?.markedRange?.length>0)stop('IME_ACTIVE');
+        const selection=empty&&!before?.selection?null:state(candidate);
+        const {x,y,width,height}=candidate.bounds;
+        await guard();
+        await dispatch(()=>{
+          attempted=true;phase='focus';emit('focus-start');
+          return mouse.clickPoint({x:x+width/2,y:y+height/2,coordinateSpace:'screen'});
+        });
+        for(let attempt=0;attempt<5;attempt++){
+          field=await read();
+          if(field.focused===true)break;
+          await guard();
+          if(attempt<4)await delay(25);
         }
+        if(field.focused!==true)stop('FOCUS_UNVERIFIED');
+        const sameBlank=emptyOpenCode&&['','\u200b','\n'].includes(field.value);
+        if(field.value!==candidate.value&&!sameBlank)stop('DRAFT_CHANGED');
+        if(selection?.length&&!same(selection,state(field),['location','length']))stop('CARET_CHANGED');
+        emit('focus-ready');
       }
-      // Only the ambiguous one-paragraph empty representation needs the
-      // extra boundary check. Never strip a genuine newline from a draft.
-      if(!direct&&((web&&raw==='\n')||placeholder)&&range.location===0){
-        await guard();attempted=true;phase='caret';await keyboard.combination('ArrowRight');
-        const boundary=await read(),r=state(boundary);
-        if(boundary.value!==raw||boundary.focused!==true||!same(r,range,['location','length']))stop('CARET_UNVERIFIED');
-        field=boundary;
+      if(field.focused===false){
+        if(verifyContext)await verifyContext();
+        await guard();
+        const nonTextFocused=async()=>{
+          const focus=(await snapshotNodes(Accessibility,target,searchDepth,['role','nativeRole','focused']))
+            .filter(node=>node.focused===true&&node.role!=='window');
+          return focus.length===1&&focus[0].role!=='textField'&&nonTextFocus.has(focus[0].nativeRole);
+        };
+        if(!await nonTextFocused())stop('FOCUS_UNVERIFIED');
+        const fresh=await read(true);
+        if(fresh.focused!==false)stop('FOCUS_CHANGED');
+        await guard();
+        if(!await nonTextFocused()||disposed)stop('FOCUS_CHANGED');
+        await guard();
+        // The caller's verified copy is synchronous. Keep this proof next to
+        // the write, before releasing the reference or doing further UI work.
+        onNoInputFocus?.();
+        stop('NO_INPUT_FOCUS');
       }
-      if(!direct&&projected&&raw!=='\n'&&raw!==''&&!placeholder&&range.location===0)stop('CARET_UNVERIFIED');
-      if(!direct&&codex&&range.location!==raw.length&&!(placeholder&&range.location===0))stop('CARET_UNVERIFIED');
-      const empty=web?range.location===0:codex?placeholder&&range.location===0||raw.length===0:raw.length===0;
+      if(field.focused!==true)stop('FOCUS_UNVERIFIED');
+      requireTransport();
+      const range=state(field),raw=field.value;
+      if(!contextVerified){emit('context-start');if(verifyContext)await verifyContext();emit('context-ready');}
       emit('caret-ready');
-      const suffix=(direct||empty?'':'\n\n')+body;
-      {
+      const confirmCaret=async(value,selection)=>{
         const ready=await read(),r=state(ready);
-        if(ready.value!==raw)stop('DRAFT_CHANGED');
-        if(ready.focused!==true||!same(r,range,['location','length']))stop('CARET_CHANGED');
+        if(ready.focused!==true)stop('FOCUS_CHANGED');
+        if(ready.value!==value)stop('DRAFT_CHANGED');
+        if(!same(r,selection,['location','length']))stop('CARET_CHANGED');
+      };
+      if(paste){
+        await guard();
+        await confirmCaret(raw,range);
+        await guard();
+        phase='paste-prepare';
+        dispatch(()=>{staged=clipboard.stageText(body);});
       }
-      await guard();
-      attempted=true;phase='type';emit('type-start');
-      await keyboard.type(suffix);emit('type-dispatched');phase='readback';
-      let actual;
-      for(let i=0;i<20;i++){
-        actual=await read();
-        if(actual.focused!==true)stop('FOCUS_UNVERIFIED');
-        if(actual.value!==raw)break;
-        if(i===19)stop('READBACK_MISMATCH');
-        await delay(25);
+      // macOS OpenCode drops Unicode LF, even as a standalone event. Its
+      // composer handles Shift+Enter as a soft break; never send plain Enter.
+      const chunks=!paste&&editorModel==='opencode'?body.split(/(\r\n|[\r\n])/).filter(Boolean):[body];
+      const segmented=chunks.length>1;
+      const expected=raw.slice(0,range.location)+body+raw.slice(range.location+range.length);
+      // OpenCode can persist the draft before Chromium publishes its new AX
+      // value and caret. Give that observation more time without sending again.
+      const readbackAttempts=openCodeSoftBreak?60:20;
+      let actual,previous=raw,previousRange=range;
+      for(const chunk of chunks){
+        await guard();
+        await confirmCaret(previous,previousRange);
+        await guard();
+        if(staged&&!staged.isCurrent())stop('CLIPBOARD_CHANGED');
+        const lineBreak=segmented&&/^[\r\n]+$/.test(chunk);
+        await dispatch(()=>{
+          attempted=true;phase=staged?'paste':'type';emit(phase+'-start');
+          if(staged)return keyboard.combination(pasteModifier,'V');
+          if(openCodeSoftBreak&&lineBreak)return keyboard.combination('Shift','Enter');
+          return keyboard.type(chunk);
+        });
+        emit(phase+'-dispatched');phase='readback';
+        for(let i=0;i<readbackAttempts;i++){
+          actual=await read();
+          if(actual.focused!==true)stop('FOCUS_UNVERIFIED');
+          const r=state(actual);
+          // AX can merge adjacent empty paragraphs. A soft break should
+          // advance the caret once, even when its projected value is unchanged.
+          const advanced=lineBreak&&r.location===previousRange.location+chunk.length;
+          const changed=openCodeSoftBreak&&lineBreak?advanced:actual.value!==previous;
+          // Codex's empty placeholder can also be literal draft text. Only
+          // an exact splice can prove we preserved it as draft content.
+          const complete=r.length===0&&(web?changed:actual.value===expected);
+          if(complete){
+            previousRange=r;
+            break;
+          }
+          if(i===readbackAttempts-1)stop('READBACK_MISMATCH');
+          await delay(openCodeSoftBreak?50:25);
+        }
+        previous=actual.value;
       }
       emit('value-observed');
-      if(!web){
-        const expected=direct?raw.slice(0,range.location)+body+raw.slice(range.location):raw+suffix;
-        const emptyCodex=placeholder&&range.location===0&&range.length===0&&actual.value===body;
-        if(actual.value!==expected&&!emptyCodex)stop('READBACK_MISMATCH');
-        if(codex&&state(actual).length!==0)stop('CARET_UNVERIFIED');
-      }
-      state(actual);
+      if(state(actual).length!==0&&codex)stop('CARET_UNVERIFIED');
       await guard();
       // Web AX projects whitespace and caret offsets. Observing its value
       // change acknowledges input without pretending to verify exact text.
@@ -331,27 +403,49 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
       blocked=attempted||error?.actionState==='unknown';
       outcome={...result(blocked?'blocked':'rejected',error?.code||'INSERT_FAILED',blocked?'unknown':'not_started'),phase};
     }finally{
-      if(ref)try{await Accessibility.release(ref);}catch(_){blocked=true;outcome={...result('blocked','RELEASE_FAILED','unknown'),phase:'release'};}
+      if(staged){
+        try{
+          const restored=staged.restore();
+          if(!restored&&outcome?.status==='inserted'&&!outcome.verified){
+            blocked=true;outcome={...result('blocked','CLIPBOARD_CHANGED','unknown'),phase:'readback'};
+          }
+        }catch(_){
+          if(outcome?.verified)outcome.clipboardRestore='failed';
+          else {
+            blocked=blocked||attempted;
+            outcome={...result(blocked?'blocked':'rejected','RESTORE_FAILED',blocked?'unknown':'not_started'),phase:'paste-restore'};
+          }
+        }
+      }
+      if(ref){
+        if(pinEditor&&!disposed&&!blocked&&(outcome?.status==='inserted'||outcome?.code==='NO_INPUT_FOCUS'))prepared={ref,target:preparedTarget};
+        else try{await Accessibility.release(ref);}catch(_){
+          if(outcome?.code!=='NO_INPUT_FOCUS'){
+            blocked=blocked||attempted;
+            outcome={...result(blocked?'blocked':'rejected','RELEASE_FAILED',blocked?'unknown':'not_started'),phase:'release'};
+          }
+        }
+      }
       busy=false;
     }
     return outcome;
   }};
 }
 
-/** The default strict policy only preflights. The legacy paste policy inputs
- * at a focused collapsed caret, or falls back to focus/end/append.
+/** The default strict policy only preflights. The ordinary input policy uses
+ * the current caret or selection, with opt-in focus for the desktop toolbar.
  * Neither policy invents provider composition state or an atomic transaction.
  * Any uncertain input latches this instance until the caller reconciles it.
  */
-function createInserter({ getTarget, editorSelector, nativeRole, searchDepth=24, layout, expectedWindow, window, Accessibility, scope,
-  inputMode='strict', editorModel='plain', verifyContext, mouse, keyboard, delay, onPhase }) {
+function createInserter({ getTarget, editorSelector, nativeRole, searchDepth=24, layout, expectedWindow, pinEditor, enableRendererAccessibility, window, Accessibility, scope,
+  inputMode='strict', editorModel='plain', inputMethod, pasteModifier, openCodeSoftBreak, clipboard, verifyContext, focusEditor, mouse, keyboard, delay, onPhase }) {
   // Codex policy permits ordinary input only, never strict/atomic append.
   // Measurements: .runtime/tests/codex-desktop-session-20261029/measure-composer-01.
   if(editorModel==='codex'&&inputMode!=='paste')return {async prepare(){},async dispose(){},async insert(){
     return {status:'rejected',code:'CODEX_EDITOR_UNQUALIFIED',actionState:'not_started'};
   }};
-  if(inputMode==='paste')return createPasteInserter({getTarget,editorSelector,nativeRole,searchDepth,layout,expectedWindow,
-    window,Accessibility,scope,editorModel,verifyContext,mouse,keyboard,delay,onPhase});
+  if(inputMode==='paste')return createPasteInserter({getTarget,editorSelector,nativeRole,searchDepth,layout,expectedWindow,pinEditor,enableRendererAccessibility,
+    window,Accessibility,scope,editorModel,inputMethod,pasteModifier,openCodeSoftBreak,clipboard,verifyContext,focusEditor,mouse,keyboard,delay,onPhase});
   const selector = {...editorSelector};
   const measured = layout && {window: {...layout.window}, editor: {...layout.editor}};
   const validSelector = selector.role === 'textField' &&
@@ -426,10 +520,14 @@ function createInserter({ getTarget, editorSelector, nativeRole, searchDepth=24,
 }
 
 // Explicit construction only; passes documented Runtime globals as dependencies.
-function createRuntimeInserter({ getTarget, editorSelector, nativeRole, searchDepth, layout, expectedWindow, scope, inputMode, editorModel, verifyContext, onPhase, runtime = globalThis }) {
-  return createInserter({ getTarget, editorSelector, nativeRole, searchDepth, layout, expectedWindow, window: runtime.window, scope,
-    inputMode, editorModel, verifyContext, onPhase, Accessibility: runtime.Accessibility, mouse:runtime.mouse,
-    keyboard:runtime.keyboard,delay:runtime.System?.delay?.bind(runtime.System) });
+function createRuntimeInserter({ getTarget, editorSelector, nativeRole, searchDepth, layout, expectedWindow, pinEditor, scope, inputMode, editorModel, inputMethod, verifyContext, focusEditor, onPhase, runtime = globalThis }) {
+  const os=(editorModel==='opencode'||inputMethod&&inputMethod!=='type')&&runtime.System?.getPlatformInfo?.().os;
+  const pasteModifier=os==='darwin'?'Meta':os==='windows'||os==='linux'?'Control':null;
+  return createInserter({ getTarget, editorSelector, nativeRole, searchDepth, layout, expectedWindow, pinEditor, window: runtime.window, scope,
+    enableRendererAccessibility:pinEditor===true&&editorModel==='opencode'&&os==='darwin',
+    inputMode, editorModel, inputMethod, pasteModifier, openCodeSoftBreak:editorModel==='opencode'&&os==='darwin',
+    verifyContext, focusEditor, onPhase, Accessibility: runtime.Accessibility, mouse:runtime.mouse,
+    clipboard:runtime.clipboard,keyboard:runtime.keyboard,delay:runtime.System?.delay?.bind(runtime.System) });
 }
 
 // Loaded lazily by the public .js entry with indirect eval(File.read(path)).

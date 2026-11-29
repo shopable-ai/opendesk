@@ -407,6 +407,90 @@ func TestNativeFilesNegotiatedHostFramesAndReconnectionSession(t *testing.T) {
 	}
 }
 
+type workspaceFrameWriter func([]byte) (int, error)
+
+func (w workspaceFrameWriter) Write(data []byte) (int, error) { return w(data) }
+
+func TestPersistentWorkspaceRevokeNotifiesSelectedHostAfterUnlock(t *testing.T) {
+	parent := connectionInstallation(t)
+	type observation struct {
+		frame   []byte
+		catalog filesResponse
+	}
+	open := func() (*Host, <-chan observation, []byte) {
+		t.Helper()
+		host, err := NewConnectionHost(parent, "chrome-extension://"+parent.ExtensionID+"/", strings.NewReader(""), io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(host.Close)
+		frames := make(chan observation, 8)
+		list := filesTestRequest(t, host.files, "workspaces.list", map[string]any{})
+		host.output = workspaceFrameWriter(func(data []byte) (int, error) {
+			if len(data) > 4 { // Skip the Native Messaging length header.
+				// The local notifier still awaits its acknowledgment. This read
+				// must already acquire the store lock and see the committed revoke.
+				frames <- observation{bytes.Clone(data), host.files.Handle(list)}
+			}
+			return len(data), nil
+		})
+		if err := host.startSocket(); err != nil {
+			t.Fatal(err)
+		}
+		if err := host.handleChrome(MustEncode(map[string]any{"v": 1, "kind": "welcome",
+			"extensionId": parent.ExtensionID, "extensionVersion": "1", "localFilesVersion": FilesVersion})); err != nil {
+			t.Fatal(err)
+		}
+		return host, frames, (<-frames).frame
+	}
+	selected, selectedFrames, initial := open()
+	other, otherFrames, _ := open()
+	home, err := filepath.EvalSymlinks(os.Getenv("HOME"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := func(host *Host, name string) string {
+		t.Helper()
+		t.Setenv(ConnectionEnvironment, host.cfg.ConnectionID)
+		dir := filepath.Join(home, name)
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		row, err := WorkspaceAdd(dir, "read-write")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row["workspaceId"].(string)
+	}
+	otherID := grant(other, "other")
+	selectedID := grant(selected, "selected")
+	result, err := WorkspaceRevoke(selectedID)
+	if err != nil || result["revoked"] != true || result["workspaceId"] != selectedID {
+		t.Fatalf("revoke: %v %v", result, err)
+	}
+	select {
+	case got := <-selectedFrames:
+		if !bytes.Equal(got.frame, initial) {
+			t.Fatalf("notification changed the negotiated files state: %s", got.frame)
+		}
+		rows := requireFilesResult(t, got.catalog)["workspaces"].([]map[string]any)
+		if len(rows) != 0 {
+			t.Fatal("revoked grant was still visible when the selected Host notified Chrome")
+		}
+	default:
+		t.Fatal("selected Host did not notify Chrome")
+	}
+	select {
+	case <-otherFrames:
+		t.Fatal("unselected Host notified Chrome")
+	default:
+	}
+	rows := requireFilesResult(t, callFiles(t, other.files, "workspaces.list", map[string]any{}))["workspaces"].([]map[string]any)
+	if len(rows) != 1 || rows[0]["workspaceId"] != otherID {
+		t.Fatal("the other connection's grant changed")
+	}
+}
+
 func TestNativeFilesUninstallRevokesWorkspaceStore(t *testing.T) {
 	manager, directory, _ := filesFixture(t)
 	manager.Close()

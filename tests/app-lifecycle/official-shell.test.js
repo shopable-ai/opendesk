@@ -13,10 +13,13 @@ const vm = require('node:vm');
 const repo = path.resolve(__dirname, '..', '..');
 const shellFile = path.join(repo, 'apps', 'opendesk', 'official-shell.js');
 const runnerFile = path.join(repo, 'apps', 'opendesk', 'flow-runner', 'controller.js');
+const appControllerFile = path.join(repo, 'apps', 'opendesk', 'app-controller.js');
 vm.runInThisContext(fs.readFileSync(shellFile, 'utf8'), {filename: shellFile});
 vm.runInThisContext(fs.readFileSync(runnerFile, 'utf8'), {filename: runnerFile});
+vm.runInThisContext(fs.readFileSync(appControllerFile, 'utf8'), {filename: appControllerFile});
 const Shell = globalThis.OpenDeskOfficialShell;
 const Runner = globalThis.OpenDeskFlowRunner;
+const ProductAppController = globalThis.OpenDeskProductAppController;
 const asset = fs.readFileSync(path.join(repo, 'apps', 'opendesk', 'assets', 'product.odcfg'), 'utf8');
 const sourceConfig = JSON.parse(fs.readFileSync(path.join(repo, 'configs', 'product.json'), 'utf8'));
 const OBFUSCATION_KEY = 'OpenDeskOfficialShell/v1';
@@ -24,17 +27,17 @@ const OPENDESK_HOMEPAGE_URL = sourceConfig.actions.home.url;
 const OPENDESK_EXAMPLES_URL = sourceConfig.actions.examples.url;
 const OPENDESK_API_DOCS_URL = sourceConfig.actions.apiDocs.url;
 
-function checksum16(text) {
+function checksum16(bytes) {
   let sum = 0;
-  for (let index = 0; index < text.length; index++) sum = (sum + text.charCodeAt(index)) & 0xffff;
+  for (const byte of bytes) sum = (sum + byte) & 0xffff;
   return sum.toString(16).padStart(4, '0');
 }
 
 function encodeConfig(value) {
-  const payload = typeof value === 'string' ? value : JSON.stringify(value);
+  const payload = Buffer.from(typeof value === 'string' ? value : JSON.stringify(value), 'utf8');
   let hex = '';
   for (let index = 0; index < payload.length; index++) {
-    const byte = payload.charCodeAt(index) ^ OBFUSCATION_KEY.charCodeAt(index % OBFUSCATION_KEY.length);
+    const byte = payload[index] ^ OBFUSCATION_KEY.charCodeAt(index % OBFUSCATION_KEY.length);
     hex += byte.toString(16).padStart(2, '0');
   }
   return `ODCFG1:${checksum16(payload)}\n${hex}\n`;
@@ -172,6 +175,102 @@ test('validateConfig rejects missing actions, unknown actions and unknown fields
   delete backwardCompatible.actions.examples;
   delete backwardCompatible.actions.apiDocs;
   assert.deepEqual(Shell.validateConfig(backwardCompatible), backwardCompatible);
+});
+
+const contactLink = {id: 'contact-2', labelKey: 'menu.support.Contact-2', url: 'https://support.example/联系?topic=OpenDesk%20App'};
+
+test('supportMenu preserves row order and distinguishes the default from an empty menu', () => {
+  assert.deepEqual(Shell.parsePlaintextConfig(JSON.stringify({...config(), supportMenu: null})), config());
+  assert.deepEqual(Shell.parseConfig(encodeConfig({...config(), supportMenu: []})).supportMenu, []);
+
+  const value = {...config(), supportMenu: [
+    {id: 'customize'},
+    {...contactLink, url: '  ' + contactLink.url + '  '},
+    {id: 'help', labelKey: '', url: ''},
+    {id: 'home'},
+  ]};
+  const expected = [{id: 'customize'}, contactLink, {id: 'help'}, {id: 'home'}];
+  for (const parsed of [Shell.parsePlaintextConfig(JSON.stringify(value)), Shell.parseConfig(encodeConfig(value))]) {
+    assert.deepEqual(parsed.supportMenu, expected);
+    assert.ok(Object.isFrozen(parsed.supportMenu));
+    assert.ok(parsed.supportMenu.every(Object.isFrozen));
+  }
+});
+
+test('supportMenu rejects malformed rows, missing fields and ambiguous IDs', () => {
+  for (const [supportMenu, expected] of [
+    [{id: 'home'}, /must be an array/],
+    [[null], /row must be an object/],
+    [[[]], /row must be an object/],
+    [[{}], /invalid id/],
+    [[{id: null}], /invalid id/],
+    [[{id: 1}], /invalid id/],
+    ...[' Home', 'Home', 'home ', 'home\n', '2home', 'home_page', 'home--page', 'home-'].map(id => [[{id}], /invalid id/]),
+    [[{id: 'home'}, {id: 'home'}], /duplicate ID/],
+    [[contactLink, contactLink], /duplicate ID/],
+    [[{id: 'home', extra: true}], /unknown field: extra/],
+    [[{id: 'help', labelKey: contactLink.labelKey}], /reference cannot set/],
+    [[{id: 'home', url: ' '}], /reference cannot set/],
+    [[{id: 'customize', url: contactLink.url}], /reference cannot set/],
+    [[{id: 'contact', url: contactLink.url}], /requires a menu labelKey/],
+    [[{id: 'contact', labelKey: contactLink.labelKey}], /requires an https URL/],
+    [[{...contactLink, labelKey: 1}], /must be strings/],
+    [[{...contactLink, url: false}], /must be strings/],
+    ...['menuXcontact', 'menu._contact', 'menu.', 'contact', ' menu.contact', 'menu.contact '].map(labelKey => [[{...contactLink, labelKey}], /requires a menu labelKey/]),
+    ...['', '  ', null, 'http://support.example', 'https://', 'https://a.example/two words'].map(url => [[{...contactLink, url}], /requires an https URL/]),
+  ]) {
+    const value = {...config(), supportMenu};
+    assert.throws(() => Shell.parsePlaintextConfig(JSON.stringify(value)), expected, JSON.stringify(supportMenu));
+    assert.throws(() => Shell.parseConfig(encodeConfig(value)), expected, JSON.stringify(supportMenu));
+  }
+});
+
+test('configured support links dispatch only from tray-menu and open the selected config URL', async () => {
+  const otherLink = {...contactLink, id: 'community', url: 'https://support.example/community'};
+  const helpUrl = 'https://support.example/help';
+  const fixture = createFixture(encodeConfig({
+    ...config({help: {visible: true, url: helpUrl}}),
+    supportMenu: [otherLink, {id: 'help'}, contactLink],
+  }));
+  try {
+    const controller = ProductAppController.create({
+      appRuntime: {onAction() {}},
+      flowRunner: {open() {}},
+      schedulerCenter: {open() {}, openCreate() {}},
+      about: {open() {}},
+      officialShell: fixture.shell,
+    });
+    const id = 'opendesk.support.' + contactLink.id;
+    const event = {id, url: otherLink.url, payload: {url: otherLink.url}};
+    assert.equal(await controller.dispatch(event), false);
+    assert.equal(await controller.dispatch({...event, source: 'main-window'}), false);
+    assert.equal(await controller.dispatch({id: 'opendesk.support.unknown', source: 'tray-menu', url: otherLink.url}), false);
+    assert.equal(await controller.dispatch({id: 'opendesk.support.help', source: 'tray-menu'}), false);
+    assert.equal(fixture.calls.length, 0);
+    assert.equal(await controller.dispatch({...event, source: 'tray-menu'}), true);
+    assert.equal(await controller.dispatch({id: 'opendesk.help', source: 'main-window'}), true);
+    assert.deepEqual(fixture.calls.map(([executable, args]) => [executable, args]), [
+      ['/usr/bin/open', [contactLink.url]],
+      ['/usr/bin/open', [helpUrl]],
+    ]);
+  } finally {
+    fs.rmSync(fixture.root, {recursive: true, force: true});
+  }
+});
+
+test('an invalid protected supportMenu falls back without loading valid plaintext links', async () => {
+  const fixture = createFixture(encodeConfig({...config(), supportMenu: [{id: 'contact-2'}]}), {
+    plaintextText: JSON.stringify({...config(), supportMenu: [contactLink]}),
+  });
+  try {
+    assert.equal(fixture.shell.state().configSource, 'fallback');
+    assert.match(fixture.shell.state().configError, /requires a menu labelKey/);
+    assert.equal(fixture.shell.getAction('opendesk.home').visible, true);
+    await assert.rejects(fixture.shell.activate('opendesk.support.contact-2'), /unknown official action/);
+    assert.equal(fixture.calls.length, 0);
+  } finally {
+    fs.rmSync(fixture.root, {recursive: true, force: true});
+  }
 });
 
 test('fixed product basename prefers protected config and never reads sibling plaintext', () => {
@@ -393,7 +492,7 @@ test('product Flow Runner emits only supported Custom UI HTML elements', () => {
 test('product runner owns current official actions and keeps future actions out of the UI', () => {
   const main = fs.readFileSync(path.join(repo, 'apps', 'opendesk', 'main.js'), 'utf8');
   const productRunner = fs.readFileSync(path.join(repo, 'apps', 'opendesk', 'flow-runner.js'), 'utf8');
-  assert.match(main, /OpenDeskProductFlowRunner\.create\(\{officialShell\}\)/);
+  assert.match(main, /OpenDeskProductFlowRunner\.create\(\{\s*officialShell\s*[,}]/);
   assert.match(productRunner, /opendesk\.home/);
   assert.match(productRunner, /opendesk\.help/);
   assert.match(productRunner, /opendesk\.customize/);

@@ -130,44 +130,13 @@ if (!globalThis.OpenDeskProductFlowRunner
   throw new Error('OpenDesk product Flow Runner did not initialize');
 }
 
-const flowRunner = OpenDeskProductFlowRunner.create({officialShell});
-
-const calculatorCapabilityEntry = File.join(Execution.scriptDir, 'capabilities', 'calculator.js');
-(0, eval)(File.read(calculatorCapabilityEntry) + '\n//# sourceURL=' + calculatorCapabilityEntry);
-if (!globalThis.OpenDeskCalculatorCapability
-  || typeof OpenDeskCalculatorCapability.execute !== 'function') {
-  throw new Error('OpenDesk Calculator capability did not initialize');
-}
-const promotionAwareCalculator = OpenDeskPromotionsIntegration.wrapCalculator(
-  OpenDeskCalculatorCapability,
-  promotionOwnerRef,
-);
-const promotionAwareAgent = OpenDeskPromotionsIntegration.wrapAgent(
-  globalThis.Agent,
-  promotionOwnerRef,
-);
-
-const assistantEntries = [
-  ['store.js', 'OpenDeskAssistantStore'],
-  ['task-contract.js', 'OpenDeskAssistantTaskContract'],
-  ['model-channel.js', 'OpenDeskAssistantModelChannel'],
-  ['task-runtime.js', 'OpenDeskAssistantTaskRuntime'],
-  ['task-service.js', 'OpenDeskAssistantTaskService'],
-  ['session.js', 'OpenDeskAssistantSession'],
-  ['controller.js', 'OpenDeskAssistantController'],
-];
-for (const [name, globalName] of assistantEntries) {
-  const entry = File.join(Execution.scriptDir, 'assistant', name);
-  (0, eval)(File.read(entry) + '\n//# sourceURL=' + entry);
-  if (!globalThis[globalName]) throw new Error(`OpenDesk AI assistant module did not initialize: ${name}`);
-}
-const assistantTaskService = OpenDeskAssistantTaskService.create({
-  agent: promotionAwareAgent,
-  calculator: promotionAwareCalculator,
-});
-const assistant = OpenDeskAssistantController.create({
-  appDataRoot: globalThis.OpenDeskProductPaths.appDataRoot,
-  taskService: assistantTaskService,
+const flowRunner = OpenDeskProductFlowRunner.create({
+  officialShell,
+  toolbarId: 'flowRunnerToolbar',
+  showToolbarOnStart: System.getEnv('OPENDESK_PRODUCT_RESTORE_TOOLBAR') !== 'false',
+  showManagerOnStart: System.getEnv('OPENDESK_PRODUCT_RESTORE_MANAGER') === 'true',
+  openRuntimeLog: restoreFocus => appController.dispatch({id: 'runtime.log', source: 'main-window'}, restoreFocus),
+  openPermissions: () => appController.dispatch({id: 'permissions.open', source: 'main-window'}),
 });
 
 const schedulerClientEntry = File.join(Execution.scriptDir, 'scheduler-client.js');
@@ -183,7 +152,6 @@ const nativeSchedulerClient = OpenDeskSchedulerClient;
 promotionOwner = OpenDeskPromotionsOwner.create({
   file: File,
   ui,
-  appRuntime: automation.app,
   appDataRoot: globalThis.OpenDeskProductPaths.appDataRoot,
   officialShell,
   schedulerClient: nativeSchedulerClient,
@@ -271,7 +239,6 @@ const developerTools = OpenDeskDeveloperTools.create({
 const appController = OpenDeskProductAppController.create({
   appRuntime: automation.app,
   flowRunner,
-  assistant,
   schedulerCenter,
   runtimeLog,
   permissionsCenter,
@@ -308,7 +275,6 @@ console.log('OPENDESK_PRODUCT_APP_READY=' + JSON.stringify({
   mainWindowId: initialState.mainWindowId,
   toolbarMaxWidth: initialState.toolbarMaxWidth,
   recipeProcessModel: 'app-owned-separate-execution',
-  assistant: assistant.state(),
   scheduler: OpenDeskSchedulerClient.getCapabilities(),
   analytics: OpenDeskProductAnalytics.getCapabilities(),
   promotions: promotionOwner.state(),

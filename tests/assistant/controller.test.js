@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-await import('../../apps/opendesk/assistant/store.js');
-await import('../../apps/opendesk/assistant/task-contract.js');
-await import('../../apps/opendesk/assistant/model-channel.js');
-await import('../../apps/opendesk/assistant/task-runtime.js');
-await import('../../apps/opendesk/assistant/session.js');
-await import('../../apps/opendesk/assistant/controller.js');
+await import('../../apps/ai-assistant/store.js');
+await import('../../apps/ai-assistant/task-contract.js');
+await import('../../apps/ai-assistant/model-channel.js');
+await import('../../apps/ai-assistant/task-runtime.js');
+await import('../../apps/ai-assistant/session.js');
+await import('../../apps/ai-assistant/controller.js');
 
 const Controller = globalThis.OpenDeskAssistantController;
 

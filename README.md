@@ -15,10 +15,12 @@ OpenDesk 是一个本地桌面自动化运行时。你可以直接运行 JavaScr
 并由同一个 App Shell / Tray 承载自动化列表、Recorder、Scheduler Center、开发者入口以及退出生命周期。
 它不是“只启动 60844 HTTP/Scheduler、没有业务窗口”的后台服务模型。
 
+在「菜单配置…」中隐藏、排序或恢复菜单项，点「保存」后重新打开菜单即可看到新布局。也可直接编辑 [菜单配置文件](docs/maintenance/opendesk-personal-menu-local.md#菜单配置)，应用会在下次启动时读取。
+
 已安装发行包时直接启动：
 
 ```bash
-open /Applications/OpenDesk.app
+open "/Applications/OpenDesk.app"
 ```
 
 从源码构建官方 bundle（首次先配置本机固定签名身份）：
@@ -315,7 +317,7 @@ OpenDesk.app
 把发行包中的 `OpenDesk.app` 拖入 `/Applications`，然后启动：
 
 ```bash
-open /Applications/OpenDesk.app
+open "/Applications/OpenDesk.app"
 ```
 
 主界面关闭/隐藏不等于退出；正式退出由 OpenDesk Tray/Menu 的 Quit 动作负责。Recorder、Scheduler
@@ -341,11 +343,11 @@ Developer ID 发行边界见 [macOS 开发签名与权限延续](docs/developmen
 把 bundle 安装到 `/Applications` 后启动：
 
 ```bash
-open /Applications/OpenDesk.app
+open "/Applications/OpenDesk.app"
 ```
 
 Finder 的“应用程序”网格应显示彩色 OpenDesk 图标；构建者可从仓库根目录运行
-`APP_BUNDLE=/Applications/OpenDesk.app bash scripts/test_app_icons.sh` 检查图标资源、Info.plist 和签名。
+`APP_BUNDLE="/Applications/OpenDesk.app" bash scripts/test_app_icons.sh` 检查图标资源、Info.plist 和签名。
 首次辅助功能、屏幕录制或自动化授权应针对固定的 `com.opendesk.cli` App 身份，而不是 Terminal
 或临时二进制。
 

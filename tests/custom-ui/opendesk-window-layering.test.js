@@ -25,7 +25,7 @@ test('all OpenDesk full-page windows use normal, non-topmost specifications', ()
     ['apps/opendesk/recorder/recording-history.js', 'const window = await ui.createWindow({', 'Recorder History'],
     ['apps/opendesk/scheduler-center.js', 'id: `schedulerHistory', 'Scheduler History'],
     ['apps/opendesk/scheduler-center.js', 'id: `schedulerCenter', 'Scheduler Center'],
-    ['apps/opendesk/assistant/controller.js', 'id: `opendeskAssistant', 'AI Assistant'],
+    ['apps/ai-assistant/controller.js', 'id: mainWindowId', 'AI Assistant'],
     ['apps/opendesk/developer-tools.js', 'id: `openDeskStatus', 'Developer Status'],
     ['apps/opendesk/permissions-center.js', 'id: `permissionsCenter', 'Permissions Center'],
     ['apps/opendesk/runtime-log.js', 'id: `runtimeLog', 'Runtime Log'],

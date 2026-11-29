@@ -1,0 +1,21 @@
+{
+  "case": null,
+  "row": null,
+  "attempt": null,
+  "target": null,
+  "baselineId": null,
+  "candidateAndLoadedIdentityRefs": [],
+  "operator": null,
+  "startedAt": null,
+  "endedAt": null,
+  "bootIds": [],
+  "probeVersionAndCalibrationRefs": [],
+  "prerequisites": [],
+  "fixtureAndBeforeRefs": [],
+  "stepsExecuted": [],
+  "expectedIndependentObservations": [],
+  "actualIndependentObservations": [],
+  "artifacts": [],
+  "status": "NOT RUN",
+  "reason": null
+}

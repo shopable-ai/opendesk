@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "runId": null,
+  "scope": "release-qualification",
+  "operator": null,
+  "registeredAt": null,
+  "source": {
+    "commit": null,
+    "trackedDiffSha256": null,
+    "untrackedInputManifestSha256": null,
+    "specAndFixtureManifestSha256": null
+  },
+  "assets": {
+    "main": null,
+    "external": null,
+    "legacyEmbedded": null,
+    "legacyExternal": null,
+    "rollbackMain": null,
+    "rollbackExternal": null
+  },
+  "systemBaselines": {
+    "mainFirst": null,
+    "externalFirst": null,
+    "upgrade": null,
+    "destructiveRecovery": null,
+    "trustNegative": null
+  },
+  "targetEditors": {
+    "codex": null,
+    "claudeCode": null,
+    "openCode": null
+  },
+  "probes": null,
+  "summary": {
+    "U01": {
+      "status": "NOT RUN",
+      "reason": "尚未记录正式候选、前置与原始证据"
+    },
+    "U02": {
+      "status": "NOT RUN",
+      "reason": "尚未记录正式候选、前置与原始证据"
+    },
+    "U03": {
+      "status": "NOT RUN",
+      "reason": "尚未记录正式候选、前置与原始证据"
+    },
+    "U04": {
+      "status": "NOT RUN",
+      "reason": "尚未记录正式候选、前置与原始证据"
+    },
+    "U05": {
+      "status": "NOT RUN",
+      "reason": "尚未记录正式候选、前置与原始证据"
+    },
+    "U06": {
+      "status": "NOT RUN",
+      "reason": "尚未记录正式候选、前置与原始证据"
+    },
+    "U07": {
+      "status": "NOT RUN",
+      "reason": "尚未记录正式候选、前置与原始证据"
+    },
+    "U08": {
+      "status": "NOT RUN",
+      "reason": "尚未记录正式候选、前置与原始证据"
+    },
+    "U09": {
+      "status": "NOT RUN",
+      "reason": "尚未记录正式候选、前置与原始证据"
+    }
+  },
+  "records": [],
+  "releaseReviews": []
+}

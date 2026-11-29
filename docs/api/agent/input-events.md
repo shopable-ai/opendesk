@@ -59,6 +59,7 @@ docType: index
 | `clipboard.getFormats(): OpenDeskClipboardFormat[];` | 返回当前可识别格式，不读取正文。 | 观察/查询；可能读取敏感数据，不等于业务完成；Experimental rich | [clipboard.getFormats](../clipboard.md#clipboardgetformats)；`read clipboard clipboard.getFormats` |
 | `clipboard.paste(): string;` | 读取当前纯文本。 | 需核对正文；不能假定无副作用；Stable | [clipboard.paste](../clipboard.md#clipboardpaste)；`read clipboard clipboard.paste` |
 | `clipboard.read(options?: OpenDeskClipboardReadOptions): OpenDeskClipboardReadResult;` | 读取一致的内容与元数据快照。 | 观察/查询；可能读取敏感数据，不等于业务完成；Experimental rich | [clipboard.read](../clipboard.md#clipboardreadoptions)；`read clipboard clipboard.read` |
+| `clipboard.stageText(text: string): OpenDeskTemporaryClipboard;` | 临时写入文本，保留原有原生内容以便恢复。 | 需核对正文；不能假定无副作用；Experimental | [clipboard.stageText](../clipboard.md#clipboardstagetexttext)；`read clipboard clipboard.stageText` |
 | `clipboard.write(payload: OpenDeskClipboardPayload): OpenDeskClipboardWriteResult;` | 一次写入一种或多种 canonical representation。 | 需核对正文；不能假定无副作用；Experimental rich | [clipboard.write](../clipboard.md#clipboardwritepayload)；`read clipboard clipboard.write` |
 
 
@@ -118,9 +119,9 @@ docType: index
 
 - `types/touchscreen.d.ts` SHA-256 `30061c0e4e62d604a49cb420a7513e339001e9a5ec8152b51f1dcdbbdc9837f1`
 
-- `docs/api/clipboard.md` SHA-256 `bdc3b0c357a5044b1427b73a7fed1e9cd22d550535f1e557faf7655e768e3733`
+- `docs/api/clipboard.md` SHA-256 `887b04c2ec917db44885a5c1c75c31bc143374ad540c5e69600e025960cf0c37`
 
-- `types/clipboard.d.ts` SHA-256 `e7e65393d9908e0bdc63d758902dd3d1edca9d89734efbd1d4eaf966782066f2`
+- `types/clipboard.d.ts` SHA-256 `9970a3d487657c405a7231cd4bb5c91cc8e30b72511e44d33893cf392016720b`
 
 - `docs/api/global-shortcut.md` SHA-256 `08a0ed5cdc575e4b3137582b1527611f4346980d82cc216bcdc76ac8dbe874ad`
 

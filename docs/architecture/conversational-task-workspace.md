@@ -338,7 +338,7 @@ calculator.twoStage
 
 这些是责任边界，不要求独立进程、微服务或一对一文件。首期可以少量模块，避免一开始建立几十个空壳。
 
-产品模块维持拟议 canonical 路径 `apps/opendesk/assistant/`，建议包含入口、controller、view.html/view.css 与会话存储；任务服务和产物存储随 P0.2 接入。Calculator 和其他应用模块属于能力资产，不在助手里复制按键表。示例保留为薄入口/固定回归；发行包不能运行时依赖仓库 examples 路径。
+独立助手模块位于 `apps/ai-assistant/`，建议包含入口、controller、view.html/view.css 与会话存储；任务服务和产物存储随 P0.2 接入。Calculator 和其他应用模块属于能力资产，不在助手里复制按键表。示例保留为薄入口/固定回归；发行包不能运行时依赖仓库 examples 路径。
 
 由现有 App Shell 创建一个助手 controller，并统一分发助手打开 action；优先复用当前已存在的 AI/助手入口。没有入口时，在系统托盘/主菜单增加「AI 助手」，作为本轮正式可达入口，不要求用户输入启动命令。重复打开使用同一个逻辑助手实例；实际接线以实施时最新 App 源码为准，本文不把拟议 action 名当作已实现接口。
 

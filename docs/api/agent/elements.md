@@ -85,6 +85,6 @@ Experimental/可信本地授权；AX/UIA、ref 生命周期与坐标映射限制
 
 - `types/UI.d.ts` SHA-256 `63d0fc774cdd69de49f5c316b6f981c9294d87dafef8572e4eeb0b9ff154f5d2`
 
-- `docs/api/accessibility.md` SHA-256 `1d8981c13e0d7b317366c34dda39840bb2260c97f522e1636bf38220a285babb`
+- `docs/api/accessibility.md` SHA-256 `eb54b5554d906c74f4cd1bc2a445cc0b552910f25b6a49ca93069b3aa94c587a`
 
-- `types/Accessibility.d.ts` SHA-256 `49c38669e4a9ab60a447dec08f2ab31c44f458573cc82cfa4bebf57e0f3e0a68`
+- `types/Accessibility.d.ts` SHA-256 `e13173a1264b0be7920111d80a3850f3bd67f0e53ce183efa4dc366912d2f855`

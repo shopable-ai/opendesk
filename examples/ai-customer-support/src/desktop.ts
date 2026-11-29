@@ -1,13 +1,17 @@
 import type { CustomerId } from './domain/catalog';
 import type { AiQueryRequest, AiResult, EvidenceItem, ReplyCandidate } from './domain/ai';
 
+export const nativeCopyTextLimit=12000;
+
 export interface Binding {
   generation:number; pid:number; windowId:number; customerId:CustomerId; messageId:string;
 }
 export interface Observation {
   type:'support.observation'; revision:number; binding:Binding;
   conversation:{name:string;messages:{id:string;who:'customer'|'agent';text:string}[];draft:string};
-  observing:boolean; reason?:string;
+  observing:boolean; reason?:string; queryAvailable?:boolean; queryEligible?:boolean;
+  observationPaused?:boolean;
+  controlledSendAvailable?:boolean; draftWriteLocked?:boolean; sendResultUnknown?:boolean; controlSeq?:number;
 }
 export interface Receipt {
   type:'support.receipt'; requestId:string; binding:Binding; status:'verified'|'refused'|'unknown'; draft?:string; reason:string;
@@ -17,12 +21,16 @@ export interface AutomationStatus {
   type:'support.automationStatus'; binding:Binding;
   mode:'disabled'|'enabling'|'enabled'|'paused'|'revoked'|'locked';
   reason:string; requests:number; queued:number; lastOutcome:null|'confirmed'|'failed'|'unknown';
+  controlSeq?:number; statusSeq?:number; deliveryPending?:boolean;
 }
-export type AutomationRequest={type:'support.automation';action:AutomationAction;binding:Binding};
+export type AutomationRequest={type:'support.automation';action:AutomationAction;binding:Binding;controlSeq:number};
 export type NativeMessage=Observation|Receipt|AiResult|AutomationStatus;
 export type SettingsRequest={type:'support.settings';permission?:false;paused?:boolean;follow?:boolean};
 export type FillRequest={type:'support.fillDraft';requestId:string;binding:Binding;text:string;expectedDraft:string};
-export type OutgoingMessage=AutomationRequest|{type:'support.aiCancel'}|{type:'support.ready'}|{type:'support.clientReady';protocol:1}|SettingsRequest|FillRequest|AiQueryRequest|{
+export type ReplyCopyRequest={type:'support.copyReply';requestId:string;binding:Binding;text:string};
+type ReplyCopyResult={type:'support.copyResult';requestId:string;binding:Binding;status:'copied'|'refused'|'failed'|'unknown'};
+type NativeBridgeMessage=NativeMessage|ReplyCopyResult;
+export type OutgoingMessage=ReplyCopyRequest|AutomationRequest|{type:'support.aiCancel';requestId?:string}|{type:'support.ready';bridgeId:string}|{type:'support.clientReady';protocol:1}|SettingsRequest|FillRequest|AiQueryRequest|{
   type:'support.rendered';revision:number;binding:Binding;tab:string;latestText:string;replyText:string;draft:string;receipt:string;
 };
 export interface DesktopBridge {
@@ -51,18 +59,27 @@ export function sameBinding(a:Binding|null,b:Binding):boolean {
     a.customerId===b.customerId&&a.messageId===b.messageId;
 }
 // Only validated data envelopes enter state. Never interpret chat text as commands.
-export function parseNativeMessage(input:unknown):NativeMessage|null {
+export function parseNativeMessage(input:unknown):NativeBridgeMessage|null {
   let v:unknown=input;
   try{if(text(v))v=JSON.parse(v);}catch{return null;}
   if(!record(v)||!isBinding(v.binding))return null;
   const binding:Binding={generation:v.binding.generation,pid:v.binding.pid,windowId:v.binding.windowId,
     customerId:v.binding.customerId,messageId:v.binding.messageId};
+  if(v.type==='support.copyResult'){
+    if(!text(v.requestId)||!/^copy-[0-9]+-[0-9]+$/.test(v.requestId)||v.requestId.length>40||
+      !among(v.status,['copied','refused','failed','unknown']))return null;
+    return {type:v.type,requestId:v.requestId,binding,status:v.status as ReplyCopyResult['status']};
+  }
   if(v.type==='support.automationStatus'){
     if(!among(v.mode,['disabled','enabling','enabled','paused','revoked','locked'])||
-      !text(v.reason)||!integer(v.requests)||!integer(v.queued)||
+      !text(v.reason)||!integer(v.requests)||!integer(v.queued)||(v.controlSeq!==undefined&&!integer(v.controlSeq))||
+      (v.statusSeq!==undefined&&!integer(v.statusSeq))||(v.deliveryPending!==undefined&&typeof v.deliveryPending!=='boolean')||
       (v.lastOutcome!==null&&!among(v.lastOutcome,['confirmed','failed','unknown'])))return null;
     return {type:v.type,binding,mode:v.mode as AutomationStatus['mode'],reason:v.reason,
-      requests:v.requests,queued:v.queued,lastOutcome:v.lastOutcome as AutomationStatus['lastOutcome']};
+      requests:v.requests,queued:v.queued,lastOutcome:v.lastOutcome as AutomationStatus['lastOutcome'],
+      ...(typeof v.controlSeq==='number'?{controlSeq:v.controlSeq}:{}),
+      ...(typeof v.statusSeq==='number'?{statusSeq:v.statusSeq}:{}),
+      ...(typeof v.deliveryPending==='boolean'?{deliveryPending:v.deliveryPending}:{})};
   }
   if(v.type==='support.aiResult'){
     const statuses=['ready','blocked','error'],retrieval=['supported','partial','unverified','conflict','unavailable'];
@@ -114,6 +131,13 @@ export function parseNativeMessage(input:unknown):NativeMessage|null {
       ...(v.draft===undefined?{}:{draft:v.draft as string})};
   }
   if(v.type!=='support.observation'||!integer(v.revision)||typeof v.observing!=='boolean'||
+    (v.observationPaused!==undefined&&typeof v.observationPaused!=='boolean')||
+    (v.queryAvailable!==undefined&&typeof v.queryAvailable!=='boolean')||
+    (v.queryEligible!==undefined&&typeof v.queryEligible!=='boolean')||
+    (v.controlledSendAvailable!==undefined&&typeof v.controlledSendAvailable!=='boolean')||
+    (v.draftWriteLocked!==undefined&&typeof v.draftWriteLocked!=='boolean')||
+    (v.sendResultUnknown!==undefined&&typeof v.sendResultUnknown!=='boolean')||
+    (v.controlSeq!==undefined&&!integer(v.controlSeq))||
     (v.reason!==undefined&&!text(v.reason))||!record(v.conversation))return null;
   const c=v.conversation;
   if(!text(c.name)||!text(c.draft)||!Array.isArray(c.messages))return null;
@@ -125,16 +149,25 @@ export function parseNativeMessage(input:unknown):NativeMessage|null {
   const latest=messages.filter(m=>m.who==='customer').at(-1);
   if((latest?.id??'none')!==binding.messageId)return null;
   return {type:v.type,revision:v.revision,binding,conversation:{name:c.name,messages,draft:c.draft},
-    observing:v.observing,...(v.reason===undefined?{}:{reason:v.reason as string})};
+    observing:v.observing,...(v.reason===undefined?{}:{reason:v.reason as string}),
+    ...(v.observationPaused===undefined?{}:{observationPaused:v.observationPaused}),
+    ...(v.queryAvailable===undefined?{}:{queryAvailable:v.queryAvailable}),
+    ...(v.queryEligible===undefined?{}:{queryEligible:v.queryEligible}),
+    ...(v.controlledSendAvailable===undefined?{}:{controlledSendAvailable:v.controlledSendAvailable}),
+    ...(v.draftWriteLocked===undefined?{}:{draftWriteLocked:v.draftWriteLocked}),
+    ...(v.sendResultUnknown===undefined?{}:{sendResultUnknown:v.sendResultUnknown}),
+    ...(typeof v.controlSeq==='number'?{controlSeq:v.controlSeq}:{})};
 }
 
 // The page can mount before Runtime installs its listener. Retry only the handshake.
-export function connectNative(bridge:DesktopBridge,onMessage:(message:NativeMessage)=>void,onFailure:()=>void):()=>void {
+export function connectNative(bridge:DesktopBridge,onMessage:(message:NativeBridgeMessage)=>void,onFailure:()=>void):()=>void {
   let stopped=false,seenObservation=false;
   let timer:ReturnType<typeof setInterval>|undefined;
   let unsubscribe:(()=>void)|undefined;
   const cancelTimer=()=>{if(timer!==undefined){clearInterval(timer);timer=undefined;}};
-  const ready=()=>{if(!stopped&&!seenObservation&&!postNative(bridge,{type:'support.ready'}))onFailure();};
+  const hello:OutgoingMessage={type:'support.ready',bridgeId:Array.from(crypto.getRandomValues(new Uint32Array(4)),
+    word=>word.toString(16).padStart(8,'0')).join('')};
+  const ready=()=>{if(!stopped&&!seenObservation&&!postNative(bridge,hello))onFailure();};
   try{
     unsubscribe=bridge.onMessage(raw=>{
       if(stopped)return;
@@ -152,7 +185,7 @@ export function connectNative(bridge:DesktopBridge,onMessage:(message:NativeMess
       onMessage(message);
     });
     if(!seenObservation)timer=setInterval(ready,500);
-    if(!postNative(bridge,{type:'support.ready'}))onFailure();
+    if(!postNative(bridge,hello))onFailure();
   }catch{cancelTimer();onFailure();}
   return ()=>{stopped=true;cancelTimer();unsubscribe?.();};
 }

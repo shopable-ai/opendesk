@@ -850,6 +850,9 @@ func (f *floatingWindow) show() goja.Value {
 			f.window = result.window
 			f.bounds = result.state.Bounds
 			f.creation = nil
+			if f.ui.appShell != nil && spec.AppCloseBehavior != "" {
+				f.ui.appShell.mainWindowReady()
+			}
 		}
 		return f.ui.runtime.ToValue(jsonCompatible(result.state))
 	}, func(err error) {

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log"
 	"opendesk/automation"
+	"opendesk/internal/recorderbundle"
+	"opendesk/internal/promptmanager"
 	"opendesk/pkg/appdata"
 	"opendesk/pkg/appshell"
 	"opendesk/pkg/customui"
@@ -20,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
+	"strconv"
 )
 
 func validateAppModeConfig(config *Config) error {
@@ -77,7 +81,8 @@ func validateAppModeHelperConflict(args []string) error {
 const officialOpenDeskAppID = "com.opendesk.desktop"
 
 func configureOfficialAppOwnedExecution(packageID string, request *pkgExecution.Request, runner *appRecipeRunner) {
-	if request == nil || runner == nil || strings.TrimSpace(packageID) != officialOpenDeskAppID {
+	packageID = strings.TrimSpace(packageID)
+	if request == nil || runner == nil || (packageID != officialOpenDeskAppID && packageID != appshell.OpenDeskAssistantPackageID) {
 		return
 	}
 	request.AppOwnedScriptInspect = runner.InspectScript
@@ -144,15 +149,45 @@ func executeAppMode(config *Config) error {
 		return err
 	}
 	appPackage.Manifest = appshell.EnsureRecorderMenu(appPackage.Manifest)
-	content, err := os.ReadFile(appPackage.EntryPath)
-	if err != nil {
-		return fmt.Errorf("read App Mode entry: %w", err)
+	if appshell.IsOpenDeskProduct(appPackage.Manifest) {
+		appPackage.Manifest = appPackage.Manifest.WithProductSupportMenu(loadProductSupportMenu(appPackage.Root))
+	}
+	isAssistant := appPackage.Manifest.ID == appshell.OpenDeskAssistantPackageID
+	promptOwner := trustedStandalonePromptManager(config, appPackage)
+	var content []byte
+	if promptOwner != nil {
+		content = promptOwner.entry
+	} else {
+		if bundledPromptManagerSigningLeaf != "" {
+			return errors.New("standalone prompt shortcuts installation identity could not be verified")
+		}
+		content, err = os.ReadFile(appPackage.EntryPath)
+		if err != nil {
+			return fmt.Errorf("read App Mode entry: %w", err)
+		}
 	}
 
 	signalContext, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
 	appContext, cancelApp := context.WithCancel(signalContext)
 	defer cancelApp()
+	linkedWindow, skipLinkedWindow, err := linkedWindowSession(appContext, appPackage)
+	if err != nil {
+		if skipLinkedWindow {
+			return fmt.Errorf("restore linked app window: %w", err)
+		}
+		log.Printf("[LINK_APPS] Could not track app window: %v", err)
+	}
+	if skipLinkedWindow {
+		return nil
+	}
+	if linkedWindow != nil {
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			linkedWindow.Close(ctx)
+		}()
+	}
 	instanceHandoff := &appModeInstanceHandoff{}
 	lease, primary, err := appshell.AcquireSingleInstanceWithDocuments(appContext, appPackage.Manifest, config.FlowDocumentPaths, instanceHandoff.accept)
 	if err != nil {
@@ -197,15 +232,57 @@ func executeAppMode(config *Config) error {
 	if err != nil {
 		return fmt.Errorf("resolve App Mode environment: %w", err)
 	}
-	nativeHost, err := appshell.NewNativeHost(appPackage)
+	var toolbarWindow, managerWindow, recorderWindow *productWindowState
+	if appshell.IsOpenDeskProduct(appPackage.Manifest) {
+		if root, stateErr := appModeDataRoot(appPackage.Manifest.ID, environment.Values); stateErr == nil {
+			toolbarWindow = loadProductWindowState(root, "flow-runner-hidden", true)
+			managerWindow = loadProductWindowState(root, "flow-manager-open", false)
+			recorderWindow = loadProductWindowState(root, "recorder-open", false)
+			environment.Values["OPENDESK_PRODUCT_RESTORE_TOOLBAR"] = strconv.FormatBool(toolbarWindow.open)
+			environment.Values["OPENDESK_PRODUCT_RESTORE_MANAGER"] = strconv.FormatBool(managerWindow.open)
+		} else {
+			log.Printf("[WINDOW_STATE] Could not load product window state: %v", stateErr)
+		}
+	}
+	var personalMenu *appshell.ProductMenuPolicy
+	var personalMenuErr error
+	if trustedProductMenu(appPackage, bundledAppModePath()) {
+		personalMenu, personalMenuErr = appshell.LoadProductMenuConfig(environment.Values)
+	}
+	menuPolicy := personalMenu
+	var links *productLinkAppController
+	if config.bundledAppMode && (personalMenu != nil || trustedWindowsLinkMenu(appPackage, bundledAppModePath())) {
+		links = newProductLinkAppController(appContext, environment.Values)
+		items := links.menu()
+		if links.managed() {
+			menuPolicy = menuPolicy.WithProductLinkAppManager(items, links.dispatch)
+		} else {
+			menuPolicy = menuPolicy.WithProductLinkApps(items, links.dispatch)
+		}
+	}
+	nativeHost, err := appshell.NewNativeHostWithProductMenu(appPackage, menuPolicy)
 	if err != nil {
 		return err
 	}
-	shell, err := appshell.New(appPackage.Manifest, nativeHost)
+	if promptOwner != nil {
+		nativeHost, err = appshell.NewReopenNativeHost(appPackage)
+		if err != nil {
+			log.Printf("Finder reopen unavailable: %v", err)
+		}
+	}
+	shell, err := appshell.NewWithProductMenu(appPackage.Manifest, nativeHost, menuPolicy)
 	if err != nil {
 		return err
 	}
-	sharedUIDriver := customui.NewProcessDriver(customui.ProcessDriverOptions{HostPath: config.CustomUIHostPath})
+	if links != nil {
+		links.shell = shell
+	}
+	uiOptions := customui.ProcessDriverOptions{HostPath: config.CustomUIHostPath}
+	if promptOwner != nil {
+		uiOptions.HostPath = promptOwner.uiHostPath
+		uiOptions.VerifyHost = promptOwner.verifyUIHost
+	}
+	sharedUIDriver := customui.NewProcessDriver(uiOptions)
 	defer func() {
 		if closeErr := sharedUIDriver.Close(); closeErr != nil {
 			log.Printf("Custom UI host cleanup failed: %v", closeErr)
@@ -219,6 +296,11 @@ func executeAppMode(config *Config) error {
 	)
 	if err != nil {
 		return fmt.Errorf("resolve App Mode runtime artifacts root: %w", err)
+	}
+	if personalMenu != nil {
+		if err := shell.BindPersonalMenuConfigAction(personalMenuConfigAction(appContext, personalMenu, shell, appPackage.Root, sharedUIDriver)); err != nil {
+			return err
+		}
 	}
 	var measurementService *measurement.Service
 	if appshell.IsOpenDeskProduct(appPackage.Manifest) {
@@ -302,8 +384,12 @@ func executeAppMode(config *Config) error {
 	marketplaceDevelopmentEnabled := false
 	if appshell.IsOpenDeskProduct(appPackage.Manifest) {
 		marketplaceClient, err = loadMarketplaceProductClient()
-		if err != nil { return fmt.Errorf("initialize Marketplace product client: %w", err) }
-		if marketplaceClient != nil { log.Printf("[MARKETPLACE_INSTALL] product distribution client enabled") }
+		if err != nil {
+			return fmt.Errorf("initialize Marketplace product client: %w", err)
+		}
+		if marketplaceClient != nil {
+			log.Printf("[MARKETPLACE_INSTALL] product distribution client enabled")
+		}
 	}
 	if strings.TrimSpace(config.MarketplaceDevelopmentConfig) != "" {
 		if !appshell.IsOpenDeskProduct(appPackage.Manifest) {
@@ -439,7 +525,9 @@ func executeAppMode(config *Config) error {
 			}()
 		})
 	}
-	if appshell.IsOpenDeskProduct(appPackage.Manifest) { prepareAppBrowser(appContext) }
+	if appshell.IsOpenDeskProduct(appPackage.Manifest) {
+		prepareAppBrowser(appContext)
+	}
 	browserPair := configureAppBrowser(appContext, shell, nativeHost, appshell.IsOpenDeskProduct(appPackage.Manifest))
 	if urlHost, ok := nativeHost.(appshell.OpenURLHost); ok {
 		urlHost.SetOpenURLHandler(func(rawURL string) {
@@ -448,7 +536,9 @@ func executeAppMode(config *Config) error {
 			// data into a path, command, Runtime argument, or download URL.
 			go func() {
 				if isBrowserPairingIntent(rawURL) {
-					if browserPair != nil { browserPair(rawURL) }
+					if browserPair != nil {
+						browserPair(rawURL)
+					}
 					return
 				}
 				ref, parseErr := flowmarketplace.ParseInstallURL(rawURL)
@@ -548,6 +638,11 @@ func executeAppMode(config *Config) error {
 		ExperimentalUnsafeNativeExtensionCall: config.ExperimentalUnsafeNativeExtensionCall,
 		CustomUIHostPath:                      config.CustomUIHostPath,
 		MeasurementOpen:                       openMeasurement,
+		OnCustomUISession: func(session *customui.Session) {
+			if recorderWindow != nil {
+				recorderWindow.watch(appContext, session, recorderbundle.RecorderWindowID, false, nil)
+			}
+		},
 	}, environment, sharedUIDriver)
 	if err := shell.BindRecorderAction(func(event appshell.ActionEvent) error {
 		// Keep the native tray/menu callback non-blocking just like Measurement.
@@ -579,28 +674,41 @@ func executeAppMode(config *Config) error {
 		return err
 	}
 	defer recorder.Cancel()
-	appScheduler, err := startAppSchedulerWithActivity(
-		appContext,
-		config,
-		appPackage.Manifest.ID,
-		appPackage.Root,
-		environment.Values,
-		productActivity,
-		shell,
-		sharedUIDriver,
-	)
-	if err != nil {
-		return fmt.Errorf("start App Scheduler: %w", err)
+	if !isAssistant {
+		appScheduler, err := startAppSchedulerWithActivity(
+			appContext,
+			config,
+			appPackage.Manifest.ID,
+			appPackage.Root,
+			environment.Values,
+			productActivity,
+			shell,
+			sharedUIDriver,
+		)
+		if err != nil {
+			return fmt.Errorf("start App Scheduler: %w", err)
+		}
+		defer appScheduler.Close()
+		environment.Values = appScheduler.Environment(environment.Values)
 	}
-	defer appScheduler.Close()
-	environment.Values = appScheduler.Environment(environment.Values)
+	runnerFlowService := flowService
+	if isAssistant {
+		// Reuse the installed Flow catalog without binding installation or
+		// Marketplace actions to the assistant shell.
+		assistantFlows, err := flowinstall.NewProductService(environment.Values)
+		if err != nil {
+			return fmt.Errorf("initialize AI Assistant Flow catalog: %w", err)
+		}
+		runnerFlowService = assistantFlows
+		environment.Values[appdata.RootEnvironment] = filepath.Dir(assistantFlows.Roots.FlowRoot)
+	}
 	recipeRunner := newAppRecipeRunner(appRecipeRunnerConfig{
 		StackMode:                             config.StackMode,
 		ExperimentalUnsafeNativeExtensionCall: config.ExperimentalUnsafeNativeExtensionCall,
 		CustomUIHostPath:                      config.CustomUIHostPath,
 		SQLiteProtectedPaths:                  sqliteProtectedPaths(config),
 	}, environment.Values, sharedUIDriver)
-	recipeRunner.flowService = flowService
+	recipeRunner.flowService = runnerFlowService
 	recorder.ordinaryRunning = recipeRunner.Running
 	// An open Recorder tray/window is an idle UI execution, not a capture
 	// conflict. Block Recipes only while the native input capture is active.
@@ -608,6 +716,34 @@ func executeAppMode(config *Config) error {
 	defer recipeRunner.Close()
 	if err := shell.Start(appContext); err != nil {
 		return fmt.Errorf("start App Shell: %w", err)
+	}
+	if recorderWindow != nil && recorderWindow.open {
+		if err := shell.DispatchAction(appshell.ActionRecorder, "window-restore"); err != nil {
+			log.Printf("[WINDOW_STATE] Could not restore Recorder: %v", err)
+		}
+	}
+	if links != nil {
+		go links.restoreWindows()
+	}
+	var promptBinding *automation.PromptManagerBinding
+	if promptOwner != nil {
+		library := promptOwner.libraryPath
+		if err := os.Mkdir(library, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			return errors.Join(fmt.Errorf("prepare standalone editor library: %w", err), shell.Teardown())
+		}
+		selected := promptmanager.BindDirectory(library)
+		if selected == nil {
+			return errors.Join(errors.New("standalone editor library identity is unavailable"), shell.Teardown())
+		}
+		promptBinding = &automation.PromptManagerBinding{
+			LibraryPath: library, CheckLibrary: selected,
+			Sources:   promptOwner.sources,
+			HostReady: func() bool { return shell.ReopenNativeReady() && sharedUIDriver.VerifiedHostReady() },
+			HostDone:  sharedUIDriver.HostExit,
+		}
+	}
+	if personalMenu != nil {
+		warnPersonalMenu(personalMenuErr)
 	}
 	flowInstallMu.Lock()
 	installedBeforeShellStart := flowDocumentInstalled
@@ -669,6 +805,7 @@ func executeAppMode(config *Config) error {
 		EnableWebhook:                   true,
 		EnableAccessibility:             true,
 		EnableSQLite:                    true,
+		EnableProductLocale:             isAssistant,
 		EnableRecorderCapture:           recorderCaptureAllowed,
 		SQLiteProtectedPaths:            sqliteProtectedPaths(config),
 		EnableCustomUI:                  true,
@@ -676,7 +813,19 @@ func executeAppMode(config *Config) error {
 		CustomUIHostPath:                config.CustomUIHostPath,
 		CustomUIDriver:                  customui.NewSessionScopedDriverForSession(sharedUIDriver, executionID),
 		CustomUIBaseDir:                 appPackage.Root,
+		OnCustomUISession: func(session *customui.Session) {
+			if toolbarWindow != nil {
+				toolbarWindow.watch(appContext, session, flowRunnerToolbarID, true, func() {
+					_ = shell.DispatchAction("opendesk.flow-runner.hidden", "window")
+				})
+				managerWindow.watch(appContext, session, appPackage.Manifest.Window.MainID, false, nil)
+			}
+			if linkedWindow != nil {
+				watchLinkedAppWindow(appContext, session, appPackage.Manifest.Window.MainID, linkedWindow)
+			}
+		},
 		AppShell:                        shell,
+		PromptManager:                   promptBinding,
 		GracefulCancellation: func() bool {
 			state := shell.State()
 			return shell.TerminalError() == nil && (state == appshell.StateQuitting || state == appshell.StateStopped)

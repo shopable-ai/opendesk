@@ -30,6 +30,12 @@
       "url": "https://github.com/shopable-ai/opendesk#upgrade"
     }
   },
+  "supportMenu": [
+    {"id": "home"},
+    {"id": "help"},
+    {"id": "customize"}
+  ],
+  "browserExtensionStoreUrl": "https://chromewebstore.google.com/detail/graydove/nclbdhaenlgemeljnnieohoaneebplod",
   "analytics": {
     "provider": "posthog",
     "endpoint": "https://us.i.posthog.com",

@@ -22,6 +22,8 @@ type filesRequest struct {
 	SessionID string          `json:"sessionId"`
 	Method    string          `json:"method"`
 	Params    json.RawMessage `json:"params"`
+	// Set internally by the desktop status reader, after local authentication.
+	confirmWorkspaceRoots bool
 }
 
 type filesError struct {

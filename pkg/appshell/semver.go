@@ -109,3 +109,10 @@ func compareNumericString(left, right string) int {
 	}
 	return 0
 }
+
+// IsNewerPackageVersion compares App Package versions by SemVer precedence.
+func IsNewerPackageVersion(candidate, current string) bool {
+	left, lok := parseSemVersion(candidate)
+	right, rok := parseSemVersion(current)
+	return lok && rok && compareSemVersion(left, right) > 0
+}

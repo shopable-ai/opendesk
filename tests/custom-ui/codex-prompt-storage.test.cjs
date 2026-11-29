@@ -8,9 +8,9 @@ const repo=path.resolve(__dirname,'../..');
 const scripts=path.join(repo,'examples/custom-ui/codex-prompt-shortcuts');
 const storageSource=fs.readFileSync(path.join(scripts,'storage.js'),'utf8');
 const lockSource=fs.readFileSync(path.join(scripts,'lock.js'),'utf8');
-const mainSource=fs.readFileSync(path.join(scripts,'main.js'),'utf8');
+const toolSource=fs.readFileSync(path.join(scripts,'tool.js'),'utf8');
 // Reuse the manager's actual validator without executing the manager or any UI API.
-const schemaSource=mainSource.slice(mainSource.indexOf('const own='),mainSource.indexOf('function importBackup('));
+const schemaSource=toolSource.slice(toolSource.indexOf('const own='),toolSource.indexOf('function importBackup('));
 const run=fs.mkdtempSync((fs.mkdirSync(path.join(repo,'.runtime/tests/codex-prompt-storage'),{recursive:true}),
   path.join(repo,'.runtime/tests/codex-prompt-storage/node-')));
 let serial=0;
@@ -29,6 +29,7 @@ function fixture(){
       catch(e){if(e.code==='ENOENT')return null;throw e;}},
     realPath:fs.realpathSync,
     ensureDir:target=>fs.mkdirSync(target,{recursive:true}),
+    move:fs.renameSync,
     listDir(target){const names=fs.readdirSync(target);if(hooks.listDir)hooks.listDir(target,names);return names;},
     writeNew(target,text){
       if(hooks.beforeWrite)hooks.beforeWrite(target,text);
@@ -58,7 +59,7 @@ function fixture(){
     const ctx=vm.createContext({File:{...File,cwd:()=>workdir},path,TextEncoder,TextDecoder,
       System:{getPlatformInfo:()=>({os}),getEnv:key=>env[key]},Execution:{scriptDir:script}});
     vm.runInContext(lockSource+'\n'+storageSource+'\n'+schemaSource+
-      '\nthis.schema={verified,empty};',ctx);
+      '\nthis.schema={verified,empty,desktopStarterLibrary};',ctx);
     return ctx;
   }
   const ctx=context();
@@ -77,6 +78,26 @@ function fixture(){
   return {root,cwd,scriptDir,stable,legacy,leases,writes,hooks,ctx,context,initialize,doc,put,library};
 }
 const code=value=>error=>error.code===value;
+
+test('desktop defaults initialize only a new library and preserve a deliberately cleared library',async()=>{
+  const f=fixture();
+  const options={initial:f.ctx.schema.desktopStarterLibrary,migrateLegacy:false};
+  const first=await f.initialize(options);
+  assert.equal(first.status,'created');
+  assert.deepEqual(clone(first.data.prompts.map(({name,label,order,enabled})=>[name,label,order,enabled])),
+    [['总结','总结',0,true],['润色','润色',1,true],['下一步','下一',2,true]]);
+  const before=fs.readFileSync(first.file,'utf8');
+  assert.equal((await f.initialize(options)).status,'loaded');
+  assert.equal(fs.readFileSync(first.file,'utf8'),before);
+  const cleared={...clone(first.data),revision:1,prompts:[]};
+  fs.writeFileSync(first.file,JSON.stringify(cleared));
+  assert.deepEqual(clone((await f.initialize(options)).data),cleared);
+  const orphan=fixture();
+  const saved=orphan.put(path.join(orphan.stable,'draft-recovery','draft-fixture.json'),'saved draft');
+  await assert.rejects(orphan.initialize(options),code('INVALID_RECOVERY'));
+  assert.equal(fs.readFileSync(path.join(orphan.stable,'draft-recovery','draft-fixture.json'),'utf8'),saved);
+  assert.equal(fs.existsSync(path.join(orphan.stable,'library.json')),false);
+});
 
 test('default user directory survives cwd changes and preserves saved revision/body on restart',async()=>{
   const f=fixture(),first=await f.initialize();
@@ -263,5 +284,95 @@ test('explicit isolated library never scans or migrates legacy or default user d
   assert.equal(result.status,'created');assert.equal(result.data.prompts.length,0);
   assert.equal(fs.readFileSync(path.join(f.legacy(f.cwd),'library.json'),'utf8'),legacy);
   assert.equal(fs.existsSync(f.stable),false);
-  await assert.rejects(f.initialize({migrateLegacy:false}),code('STORAGE_CONTRACT'));
+});
+
+test('installed launch reuses the migrated library without probing the checkout; CLI and product hold the same lease',async()=>{
+  const f=fixture();f.library();
+  const cli=await f.initialize({holdSession:true});
+  assert.equal(cli.status,'migrated');
+  const installed=f.context({script:path.join(f.root,'AppMode/tools/prompt-shortcuts')});
+  const managed={migrateLegacy:false,holdSession:true};
+  const current=fs.readFileSync(cli.file,'utf8');
+  const before=f.writes.length;
+  await assert.rejects(f.initialize(managed,installed),code('SESSION_ACTIVE'));
+  assert.equal(f.writes.length,before);
+  assert.equal(fs.readFileSync(cli.file,'utf8'),current);
+  cli.sessionLease.close();
+  const legacy=f.legacy(f.cwd);
+  f.hooks.listDir=target=>assert.ok(!target.startsWith(legacy),'installed launch must not scan the legacy checkout');
+  const product=await f.initialize(managed,installed);
+  assert.equal(product.status,'loaded');assert.equal(product.file,cli.file);
+  assert.equal(fs.readFileSync(product.file,'utf8'),current);
+  await assert.rejects(f.initialize({holdSession:true}),code('SESSION_ACTIVE'));
+  const separate=await f.initialize({...managed,userDataDir:path.join(f.root,'separate')},installed);
+  assert.equal(separate.status,'created');assert.notEqual(separate.file,product.file);
+  separate.sessionLease.close();product.sessionLease.close();
+  assert.equal(f.leases.size,0);
+});
+
+test('failed initialization releases the session lease and leaves invalid data unchanged',async()=>{
+  const f=fixture();const file=path.join(f.stable,'library.json');f.put(file,'broken before startup');
+  const options={migrateLegacy:false,holdSession:true};
+  await assert.rejects(f.initialize(options),code('STORAGE_JSON'));
+  assert.equal(f.leases.size,0);
+  assert.equal(fs.readFileSync(file,'utf8'),'broken before startup');
+  f.put(file,JSON.stringify(f.doc(31)));
+  const repaired=await f.initialize(options);
+  assert.equal(repaired.data.revision,31);repaired.sessionLease.close();
+});
+
+test('menu-first empty initialization still permits later CLI migration of exact bytes and a legacy draft',async()=>{
+  const f=fixture(),original=f.library(),source=f.legacy(f.cwd);
+  const installed=f.context({script:'/installed/tools/prompt-shortcuts'});
+  const managed={migrateLegacy:false,holdSession:true};
+  const product=await f.initialize(managed,installed);
+  assert.equal(product.status,'created');
+  fs.mkdirSync(product.recoveryDir); // Recovery.start creates this even without an edit.
+  await assert.rejects(f.initialize({holdSession:true}),code('SESSION_ACTIVE'));
+  product.sessionLease.close();
+  const name='draft-recovery/draft-legacy.json';
+  const draft={schemaVersion:1,library:path.join(source,'library.json'),dirty:true,baseline:JSON.stringify(f.doc()),
+    pending:null, draft:{body:'保存前的多行\n草稿'}};
+  f.put(path.join(source,name),JSON.stringify(draft));
+  const migrated=await f.initialize({holdSession:true});
+  assert.equal(migrated.status,'migrated');
+  assert.equal(fs.readFileSync(migrated.file,'utf8'),original);
+  assert.equal(fs.readFileSync(path.join(source,'library.json'),'utf8'),original);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(migrated.dir,name),'utf8')),{...draft,library:migrated.file});
+  await assert.rejects(f.initialize(managed,installed),code('SESSION_ACTIVE'));
+  migrated.sessionLease.close();
+  assert.equal((await f.initialize()).status,'loaded');
+  const reopened=await f.initialize(managed,installed);
+  assert.equal(reopened.data.revision,7);reopened.sessionLease.close();
+});
+
+test('menu-first conflicts preserve the current library and recovery files',async()=>{
+  for(const change of ['save','draft','second-source']){
+    const f=fixture(),old=f.library(),product=await f.initialize({migrateLegacy:false});
+    const recovery=path.join(product.recoveryDir,'draft-keep.json');
+    let context=f.ctx;
+    if(change==='save')f.put(product.file,JSON.stringify(f.doc(41)));
+    if(change==='draft')f.put(recovery,'local recovery record');
+    if(change==='second-source'){
+      const other=path.join(f.root,'other');f.library(other);context=f.context({workdir:other});
+    }
+    const current=fs.readFileSync(product.file,'utf8');
+    await assert.rejects(f.initialize({holdSession:true},context),code('MULTIPLE_LIBRARIES'));
+    assert.equal(fs.readFileSync(product.file,'utf8'),current);
+    assert.equal(fs.readFileSync(path.join(f.legacy(f.cwd),'library.json'),'utf8'),old);
+    assert.equal(fs.existsSync(path.join(product.dir,'legacy-import-intent.json')),false);
+    if(change==='draft')assert.equal(fs.readFileSync(recovery,'utf8'),'local recovery record');
+  }
+});
+
+test('an incomplete late import is never silently loaded by either entry',async()=>{
+  const f=fixture(),old=f.library(),product=await f.initialize({migrateLegacy:false});
+  f.hooks.beforeWrite=target=>{
+    if(target.endsWith('/legacy-import-complete.json'))throw new Error('simulated completion failure');
+  };
+  await assert.rejects(f.initialize(),/simulated completion failure/);
+  assert.equal(fs.readFileSync(product.file,'utf8'),old);
+  assert.equal(fs.readFileSync(path.join(f.legacy(f.cwd),'library.json'),'utf8'),old);
+  await assert.rejects(f.initialize(),code('MIGRATION_INCOMPLETE'));
+  await assert.rejects(f.initialize({migrateLegacy:false}),code('MIGRATION_INCOMPLETE'));
 });

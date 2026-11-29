@@ -24,6 +24,14 @@ done
 [[ "$QUERY_HOLD_MS" == 0 || -n "$QUERY_CONFIG" ]] || { echo 'Test response hold requires an owned Query deployment.' >&2; exit 2; }
 [[ -z "$QUERY_CONFIG" || "$((VERIFY+VERIFY_CONTROLLED))" == 0 ]] || { echo 'Disable Query for isolated fixture gates.' >&2; exit 2; }
 [[ -z "$QUERY_CONFIG" || ( -z "${OPENDESK_SUPPORT_QUERY_PORT:-}" && -z "${OPENDESK_SUPPORT_PROJECT_ID:-}" ) ]] || { echo 'Choose managed Query config or an existing Query port/project, not both.' >&2; exit 2; }
+DRAFT_UNKNOWN_MODE="${OPENDESK_SUPPORT_DRAFT_UNKNOWN_MODE:-}"
+case "$DRAFT_UNKNOWN_MODE" in
+  '') ;;
+  unknown-written|unknown-not-written)
+    [[ "$VERIFY" == 1 && -z "$QUERY_CONFIG" && -z "${OPENDESK_SUPPORT_QUERY_PORT:-}" &&
+       -z "${OPENDESK_SUPPORT_PROJECT_ID:-}" ]] || { echo 'Unknown draft fault requires offline --verify.' >&2; exit 2; } ;;
+  *) echo 'Invalid OPENDESK_SUPPORT_DRAFT_UNKNOWN_MODE.' >&2; exit 2 ;;
+esac
 CHAT="$ROOT_DIR/.runtime/apps/OpenDeskSupportChat.app"
 CHAT_BIN="$CHAT/Contents/MacOS/support-chat"
 PREVIEW="$ROOT_DIR/examples/ai-customer-support/preview/index.html"
@@ -47,24 +55,18 @@ mkdir -p "$EVIDENCE"
 CHAT_PID=''
 QUERY_PID=''
 RUNTIME_PID=''
+CHAT_STARTED=''
+QUERY_STARTED=''
+RUNTIME_STARTED=''
+OWNED_QUERY_PORT=''
+process_start() {
+  LC_ALL=C /bin/ps -p "$1" -o lstart= 2>/dev/null || true
+}
 cleanup_demo() {
   local exit_status=$?
   trap - EXIT INT TERM
-  # Only direct children of this still-running launcher are owned here. There is
-  # no process-name cleanup or reattachment to a previous run's PID file.
-  for owned_pid in "$RUNTIME_PID" "$CHAT_PID" "$QUERY_PID"; do
-    [[ -n "$owned_pid" ]] || continue
-    if [[ "$(/bin/ps -p "$owned_pid" -o ppid= 2>/dev/null | tr -d ' ')" == "$$" ]]; then
-      kill -TERM "$owned_pid" 2>/dev/null || true
-    fi
-    wait "$owned_pid" 2>/dev/null || true
-  done
-  node --input-type=module - "$EVIDENCE" "$exit_status" "$RUNTIME_PID" "$CHAT_PID" "$QUERY_PID" <<'JS'
-import {writeFileSync} from 'node:fs';
-const [dir,status,...pids]=process.argv.slice(2);
-const children=pids.filter(Boolean).map(Number).map(pid=>{let running=false;try{process.kill(pid,0);running=true;}catch{}return {pid,running};});
-writeFileSync(dir+'/launcher-cleanup.json',JSON.stringify({exitCode:Number(status),children,allOwnedChildrenExited:children.every(c=>!c.running)},null,2)+'\n');
-JS
+  node examples/ai-customer-support/scripts/desktop-cleanup.mjs "$EVIDENCE" "$exit_status" "$$" "$OWNED_QUERY_PORT" \
+    "$RUNTIME_PID" "$RUNTIME_STARTED" "$CHAT_PID" "$CHAT_STARTED" "$QUERY_PID" "$QUERY_STARTED" || exit_status=$?
   exit "$exit_status"
 }
 trap cleanup_demo EXIT
@@ -74,20 +76,23 @@ if [[ -n "$QUERY_CONFIG" ]]; then
   python3 examples/ai-customer-support/scripts/local-query.py serve --config "$QUERY_CONFIG" \
     --run-dir "$EVIDENCE/query" --test-response-hold-ms "$QUERY_HOLD_MS" >"$EVIDENCE/query.log" 2>&1 &
   QUERY_PID=$!
+  QUERY_STARTED="$(process_start "$QUERY_PID")"
   for ((attempt=0; attempt<300; attempt++)); do
     [[ ! -s "$EVIDENCE/query/ready.json" ]] || break
     kill -0 "$QUERY_PID" 2>/dev/null || { cat "$EVIDENCE/query.log" >&2; exit 1; }
     sleep 0.1
   done
   [[ -s "$EVIDENCE/query/ready.json" ]] || { echo 'Owned Query startup timed out; see query.log.' >&2; exit 1; }
-  python3 examples/ai-customer-support/scripts/local-query.py check --run-dir "$EVIDENCE/query"
   OPENDESK_SUPPORT_QUERY_PORT="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).port' "$EVIDENCE/query/ready.json")"
+  OWNED_QUERY_PORT="$OPENDESK_SUPPORT_QUERY_PORT"
+  python3 examples/ai-customer-support/scripts/local-query.py check --run-dir "$EVIDENCE/query"
   OPENDESK_SUPPORT_PROJECT_ID="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1])).projectId' "$EVIDENCE/query/ready.json")"
   export OPENDESK_SUPPORT_QUERY_PORT OPENDESK_SUPPORT_PROJECT_ID
   export OPENDESK_SUPPORT_QUERY_PROVIDER=auto
 fi
-OPENDESK_SUPPORT_CHAT_ORACLE="$EVIDENCE/fixture-oracle.json" "$CHAT_BIN" >"$EVIDENCE/chat.log" 2>&1 &
+OPENDESK_SUPPORT_CHAT_DRAFT_TEST_MODE="$DRAFT_UNKNOWN_MODE" OPENDESK_SUPPORT_CHAT_ORACLE="$EVIDENCE/fixture-oracle.json" "$CHAT_BIN" >"$EVIDENCE/chat.log" 2>&1 &
 CHAT_PID=$!
+CHAT_STARTED="$(process_start "$CHAT_PID")"
 # Wait for this child's AppKit window creation before per-PID observer setup.
 # This diagnostic file supplies readiness only; the adapter never reads it.
 for ((attempt=0; attempt<150; attempt++)); do
@@ -104,6 +109,7 @@ const config={schemaVersion:1,pid:Number(pid),exePath,evidence,verify:verify==='
   verifyAI:verifyAI==='1',
   verifyControlled:verifyControlled==='1',
   previewSha256:createHash('sha256').update(readFileSync(preview)).digest('hex')};
+if(process.env.OPENDESK_SUPPORT_DRAFT_UNKNOWN_MODE)config.draftUnknownMode=process.env.OPENDESK_SUPPORT_DRAFT_UNKNOWN_MODE;
 // Explicit per-launch project mapping. No arbitrary URL, remote host or UI-supplied
 // project ID is accepted. Never include credentials in the evidence folder.
 const portText=(process.env.OPENDESK_SUPPORT_QUERY_PORT||'').trim();
@@ -123,10 +129,10 @@ writeFileSync(evidence+'/launch.json',JSON.stringify(config,null,2));
 JS
 git rev-parse HEAD > "$EVIDENCE/head.txt"
 git diff --stat > "$EVIDENCE/dirty-stat.txt"
-shasum -a 256 "$CHAT_BIN" dist/OpenDesk.app/Contents/MacOS/opendesk "dist/OpenDesk.app/Contents/Helpers/OpenDesk UI.app/Contents/MacOS/opendesk-ui-host" "$PREVIEW" > "$EVIDENCE/artifact-sha256.txt"
+shasum -a 256 "$CHAT_BIN" "dist/OpenDesk.app/Contents/MacOS/opendesk" "dist/OpenDesk.app/Contents/Helpers/OpenDesk UI.app/Contents/MacOS/opendesk-ui-host" "$PREVIEW" > "$EVIDENCE/artifact-sha256.txt"
 shasum -a 256 examples/ai-customer-support/native-demo.js examples/ai-customer-support/desktop/native-adapter.js examples/ai-customer-support/desktop/query-api-adapter.js tests/custom-ui/ai-customer-support-r23-native.js tests/custom-ui/tools/support-chat/main.swift > "$EVIDENCE/source-sha256.txt"
 shasum -a 256 examples/ai-customer-support/desktop/controlled-reply.js examples/ai-customer-support/desktop/fixture-automation.js examples/ai-customer-support/desktop/business-validator.generated.js >> "$EVIDENCE/source-sha256.txt"
-shasum -a 256 examples/ai-customer-support/scripts/run-desktop.sh examples/ai-customer-support/scripts/local-query.py >> "$EVIDENCE/source-sha256.txt"
+shasum -a 256 examples/ai-customer-support/scripts/run-desktop.sh examples/ai-customer-support/scripts/desktop-cleanup.mjs examples/ai-customer-support/scripts/local-query.py >> "$EVIDENCE/source-sha256.txt"
 if [[ "$VERIFY_CONTROLLED" == 1 ]]; then
   shasum -a 256 tests/custom-ui/ai-customer-support-controlled-native.js >> "$EVIDENCE/source-sha256.txt"
 fi
@@ -137,6 +143,7 @@ printf 'R2.3 evidence: %s\n' "$EVIDENCE"
 OPENDESK_SUPPORT_LAUNCH="$EVIDENCE/launch.json" ./scripts/run_macos_stable.sh -ui \
   -script examples/ai-customer-support/native-demo.js -console-mode script > >(tee "$EVIDENCE/runtime.log") 2>&1 &
 RUNTIME_PID=$!
+RUNTIME_STARTED="$(process_start "$RUNTIME_PID")"
 node --input-type=module - "$EVIDENCE" "$$" "$RUNTIME_PID" "$CHAT_PID" "$QUERY_PID" <<'JS'
 import {writeFileSync} from 'node:fs';
 const [dir,launcher,runtime,fixture,query]=process.argv.slice(2);

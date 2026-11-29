@@ -1,8 +1,8 @@
 # OpenDesk Desktop · AI 客服助手
 
-## 人工辅助试用：重建本地 Query 环境（2026-11-06）
+## 人工辅助试用：本地 Query 环境
 
-沿用下文双实窗、六业务 Tab 和人工审核流程，不新增界面。真实 Query 只生成待审建议；自动发送仅限无网络的本地 fixture。运行结果与限制统一见[试用复现记录](../../docs/quality/ai-customer-support-trial-repro-20261106.md)。
+试用使用下文的双实窗、六业务 Tab 和独立设置。助手观察到待答来信后自动查知识，生成供人工审核的建议。Query 模式和普通离线体验均由客服自行发送；只有 Host 明确启用独立的本地受控验收时才提供模拟自动发送。历史试用见[操作员试用记录](../../docs/quality/ai-customer-support-operator-trial-20261119.md)和[试用复现记录](../../docs/quality/ai-customer-support-trial-repro-20261119.md)。
 
 一次性准备（仓库根目录）：需要 Python ≥3.11、Node ≥22、本例已有 npm 依赖、已构建并签名的 `dist/OpenDesk.app`，以及获准的私有 Query 源码和合成项目资料。已验证的上游版本是 `878c619`；它不是本仓库依赖，启动器不下载代码或知识。源码应包含 `apps/query-api/server.py`、`libs/project_knowledge/` 和所选 `projects/.shared/query_context_profiles/`；项目根目录应包含隔离的 `bizhi-app/project.yaml`、知识索引和上下文原文。缺少这些输入时先取得获准副本，不从旧 `.runtime` 的运行结果恢复服务，也不替换知识后端。
 
@@ -20,7 +20,11 @@ Query 使用上游已有 Python 环境；本次实际为 Python 3.14.6、PyYAML 
 ./examples/ai-customer-support/scripts/run-desktop.sh --with-query
 ```
 
-在独立测试聊天输入合成问题、点「添加客户消息」；助手点「获取 AI 知识建议」，展开「审核依据」核对原文，人工选用/编辑，再点「填入聊天草稿」。从左侧确认草稿；草稿不是发送。普通服务附加延迟为 **0ms**。关闭右侧助手窗口结束体验，启动器等待 Runtime 正常结束，再关闭自己创建的 fixture 和 Query；已有安装版、其他服务和浏览器不受清理。不要先关闭测试聊天后继续操作隐藏助手。启动前已有 fixture 时会拒绝附着。
+在独立测试聊天输入合成问题并点「添加客户消息」。持续观察中的新待答轮会自动查知识，停在其他业务页也会处理。首次绑定、切换会话或恢复观察时先建立观察基线。推荐页显示客户原话，多个待答来信可按原顺序展开。
+
+从策略卡点「查看来源」，在本页读原文、切换资料、逐段核对。再展开「核对资料出处」可看到该版本的项目、条目、文档、原文指纹及查询编号。人工核实稿可在等待查询或收到知识建议后选用。重查仍保留已编辑的稿件。遇到来源冲突、资料不足或观察上下文失效时，旧知识稿只供核对，选择人工核实稿或新的待审知识建议后可继续。
+
+选用回复后可编辑，再点「填入聊天草稿」。如果同一待答轮追加或更正来信，请重新选用人工核实稿，确认已编辑内容仍适用。成功回执显示「未发送」。聊天框已有草稿时保留原文。等待回执期间切换会话或失去观察权限时，填稿会锁定。遇到填稿结果未知或 30 秒内未收到匹配回执，也请在原聊天核对。底部「更多」提供适用的重查、复制和人工交接。知识查询投递未确认时先人工处理。确认未投递且会话仍符合条件时，可明确重查一次。交接摘要标为节选时，可展开「客户原话」查看本轮完整来信。普通服务附加延迟为 **0ms**。关闭助手窗口结束体验。
 
 可用 `--query-config <配置路径>` 或 `OPENDESK_SUPPORT_QUERY_CONFIG` 选择其他本地配置；不能同时指定外部 Query 端口/项目。仅需本地演示时仍用 `./examples/ai-customer-support/scripts/run-desktop.sh`，无需 Query 配置。
 
@@ -40,16 +44,20 @@ python3 examples/ai-customer-support/scripts/local-query.py check --run-dir .run
 
 正式验收与普通体验分开，从仓库根目录串行执行：
 
+未知填稿的两次离线验收各用全新测试聊天。不改变 Host 的真实填稿路径；仅 fixture 隐藏 AX 终态，独立磁盘 oracle 分别证明已写与未写。恢复观察、清空聊天框、收到新消息后，填稿仍锁定，不能补写，且发送调用为零。检查各 run 的 `native-results.json`、`draft-controls-*.json` 和 `fixture-oracle.json`。
+
 ```sh
 ./examples/ai-customer-support/scripts/run-desktop.sh --verify
 OPENDESK_SUPPORT_CONTROLLED_UNKNOWN_MODE=unknown-delivered ./examples/ai-customer-support/scripts/run-desktop.sh --verify-controlled
 OPENDESK_SUPPORT_CONTROLLED_UNKNOWN_MODE=unknown-not-delivered ./examples/ai-customer-support/scripts/run-desktop.sh --verify-controlled
+OPENDESK_SUPPORT_DRAFT_UNKNOWN_MODE=unknown-written ./examples/ai-customer-support/scripts/run-desktop.sh --verify
+OPENDESK_SUPPORT_DRAFT_UNKNOWN_MODE=unknown-not-written ./examples/ai-customer-support/scripts/run-desktop.sh --verify
 ./examples/ai-customer-support/scripts/run-desktop.sh --with-query --verify-ai --query-test-response-hold-ms 6000
 ```
 
 两种 unknown 使用全新 fixture，分别证明已送达/未送达仍持续锁定；不在未知动作后重发。受控 gate 还检查 8 条突发消息合并、一次动作及有界完成。6000ms 是 AI gate 专用的最短响应时间：从请求开始计时，只补足不足的时间，不向较慢的模型请求再叠加 6 秒；普通命令拒绝该参数。原有外部服务命令（`OPENDESK_SUPPORT_QUERY_PORT=… OPENDESK_SUPPORT_PROJECT_ID=bizhi-app OPENDESK_SUPPORT_QUERY_PROVIDER=auto … --verify-ai`）仍可使用，但必须由维护者独立准备兼容服务；端口不是默认值，启动器不会取得其关闭权。
 
-本次启动的 `desktop/runs/<run-id>/`（基于 `.runtime/tests/ai-customer-support/`）保存源码/构建 Hash、`launch.json`、`owned-processes.json`、原生证据与 `launcher-cleanup.json`。其 `query/` 保存输入 Hash、快照 manifest、实例就绪信息、脱敏 Query/Provider 关联审计和关闭结果。Provider 请求成功、实际响应模型和业务答案语义分别核对，健康检查或服务自报计数不能代替真实调用证据。
+本次启动的 `desktop/runs/<run-id>/`（基于 `.runtime/tests/ai-customer-support/`）保存源码/构建 Hash、`launch.json`、`owned-processes.json`、原生证据与 `launcher-cleanup.json`。启动器进入收尾时给子进程 5 秒正常退出时间，只向再次核对了父 PID 和启动时间的在运行子进程发送 TERM，再等最多 5 秒。仍运行、身份存疑或受管 Query 端口仍监听时，收尾报告记录现状并返回非零。`query/` 保存输入 Hash、快照 manifest、实例就绪信息、脱敏 Query/Provider 关联审计和关闭结果。审核人员可以按请求检查 Provider 响应模型、锁定条目原文及业务答案。受管 Query 仅为同一请求实际使用的项目条目补充原文，并核对条目原文、索引记录与响应中锁定命中的 SHA-256。覆盖状态继续由既有 Query 决定。
 
 小规模合成业务案例（不是新留出集或全面评分）先离线验证，再对上述单独服务的实际端口运行：
 
@@ -58,27 +66,37 @@ node --test examples/ai-customer-support/tests/local-query.test.mjs examples/ai-
 TRIAL_QUERY_PORT=<ready.json中的端口> TRIAL_QUERY_PROJECT=bizhi-app node examples/ai-customer-support/tests/trial-business.mjs --live
 ```
 
-业务运行器复用当前 Host 查询函数与唯一 reducer，AX 为合成输入，不冒称原生场景；真实 HTTP、人工修改保护、来源 Hash 与需独立审阅的语义分别记录。当前上下文只合并最后一条客服回复后的最多 8 条未回答客户消息，不把已回答的整段历史发送模型；代词消解和完整多轮记忆不在已实现能力内。资料不足须人工核实，不推断真实价格、订单、退款或商家批准。输出默认 `.runtime/tests/ai-customer-support/trial-business/`。
+业务运行器复用当前 Host 查询函数与唯一 reducer，AX 为合成输入。真实 HTTP、人工修改保护、来源 Hash 与需独立审阅的语义分别记录。命令末尾加 `--coverage-pair` 可单独补测两种意图均有依据、仅一种有依据，详见[业务试用指南](tests/trial-business-guide.md)。当前上下文只合并最后一条客服回复后的最多 8 条未回答客户消息，不把已回答的整段历史发送模型；代词消解和完整多轮记忆不在已实现能力内。资料不足须人工核实，不推断真实价格、订单、退款或商家批准。输出默认 `.runtime/tests/ai-customer-support/trial-business/`。
 
 ## 2026-11-06 · 本地原生闭环与微信延期
 
 当前仅对无网络的独立测试聊天完善原生辅助、真实 Query 人工审核和明确启用的本地受控回复。微信接入、登录、探针、草稿、双机和发送暂缓，不要求重新登录。已观察到重新登录提示，技术因果未核实。
 
-默认辅助模式；本地自动回复须在设置明确确认账号、PID、窗口、会话及 `builtin-demo-v1` 演示知识，只处理随后消息。它复用预审精确演示规则并带「【OpenDesk 本地测试】」标识，不是模型自动发送。暂停、撤权或人工接管停止动作；恢复不补历史；发送失败暂停、结果未知锁定且不重发。推荐页可展开完整授权范围，启用前仍完整展示确认。
+默认辅助模式。受控验收须在设置明确确认账号、PID、窗口、会话及 `builtin-demo-v1` 演示知识，只处理随后测试消息。自动发送启用和准备中时，各页签共享「停止自动发送」；恢复与撤权只在设置中。右上角恢复观察不等于恢复发送。已提交的动作不可撤回；发送结果未知时持续锁定，不恢复或补发。
 
-从仓库根目录执行本地受控 gate：`./examples/ai-customer-support/scripts/run-desktop.sh --verify-controlled`。它串行操作本次 fixture 与 React 实窗，分别读取新 AX 消息和独立磁盘 oracle，不读取真实联系人、不发网络消息。此前原生闭环验收的结果及未覆盖场景见[先前原生质量记录](../../docs/quality/ai-customer-support-native-completion-20261106.md)；本次重建部署的最新通过项与未完成项以顶部[试用复现记录](../../docs/quality/ai-customer-support-trial-repro-20261106.md)为准，不用旧 AI gate 成功代替当前整体验收。
+从仓库根目录运行本地受控 gate `./examples/ai-customer-support/scripts/run-desktop.sh --verify-controlled`。它串行操作本次 fixture 与 React 实窗，分别读取新 AX 消息和独立磁盘 oracle，输入和发送范围均限定在本地测试聊天。参见[先前原生质量记录](../../docs/quality/ai-customer-support-native-completion-20261106.md)和[当前试用复现记录](../../docs/quality/ai-customer-support-trial-repro-20261119.md)。
 
 桌面/浏览器及微信自动化的许可、平台和维护证据见[有限开源选型报告](../../docs/research/ai-customer-support-automation-options-20261106.md)。本轮仅提炼可复用机制，没有引入依赖或恢复微信操作；近期热榜归属未核实。
 
 ## 2026-11-06 · 依据审核与人工交接
 
-原生推荐回复页的「审核依据」仅比对该候选自己的引用，完整列出当前编辑稿的分句与待核实项，不再静默截断前 24 段。文字相同只表示字面比对，不证明来源真实、版本有效或业务适用；其他候选或后续查询的来源不会被借用。
+「查看来源」仅比对该候选自己的引用，完整列出当前编辑稿的分句与待核实项。文字相同只表示字面比对，不证明来源真实、版本有效或业务适用；其他候选或后续查询的来源不会被借用。
 
-在同页展开「人工交接 · 仅复制」，可预览并复制当前客户问题、选中编辑稿、项目/请求、引用编号与 Hash、未核实内容。编辑、选版本、切换客户后重新派生；暂停或撤权时隐藏。复制只准备交接材料，不代表已转人工、建工单或发送。内容仍仅保存在本次页面内存。
+在同页底部「更多」中展开「人工交接」，可预览并复制当前客户问题、选中编辑稿、项目/请求、引用编号与 Hash、未核实内容。编辑、选版本、切换客户后重新派生；暂停或撤权时隐藏。复制只准备交接材料，不代表已转人工、建工单或发送。内容仍仅保存在本次页面内存。
 
 上游参考与本轮取舍见[GitHub 调研记录](../../docs/research/ai-customer-support-references-20261106.md)，验证与边界见[本轮质量记录](../../docs/quality/ai-customer-support-review-20261106.md)。普通入口仍从仓库根目录运行：`./examples/ai-customer-support/scripts/run-desktop.sh`。
 
-开发者从仓库根目录执行：`node examples/ai-customer-support/tests/reply-review-browser.mjs`。此检查通过已安装的 ego-browser 操作正式 HTML，以合成 Native Bridge 和剪贴板写入桩检查引用、交接、编辑与会话隔离；不连接 Query 服务，不证明真实模型、系统剪贴板或原生草稿。证据写入 `.runtime/tests/ai-customer-support/research-improvements-20261106/`，结束后释放本次浏览器资源。
+## 推荐回复验收
+
+从仓库根目录运行，需已安装并可使用 Ego Lite。
+
+```sh
+node examples/ai-customer-support/tests/reply-review-browser.mjs
+```
+
+命令直接加载 `preview/index.html`。380×712 和 320×640 的浅深主题均须在首屏同时完整显示三条建议的正文节选、类别与可用操作。长稿可在独立阅读窗读到末尾，关闭后焦点返回，候选位置和选中状态保持原样。合成退款任务从规则稿查看「知识原文」，再用键盘选稿、编辑、显式填稿并回读未发送草稿。模拟 Host 另验每版来源、交接、会话隔离和草稿保护。任一硬门槛失败即退出非零，报告记录 HTML 哈希、截图和失败位置。Query、模型、系统剪贴板、原生窗口、真实聊天与真人客服试用需各自的运行证据。
+
+每次运行在 `.runtime/tests/ai-customer-support/reply-review/run-*/` 保存 `result.json` 和截图。报告记录同级区块的间距、候选卡高、正文首行与分类标签的偏移。断言失败时进程返回非零，结果会给出场景、断言及可用截图。截图随正式 HTML 的 SHA-256 留存，视觉复核使用 [DESIGN.md 中的推荐回复规则](./DESIGN.md#2026-11-20--推荐回复的间距与知识原文)。如需验收源码改动，先从 `examples/ai-customer-support/` 运行 `npm run build`，再回仓库根目录执行上面的命令。
 
 > 2026-10-30 用户纠偏：以已可用的独立聊天实窗 + 右侧约 380px、六业务 Tab 助手为当前基线，支持观察消息和人工填入草稿。此前的平行面板及独立「未连接」App 入口已退役；不能再用旧启动命令替代当前界面。恢复提交与验证边界见[入口清理记录](../../docs/quality/ai-customer-support-ui-retirement-20261030.md)。
 
@@ -104,7 +122,7 @@ TRIAL_QUERY_PORT=<ready.json中的端口> TRIAL_QUERY_PROJECT=bizhi-app node exa
 
 原生点「刷新文件清单」或图片表单的「刷新图片清单」，从白名单文件中选择，无需手填文件名；也保留basename输入。最多处理500个名称、展示100个文件并提示截断。Runtime `File.listDir` 底层仍全量枚举，本例不宣称其内存扫描硬上限；建议将业务目录保持精简。列表不是授权，读取时仍重新校验路径、类型和容量。页面不会提供任意路径或执行上传脚本。
 
-浏览器存储可能受隐私模式/配额/清除影响，原生 `.runtime` 也可被清理；请独立导出业务备份并妥善保管。关闭拦截取决于宿主，工作区状态是核对保存结果的依据，不能依赖退出时自动落盘。真实CRM/微信、多人权限和生产写回仍不在本地示例范围。
+浏览器存储可能受隐私模式/配额/清除影响，原生 `.runtime` 也可被清理；请独立导出业务备份并妥善保管。刷新或关闭页面时会丢失尚未保存的修改，请先核对工作区保存状态。真实CRM/微信、多人权限和生产写回仍不在本地示例范围。
 
 接入开发者可直接运行 [通用JSON/HTTP只读适配器](integrations/README.md)。一调用一页，UI确认应用后才推进cursor；GET、固定allowlist、限额/deadline和外置只读凭据都有本地loopback契约测试，未连接任何真实平台。
 
@@ -121,7 +139,7 @@ node tests/custom-ui/tools/support-app/run-workspace-files.mjs
 
 ## 2026-10-30 · 通用多店资料与脚本扩展
 
-在原有六页和约 380px 助手中增加「数据店铺」选择及设置 → **业务数据与同步**。可新增店铺、搜索与维护商品/客户、上传并关联本地商品图片、导入只读订单；支持预检后确认同步、来源游标、本地覆盖与恢复来源、全量业务备份/恢复。两个内置店铺用于验证相同 ID 隔离，全部为虚构数据。导入后商品、图库、客户资料和客服订单页消费所选店的数据。
+首期直接使用默认演示资料。维护既有多店资料时，打开设置，展开默认折叠的 **业务数据与同步**，通过「资料范围」选择。这里可新增店铺、搜索与维护商品/客户、上传并关联本地商品图片、导入只读订单，并支持带预检的同步、来源游标、本地覆盖、恢复来源及业务备份。两个内置店铺均为虚构数据，用于验证相同 ID 的隔离。[首期范围与取舍](../../docs/quality/ai-customer-support-requirements-and-solution-20261119.md#2026-11-20--首期范围补充)
 
 这是单机资料拥有者的管理视图：管理列表有意显示所选整店数据，备份包含所有店铺，与聊天权限分开。客服订单页只显示明确映射到当前虚构会话的客户；切换店铺隔离草稿和历史，CRM 映射变化清空原客户的会话资料。原生聊天尚无可信店铺/CRM 身份映射，因此其客服订单页为空、业务资料填入禁用；选店不建立真实聊天绑定。多人部署需另接服务端身份和权限。
 
@@ -189,11 +207,51 @@ R2.1/R2.2 的平行 `desktop/main.js/panel.html` 实现已在恢复提交 `1a6ca
 | 页面 | 当前能力 | 边界 |
 | --- | --- | --- |
 | 推荐回复 | 2–3 条处理策略、选用、编辑、复制、填草稿、人工接管 | 草稿不等于发送；没有可靠知识时只澄清/人工核实 |
-| 知识库 | 搜索、状态/来源/范围筛选、展开完整答案、JSON/Markdown 导入 | 新导入数据默认无托管资格；冲突、停用或范围不符不作为可靠匹配 |
-| 客户档案 | 历史 JSON、确定性规则提取、原话证据、人工确认/忽略/恢复、Markdown | 候选不参与自动发送；保守规则不是 LLM，不推断敏感属性 |
-| 商品 | 按店铺维护/导入、SKU/规格搜索、详情和关联图片；内置基线 6 件商品 | 不识别外部商家链接、不爬取网页、不查询实时库存或价格 |
+| 知识库 | 独立本地预览支持搜索、筛选、展开和文件导入。桌面版在列表接口可用前显示项目知识的可用状态 | 桌面 Query 只读取当前轮次的查询结果。独立本地预览的文件导入仅在页面内存生效 |
+| 客户档案 | 按姓名或客户号查档案，读取本地 Markdown，查看明确偏好与重要沟通 | 浏览器使用本地文件；客服在外部编辑器保存。原生未绑定会话显示空态 |
+| 商品 | SKU/规格搜索、详情和关联图片；内置基线 6 件商品，设置内可维护与导入 | 不识别外部商家链接、不爬取网页、不查询实时库存或价格 |
 | 图片 | 按商品关联的 PNG/JPEG/WebP 本地图片、大图和双向跳转；无图片时使用示意 SVG | 未实现以图识物或真实附件发送 |
 | 订单 | 当前映射客户只读搜索/筛选、详情、摘要复制、草稿和关联商品 | 基线 8 笔虚构订单；可脚本导入，不执行退款、取消、付款或发货 |
+
+### 客户档案怎么维护
+
+打开 [离线预览](preview/index.html) 的「客户档案」。按姓名或客户号查找，同名时核对门店、客户号和来源。示例文件在 [fixtures/customer-profiles](fixtures/customer-profiles/)。可先把整个目录复制到本地，再用副本练习。示例文件中的文字与身份均为虚构。
+
+1. **第一次建档**。选中正确客户，打开「维护文件」下载空白模板。保存到本店目录，每位客户一份。本地文件头已填好身份，两个小节可留空。回到页面点「读取档案」并选它。
+2. **更改偏好或记录沟通**。在本地 Markdown 或纯文本编辑器打开原文件，先核对文件头的店铺、客户号和来源。偏好改在原行，同时更新日期与来源。沟通只记后续接待用得上的内容，区分「客户请求」和「双方已约」，追加到「重要沟通」末尾。需要核对时可在行末保留一小段原话。
+3. **保存后查看**。在外部编辑器保存原文件，在页面点「重新读取」。浏览器支持时可在「维护文件」关联这一个文件，以后点「重新读取原文件」。刷新或重开后可能需要重新允许读取。也可断开关联后手动选择文件。
+4. **处理错误**。选错店铺或客户时重新选文件。重复行按报错定位，在编辑器删除多余行。外部保存失败时检查编辑器提示和原文件，修正后再重读。页面显示上次成功读取的内容，文件内的归属由三个身份字段校验。
+
+每店一个目录，文件内部用店铺 ID、来源 ID、CRM 客户记录 ID 识别。会话号、客户姓名和文件名用于查找。换绑到另一客户时，按新客户身份打开对应文件，原文件仍归原客户。CRM 维护姓名、关联、业务标签和已有 CRM 备注。当前偏好和重要沟通以本地 Markdown 为准，避免重复填到 CRM 备注。文件可用任意唯一的 `.md` 文件名，模板默认用「来源+客户号」。
+
+```text
+客户档案/
+  store-demo/
+    demo+t1.md
+    demo+t2.md
+    demo+t3.md
+  store-outlet/
+    demo+t1.md
+```
+
+```md
+# 客户档案
+- 店铺 ID：store-demo
+- 客户来源：demo
+- 客户 ID：t1
+
+## 客户偏好
+- 2026-11-18 | 客户聊天 C018 | 口味：辣椒另放
+
+## 重要沟通
+- 2026-11-19 | 客户聊天 C019 | 已约周五 16 点回访物流进度。 <!-- 原话：周五下午四点回访物流，可以，就这个时间。 -->
+```
+
+前三个身份字段和两个小节标题必填，小节可以没有内容。每条记录需要日期、来源和将来接待用得上的内容，一项偏好只留当前有效值。同日沟通以后追加的在前。优先留明确偏好、承诺和未结事项，确有需要时留能核对的一小段原话或工单引用。已过期的偏好从当前偏好中删除，遇到矛盾时先问客户再更新。寒暄、推测、全量聊天、手机号、地址和证件号可省略。浏览器读取 32 KB 以内的 UTF-8 Markdown。文件的编辑与保存都在外部编辑器完成。
+
+原生可信窗口目前没有可信的店铺客户绑定，也没有 Markdown 文件桥。查看档案和维护文件的体验入口是离线预览。读取真实聊天、后台提取、生产写回和向外部传输资料留待后续。
+
+四项客服维护任务、实测结果和专家评分见 [客户档案验收记录](../../docs/quality/ai-customer-support-customer-profile-20261120.md)。
 
 商品详情可复制 `https://catalog.opendesk.example/products/<商品ID>` 形式的演示链接（`.example` 为保留示例域名，不指向真实商品）。商品搜索可粘贴该链接；当前客户消息包含唯一 SKU、型号、完整名称或唯一可信演示链接时，推荐回复页显示可点开的商品线索；不存在或有歧义时不猜测，也不会据此自动发送。
 
@@ -206,7 +264,7 @@ R2.1/R2.2 的平行 `desktop/main.js/panel.html` 实现已在恢复提交 `1a6ca
 | 示例 | 内容 | 入口 |
 | --- | --- | --- |
 | `fixtures/knowledge-demo.json` | 8 条虚构问答 | 知识库 → 导入知识 → 选择本地文件 |
-| `fixtures/customer-history-demo.json` | 3 客户、6 会话、22 条消息 | 客户档案 → 导入历史会话 → 选择 JSON 文件 → ✦ 提取 |
+| `fixtures/customer-profiles/<店铺 ID>/*.md` | 两店各自的偏好与重要沟通，含一份空文件 | 客户档案 → 选客户 → 读取档案 |
 | `fixtures/products-demo.json` | 内置基线 6 商品、12 SVG 引用 | 业务同步另见上节的严格 delta 契约 |
 | `fixtures/orders-demo.json` | 内置基线 8 笔客户隔离订单 | 可从受信 Adapter 导入，没有生产订单操作接口 |
 
@@ -222,11 +280,7 @@ Markdown 采用二级标题问答格式，作为纯文本数据处理：
 请联系人工客服。
 ```
 
-历史文件限 512KB，须采用示例中的 `schemaVersion:1`、`format:"opendesk.ai-customer-support.customer-history-demo"`、`demo:true` 和 `customers` 结构；只接受 `t1/t2/t3`。会话与消息 ID 必须为 1–80 位字母、数字、横线或下划线字符串，单文件最多 360 条消息，原话最长 600 字符。
-
-历史按文件中的客户身份归档，与当前浏览哪位客户无关。相同客户/会话/消息 ID 且原话、角色、日期完全一致时幂等；任一内容冲突则提示定位并拒绝整份文件，原历史和人工确认保留，不把新内容悄悄覆盖到已确认事实。须先核对源文件，再决定后续更正流程；当前没有原地编辑历史证据功能。
-
-提取仅生成有原话、客户、会话、消息 ID 和提取方式的待确认候选。已知否定、撤回、疑问及歧义语境保守不提取；这一规则会漏掉部分自然语言，不能冒称普遍理解。确认/忽略按客户隔离，清空只影响所选客户；重置或清空后旧文件读取不能恢复已清空数据。
+旧版的历史 JSON 导入、整店提取和线索确认保留内部回归测试。当前档案页统一使用以上 Markdown 维护流程。
 
 ## 运行与验证
 
@@ -244,9 +298,9 @@ Markdown 采用二级标题问答格式，作为纯文本数据处理：
 
 保留的文件桥 Runtime 检查：`./dist/opendesk -script tests/custom-ui/ai-customer-support-business-files.js -console-mode script`；工作区文件检查：`node tests/custom-ui/tools/support-app/run-workspace-files.mjs`。这些检查不证明真实平台接通。原工作区/映射实窗 controller 保留供后续迁移，但当前没有对应启动器，尚未在现有原生入口重新验收；历史 App Mode 报告只作为历史证据。
 
-可选静态 HTTP：`python3 -m http.server 4173 --bind 127.0.0.1 --directory examples/ai-customer-support/preview`，访问 <http://127.0.0.1:4173/>。已有客服验收服务时直接复用其地址。HTTP 仍读取同一个正式 HTML；不再生成预览。直接 `file://` 是离线产品目标之一，当前 Mac 工具未完成该路径验收。
+可选静态 HTTP：`python3 -m http.server 4173 --bind 127.0.0.1 --directory examples/ai-customer-support/preview`，访问 <http://127.0.0.1:4173/>。已有客服验收服务时直接复用其地址。HTTP 与离线入口使用同一份 HTML。当前客户档案的 `file://` 维护流程已在 Mac 的 Ego Lite 实测。
 
-CI 核心浏览器入口：`cd examples/ai-customer-support && npx playwright install chromium && npm run test:browser -- --core`。CI 使用 Linux headless Chromium；核心模式跳过既有宽度/缩放矩阵，增加导入错误、历史冲突、草稿覆盖取消/接受与未知回读回归。它不能替代 Mac 实窗文件选择和系统剪贴板证明。
+CI 核心浏览器入口：`cd examples/ai-customer-support && npx playwright install chromium && npm run test:browser -- --core`。CI 使用 Linux headless Chromium。核心模式覆盖导入错误、档案读取与隔离、草稿覆盖取消/接受和未知回读，宽度及缩放矩阵由完整模式执行。Mac 实窗文件选择使用独立验收记录。
 
 `.github/workflows/ai-customer-support-preview.yml` 检查类型、领域/安全测试、构建、离线 HTML 契约及核心浏览器流程，再上传 HTML 和运行证据。构建产物与当前源码必须一致；历史提交的 CI/截图不作为新修改的通过证明。
 

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-await import('../../apps/opendesk/assistant/task-contract.js');
-await import('../../apps/opendesk/assistant/task-runtime.js');
+await import('../../apps/ai-assistant/task-contract.js');
+await import('../../apps/ai-assistant/task-runtime.js');
 
 const Contract = globalThis.OpenDeskAssistantTaskContract;
 const TaskRuntime = globalThis.OpenDeskAssistantTaskRuntime;

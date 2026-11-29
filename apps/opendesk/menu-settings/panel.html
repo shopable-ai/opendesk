@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; child-src 'none'; object-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; font-src 'none'; media-src 'none'">
+  <title>OpenDesk</title>
+  <style>
+<!-- PANEL_CSS -->
+  </style>
+</head>
+<body>
+  <main class="workspace">
+    <section class="panel" id="panel" aria-labelledby="title">
+      <header>
+        <span class="tag">OpenDesk</span>
+        <h1 id="title"></h1>
+        <p id="hint"></p>
+      </header>
+      <div class="groups" id="groups" aria-busy="true"></div>
+      <footer>
+        <p id="status" role="status" tabindex="-1"></p>
+        <div class="actions">
+          <div id="files" hidden>
+            <button id="file-actions" type="button" aria-expanded="false" aria-controls="file-options"></button>
+            <div id="file-options" hidden>
+              <button id="editor" type="button" hidden></button>
+              <button id="finder" type="button" hidden></button>
+            </div>
+          </div>
+          <button id="reset" type="button" disabled></button>
+          <button id="close" type="button" disabled></button>
+          <button id="save" class="primary" type="button" disabled></button>
+        </div>
+      </footer>
+    </section>
+    <div class="confirmation-layer" id="confirmation" hidden>
+      <section class="panel confirmation" role="alertdialog" aria-modal="true" aria-labelledby="discard-title" aria-describedby="discard-body">
+        <header>
+          <h1 id="discard-title"></h1>
+          <p id="discard-body"></p>
+        </header>
+        <footer class="actions">
+          <button id="keep-editing" class="primary" type="button"></button>
+          <button id="discard" type="button"></button>
+        </footer>
+      </section>
+    </div>
+  </main>
+  <template id="setting-row">
+    <div class="setting-row">
+      <label><input type="checkbox"><span></span></label>
+      <div class="move"><button type="button" data-direction="up">↑</button><button type="button" data-direction="down">↓</button></div>
+    </div>
+  </template>
+  <script>
+<!-- PANEL_JS -->
+  </script>
+</body>
+</html>

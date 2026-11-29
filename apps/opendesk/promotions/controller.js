@@ -115,10 +115,9 @@
     }
     async function waitUntilClosed(){const current=handle;if(current)await current.waitUntilClosed();}
     async function waitUntilHidden(){await close('safety');return !handle;}
-    async function restore(){const next=core.dismiss(preferences,creative||{campaignId:'restore'},'restore',clock());await persist(next);blocked=false;return state();}
     async function dispose(){disposed=true;await close('dispose');if(opening)await opening;}
     function state(){return {phase,visible:phase==='visible',windowId:handle?handle.id:null,placementMode,menuOpen,motionPlayed,preferences:JSON.parse(JSON.stringify(preferences))};}
-    return Object.freeze({show,close,dismiss,restore,refreshContext,reanchor,waitUntilClosed,waitUntilHidden,dispose,state});
+    return Object.freeze({show,close,dismiss,refreshContext,reanchor,waitUntilClosed,waitUntilHidden,dispose,state});
   }
   const api=Object.freeze({create});root.OpenDeskPromotionsController=api;if(typeof module==='object'&&module.exports)module.exports=api;
 })(globalThis);

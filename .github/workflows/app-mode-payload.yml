@@ -11,6 +11,8 @@ on:
       - 'go.sum'
       - 'configs/product.json'
       - 'apps/opendesk/**'
+      - 'apps/ai-assistant/**'
+      - 'scripts/package_ai_assistant.sh'
       - 'apps/inspector_web/**'
       - 'internal/appmodepayload/**'
       - 'internal/inspectorwebpayload/**'
@@ -18,6 +20,7 @@ on:
       - 'internal/recorderbundle/**'
       - 'pkg/officialconfig/**'
       - 'scripts/build_macos_app.sh'
+      - 'scripts/macos_app_name.sh'
       - 'scripts/build_windows_app.ps1'
       - 'scripts/build_windows_distribution.ps1'
       - 'scripts/build_windows_ui.ps1'
@@ -44,6 +47,8 @@ on:
       - 'go.sum'
       - 'configs/product.json'
       - 'apps/opendesk/**'
+      - 'apps/ai-assistant/**'
+      - 'scripts/package_ai_assistant.sh'
       - 'apps/inspector_web/**'
       - 'internal/appmodepayload/**'
       - 'internal/inspectorwebpayload/**'
@@ -51,6 +56,7 @@ on:
       - 'internal/recorderbundle/**'
       - 'pkg/officialconfig/**'
       - 'scripts/build_macos_app.sh'
+      - 'scripts/macos_app_name.sh'
       - 'scripts/build_windows_app.ps1'
       - 'scripts/build_windows_distribution.ps1'
       - 'scripts/build_windows_ui.ps1'
@@ -87,6 +93,9 @@ jobs:
           cache: true
       - name: Test payload staging and Recorder materialization
         run: go test ./internal/appmodepayload ./internal/inspectorwebpayload ./internal/recorderbundle -count=1
+      - name: Validate the standalone AI Assistant ZIP
+        shell: bash
+        run: unzip -t "$(bash scripts/package_ai_assistant.sh)"
       - name: Test Official Shell and Product Runner contracts
         run: >-
           node --test
@@ -197,7 +206,7 @@ jobs:
           cache: true
       - name: Build product app without release signing
         shell: bash
-        run: APP_MODE_PACKAGE="$PWD/apps/opendesk" SKIP_CODESIGN=1 ./scripts/build_macos_app.sh
+        run: SKIP_CODESIGN=1 ./scripts/build_macos_app.sh
       - name: Run AI assistant direct Runtime acceptance
         shell: bash
         run: ./dist/opendesk -script tests/runtime-api/assistant-task-core.js -console-mode script
@@ -209,6 +218,9 @@ jobs:
         run: |
           set -euo pipefail
           distribution="dist/OpenDesk.app"
+          [[ $(find dist -maxdepth 1 -type d -name '*.app' -print) == "$distribution" ]]
+          [[ $(readlink dist/opendesk) == 'OpenDesk.app/Contents/MacOS/opendesk' ]]
+          [[ $(plutil -extract CFBundleIdentifier raw -o - "$distribution/Contents/Info.plist") == 'com.opendesk.cli' ]]
           payload="$distribution/Contents/Resources/AppMode"
           policy="apps/opendesk/.release/app-mode-runtime-files.txt"
           evidence=".runtime/tests/app-mode-payload/macos"

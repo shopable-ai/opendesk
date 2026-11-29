@@ -207,11 +207,13 @@ type AppShellRuntime struct {
 	pending         map[uint64]appShellPending // EventLoop owner only
 	nextPendingID   uint64
 	listeners       map[uint64]goja.Callable // EventLoop owner only
+	quitListener    uint64                   // EventLoop owner only
 	nextListenerID  uint64
 	openPending     bool // EventLoop owner only
 	mainReady       bool // EventLoop owner only
 	beginCloseOnce  sync.Once
 	finishCloseOnce sync.Once
+	promptManager   productPromptManager
 }
 
 func registerAppShell(runtime *goja.Runtime, opts InitJSOptions, ui *CustomUIRuntime) (*AppShellRuntime, error) {
@@ -250,6 +252,12 @@ func registerAppShell(runtime *goja.Runtime, opts InitJSOptions, ui *CustomUIRun
 	}
 	if opts.AppOwnedFlowInspect != nil {
 		if err := bridge.attachAppOwnedFlowRunner(opts.AppOwnedFlowInspect, opts.AppOwnedExecutionID, opts.AppOwnedFlowRun); err != nil {
+			opts.AppShell.UnbindActionSink()
+			return nil, err
+		}
+	}
+	if opts.PromptManager != nil {
+		if err := bridge.attachPromptManager(opts.PromptManager); err != nil {
 			opts.AppShell.UnbindActionSink()
 			return nil, err
 		}
@@ -553,6 +561,7 @@ func (a *AppShellRuntime) jsObject() map[string]any {
 			return map[string]any{
 				"enabled": true, "available": true, "packageId": manifest.ID,
 				"mainWindowId": manifest.Window.MainID, "closeBehavior": manifest.Window.CloseBehavior,
+				"guardQuit": true,
 			}
 		},
 		"getPermission": func(call goja.FunctionCall) goja.Value {
@@ -616,11 +625,36 @@ func (a *AppShellRuntime) jsObject() map[string]any {
 			if a.closing.Load() {
 				panic(appShellJSError(a.runtime, "APP_QUITTING", "onAction", "App Shell is quitting"))
 			}
+			guardQuit := false
+			if options := call.Argument(1); !goja.IsUndefined(options) {
+				object, ok := options.(*goja.Object)
+				if !ok || object.ClassName() != "Object" {
+					panic(appShellJSError(a.runtime, "INVALID_ARGUMENT", "onAction", "options must be an object"))
+				}
+				for _, key := range object.Keys() {
+					flag, ok := object.Get(key).Export().(bool)
+					if key != "guardQuit" || !ok {
+						panic(appShellJSError(a.runtime, "INVALID_ARGUMENT", "onAction", "only boolean guardQuit is supported"))
+					}
+					guardQuit = flag
+				}
+			}
+			if guardQuit && a.quitListener != 0 {
+				panic(appShellJSError(a.runtime, "INVALID_ARGUMENT", "onAction", "a quit guard is already registered"))
+			}
 			a.nextListenerID++
 			id := a.nextListenerID
 			a.listeners[id] = callback
+			if guardQuit {
+				a.quitListener = id
+				a.shell.SetUserQuitGuard(true)
+			}
 			return a.runtime.ToValue(func(goja.FunctionCall) goja.Value {
 				delete(a.listeners, id)
+				if a.quitListener == id {
+					a.quitListener = 0
+					a.shell.SetUserQuitGuard(false)
+				}
 				return goja.Undefined()
 			})
 		},
@@ -716,7 +750,7 @@ func (a *AppShellRuntime) drain(runtime *goja.Runtime) {
 		a.queue = nil
 		a.queueMu.Unlock()
 		for _, event := range events {
-			if event.ID == "opendesk.open" {
+			if event.ID == "opendesk.open" && !a.promptManager.nativeReady() {
 				a.requestOpenMainWindow()
 			}
 			argument := runtime.ToValue(map[string]any{"id": event.ID, "source": event.Source})
@@ -726,6 +760,9 @@ func (a *AppShellRuntime) drain(runtime *goja.Runtime) {
 			}
 			sort.Ints(ids)
 			for _, rawID := range ids {
+				if event.ID == appshell.ActionUserQuitRequested && a.quitListener != 0 && uint64(rawID) != a.quitListener {
+					continue
+				}
 				listener := a.listeners[uint64(rawID)]
 				if listener == nil {
 					continue
@@ -948,6 +985,7 @@ func (a *AppShellRuntime) BeginCancel() {
 	}
 	a.beginCloseOnce.Do(func() {
 		a.closing.Store(true)
+		a.promptManager.close()
 		a.shell.UnbindActionSink()
 		for id, pending := range a.pending {
 			delete(a.pending, id)

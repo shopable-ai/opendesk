@@ -3,7 +3,7 @@
 (function(root){
   'use strict';
   const fail=(code,message)=>Object.assign(new Error(message),{code});
-  function create({file,lockPath,backupDir,onRecovered=()=>{}}){
+  function create({file,lockPath,backupDir,File=root.File,onRecovered=()=>{}}){
     const header=JSON.stringify({protocol:'opendesk.prompt-shortcuts.flock.v1',file})+'\n';
     const headerBytes=new TextEncoder().encode(header).length;
     function read(){
@@ -45,13 +45,18 @@
         // unlink/rename the lock inode: doing so would permit split ownership.
         handle.truncate(headerBytes);handle.write(held);handle.sync();
         const expected=header+held;
-        return {close(){
-          if(closed)return;closed=true;
-          try{
-            if(read()!==expected)throw fail('LOCK_CHANGED','锁内容发生外部变化，未覆盖，保存需核对');
-            handle.write(JSON.stringify({state:'released',token})+'\n');handle.sync();
-          }finally{handle.close();}
-        }};
+        return {
+          close(){
+            if(closed)return;closed=true;
+            try{
+              if(read()!==expected)throw fail('LOCK_CHANGED','锁内容发生外部变化，未覆盖，保存需核对');
+              handle.write(JSON.stringify({state:'released',token})+'\n');handle.sync();
+            }finally{handle.close();}
+          },
+          // Model interrupted finalization without keeping a kernel lease open.
+          // A later owner must preserve the unfinished lock receipt as usual.
+          abandon(){if(!closed){closed=true;handle.close();}},
+        };
       }catch(e){
         if(!closed){closed=true;try{handle.close();}catch(closeError){throw fail('LOCK_CLEANUP',String(closeError));}}
         throw e;

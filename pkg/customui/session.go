@@ -20,6 +20,23 @@ type Session struct {
 	mu      sync.RWMutex
 	windows map[string]*Window
 	closed  bool
+	visibility map[string]windowVisibilityWatch
+}
+
+type windowVisibilityWatch struct {
+	observe func(bool)
+	hideOnClose bool
+}
+
+// WatchWindowVisibility registers an App Mode owner before the window is created.
+// The observer must not call back into the UI driver.
+func (s *Session) WatchWindowVisibility(id string, hideOnClose bool, observe func(bool)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.visibility == nil {
+		s.visibility = make(map[string]windowVisibilityWatch)
+	}
+	s.visibility[id] = windowVisibilityWatch{observe: observe, hideOnClose: hideOnClose}
 }
 
 func NewSession(id, baseDir string, driver Driver, onEvent func(Event)) (*Session, error) {
@@ -40,6 +57,12 @@ func (s *Session) ID() string { return s.id }
 // resource could not be cleaned up. The session retains that resource, and the
 // caller may retry Close; an error must never hide or mark it closed.
 func (s *Session) Create(ctx context.Context, declaration WindowSpec) (*Window, error) {
+	s.mu.RLock()
+	watch := s.visibility[declaration.ID]
+	s.mu.RUnlock()
+	if watch.hideOnClose {
+		declaration.AppCloseBehavior = "hide"
+	}
 	spec, err := Normalize(declaration, s.baseDir)
 	if err != nil {
 		return nil, withUIErrorContext(err, "createWindow", strings.TrimSpace(declaration.ID), "")
@@ -55,7 +78,7 @@ func (s *Session) Create(ctx context.Context, declaration WindowSpec) (*Window, 
 		// marker, not an 8 MiB document after the native host has taken ownership.
 		windowSpec.Trusted = &TrustedContent{}
 	}
-	window := &Window{session: s, spec: windowSpec, status: StatusCreating, closed: make(chan struct{})}
+	window := &Window{session: s, spec: windowSpec, status: StatusCreating, closed: make(chan struct{}), visibility: watch.observe}
 	window.operation.Lock()
 	s.mu.Lock()
 	if s.closed {
@@ -156,7 +179,7 @@ func (s *Session) Close(ctx context.Context) error {
 	sort.Slice(windows, func(i, j int) bool { return windows[i].ID() < windows[j].ID() })
 	s.mu.Unlock()
 
-	first := closeWindows(ctx, windows)
+	first := closeWindows(ctx, windows, false)
 	if err := s.driver.CloseSession(ctx, s.id); err != nil && first == nil {
 		first = wrapDriver("closeSession", "", err)
 	}
@@ -186,13 +209,13 @@ func (s *Session) CloseWindows(ctx context.Context) error {
 	}
 	s.mu.RUnlock()
 	sort.Slice(windows, func(i, j int) bool { return windows[i].ID() < windows[j].ID() })
-	return closeWindows(ctx, windows)
+	return closeWindows(ctx, windows, true)
 }
 
-func closeWindows(ctx context.Context, windows []*Window) error {
+func closeWindows(ctx context.Context, windows []*Window, observe bool) error {
 	var first error
 	for _, window := range windows {
-		if _, err := window.Close(ctx); err != nil && first == nil {
+		if _, err := window.close(ctx, observe); err != nil && first == nil {
 			first = err
 		}
 	}
@@ -222,6 +245,9 @@ type Window struct {
 	state     WindowState
 	closed    chan struct{}
 	closeOnce sync.Once
+	visibility func(bool)
+	visibilityMu sync.Mutex
+	visibilitySequence uint64
 }
 
 func (w *Window) ID() string { return w.spec.ID }
@@ -253,6 +279,9 @@ func (w *Window) show(ctx context.Context) (WindowState, error) {
 		return WindowState{}, wrapDriver("show", w.ID(), err)
 	}
 	w.setState(state)
+	if state.Visible {
+		w.observeVisibility(state.LastSequence, true, false)
+	}
 	return w.cachedState(), nil
 }
 
@@ -267,10 +296,15 @@ func (w *Window) Hide(ctx context.Context) (WindowState, error) {
 		return WindowState{}, wrapDriver("hide", w.ID(), err)
 	}
 	w.setState(state)
+	w.observeVisibility(state.LastSequence, false, false)
 	return w.cachedState(), nil
 }
 
 func (w *Window) Close(ctx context.Context) (WindowState, error) {
+	return w.close(ctx, true)
+}
+
+func (w *Window) close(ctx context.Context, observe bool) (WindowState, error) {
 	w.operation.Lock()
 	defer w.operation.Unlock()
 	w.mu.Lock()
@@ -298,6 +332,9 @@ func (w *Window) Close(ctx context.Context) (WindowState, error) {
 		return WindowState{}, wrapDriver("close", w.ID(), err)
 	}
 	w.setState(state)
+	if observe {
+		w.observeVisibility(state.LastSequence, false, false)
+	}
 	w.markClosed()
 	return w.cachedState(), nil
 }
@@ -658,10 +695,30 @@ func (w *Window) handleEvent(event Event) {
 		w.state.Notification = &state
 	}
 	w.mu.Unlock()
+	if event.Type == "appWindowHidden" || (event.Type == "close" && event.Reason == "user") {
+		w.observeVisibility(event.Sequence, false, true)
+	}
 	if event.Type == "close" {
 		w.markClosed()
 	}
 	if w.session.onEvent != nil {
 		w.session.onEvent(event)
 	}
+}
+
+func (w *Window) observeVisibility(sequence uint64, visible, event bool) {
+	if w.visibility == nil {
+		return
+	}
+	w.visibilityMu.Lock()
+	defer w.visibilityMu.Unlock()
+	// A native hide/close can arrive before the worker handles an older Show
+	// response. The next explicit Show includes that event's sequence.
+	if sequence < w.visibilitySequence {
+		return
+	}
+	if event {
+		w.visibilitySequence = sequence
+	}
+	w.visibility(visible)
 }

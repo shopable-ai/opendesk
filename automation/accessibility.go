@@ -124,6 +124,9 @@ func (a *AccessibilityRuntime) find(call goja.FunctionCall) goja.Value {
 	if !a.enabled {
 		return a.rejected(operation, accessibilityError(AccessibilityCapabilityDisabled, "authorization", "native accessibility is disabled for this execution", nil))
 	}
+	if options.enableRendererAccessibility && (a.policy.ReadOnly || strings.TrimSpace(a.policy.AllowedWindowID) != "") {
+		return a.rejected(operation, accessibilityError(AccessibilityCapabilityDisabled, "authorization", "renderer accessibility changes are disabled for this execution", nil))
+	}
 	if err := a.reserveRef(); err != nil {
 		return a.rejected(operation, err)
 	}
@@ -143,6 +146,11 @@ func (a *AccessibilityRuntime) find(call goja.FunctionCall) goja.Value {
 			return nil, err
 		}
 		data, err := backend.Find(ctx, scope, selector, options.limits)
+		if err == nil && data.Complete && !data.Found && options.enableRendererAccessibility {
+			if provider, ok := backend.(accessibilityRendererEnabler); ok {
+				data, err = a.findAfterEnablingRenderer(ctx, backend, provider, scope, selector, options.limits)
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -160,6 +168,52 @@ func (a *AccessibilityRuntime) find(call goja.FunctionCall) goja.Value {
 		}
 		return a.materializeRef(result.data, result.scope)
 	}, finish, discard)
+}
+
+type accessibilityRendererEnabler interface {
+	enableRendererAccessibility(context.Context, AccessibilityScope) (bool, error)
+}
+
+func (a *AccessibilityRuntime) findAfterEnablingRenderer(ctx context.Context, backend AccessibilityBackend, provider accessibilityRendererEnabler, before AccessibilityScope, selector AccessibilitySelector, limits AccessibilityLimits) (AccessibilityFindData, error) {
+	refresh := func() (AccessibilityScope, error) {
+		current, err := a.resolveWindowScope(ctx, before.Window, true)
+		if err == nil && current.Target != before.Target {
+			err = accessibilityError(AccessibilityStaleTarget, "identity", "target process changed during renderer discovery", nil)
+		}
+		return current, err
+	}
+	current, err := refresh()
+	if err != nil {
+		return AccessibilityFindData{}, err
+	}
+	enabled, err := provider.enableRendererAccessibility(ctx, current)
+	if err != nil {
+		return AccessibilityFindData{}, err
+	}
+	if !enabled {
+		return AccessibilityFindData{Complete: true}, nil
+	}
+	// Chromium builds the renderer tree asynchronously. Allow it a bounded
+	// interval to publish, refreshing the original process and window each time.
+	// Electron can debounce activation for two seconds after startup.
+	for _, wait := range []time.Duration{100, 300, 600, 600, 600, 200} {
+		timer := time.NewTimer(wait * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return AccessibilityFindData{}, ctx.Err()
+		case <-timer.C:
+		}
+		current, err = refresh()
+		if err != nil {
+			return AccessibilityFindData{}, err
+		}
+		data, err := backend.Find(ctx, current, selector, limits)
+		if err != nil || !data.Complete || data.Found {
+			return data, err
+		}
+	}
+	return AccessibilityFindData{Complete: true}, nil
 }
 
 func (a *AccessibilityRuntime) read(call goja.FunctionCall) goja.Value {
@@ -383,8 +437,9 @@ func (a *AccessibilityRuntime) release(call goja.FunctionCall) goja.Value {
 }
 
 type accessibilityLocateOptions struct {
-	scope  accessibilityScopeSpec
-	limits AccessibilityLimits
+	scope                       accessibilityScopeSpec
+	limits                      AccessibilityLimits
+	enableRendererAccessibility bool
 }
 
 func (a *AccessibilityRuntime) parseLocateOptions(value goja.Value, operation string, propertiesAllowed, requireOptions bool) (accessibilityLocateOptions, error) {
@@ -398,6 +453,9 @@ func (a *AccessibilityRuntime) parseLocateOptions(value goja.Value, operation st
 	allowed := []string{"within", "timeout", "maxDepth", "maxNodes"}
 	if propertiesAllowed {
 		allowed = append(allowed, "properties")
+	}
+	if operation == "Accessibility.find" {
+		allowed = append(allowed, "enableRendererAccessibility")
 	}
 	if err := accessibilityRejectUnknown(object, allowed, "options"); err != nil {
 		return accessibilityLocateOptions{}, err
@@ -413,7 +471,15 @@ func (a *AccessibilityRuntime) parseLocateOptions(value goja.Value, operation st
 	if err != nil {
 		return accessibilityLocateOptions{}, err
 	}
-	return accessibilityLocateOptions{scope: scope, limits: limits}, nil
+	options := accessibilityLocateOptions{scope: scope, limits: limits}
+	if accessibilityHasOwn(object, "enableRendererAccessibility") {
+		enabled, ok := object.Get("enableRendererAccessibility").Export().(bool)
+		if !ok || (enabled && scope.kind != AccessibilityScopeWindow) {
+			return accessibilityLocateOptions{}, accessibilityError(AccessibilityInvalidArgument, "arguments", "enableRendererAccessibility must be a boolean and requires WindowInfo scope when true", nil)
+		}
+		options.enableRendererAccessibility = enabled
+	}
+	return options, nil
 }
 
 func parseAccessibilityLimits(object *goja.Object, propertiesAllowed bool) (AccessibilityLimits, error) {

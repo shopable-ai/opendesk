@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +26,46 @@ func readOfficialProductFile(t *testing.T, relative string) []byte {
 		t.Fatalf("read %s: %v", relative, err)
 	}
 	return data
+}
+
+func TestLoadProductSupportMenuUsesOfficialConfigFallback(t *testing.T) {
+	config, err := officialassets.Config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	assets := filepath.Join(root, "assets")
+	if err := os.Mkdir(assets, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(ext string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(assets, officialconfig.BaseName+ext), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config.SupportMenu = []officialconfig.SupportMenuItem{{ID: "help"}}
+	plain, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(".json", plain)
+	if got := loadProductSupportMenu(root); len(got) != 1 || got[0].ID != "help" {
+		t.Fatalf("plaintext menu = %#v", got)
+	}
+	write(".odcfg", []byte("corrupted"))
+	if got := loadProductSupportMenu(root); got != nil {
+		t.Fatalf("corrupt bundle did not use default menu: %#v", got)
+	}
+	config.SupportMenu = []officialconfig.SupportMenuItem{}
+	compiled, err := officialconfig.Encode(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(".odcfg", compiled)
+	if got := loadProductSupportMenu(root); got == nil || len(got) != 0 {
+		t.Fatalf("bundle's explicit empty menu = %#v", got)
+	}
 }
 
 func TestOfficialProductWebsiteComesFromProductConfig(t *testing.T) {

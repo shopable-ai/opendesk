@@ -133,7 +133,7 @@ requireBefore(
 requireText('README.md', '`-http` 是显式的 headless / integration 模式', 'explicit HTTP-vs-Desktop boundary');
 rejectText('README.md', '没有业务窗口\n和没有 Dock 图标是此后台服务的正常状态', 'obsolete background-only macOS App model');
 requireText('QUICKSTART.md', 'OpenDesk Desktop != -http', 'Desktop/App Mode layering rule');
-requireText('QUICKSTART.md', 'OpenDesk.app/Contents/Resources/AppMode/', 'bundled App Mode payload path');
+requireText('QUICKSTART.md', 'OpenDesk.app/Contents/Resources/AppMode/', 'bundled product App Mode payload path');
 rejectText('QUICKSTART.md', '它的主要入口不是业务操作窗口', 'obsolete background-only Desktop entry model');
 
 // Official product code, product-maintainer docs and examples must teach the
