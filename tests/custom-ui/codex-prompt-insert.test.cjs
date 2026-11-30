@@ -192,14 +192,15 @@ test('desktop toolbar focuses a blank OpenCode editor and subsequent clicks use 
   assert.equal(h.state.clipboard,'original');
 });
 
-for(const scenario of ['ambiguous editor','window switch','changed selection'])
+for(const scenario of ['ambiguous editor','window switch','changed selection','changed caret'])
 test('desktop toolbar leaves the draft untouched after '+scenario,async()=>{
   const h=await transportHarness('paste');
   h.field.focused=false;
-  h.field.textInputState.selection={location:0,length:2};
+  h.field.textInputState.selection={location:0,length:scenario==='changed caret'?0:2};
   if(scenario==='ambiguous editor')h.hooks.find=()=>{throw fail('AMBIGUOUS_TARGET');};
   if(scenario==='window switch')h.hooks.read=()=>{h.state.active.pid=99;};
-  if(scenario==='changed selection'){
+  const focusMovesRange=scenario==='changed selection'||scenario==='changed caret';
+  if(focusMovesRange){
     const clickPoint=h.runtime.mouse.clickPoint;
     h.runtime.mouse.clickPoint=async point=>{
       await clickPoint(point);
@@ -209,11 +210,12 @@ test('desktop toolbar leaves the draft untouched after '+scenario,async()=>{
   const inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',inputMethod:'paste',focusEditor:true});
   const result=await inserter.insert('BODY');
   assert.equal(result.code,{'ambiguous editor':'AMBIGUOUS_TARGET','window switch':'NOT_FOREGROUND',
-    'changed selection':'CARET_CHANGED'}[scenario]);
+    'changed selection':'CARET_CHANGED','changed caret':'CARET_CHANGED'}[scenario]);
   assert.equal(h.field.value,'draft ');
   assert.equal(h.state.clipboard,'original');
   assert.equal(h.calls.includes('paste'),false);
-  assert.equal(focused(h).length,scenario==='changed selection'?1:0);
+  assert.equal(h.calls.includes('stage'),false);
+  assert.equal(focused(h).length,focusMovesRange?1:0);
 });
 
 for(const uncertain of ['other-editor','unknown','ambiguous','incomplete','regained','same-window-switch','switched'])
@@ -289,6 +291,93 @@ test('paste cleanup: '+scenario,async()=>{
   if(['key-error','readback-timeout'].includes(scenario))assert.equal((await h.inserter.insert('BODY')).code,'INPUT_BLOCKED');
 });
 
+test('paste checks clipboard after the caller has entered its dispatch guard',async()=>{
+  const h=await transportHarness('paste');
+  const result=await h.inserter.insert('BODY',undefined,run=>{
+    if(h.calls.includes('stage'))h.state.clipboard='new copy';
+    return run();
+  });
+  assert.equal(result.code,'CLIPBOARD_CHANGED');
+  assert.equal(result.actionState,'not_started');
+  assert.equal(h.field.value,'draft ');
+  assert.equal(h.state.clipboard,'new copy');
+  assert.deepEqual(mutations(h),['stage','restore']);
+});
+
+test('desktop paste does not stage text after a caret change in the last window check',async()=>{
+  const h=await transportHarness('paste');
+  h.field.textInputState.composition='inactive';
+  const active=h.runtime.window.getActiveWindow;
+  h.runtime.window.getActiveWindow=async()=>{
+    if(h.state.reads===2)h.field.textInputState.selection={location:0,length:2};
+    return active();
+  };
+  const inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',inputMethod:'paste',recheckDraft:true});
+  const result=await inserter.insert('BODY');
+  assert.equal(result.code,'CARET_CHANGED');
+  assert.equal(result.actionState,'not_started');
+  assert.equal(h.field.value,'draft ');
+  assert.deepEqual(mutations(h),[]);
+  assert.equal(h.state.clipboard,'original');
+});
+
+for(const method of ['type','paste'])
+test('desktop '+method+' rejects an exact readback invalidated during the final window check',async()=>{
+  const h=await transportHarness(method);
+  h.field.textInputState.composition='inactive';
+  const active=h.runtime.window.getActiveWindow;
+  h.runtime.window.getActiveWindow=async()=>{
+    if(h.field.value==='draft BODY'){
+      h.field.value='draft BODY and concurrent edit';
+      h.field.textInputState.selection={location:h.field.value.length,length:0};
+      h.state.clipboard='new copy';
+    }
+    return active();
+  };
+  const inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',inputMethod:method,recheckDraft:true});
+  const result=await inserter.insert('BODY');
+  assert.equal(result.code,'DRAFT_CHANGED');
+  assert.equal(result.actionState,'unknown');
+  assert.equal(h.field.value,'draft BODY and concurrent edit');
+  assert.equal(h.state.clipboard,'new copy');
+  assert.deepEqual(mutations(h),method==='type'?[['type','BODY']]:['stage','paste','restore']);
+  assert.equal((await inserter.insert('BODY')).code,'INPUT_BLOCKED');
+});
+
+for(const [current,code] of [[false,'CLIPBOARD_CHANGED'],[null,'CLIPBOARD_UNVERIFIABLE']])
+test('paste checks the click clipboard revision before staging: '+code,async()=>{
+  const h=await transportHarness('paste');
+  let revisionCurrent=true;
+  const result=await h.inserter.insert('BODY',undefined,run=>{
+    h.state.clipboard='new copy';revisionCurrent=current;
+    return run();
+  },()=>revisionCurrent);
+  assert.equal(result.code,code);
+  assert.equal(result.actionState,'not_started');
+  assert.equal(h.field.value,'draft ');
+  assert.equal(h.state.clipboard,'new copy');
+  assert.deepEqual(mutations(h),[]);
+});
+
+test('paste awaits a deferred staging guard without switching to type',async()=>{
+  const h=await transportHarness('paste');
+  let entered,release,dispatches=0;
+  const staging=new Promise(resolve=>{entered=resolve;});
+  const stagingAllowed=new Promise(resolve=>{release=resolve;});
+  const insertion=h.inserter.insert('BODY',undefined,async run=>{
+    if(++dispatches===1){entered();await stagingAllowed;}
+    return run();
+  });
+  await staging;
+  await new Promise(setImmediate);
+  const beforeStaging=mutations(h);
+  release();
+  const result=await insertion;
+  assert.deepEqual(beforeStaging,[]);
+  assert.equal(result.code,'VERIFIED_TEXT');
+  assert.deepEqual(mutations(h),['stage','paste','restore']);
+});
+
 // Measured Codex model; this remains a dependency simulation, not native proof.
 async function codexPasteHarness(draft='',name='随心输入') {
   const h=await pasteHarness(draft);h.logical=draft;
@@ -305,6 +394,39 @@ async function codexPasteHarness(draft='',name='随心输入') {
     nativeRole:'AXTextArea',searchDepth:64});
   return h;
 }
+
+for(const model of ['codex','claude-code','opencode'])
+for(const state of ['active','marked range','unfocused unknown'])
+test('desktop draft writing stops before input with '+state+': '+model,async()=>{
+  const h=model==='codex'?await codexPasteHarness('draft'):await pasteHarness('draft');
+  h.field.focused=state!=='unfocused unknown';
+  if(state==='active')h.field.textInputState.composition='active';
+  if(state==='marked range')h.field.textInputState.markedRange={location:0,length:1};
+  h.inserter=h.createRuntimeInserter({...h.options,layout:undefined,inputMode:'paste',inputMethod:'type',
+    editorModel:model,focusEditor:true,recheckDraft:true,
+    ...(model==='codex'?{nativeRole:'AXTextArea',searchDepth:64}:{})});
+  const result=await h.inserter.insert('正文',()=>assert.fail('IME uncertainty cannot authorize copy'));
+  assert.equal(result.code,state==='unfocused unknown'?'IME_UNVERIFIABLE':'IME_ACTIVE');
+  assert.equal(result.actionState,'not_started');
+  assert.equal(h.field.focused,state!=='unfocused unknown');
+  assert.equal(h.field.value,'draft');
+  assert.deepEqual(mutations(h),[]);
+});
+
+for(const model of ['claude-code','opencode'])
+test('desktop accepts the web draft projection with a focused UTF-16 selection: '+model,async()=>{
+  const h=await transportHarness('auto',model),body='中文\n第二行 😀';
+  const inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',inputMethod:'auto',editorModel:model,
+    focusEditor:true,recheckDraft:true});
+  for(const text of [body, '\n再追加']){
+    const result=await inserter.insert(text);
+    assert.equal(result.code,'TEXT_OBSERVED');
+    assert.equal(result.actionState,'acknowledged');
+    assert.equal(result.verified,false);
+  }
+  assert.equal(model==='opencode'?h.logical:h.field.value,(model==='opencode'?'':'draft ')+body+'\n再追加');
+  assert.deepEqual(mutations(h),['stage','paste','restore','stage','paste','restore']);
+});
 
 for(const name of ['随心输入','和 Codex 一起工作'])
 for(const draft of ['', '  原稿 😀 e\u0301\n\t尾部  ', '\n',name+'\n'])
@@ -660,6 +782,26 @@ test('plain readback requires exact whole value: '+value,async()=>{
   assert.equal(pasted(h).length,1);
 });
 
+for(const settle of [true,false])
+test('exact draft readback waits for the UTF-16 caret to settle: '+settle,async()=>{
+  const h=await pasteHarness('前😀后');
+  h.field.textInputState.selection={location:1,length:2};
+  h.hooks.paste=()=>{
+    h.field.value='前文😀后';
+    h.field.textInputState.selection={location:2,length:0};
+  };
+  let waits=0;
+  h.hooks.delay=()=>{
+    if(++waits===2&&settle)h.field.textInputState.selection.location=4;
+  };
+  const result=await h.inserter.insert('文😀');
+  assert.deepEqual(mutations(h),[['type','文😀']]);
+  assert.equal(result.code,settle?'VERIFIED_TEXT':'CARET_UNVERIFIED');
+  assert.equal(result.actionState,settle?'acknowledged':'unknown');
+  if(settle)assert.equal(waits,2);
+  else assert.equal((await h.inserter.insert('又一条')).code,'INPUT_BLOCKED');
+});
+
 test('unknown editor model fails closed before desktop observations',async()=>{
   const h=await pasteHarness();
   h.inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',editorModel:'guessed'});
@@ -680,7 +822,10 @@ test('confirmed non-text focus leaves the unfocused composer selection alone',as
 test('ordinary paste verifies async acceptance and permits editor height growth after paste',async()=>{
   const h=await pasteHarness();let pending;
   h.hooks.paste=async text=>{pending=text;h.field.bounds.height+=40;};
-  h.hooks.delay=async()=>{h.field.value=pending;};
+  h.hooks.delay=async()=>{
+    h.field.value=pending;
+    h.field.textInputState.selection.location=pending.length;
+  };
   assert.equal((await h.inserter.insert('first\nsecond')).verified,true);
   assert.equal(h.field.value,'first\nsecond');assert.equal(pasted(h).length,1);
 });
@@ -1167,6 +1312,7 @@ test('focused common path qualifies context once, reads without bounds and avoid
   h.hooks.paste=text=>{
     assert.equal(checks,1);assert.equal(h.state.reads,2);assert.equal(h.state.snapshots,0);
     h.field.value+=text;
+    h.field.textInputState.selection.location=h.field.value.length;
   };
   assert.equal((await helper.insert('body')).verified,true);assert.equal(checks,1);
   assert.ok(h.state.readOptions.every(o=>!o.properties.includes('bounds')));

@@ -269,6 +269,10 @@ async function harness(initial = library(), follow = true, mode, shared, executi
       return env.answers.length ? env.answers.shift() : false;
     } },
     clipboard: { copy: text => { hooks.copy?.(text);calls.copies.push(text); env.clipboard=text; },
+      read: ({formats}) => {
+        assert.equal(formats.length,0,'insertion preflight reads clipboard metadata only');
+        return {changeCount:(env.clipboardRevision??0)+calls.copies.length};
+      },
       paste: () => hooks.clipboardRead ? hooks.clipboardRead() : env.clipboard },
     console: { log: value => calls.logs.push(String(value)), error: value => calls.logs.push(String(value)) },
     Date:class extends Date {static now(){return env.now??Date.now();}},
@@ -292,25 +296,26 @@ async function harness(initial = library(), follow = true, mode, shared, executi
   const api = await context.OpenDeskPromptShortcuts.createSession({scriptDir:context.Execution.scriptDir,...sessionOptions});
   return { api, calls, hooks, env, executionEnv:context.Execution.env, panels, files, file, lock, leases, timers, timerDelays,events,watchers,
     useRealInsertion(){vm.runInNewContext(fs.readFileSync(path.join(path.dirname(toolPath),'insert.js'),'utf8'),context);},
-    installCodexEditor(draft=''){
+    installCodexEditor(draft='',composition='unknown'){
       // Native dependencies are simulated; tool.js and insert.js perform the work.
       this.useRealInsertion();
       const field={role:'textField',nativeRole:'AXTextArea',name:'随心输入',identifier:'unqualified-composer',
         enabled:true,focused:true,value:draft||'随心输入\n',
         bounds:{x:400,y:700,width:600,height:100,coordinateSpace:'screen'},
-        textInputState:{unit:'utf16',composition:'unknown',markedRange:null,
+        textInputState:{unit:'utf16',composition,markedRange:null,
           selection:{location:draft.length,length:0}}};
       env.editorText=draft;
-      const ref={kind:'AccessibilityElementRef',id:'codex-composer'};
+      const refs=new Set();
       context.Accessibility.find=async(selector,options)=>{
         (calls.editorFinds??=[]).push({selector:clone(selector),options:clone(options)});
-        if(hooks.editorFind)return hooks.editorFind();return ref;
+        const ref={kind:'AccessibilityElementRef',id:'codex-composer-'+calls.editorFinds.length};
+        refs.add(ref);return ref;
       };
       context.Accessibility.read=async(r,options)=>{
-        assert.equal(r,ref);(calls.editorReads??=[]).push(clone(options));
-        await hooks.editorRead?.(field);return {properties:clone(field)};
+        assert.ok(refs.has(r));(calls.editorReads??=[]).push(clone(options));
+        await hooks.editorRead?.(field,r);return {properties:clone(field)};
       };
-      context.Accessibility.release=async r=>{assert.equal(r,ref);calls.editorReleases=(calls.editorReleases||0)+1;return true;};
+      context.Accessibility.release=async r=>{assert.equal(refs.delete(r),true);calls.editorReleases=(calls.editorReleases||0)+1;return true;};
       context.keyboard={combination:async(...keys)=>{
         (calls.editorKeys??=[]).push(keys);
         assert.fail('unexpected key input: '+keys.join('+'));
@@ -969,7 +974,8 @@ test('slow native feedback never discards a later prompt click',async()=>{
   const second=h.api.bar().click('p1');
   assert.deepEqual(h.calls.copies,[prompt.body,doc.prompts[1].body]);
   release();await Promise.all([first,second]);
-  assert.match(h.calls.notices[0].options.message,/第二条/);
+  assert.equal(h.calls.notices[0].updates.length,1);
+  assert.equal(h.calls.notices[0].options.message,'已复制，可直接粘贴');
   assert.equal(h.calls.notices.length,2);
 });
 test('a notification submitted during drain completion is never stranded',async()=>{
@@ -1721,10 +1727,12 @@ test('desktop App Mode rejects a stale click, follows the next window and fills 
   let permitted=true;
   const h=await harness(library(),null,undefined,undefined,{},{external:true,
     appMode:{desktopFollow:true,readPermission:()=>permitted,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
-  h.installCodexEditor();
+  h.installCodexEditor('prefix ');
   await h.api.main(false);
   const bar=h.api.bar();
   assert.equal(bar.spec.id,'promptToolbar');
+  assert.equal(bar.spec.options.tooltipPosition,'left');
+  assert.equal(bar.buttons.get('p0').label,prompt.name+' · 写入草稿');
   assert.equal(bar.state.visible,true);
   assert.equal(bar.state.bounds.x,416);
   assert.ok(h.calls.logs.includes('CODEX_SHORTCUT_MODE=APP_TOOLBAR_FOLLOW'));
@@ -1737,7 +1745,7 @@ test('desktop App Mode rejects a stale click, follows the next window and fills 
   assert.equal(h.api.bar(),bar);
   assert.equal(bar.state.bounds.x,541);
   await bar.click('p0');
-  assert.equal(h.env.editorText,prompt.body);
+  assert.equal(h.env.editorText,'prefix '+prompt.body);
   assert.deepEqual(h.calls.editorTypes,[prompt.body]);
   assert.deepEqual(h.calls.copies,[]);
   h.env.active={id:'other',pid:999,handle:888};
@@ -1746,6 +1754,77 @@ test('desktop App Mode rejects a stale click, follows the next window and fills 
   h.env.active=next;permitted=false;
   await h.api.sync(false,null,true);
   assert.equal(bar.state.visible,false);
+  await h.api.closeRecovery();
+});
+test('desktop App Mode leaves an unfocused draft and clipboard alone when composition is unknown', async () => {
+  const h=await harness(library(),null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  h.installCodexEditor('prefix ').focused=false;
+  h.env.clipboard='original clipboard';
+  await h.api.main(false);
+  await h.api.bar().click('p0');
+  assert.equal(h.env.editorText,'prefix ');
+  assert.equal(h.env.clipboard,'original clipboard');
+  assert.deepEqual(h.calls.editorTypes??[],[]);
+  assert.deepEqual(h.calls.editorKeys??[],[]);
+  assert.deepEqual(h.calls.editorFocus??[],[]);
+  assert.deepEqual(h.calls.copies,[]);
+  assert.ok(h.calls.logs.some(log=>log.includes('IME_UNVERIFIABLE')&&log.includes('not_started')));
+  await h.api.closeRecovery();
+});
+test('desktop App Mode presents the next Codex window while its editor binding is pending', async () => {
+  const h=await harness(library(),null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  h.installCodexEditor('prefix ','inactive');
+  await h.api.main(false);
+  const bar=h.api.bar();
+  let bindingStarted,finishBinding;
+  const started=new Promise(resolve=>bindingStarted=resolve);
+  const pending=new Promise(resolve=>finishBinding=resolve);
+  h.hooks.editorRead=async(_field,ref)=>{
+    if(ref.id==='codex-composer-2'){bindingStarted();await pending;}
+  };
+  h.env.active={...codex(),id:'mac:101:502',handle:502,x:225};
+  const sync=h.api.sync(false,null,true);
+  await started;
+  let visible,position;
+  try{
+    await new Promise(setImmediate);
+    ({visible,bounds:{x:position}}=bar.state);
+    await bar.click('p0');
+    assert.deepEqual(h.calls.editorTypes??[],[]);
+  }finally{
+    finishBinding();await sync;
+  }
+  assert.equal(visible,true);
+  assert.equal(position,541);
+  await bar.click('p0');
+  assert.deepEqual(h.calls.editorTypes,[prompt.body]);
+  await h.api.closeRecovery();
+});
+test('desktop App Mode does not rediscover a recycled process after its presentation ref goes stale',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  const field=h.installCodexEditor('draft ','inactive');
+  h.hooks.windowPlatform='darwin';h.hooks.scoped=()=>clone(h.env.active);
+  let replaced=false;
+  h.hooks.editorRead=(_field,ref)=>{
+    if(replaced&&ref.id==='codex-composer-1')throw Object.assign(new Error('recycled process'),{code:'STALE_TARGET'});
+  };
+  await h.api.main(false);
+  const bar=h.api.bar();
+  await bar.click('p0');
+  assert.equal(field.value,'draft '+prompt.body);
+  // Native notification has not arrived. PID, window ID, exe and bounds all match.
+  replaced=true;
+  const before=field.value;
+  await bar.click('p0');
+  await bar.click('p0');
+  assert.equal(field.value,before);
+  assert.equal(h.calls.editorFinds.length,1);
+  assert.deepEqual(h.calls.editorTypes,[prompt.body]);
+  assert.deepEqual(h.calls.copies,[]);
+  assert.ok(h.calls.logs.some(log=>log.includes('STALE_TARGET')&&log.includes('not_started')));
   await h.api.closeRecovery();
 });
 test('desktop App Mode waits for the first eligible window before completing startup', async () => {
@@ -1762,6 +1841,38 @@ test('desktop App Mode waits for the first eligible window before completing sta
   await h.api.sync(false,null,true);
   await mounted;
   assert.equal(h.api.bar().state.visible,true);
+  await h.api.closeRecovery();
+});
+
+test('desktop App Mode keeps the active editor readback across an unconfirmed foreground timeout', async () => {
+  const h=await harness(library(),null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  h.installCodexEditor('prefix','inactive');
+  await h.api.main(false);
+  const bar=h.api.bar(),target=clone(h.env.active);
+  const tick=ms=>{
+    const [id,fn]=Array.from(h.timers).find(([id])=>h.timerDelays.get(id)===ms);
+    h.timers.delete(id);return fn();
+  };
+  let enterInput,completeInput,enterObservation,completeObservation;
+  const inputStarted=new Promise(resolve=>enterInput=resolve),inputReady=new Promise(resolve=>completeInput=resolve);
+  const observing=new Promise(resolve=>enterObservation=resolve),observed=new Promise(resolve=>completeObservation=resolve);
+  h.hooks.editorRead=async()=>{if(h.calls.editorTypes?.length===1){enterInput();await inputReady;}};
+  const click=bar.click('p0');
+  await inputStarted;
+  h.hooks.active=async()=>{enterObservation();await observed;return target;};
+  const observation=tick(250);
+  await observing;
+  await tick(400);
+  delete h.hooks.active;
+  completeInput();await click;
+  completeObservation();await observation;
+  delete h.hooks.editorRead;
+  await h.api.sync(false,null,true);
+  await bar.click('p0');
+  assert.deepEqual(h.calls.editorTypes,[prompt.body,prompt.body],h.calls.logs.filter(log=>log.startsWith('CODEX_SHORTCUT_INSERT=')));
+  assert.equal(h.calls.logs.filter(log=>log.includes('VERIFIED_TEXT')).length,2);
+  assert.equal(h.calls.logs.some(log=>log.includes('STALE_TARGET')||log.includes('INPUT_BLOCKED')),false);
   await h.api.closeRecovery();
 });
 test('unknown startup mode fails closed before observing desktop or writing the library', async () => {
@@ -2161,6 +2272,42 @@ test('the macOS status-menu watcher can hide on deactivation while an earlier fo
   assert.equal(bar.state.visible,false,'the late previous window cannot show the toolbar again');
 });
 
+for(const reason of ['window-destroyed','target-invalidated','app-terminated-changed'])
+test('native '+reason+' revokes a pending click even when all window fields are reused',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  const first=codex();
+  h.hooks.windowPlatform='darwin';h.hooks.scoped=()=>clone(first);
+  await h.api.main(false);
+  const bar=h.api.bar(),notify=h.watchers.get(first.pid);
+  assert.equal(bar.state.visible,true);
+  assert.equal(typeof notify,'function');
+  let enter,release;
+  const entered=new Promise(resolve=>{enter=resolve;});
+  const held=new Promise(resolve=>{release=resolve;});
+  h.hooks.scoped=async()=>{enter();await held;return clone(first);};
+  const click=bar.click('p0');
+  await entered;
+  notify({reasons:[reason],active:true,sequence:2});
+  const hidden=!bar.state.visible;
+  h.hooks.scoped=()=>clone(first);release();
+  await click;
+  await new Promise(setImmediate);
+  assert.equal(hidden,true,'destroyed presentation is hidden before a replacement is qualified');
+  assert.deepEqual(h.calls.inserts,[]);
+  assert.deepEqual(h.calls.copies,[]);
+  await h.api.sync(false,null,true);
+  assert.equal(bar.state.visible,true,'fresh qualification can present a new window');
+  if(reason!=='window-destroyed'){
+    const freshNotify=h.watchers.get(first.pid);
+    assert.equal(typeof freshNotify,'function');
+    assert.notEqual(freshNotify,notify);
+    notify({reasons:[reason],active:false,sequence:3});
+    assert.equal(bar.state.visible,true,'a retired subscription cannot hide the new presentation');
+  }
+  await h.api.closeRecovery();
+});
+
 test('a native macOS menu move follows the window without waiting for the polling guard',async()=>{
   const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true});
   const first=codex();let focused=first;
@@ -2305,6 +2452,27 @@ for(const code of ['EXISTING_DRAFT','SELECTION_UNREADABLE','TARGET_CHANGED','LAY
     assert.ok(h.calls.toasts.every(t=>t.level!=='success'));
   });
 }
+for(const scenario of ['stable','window switch','new clipboard content','paste preparation'])
+test('missing editor clipboard fallback protects newer state: '+scenario,async()=>{
+  const doc=library();doc.prompts[0].body='  正文 🚀 e\u0301\n\t结尾  ';
+  const h=await editorHarness(doc,false);await h.api.rebuild();await h.api.openManager();
+  await h.panel().control('calibrate').emit('click');
+  h.env.clipboard='previous';
+  h.hooks.insert=()=>{
+    if(scenario==='window switch')h.env.active={...h.env.active,id:'other',handle:302};
+    if(scenario==='new clipboard content'){
+      h.env.clipboard='newer';h.env.clipboardRevision=1;
+    }
+    return {status:'rejected',code:'MISSING_FIELD',actionState:'not_started',
+      phase:scenario==='paste preparation'?'paste-prepare':'preflight'};
+  };
+  await h.api.bar().click('p0');
+  assert.equal(h.calls.inserts.length,1);
+  const copied=scenario==='stable';
+  assert.deepEqual(h.calls.copies,copied?[doc.prompts[0].body]:[]);
+  assert.equal(h.env.clipboard,copied?doc.prompts[0].body:scenario==='new clipboard content'?'newer':'previous');
+  assert.equal(h.calls.toasts.some(t=>t.level==='success'&&t.message==='已复制，可直接粘贴'&&t.caption===''),copied);
+});
 test('thrown input helper latches unknown, preserves clipboard and warns',async()=>{
   const h=await editorHarness(library(),false);await h.api.rebuild();await h.api.openManager();
   await h.panel().control('calibrate').emit('click');

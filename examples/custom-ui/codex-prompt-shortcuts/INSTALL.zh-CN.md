@@ -2,7 +2,7 @@
 
 在 macOS 打开「应用程序」里的 OpenDesk。从菜单栏的 OpenDesk 图标选「菜单配置 → 添加本地入口…」，填入快捷栏 ZIP 的完整路径或 HTTPS 链接。核对应用名、版本和来源，再点「安装应用」。安装时不会运行快捷栏。
 
-将 Codex、Claude 桌面 Code 工作区或 OpenCode 的窗口置于前台，再点 **OpenDesk 图标 → 提示词快捷栏**。获得辅助功能授权后，竖栏随当前目标窗口定位。先聚焦输入框，再点提示词按钮，正文会留在草稿中。点栏顶的 OpenDesk 图标可打开「提示词管理」，查看自动化授权或显式复制。每个应用的拖动偏移独立保存。首次建库会显示「总结」「润色」「下一步」三条可编辑的示例。
+将 Codex、Claude 桌面 Code 工作区或 OpenCode 的窗口置于前台，再点 **OpenDesk 图标 → 提示词快捷栏**。获得辅助功能授权后，竖栏随当前目标窗口定位。先聚焦草稿输入框并结束正在进行的输入法组合，再点提示词按钮。正文插在光标处，有选区时仅替换选中文字。Claude Code 或 OpenCode 提示正文未验证时，请检查草稿。点栏顶的 OpenDesk 图标打开「提示词管理」，也可以用「复制所选正文」复制完整提示词。每个应用的拖动偏移独立保存。首次建库会显示「总结」「润色」「下一步」三条可编辑的示例。
 
 重复点选或关闭竖栏后再点选可唤回原栏。重开 OpenDesk 后，小应用会等到点选才启动。菜单运行已安装的本地副本。
 
@@ -10,13 +10,16 @@
 
 提示词快捷栏的应用主体是一个外置目录：`opendesk.app.json` 声明应用身份、版本和入口 `app-mode.js`，其他 JavaScript 和 `assets/` 提供业务逻辑和界面。用已有的 OpenDesk Runtime 加载这个目录即可，无需源码仓库、Go 工具链或原生 `.app`。第三方可以按[通用 Script App 指南](../../../docs/api/script-app-packaging.md)编写同类应用。
 
-## 开发和试用新设置：直接运行脚本包
+## 开发和试用新设置
 
-把脚本包目录放到工作目录，从其上一级运行以下命令。这里假设 `opendesk` 已在 `PATH` 上，且 Runtime 提供本包需要的能力。
+把脚本包放在工作目录下，从其上一级运行以下命令。使用支持 `guardQuit` 的 OpenDesk Runtime。
 
 ```bash
+opendesk permissions status --json --feature ui-automation
 opendesk -app ./codex-prompt-shortcuts -console-mode script
 ```
+
+权限报告中 `accessibility` 为 `granted` 时，可用同一 Runtime 直启联调窗口跟随和草稿输入。需要截图验收时再核对 `screen-capture`。本机权限不足时，可切回已具备权限的隔离菜单入口，并核对其加载版本。Finder 启动、菜单安装和升级用对应的安装入口验收。
 
 从竖栏进入管理器后可以新建并保存提示词，或用「复制所选正文」手动粘贴。默认没有独立菜单栏图标。直接运行脚本包时，重复执行同一启动命令可以唤回竖栏。打包者也可以[启用独立菜单栏图标](README.zh-CN.md)。更新前可在管理窗口中点「退出提示词快捷栏」。
 
@@ -26,10 +29,11 @@ opendesk -app ./codex-prompt-shortcuts -console-mode script
 
 ```bash
 cd /Users/shopme/Documents/workspace/opendesk
-./.runtime/tests/prompt-shortcuts-release/20261128-dev-candidate/dist/opendesk -app ./examples/custom-ui/codex-prompt-shortcuts -console-mode script
+./dist/development/opendesk permissions status --json --feature ui-automation
+./dist/development/opendesk -app ./examples/custom-ui/codex-prompt-shortcuts -console-mode script
 ```
 
-这条命令复用本机已构建的 arm64 Runtime 和配套 UI host；候选目录中的 `dist/opendesk` 链接到 Finder 验证包内的 Runtime，但运行的是工作区脚本。脚本或资源变更后，退出再重跑即可。现有 `./dist/opendesk` 和已安装的 `/Applications/OpenDesk.app` 之前查明缺少 `guardQuit`；不能仅凭版本号替换候选 Runtime。当前已通过包结构校验，尚未在隔离桌面实测启动。
+这两条命令使用同一个已构建并签名的开发 Runtime，运行工作区脚本和资源。修改后退出本次开发实例，再重跑启动命令。单实例会复用同一应用标识，验收时要核对运行 PID 和加载路径。
 
 ## 手动解压的开发副本：更新、回退与卸载
 

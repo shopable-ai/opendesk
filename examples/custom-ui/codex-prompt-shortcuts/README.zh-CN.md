@@ -1,8 +1,10 @@
 # OpenDesk 提示词快捷栏
 
-提示词快捷栏是由 OpenDesk Runtime 加载的外置脚本包，包含 JavaScript、界面资源和 `opendesk.app.json`。开发时用兼容的 `opendesk -app` 直接打开此目录，修改脚本或资源后退出再打开即可。见 [新设置的试用命令、旧 ZIP 和 Finder 验证说明](INSTALL.zh-CN.md)。
+提示词快捷栏是由 OpenDesk Runtime 加载的外置脚本包，包含 JavaScript、界面资源和 `opendesk.app.json`。开发时用兼容的 `opendesk -app` 直接打开此目录，修改脚本或资源后退出再打开即可。见 [安装与试用](INSTALL.zh-CN.md)和[版本记录与恢复](VERSIONS.zh-CN.md)。
 
-在 Finder「应用程序」打开 OpenDesk。将 Codex、Claude 桌面 Code 工作区或 OpenCode 的窗口置于前台，从菜单栏选择「OpenDesk → 提示词快捷栏」。获得辅助功能授权后，单条竖栏跟随当前目标窗。聚焦输入框再点提示词按钮，可把正文填入草稿。点栏顶的 OpenDesk 图标打开「提示词管理」，查看自动化授权或显式复制。首次建库提供「总结」「润色」「下一步」。已有库为空时，竖栏显示「空」，仍可打开管理器添加或导入。
+在 Finder「应用程序」打开 OpenDesk。将 Codex、Claude 桌面 Code 工作区或 OpenCode 的窗口置于前台，从菜单栏选择「OpenDesk → 提示词快捷栏」。获得辅助功能授权后，单条竖栏跟随当前目标窗。点栏顶的 OpenDesk 图标打开「提示词管理」，查看自动化授权或用「复制所选正文」手动粘贴。首次建库提供「总结」「润色」「下一步」。已有库为空时，竖栏显示「空」，仍可打开管理器添加或导入。
+
+macOS App Mode 中，先聚焦草稿输入框，再点提示词按钮。正文插在光标处，有选区时仅替换选中文字。输入法有正在进行的组合时先结束组合。Claude Code 和 OpenCode 的无障碍接口可能只反映部分文本，收到正文未验证的提示时请检查草稿。快捷栏只填写草稿，管理器也可以显式复制完整正文。见 [Accessibility 组合态契约](../../../docs/api/accessibility.md#accessibilityreadref-options)。
 
 此包的 `opendesk.app.json` 默认设置 `tray.enabled: false`。需要独立菜单栏图标时，在打包前设置 `tray.enabled: true`、`tray.primaryAction: "opendesk.open"`，并将 `tray.icons.macos` 和 `tray.icons.windows` 分别指向 `assets/prompt-shortcuts-template.png` 与 `assets/tray.ico`。两种配置均可保留 `singleInstance: true` 与 `window.closeBehavior: "hide"`。
 
@@ -12,7 +14,7 @@
 
 ## 旧版脚本入口与历史联调
 
-下面的 `main.js` 入口用于复现历史联调。菜单版和直接运行的 macOS 脚本包共用跟随与输入实现。当前菜单候选的实窗结果见[验收记录](../../../.omx/plans/prompt-shortcuts-desktop-ui-acceptance-20261129.md)。
+下面的 `main.js` 入口用于复现历史联调。0.1.8-dev 菜单样本的实窗结果见[验收记录](../../../.omx/plans/prompt-shortcuts-desktop-ui-acceptance-20261129.md)。
 
 准备好配套的 macOS 开发构建后，从仓库根目录 `/Users/shopme/Documents/workspace/opendesk` 运行：
 
@@ -24,7 +26,7 @@
 
 快捷栏支持 **ChatGPT（Codex）桌面应用、Claude 桌面 Code 工作区和 OpenCode**，共用快捷栏、管理器和提示词库。按钮默认自动选择输入方式：OpenCode 或多行正文优先使用粘贴，其他情况优先直接输入。可在启动命令前设置 `OPENDESK_SHORTCUTS_INPUT_METHOD=type` 或 `OPENDESK_SHORTCUTS_INPUT_METHOD=paste` 来固定方式；`auto` 为默认值。macOS 粘贴发送 ⌘V，并在读回后恢复原剪贴板；如果检测到用户或其他应用已写入新内容，则保留新内容。显式粘贴需要支持临时剪贴板的 macOS Runtime。
 
-配置值 `inputMode:'paste'` 保持兼容，表示允许常规输入。按钮只向当前前台、已有输入焦点的目标框写入。若明确没有可用的输入焦点，按钮复制完整正文，供稍后粘贴。结果不明确时请检查草稿，快捷栏不会重试或自动复制；管理器也可显式复制。历史实窗证据见 [输入适配记录](../../../docs/quality/codex-prompt-shortcuts-input.md) 和 [Codex 桌面适配记录](../../../docs/quality/codex-prompt-shortcuts-codex-desktop.md)。
+配置值 `inputMode:'paste'` 保持兼容，表示允许常规输入。按钮只向当前前台、已有输入焦点的目标框写入。预检确认没有输入焦点或输入区不可用时，快捷栏可复制完整正文，成功后提示「已复制，可直接粘贴」。结果不明确时请检查草稿，快捷栏停止后续自动输入；管理器也可显式复制。历史实窗证据见 [输入适配记录](../../../docs/quality/codex-prompt-shortcuts-input.md) 和 [Codex 桌面适配记录](../../../docs/quality/codex-prompt-shortcuts-codex-desktop.md)。
 
 本机根目录 `opendesk` 启动脚本通过 `dist/opendesk` 调用已构建的主程序。维护者应先核对实际入口；不能以其他二进制的运行结果替代本命令。
 
@@ -145,7 +147,7 @@ OPENDESK_SHORTCUTS_TARGET_CONFIG=.runtime/examples/custom-ui/codex-prompt-shortc
 
 内置 `opencode` profile 提供窗口四周 16pt 的放置边距，以深度 24 查找唯一 AXTextArea，并显式设置 `inputMode:'paste'`。输入框名称可随语言变化，不固化本机“提示词”作为跨语言标识。也可在同一配置的 `profiles` 中提供已有格式的 descriptor，并让 `scope.profile` 精确引用其 ID；未知 profile 拒绝启动。显式范围优先于库内 Bundle ID 设置，不因保存该设置切回全局。没有 `scope` 时保留原兼容模式和纵向快捷栏。
 
-插入发现、只读校准和 inserter facade 使用同一范围。常规输入使用现有键鼠 API，不启用 `prepareTextAppend`。OpenCode 的 AX value 不能证明逐字一致，观察到变化后提示“已观察到输入变化，完整正文未验证；请检查草稿，尚未发送。”，不复制、不自动重试。普通输入失败时保留剪贴板；动作结果不明确时停止。支持结构化输入的宿主还可传 `Execution.input.scope`，但不能同时在配置中再传 scope；当前 `-script` 启动使用上述配置方式。
+插入发现、只读校准和 inserter facade 使用同一范围。常规输入使用现有键鼠 API，不启用 `prepareTextAppend`。OpenCode 的 AX value 不能证明逐字一致，观察到变化后提示“已观察到输入变化，完整正文未验证；请检查草稿，尚未发送。”。动作结果不明确时停止并保留剪贴板。支持结构化输入的宿主还可传 `Execution.input.scope`，但不能同时在配置中再传 scope；当前 `-script` 启动使用上述配置方式。
 
 多个已核对应用可使用 `scopes` 数组替代 `scope`（二者互斥，最多 16 项）；每项仍完整提供 `pid`、`exePath` 和 `profile`。每轮只查询这些明确配置的进程，不发现其他应用。切换应用或窗口时丢弃旧输入区引用，两个应用在一次扫描中都声称前台时隐藏栏并重新核验。仅提供配置不表示该应用已通过适配验收。
 
@@ -198,7 +200,7 @@ OPENDESK_SHORTCUTS_TARGET_CONFIG=.runtime/examples/custom-ui/codex-prompt-shortc
 ## 旧版快捷栏交互
 
 - 首位是正式 OpenDesk logo，点击打开管理器，后面依序显示所有启用的提示词。logo 复用 Recorder / Flow Runner 的正式品牌资产，保留原色；按钮尺寸为 40×40pt。
-- 默认开启窗口跟随；未配置范围且“目标应用标识”为空时，按当前前台选择三款内置应用，不固定优先 Codex。保存非空标识则限制到该应用；显式范围仍优先。目标在前台时显示，无关应用前台时隐藏。真实 Codex 仅部分历史场景通过，未宣称当前候选的完整跟随稳定性。按钮点击重新检查目标窗口、实际输入框和追加条件；常规输入失败会保留剪贴板，结果不明确时锁止。短标签保持不变。
+- 默认开启窗口跟随；未配置范围且“目标应用标识”为空时，按当前前台选择三款内置应用，不固定优先 Codex。保存非空标识则限制到该应用；显式范围仍优先。目标在前台时显示，无关应用前台时隐藏。真实 Codex 仅部分历史场景通过，未宣称当前候选的完整跟随稳定性。按钮点击重新检查目标窗口、实际输入框和追加条件；结果不明确时锁止。短标签保持不变。
 - 不设“下一”按钮、分页或滚动条，垂直高度随按钮数量增加，例如 8 条提示词加管理按钮为 60×472pt。修改文字时复用原栏，增删或启用状态改变导致数量变化时重新创建。当前仍遵守目标窗口的完整容纳约束，放不下时隐藏，不能把隐藏项目当作可用；按钮数量上限留待后续确定。拖动顶部移动；关闭原生栏会打开管理器供恢复或退出。
 - 点击 logo 打开左右分栏管理器：左侧选择、分页与排序，右侧编辑、保存与复制。已有记录默认选中第一条。管理器显示时隐藏快捷栏，关闭管理后恢复。
 - 管理器“复制所选正文”复制已保存的记录；未保存编辑须先保存或放弃。提示词库为空时先显示管理器。
@@ -215,7 +217,7 @@ OPENDESK_SHORTCUTS_TARGET_CONFIG=.runtime/examples/custom-ui/codex-prompt-shortc
 
 ## 输入条件及复制行为
 
-### 常规桌面输入
+### 旧版脚本入口的常规输入
 
 内置 profile 保留 `inputMode:'paste'`，表示允许常规桌面输入。自定义 profile 未指定时仍为 strict。
 
@@ -223,12 +225,12 @@ OPENDESK_SHORTCUTS_TARGET_CONFIG=.runtime/examples/custom-ui/codex-prompt-shortc
 
 常规输入流程如下：
 
-- 确认目标框当前有焦点后，有光标就插入，有选区就只替换选中的文字。直接输入不访问剪贴板；粘贴传递原始正文，包括首尾空白、换行、tab、emoji 和组合字符。不点击编辑器取得焦点，不移动光标或自行添加分隔符。
-- 若编辑器明确未聚焦，并且同一前台窗口里确认焦点在按钮等非输入控件上，快捷按钮复制一次完整正文，读回确认后显示「没有可输入焦点，已复制完整正文」。正文保留在剪贴板。鼠标指针形状、找不到编辑器或读取失败均不能证明没有输入焦点。
+- 确认目标框当前有焦点后，有光标就插入，有选区就只替换选中的文字。快捷栏在预检时记录剪贴板版本，直接输入无需读取或修改剪贴板正文。输入保留首尾空白、换行、tab、emoji 和组合字符。不点击编辑器取得焦点，不移动光标或自行添加分隔符。
+- 同一前台窗口内确认焦点在非输入控件，或预检明确拒绝且输入区不可用时，如果剪贴板版本仍一致，快捷按钮复制一次完整正文。读回确认后显示「已复制，可直接粘贴」。
 - 稳定场景可在后台只读准备唯一输入框的受管引用。点击后重新确认应用、PID、精确窗口和当前元素；Claude 重新检查 Code 场景。派发前再次核对原稿和选区。
 - Claude/OpenCode 的 AX 值可能只反映部分文字。快捷栏观察到变化时返回 `TEXT_OBSERVED / verified:false`，并提示检查草稿。Codex 和普通编辑器比较完整 AX 值，成功返回 `VERIFIED_TEXT / verified:true`。各路径都不发送消息，也不为回执全选、复制草稿或移动光标。
 
-粘贴使用 [临时剪贴板](../../../docs/api/clipboard.md#clipboardstagetexttext) 保存原有条目、格式和字节。不能无损暂存时停止；剪贴板在按键前已改变时也停止。粘贴后等待目标读回，再尝试恢复原内容。如有新的外部复制，保留新内容。阶段计时分别记录派发和编辑器读回，派发成功并不证明正文已完整写入。
+粘贴使用 [临时剪贴板](../../../docs/api/clipboard.md#clipboardstagetexttext) 保存原有条目、格式和字节。暂存前核对点击时的剪贴板版本，发出按键前核对暂存版本。版本变化、版本不可读或无法无损暂存时停止。粘贴后等待目标读回，再尝试恢复原内容；恢复时发现新版本会保留新内容。剪贴板版本的检查与写入之间仍存在系统竞态。阶段计时分别记录派发和编辑器读回。
 
 窗口身份或几何变化、焦点切换、选区不可读、已知组合输入或非空 marked range 都会停止。结果不明确时锁止；不重试、不改用其他输入方式、不转为复制。复制或读回失败不报成功。管理器的「复制所选正文」始终执行显式复制。
 
@@ -240,7 +242,7 @@ OPENDESK_SHORTCUTS_TARGET_CONFIG=.runtime/examples/custom-ui/codex-prompt-shortc
 
 默认跟随模式在每次点击时重新核验当前应用、PID 和原生窗口。已核验的应用可配置实测 `editorSelector`，或用「检查写入条件」只读校准。无法确认控件或焦点时，快捷按钮拒绝写入；仍可手动复制正文。
 
-配套 macOS Runtime 提供显式 `textInputState` 原始状态读取和当前禁用的 `prepareTextAppend` 执行门，契约见 [Accessibility Reference](../../../docs/api/accessibility.md)。`inputMode:'strict'` 只做只读预检，未具备定向事务能力时拒绝追加。严格预检拒绝后，可通过管理器手动复制。
+配套 macOS Runtime 提供显式 `textInputState` 原始状态读取和当前禁用的 `prepareTextAppend` 执行门，契约见 [Accessibility Reference](../../../docs/api/accessibility.md)。`inputMode:'strict'` 只做只读预检，未具备定向事务能力时拒绝追加。符合复制回退条件时，正文留在剪贴板。
 
 严格模式还要求编辑器内部事务核验草稿、选区与组合态；这些保证仍未实现。状态缺失、组合输入中或控件歧义时拒绝输入。缺失或矛盾的回执按 unknown 锁止后续输入；只有 `rejected + not_started` 允许后续显式点击重新预检。
 

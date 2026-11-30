@@ -13,7 +13,7 @@ function create({identity,verifyPermission,openSettings,quit}){
     unverified:'无法核对当前辅助功能权限。自动化保持关闭。',
     restored:'辅助功能权限已恢复。仍需主动重新启用并选择目标。',
     unavailable:'权限已核对。当前开发版没有已验证的编辑器写入能力；你仍可手动复制。',
-    enabled:'自动跟随 Codex、Claude Code 与 OpenCode。聚焦输入框后点击提示词即可填入草稿。'};
+    enabled:'自动跟随 Codex、Claude Code 与 OpenCode。写入前会核对草稿、选区和输入法状态。无法核对时，可在管理器中复制正文。'};
   function render(){
     const visible=[];
     if(state!=='closed')visible.push('automationSettings','automationCheck');

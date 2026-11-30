@@ -156,12 +156,12 @@ function inputState(p) {
 // ordinary-input policy; inputMethod chooses the transport independently.
 function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth=24, layout, expectedWindow, pinEditor, enableRendererAccessibility,
   window, Accessibility, scope, editorModel='plain', inputMethod='type', pasteModifier, openCodeSoftBreak, clipboard, verifyContext,
-  focusEditor, mouse, keyboard, delay, onPhase}) {
+  focusEditor, recheckDraft, mouse, keyboard, delay, onPhase}) {
   let busy=false,blocked=false,prepared=null,preparing=null,disposed=false;
   const selector={...editorSelector};
   const emit=(phase,detail)=>{try{onPhase?.(phase,detail);}catch(_){}};
-  // A menu click must use the same live editor that was present when the
-  // toolbar opened. OpenCode can replace it without changing the native window.
+  // A pinned click uses the editor that was present when the toolbar opened.
+  // A replacement may expose identical metadata under the same native window.
   const checkEditor=async ref=>{
     try{
       const {properties:p}=await Accessibility.read(ref,{properties:['role','nativeRole','name','identifier','enabled','focused'],timeout:1500});
@@ -191,7 +191,7 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
     disposed=true;
     if(preparing)try{await preparing;}catch(_){}
     if(prepared){const {ref}=prepared;prepared=null;await Accessibility.release(ref);}
-  },async insert(body,onNoInputFocus,dispatch=fn=>fn()){
+  },async insert(body,onNoInputFocus,dispatch=fn=>fn(),clipboardCurrent){
     const result=(status,code,actionState='not_started')=>({status,code,actionState});
     if(blocked)return result('blocked','INPUT_BLOCKED','unknown');
     if(busy)return result('rejected','BUSY');
@@ -259,12 +259,15 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
         return p;
       };
       const web=['claude-code','opencode'].includes(editorModel);
+      const checkComposition=s=>{
+        if(s?.composition==='active'||s?.markedRange?.length>0)stop('IME_ACTIVE');
+      };
       const state=p=>{
         const s=p.textInputState,r=s?.selection;
         if(s?.unit!=='utf16'||!r||!Number.isSafeInteger(r.location)||!Number.isSafeInteger(r.length)||
             r.location<0||r.length<0||!Number.isSafeInteger(r.location+r.length)||
             !web&&r.location+r.length>p.value.length)stop('SELECTION_UNREADABLE');
-        if(s.composition==='active'||s.markedRange?.length>0)stop('IME_ACTIVE');
+        checkComposition(s);
         return r;
       };
       const canPaste=pasteModifier&&typeof clipboard?.stageText==='function';
@@ -281,6 +284,10 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
       emit('field-read',{focused:typeof field.focused==='boolean'?field.focused:null});
       let contextVerified=false;
       if(field.focused===false&&focusEditor){
+        checkComposition(field.textInputState);
+        // Ordinary input can use an existing caret. Moving focus first
+        // requires verified idle composition and a stable selection.
+        if(recheckDraft&&field.textInputState?.composition!=='inactive')stop('IME_UNVERIFIABLE');
         requireTransport();
         if(typeof mouse?.clickPoint!=='function')stop('INPUT_UNAVAILABLE');
         emit('context-start');if(verifyContext)await verifyContext();emit('context-ready');
@@ -292,8 +299,10 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
         const emptyOpenCode=editorModel==='opencode'&&['','\u200b','\n'].includes(candidate.value);
         const empty=emptyOpenCode||candidate.value===''||codex&&candidate.value===candidate.name+'\n';
         const before=candidate.textInputState;
-        if(before?.composition==='active'||before?.markedRange?.length>0)stop('IME_ACTIVE');
+        checkComposition(before);
+        if(recheckDraft&&before?.composition!=='inactive')stop('IME_UNVERIFIABLE');
         const selection=empty&&!before?.selection?null:state(candidate);
+        if(recheckDraft&&!same(state(field),selection,['location','length']))stop('CARET_CHANGED');
         const {x,y,width,height}=candidate.bounds;
         await guard();
         await dispatch(()=>{
@@ -309,7 +318,7 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
         if(field.focused!==true)stop('FOCUS_UNVERIFIED');
         const sameBlank=emptyOpenCode&&['','\u200b','\n'].includes(field.value);
         if(field.value!==candidate.value&&!sameBlank)stop('DRAFT_CHANGED');
-        if(selection?.length&&!same(selection,state(field),['location','length']))stop('CARET_CHANGED');
+        if(selection&&!same(selection,state(field),['location','length']))stop('CARET_CHANGED');
         emit('focus-ready');
       }
       if(field.focused===false){
@@ -346,14 +355,22 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
         await guard();
         await confirmCaret(raw,range);
         await guard();
+        if(recheckDraft)await confirmCaret(raw,range);
         phase='paste-prepare';
-        dispatch(()=>{staged=clipboard.stageText(body);});
+        await dispatch(()=>{
+          const current=clipboardCurrent?.();
+          if(current===false)stop('CLIPBOARD_CHANGED');
+          if(current===null)stop('CLIPBOARD_UNVERIFIABLE');
+          staged=clipboard.stageText(body);
+        });
+        if(!staged)stop('INPUT_UNAVAILABLE');
       }
       // macOS OpenCode drops Unicode LF, even as a standalone event. Its
       // composer handles Shift+Enter as a soft break; never send plain Enter.
       const chunks=!paste&&editorModel==='opencode'?body.split(/(\r\n|[\r\n])/).filter(Boolean):[body];
       const segmented=chunks.length>1;
       const expected=raw.slice(0,range.location)+body+raw.slice(range.location+range.length);
+      const expectedCaret=range.location+body.length;
       // OpenCode can persist the draft before Chromium publishes its new AX
       // value and caret. Give that observation more time without sending again.
       const readbackAttempts=openCodeSoftBreak?60:20;
@@ -362,9 +379,9 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
         await guard();
         await confirmCaret(previous,previousRange);
         await guard();
-        if(staged&&!staged.isCurrent())stop('CLIPBOARD_CHANGED');
         const lineBreak=segmented&&/^[\r\n]+$/.test(chunk);
         await dispatch(()=>{
+          if(staged&&!staged.isCurrent())stop('CLIPBOARD_CHANGED');
           attempted=true;phase=staged?'paste':'type';emit(phase+'-start');
           if(staged)return keyboard.combination(pasteModifier,'V');
           if(openCodeSoftBreak&&lineBreak)return keyboard.combination('Shift','Enter');
@@ -381,19 +398,22 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
           const changed=openCodeSoftBreak&&lineBreak?advanced:actual.value!==previous;
           // Codex's empty placeholder can also be literal draft text. Only
           // an exact splice can prove we preserved it as draft content.
-          const complete=r.length===0&&(web?changed:actual.value===expected);
+          const exactText=actual.value===expected;
+          const complete=r.length===0&&(web?changed:exactText&&r.location===expectedCaret);
           if(complete){
             previousRange=r;
             break;
           }
-          if(i===readbackAttempts-1)stop('READBACK_MISMATCH');
+          if(i===readbackAttempts-1)stop(!web&&exactText?'CARET_UNVERIFIED':'READBACK_MISMATCH');
           await delay(openCodeSoftBreak?50:25);
         }
         previous=actual.value;
       }
       emit('value-observed');
-      if(state(actual).length!==0&&codex)stop('CARET_UNVERIFIED');
       await guard();
+      // The foreground read can outlast the matching AX sample. Recheck the
+      // observed value and selection before issuing a receipt.
+      if(recheckDraft)await confirmCaret(previous,previousRange);
       // Web AX projects whitespace and caret offsets. Observing its value
       // change acknowledges input without pretending to verify exact text.
       // Do not select/copy or move the user's caret just to obtain a receipt.
@@ -418,7 +438,10 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
         }
       }
       if(ref){
-        if(pinEditor&&!disposed&&!blocked&&(outcome?.status==='inserted'||outcome?.code==='NO_INPUT_FOCUS'))prepared={ref,target:preparedTarget};
+        const retryableState=recheckDraft&&outcome?.status==='rejected'&&
+          !['STALE_TARGET','SCENE_CHANGED','TARGET_CHANGED'].includes(outcome.code);
+        if(pinEditor&&!disposed&&!blocked&&(outcome?.status==='inserted'||outcome?.code==='NO_INPUT_FOCUS'||retryableState))
+          prepared={ref,target:preparedTarget};
         else try{await Accessibility.release(ref);}catch(_){
           if(outcome?.code!=='NO_INPUT_FOCUS'){
             blocked=blocked||attempted;
@@ -438,14 +461,14 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
  * Any uncertain input latches this instance until the caller reconciles it.
  */
 function createInserter({ getTarget, editorSelector, nativeRole, searchDepth=24, layout, expectedWindow, pinEditor, enableRendererAccessibility, window, Accessibility, scope,
-  inputMode='strict', editorModel='plain', inputMethod, pasteModifier, openCodeSoftBreak, clipboard, verifyContext, focusEditor, mouse, keyboard, delay, onPhase }) {
+  inputMode='strict', editorModel='plain', inputMethod, pasteModifier, openCodeSoftBreak, clipboard, verifyContext, focusEditor, recheckDraft, mouse, keyboard, delay, onPhase }) {
   // Codex policy permits ordinary input only, never strict/atomic append.
   // Measurements: .runtime/tests/codex-desktop-session-20261029/measure-composer-01.
   if(editorModel==='codex'&&inputMode!=='paste')return {async prepare(){},async dispose(){},async insert(){
     return {status:'rejected',code:'CODEX_EDITOR_UNQUALIFIED',actionState:'not_started'};
   }};
   if(inputMode==='paste')return createPasteInserter({getTarget,editorSelector,nativeRole,searchDepth,layout,expectedWindow,pinEditor,enableRendererAccessibility,
-    window,Accessibility,scope,editorModel,inputMethod,pasteModifier,openCodeSoftBreak,clipboard,verifyContext,focusEditor,mouse,keyboard,delay,onPhase});
+    window,Accessibility,scope,editorModel,inputMethod,pasteModifier,openCodeSoftBreak,clipboard,verifyContext,focusEditor,recheckDraft,mouse,keyboard,delay,onPhase});
   const selector = {...editorSelector};
   const measured = layout && {window: {...layout.window}, editor: {...layout.editor}};
   const validSelector = selector.role === 'textField' &&
@@ -520,13 +543,13 @@ function createInserter({ getTarget, editorSelector, nativeRole, searchDepth=24,
 }
 
 // Explicit construction only; passes documented Runtime globals as dependencies.
-function createRuntimeInserter({ getTarget, editorSelector, nativeRole, searchDepth, layout, expectedWindow, pinEditor, scope, inputMode, editorModel, inputMethod, verifyContext, focusEditor, onPhase, runtime = globalThis }) {
+function createRuntimeInserter({ getTarget, editorSelector, nativeRole, searchDepth, layout, expectedWindow, pinEditor, scope, inputMode, editorModel, inputMethod, verifyContext, focusEditor, recheckDraft, onPhase, runtime = globalThis }) {
   const os=(editorModel==='opencode'||inputMethod&&inputMethod!=='type')&&runtime.System?.getPlatformInfo?.().os;
   const pasteModifier=os==='darwin'?'Meta':os==='windows'||os==='linux'?'Control':null;
   return createInserter({ getTarget, editorSelector, nativeRole, searchDepth, layout, expectedWindow, pinEditor, window: runtime.window, scope,
-    enableRendererAccessibility:pinEditor===true&&editorModel==='opencode'&&os==='darwin',
+    enableRendererAccessibility:pinEditor===true&&!recheckDraft&&editorModel==='opencode'&&os==='darwin',
     inputMode, editorModel, inputMethod, pasteModifier, openCodeSoftBreak:editorModel==='opencode'&&os==='darwin',
-    verifyContext, focusEditor, onPhase, Accessibility: runtime.Accessibility, mouse:runtime.mouse,
+    verifyContext, focusEditor, recheckDraft, onPhase, Accessibility: runtime.Accessibility, mouse:runtime.mouse,
     clipboard:runtime.clipboard,keyboard:runtime.keyboard,delay:runtime.System?.delay?.bind(runtime.System) });
 }
 

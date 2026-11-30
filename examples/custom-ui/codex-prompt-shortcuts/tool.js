@@ -1170,6 +1170,7 @@ async function synchronize(observation){
       }
       if(!current()||binding!==openCodeMenuBinding)return;
     }
+    if(desktopFollow)warmInsertion(win,originalTarget?.profile);
     if(!state.visible){
       traceFollowing('show-requested',win);
       await showBar(panel);
@@ -1255,10 +1256,10 @@ async function synchronize(observation){
     sceneVerifiedAt=Date.now();
     sceneVerifiedVersion=sceneRevision;
     menuReveal=false;detachedPanel=null;
-    presentedTarget={panel,win:{...win},match:originalTarget};
+    presentedTarget={panel,win:{...win},match:originalTarget,insertion:preparedInsertion};
     traceFollowing('stable',win);
     observeMenuFocus?.(win);
-    warmInsertion(win,originalTarget?.profile);
+    if(!desktopFollow)warmInsertion(win,originalTarget?.profile);
     cancelFollowRetry();
     // Final native and target readbacks cover requests already queued before
     // this observation. A request arriving during it still gets another pass.
@@ -1347,7 +1348,14 @@ function copyVerified(item,reason=''){
     throw failure('CLIPBOARD_CHANGED','剪贴板复制或读回失败；未确认复制成功');
   if(!browserBridge)console.log('CODEX_SHORTCUT_COPIED='+JSON.stringify({id:item.id,length:item.body.length,verified:true,reason}));
 }
-const copiedForPaste=()=>toast('已复制，可直接粘贴','success');
+const copiedForPaste=()=>toast(translate('promptShortcuts.copiedForPaste',
+  desktopFollow?'已复制，可手动粘贴':'已复制，可直接粘贴'),'success');
+function clipboardRevision(){
+  try{
+    const revision=clipboard.read?.({formats:[]})?.changeCount;
+    return Number.isSafeInteger(revision)&&revision>=0?revision:null;
+  }catch(e){logError(e);return null;}
+}
 async function copy(id,dispatch=fn=>fn(),fromToolbar=false){
   const item=data.prompts.find(p=>p.id===id&&p.enabled);
   if(!item||writing||copying)return;
@@ -1357,7 +1365,7 @@ async function copy(id,dispatch=fn=>fn(),fromToolbar=false){
   }finally{copying=false;}
   // Slow feedback never holds the clipboard lock or discards the next click.
   if(appMode&&manager&&(await manager.getState()).visible)await message('已复制完整正文 · '+item.body.length+' 字');
-  if(fromToolbar)await copiedForPaste();
+  if(fromToolbar||desktopFollow)await copiedForPaste();
   else await toast('已复制 · '+(item.name||item.label||label(item.body)), 'success',
     '完整正文 · '+item.body.length+' 字');
   if(!appMode&&demoAd)await notice('ad',demoAd);
@@ -1376,7 +1384,7 @@ function editorModel(profile){
 }
 function insertionContext(win,profile){
   const sceneKey=codeScene?.sceneKey;
-  return {getTarget:()=>targetWindow(false),
+  return {getTarget:()=>targetWindow(false),recheckDraft:desktopFollow,
     ...(profile?.scene==='claude-code'?{verifyContext:async()=>{
       const scene=await OpenDeskPromptTargets.inspectClaudeCode({Accessibility,window:win,measure:false});
       if(!scene||scene.sceneKey!==sceneKey)throw failure('SCENE_CHANGED','Claude Code 工作区已变化');
@@ -1419,9 +1427,15 @@ function warmInsertion(win,profile){
   if(copying||stopping||insertionBlocked||profile?.inputMode!=='paste'||hostManaged&&editorModel(profile)==='opencode')return;
   const key=pasteBinding(win,profile);
   if(preparedInsertion?.key!==key){
-    clearPreparedInsertion();preparedInsertion={key,inserter:pasteInserterFor(win,profile)};
+    clearPreparedInsertion();preparedInsertion={key,inserter:pasteInserterFor(win,profile,undefined,desktopFollow)};
   }
   const entry=preparedInsertion;
+  if(desktopFollow){
+    entry.preparation??=entry.inserter.prepare().then(()=>{entry.ready=true;},e=>{
+      if(entry===preparedInsertion)logError(e);
+    });
+    return;
+  }
   if(entry.inserter.prepare)void entry.inserter.prepare().catch(e=>{
     if(preparedInsertion===entry)clearPreparedInsertion();logError(e);
   });
@@ -1462,6 +1476,12 @@ async function currentInserter(onPhase){
     if(!binding.inserter||binding.panel!==bar||!matches(binding.win,binding.match))
       throw Object.assign(failure('SCENE_CHANGED','OpenCode 草稿已变化；请从状态菜单重新打开'),{actionState:'not_started'});
     binding.inserter.setOnPhase(onPhase);return binding.inserter;
+  }
+  if(desktopFollow){
+    const entry=presented?.insertion;
+    if(!entry?.ready||entry!==preparedInsertion)
+      throw Object.assign(failure('EDITOR_BINDING_UNAVAILABLE','快捷栏未绑定可核验的输入区'),{actionState:'not_started'});
+    entry.inserter.setOnPhase(onPhase);return entry.inserter;
   }
   if(selectedProfile?.inputMode==='paste'&&originalWin){
     if(preparedInsertion?.key===pasteBinding(originalWin,selectedProfile)){
@@ -1510,24 +1530,34 @@ async function insertPrompt(id,dispatch=fn=>fn()){
     return fn();
   });
   inputPhase('click');
+  // Preserve newer copies made while the draft preflight was pending.
+  const initialClipboardRevision=insertionBlocked?null:clipboardRevision();
+  const clipboardCurrent=()=>{
+    if(initialClipboardRevision===null)return null;
+    const revision=clipboardRevision();
+    return revision===null?null:revision===initialClipboardRevision;
+  };
   let result;
-  let staleMenu=false,copied=false,copyError,copyAttempted=false;
+  let staleMenu=false,copied=false,copyError,copyAttempted=false,clipboardChanged=false;
   const matchesClickWindow=win=>sameWindow(clickWindow,win)&&win.exePath===clickWindow.exePath&&win.title===clickWindow.title;
   const copyForPaste=reason=>{
     if(copyAttempted||!matchesClickWindow(originalWin))
       throw failure('TARGET_CHANGED','快捷栏绑定的窗口已变化；未复制');
     copyAttempted=true;
-    try{dispatchCurrent(()=>copyVerified(item,reason));copied=true;}
+    try{dispatchCurrent(()=>{
+      const current=clipboardCurrent();
+      if(current!==true){clipboardChanged=current===false;return;}
+      copyVerified(item,reason);copied=true;
+    });}
     catch(e){copyError=failure(e?.code||'COPY_FAILED','全文复制未确认：'+String(e?.message||e));}
   };
   try{
     // A thrown helper result has no reliable action receipt. Never retry input.
     try{result=insertionBlocked?{status:'blocked',code:'INPUT_BLOCKED',actionState:'unknown'}:
-      await (await currentInserter(inputPhase)).insert(item.body,()=>copyForPaste('NO_INPUT_FOCUS'),dispatchCurrent);}
+      await (await currentInserter(inputPhase)).insert(item.body,()=>copyForPaste('NO_INPUT_FOCUS'),dispatchCurrent,clipboardCurrent);}
     catch(e){result={status:e?.actionState==='not_started'?'rejected':'blocked',
       code:e?.code||'INSERT_FAILED',actionState:e?.actionState||'unknown'};}
     // A readback never overrides an unknown or contradictory action receipt.
-    // Web input acknowledges observation without claiming exact text.
     const confirmed=result?.status==='inserted'&&result.verified===true&&result.actionState==='acknowledged';
     const observed=result?.status==='inserted'&&result.code==='TEXT_OBSERVED'&&
       result.verified===false&&result.actionState==='acknowledged';
@@ -1548,7 +1578,8 @@ async function insertPrompt(id,dispatch=fn=>fn()){
       staleMenu=true;
       revokeOpenCodeMenuEditor(openCodeMenuBinding);
       if(bar)await bar.hide();
-    }else if(untouched&&!copyAttempted&&copyableInputRejections.has(result.code)){
+    }else if(untouched&&!copyAttempted&&(result.phase===undefined||result.phase==='preflight')&&
+        copyableInputRejections.has(result.code)){
       try{
         const fresh=await targetWindow(false);
         if(fresh?.isForeground===true&&matchesClickWindow(fresh))copyForPaste(result.code);
@@ -1557,7 +1588,7 @@ async function insertPrompt(id,dispatch=fn=>fn()){
   }finally{
     copying=false;
     if(pendingSync)void sync().catch(logError);
-    else if(originalWin)warmInsertion(originalWin,originalTarget?.profile);
+    else if(!desktopFollow&&originalWin)warmInsertion(originalWin,originalTarget?.profile);
   }
   if(copyError)throw copyError;
   if(result.status==='inserted'&&result.verified===true){
@@ -1573,10 +1604,14 @@ async function insertPrompt(id,dispatch=fn=>fn()){
     if(demoAd)await notice('ad',demoAd);
     return;
   }
+  if(clipboardChanged||result.code==='CLIPBOARD_CHANGED'&&result.actionState==='not_started'){
+    await toast('剪贴板已有新内容，可在管理器中复制提示词。');return;
+  }
   const caption=hostManaged&&result.status==='rejected'&&result.code==='PERMISSION_DENIED'?
     '请在 OpenDesk 菜单的「系统权限」中检查辅助功能，授权后回到原窗口再试。':'';
   await toast(result.code==='RESTORE_FAILED'?'剪贴板恢复失败；请检查剪贴板和草稿。':
     insertionBlocked?'结果未确认，先检查草稿；保留剪贴板，不自动重试。':
+    result.code==='IME_UNVERIFIABLE'?'请先聚焦目标输入框并结束正在进行的输入法组合。':
     '未写入（'+result.code+'）。可在管理器中手动复制正文。','warning',caption);
 }
 async function calibrateInsertion(){
@@ -1639,6 +1674,7 @@ async function refreshBar(staging=false){
       // geometry, drag handling and rendering. Height grows with the prompt list.
       bar=new FloatingWindow({title:'OpenDesk · 提示词快捷栏',orientation:'vertical',theme:'dark',
         ...(appMode?{id:appMode.mainId}:{}),alwaysOnTop:true,draggable:true,
+        ...(desktopFollow?{tooltipPosition:'left'}:{}),
         position:appMode&&!following?{mode:'anchor',...detachedPlacement}:{mode:'absolute',x:520,y:240}});
       const ownedBar=bar;
       if(hostManaged)ownedWindows.add(ownedBar);
@@ -1671,10 +1707,16 @@ async function refreshBar(staging=false){
     for(let i=0;i<count;i++){
       const p=items[i],short=p?label(p.label||p.body):null;
       const face=desktopFollow&&p?.id==='ps_example_next_steps'&&p.name==='下一步'&&p.label==='下一'?p.name:short;
+      const copy=copyOnly||desktopFollow&&!following;
+      let tooltip='暂无启用的提示词，请在管理器中添加或导入';
+      if(p&&desktopFollow){
+        tooltip=Array.from(p.name||short).slice(0,12).join('')+(copy?' · 复制全文':' · 写入草稿');
+      }else if(p){
+        const name=Array.from(p.name||short).slice(0,24).join('');
+        tooltip=Array.from(name+(copy?' · 点击复制全文 · ':' · 输入到目标框，不发送 · ')+p.body).slice(0,60).join('');
+      }
       await panel.updateButton('p'+i,{disabled:!p,active:false,error:null,
-        label:p?Array.from(Array.from(p.name||short).slice(0,24).join('')+
-          (copyOnly||desktopFollow&&!following?' · 点击复制全文 · ':' · 输入到目标框，不发送 · ')+p.body).slice(0,60).join(''):
-          '暂无启用的提示词，请在管理器中添加或导入',
+        label:tooltip,
         icon:{text:p&&Array.from(face).length<=4?face:(p?String(i+1):'空')},badge:null});
       if(!current())return;
     }
@@ -1813,7 +1855,8 @@ async function translateFollowing(win,valid){
   if(targets().scope||targets().scopes?.length)scopedObserved={...win};
   else defaultObserved={...win};
   acceptTarget(win,match,scene);
-  presentedTarget={panel,win:{...win},match};
+  if(desktopFollow)warmInsertion(win,match.profile);
+  presentedTarget={panel,win:{...win},match,insertion:preparedInsertion};
   traceFollowing('translated',win);
   return true;
 }
@@ -1982,17 +2025,24 @@ async function setFollowing(value){
         entry.subscription=window.watchAppWindow({pid:entry.pid,exePath:entry.exePath},hint=>{
           if(!active()||watched!==entry)return;
           const reasons=hint.reasons||[hint.reason];
-          const lost=reasons.some(r=>['app-deactivated','app-terminated-changed','target-invalidated'].includes(r))||
+          const terminated=reasons.includes('app-terminated-changed')||reasons.includes('target-invalidated');
+          const destroyed=reasons.includes('window-destroyed');
+          const lost=terminated||destroyed||reasons.includes('app-deactivated')||
             hint.active===false&&reasons.includes('app-active-changed');
-          const focus=reasons.some(r=>['focused-window-changed','main-window-changed','window-destroyed'].includes(r));
+          const focus=reasons.some(r=>r==='focused-window-changed'||r==='main-window-changed');
           const scene=entry.claude&&reasons.some(r=>r==='focused-ui-element-changed'||r==='layout-changed');
           const moved=reasons.includes('window-moved'),resized=reasons.includes('window-resized');
           const activation=reasons.some(r=>r==='app-active-changed'||r==='app-activated');
           if(!lost&&!focus&&!scene&&!activation&&!moved&&!resized)return;
           traceFollowing('menu-native-hint',{pid:entry.pid},{reasons});
+          if(terminated){
+            watched=null;applicationSample=null;
+            entry.subscription?.unsubscribe();
+          }
           if((lost||entry.claude&&(focus||scene))&&(defaultObserved||originalWin)?.pid===entry.pid){
             if(lost){
-              defaultObserved=null;invalidateFollowTarget('native-deactivation');
+              defaultObserved=null;
+              invalidateFollowTarget(terminated?'native-process-invalidated':destroyed?'native-window-destroyed':'native-deactivation');
               void hideInvalidatedFollow(bar).catch(logError);
             }else{
               // A repeated click can emit the same hint as a real switch.
