@@ -17,7 +17,7 @@ Windows 纳入快捷栏的产品验收范围。可信窗口及其他兼容性工
 
 ## 在仓库中开发
 
-使用 2.3.0 或更新版本的 macOS Runtime 及配套 UI host。以下命令从仓库根目录执行，应用直接加载工作区目录。
+使用 2.6.0 或更新版本的 macOS Runtime 及配套 UI host。更早的 Runtime 可继续使用已核验兼容的历史快捷栏 ZIP。以下命令从仓库根目录执行，应用直接加载工作区目录。
 
 ~~~sh
 ./dist/development/opendesk -app ./apps/codex-prompt-shortcuts -console-mode script

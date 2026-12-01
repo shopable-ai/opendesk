@@ -11,8 +11,8 @@ type toolbarButtonReplacementDriver interface {
 	ReplaceToolbarButtons(context.Context, toolbar.ToolbarSpec, []Control) (WindowState, error)
 }
 
-// ReplaceToolbarButtons commits a complete button-only declaration on an
-// existing native toolbar. The driver capability is optional.
+// ReplaceToolbarButtons commits a complete declaration of buttons and
+// separators on an existing native toolbar. The driver capability is optional.
 func (w *Window) ReplaceToolbarButtons(ctx context.Context, declaration toolbar.ToolbarSpec) (WindowState, error) {
 	const operation = "replaceToolbarButtons"
 	if err := w.operation.lock(ctx, operation, w.ID()); err != nil {
@@ -27,18 +27,22 @@ func (w *Window) ReplaceToolbarButtons(ctx context.Context, declaration toolbar.
 		return WindowState{}, err
 	}
 	previous := w.spec.Toolbar
-	if previous == nil || previous.ButtonCount() != len(previous.Items) {
-		return WindowState{}, &Error{Code: CodeInvalidState, Operation: operation, WindowID: w.ID(), Message: "window is not a button-only toolbar"}
+	if previous == nil || !toolbarSupportsButtonReplacement(previous.Items) {
+		return WindowState{}, &Error{Code: CodeInvalidState, Operation: operation, WindowID: w.ID(), Message: "toolbar must contain only buttons and separators"}
 	}
 	if declaration.SchemaVersion != toolbar.SchemaVersion || declaration.Revision <= previous.Revision ||
 		declaration.Orientation != previous.Orientation || declaration.TooltipPosition != previous.TooltipPosition ||
 		declaration.MaxWidth != previous.MaxWidth || declaration.MaxRows != previous.MaxRows ||
-		declaration.ButtonCount() != len(declaration.Items) {
-		return WindowState{}, &Error{Code: CodeInvalidSpec, Operation: operation, WindowID: w.ID(), Message: "replacement must contain only fresh buttons with the existing toolbar policy"}
+		!toolbarSupportsButtonReplacement(declaration.Items) {
+		return WindowState{}, &Error{Code: CodeInvalidSpec, Operation: operation, WindowID: w.ID(), Message: "replacement must contain only buttons and separators with the existing toolbar policy"}
+	}
+	previousIDs := make(map[string]struct{}, len(previous.Items))
+	for _, item := range previous.Items {
+		previousIDs[item.ID] = struct{}{}
 	}
 	for _, item := range declaration.Items {
-		if w.hasToolbarItem(item.ID, toolbar.ItemButton) {
-			return WindowState{}, &Error{Code: CodeDuplicateID, Operation: operation, WindowID: w.ID(), TargetID: item.ID, Message: "replacement button IDs must be fresh"}
+		if _, exists := previousIDs[item.ID]; exists {
+			return WindowState{}, &Error{Code: CodeDuplicateID, Operation: operation, WindowID: w.ID(), TargetID: item.ID, Message: "replacement item IDs must be fresh"}
 		}
 	}
 	candidate := w.spec
@@ -57,4 +61,13 @@ func (w *Window) ReplaceToolbarButtons(ctx context.Context, declaration toolbar.
 	w.mu.Unlock()
 	w.setState(state)
 	return w.cachedState(), nil
+}
+
+func toolbarSupportsButtonReplacement(items []toolbar.ToolbarItemSpec) bool {
+	for _, item := range items {
+		if !item.IsButton() && item.Type != toolbar.ItemSeparator {
+			return false
+		}
+	}
+	return true
 }

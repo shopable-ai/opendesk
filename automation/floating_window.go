@@ -675,7 +675,7 @@ func (f *floatingWindow) setPlacement(call goja.FunctionCall) goja.Value {
 }
 
 func (f *floatingWindow) declaredState(operation string) (customui.WindowState, error) {
-	if err := f.validateStructure(operation); err != nil {
+	if err := f.validateStructure(f.items, operation); err != nil {
 		return customui.WindowState{}, err
 	}
 	plan, err := toolbar.Plan(f.toolbarSpec())
@@ -801,7 +801,7 @@ func (f *floatingWindow) show() goja.Value {
 	if f.buttonCount() > f.maxButtons() {
 		panic(customUIJSError(f.ui.runtime, &customui.Error{Code: customui.CodeInvalidSpec, Operation: "FloatingWindow.show", WindowID: f.windowID, Capability: "button", Message: fmt.Sprintf("%s floating toolbar supports at most %d buttons", f.orientation, f.maxButtons())}))
 	}
-	if err := f.validateStructure("FloatingWindow.show"); err != nil {
+	if err := f.validateStructure(f.items, "FloatingWindow.show"); err != nil {
 		panic(customUIJSError(f.ui.runtime, err))
 	}
 	f.starting = true
@@ -1082,19 +1082,19 @@ func (f *floatingWindow) addStructuralItem(call goja.FunctionCall, typeName, ope
 	return goja.Undefined()
 }
 
-func (f *floatingWindow) validateStructure(operation string) error {
-	if len(f.items) == 0 {
+func (f *floatingWindow) validateStructure(items []floatingToolbarItem, operation string) error {
+	if len(items) == 0 {
 		return &customui.Error{Code: customui.CodeInvalidSpec, Operation: operation, WindowID: f.windowID, Capability: "structure", Message: "toolbar requires at least one content item"}
 	}
-	if !f.items[0].isContent() {
-		return &customui.Error{Code: customui.CodeInvalidSpec, Operation: operation, WindowID: f.windowID, TargetID: f.items[0].id, Capability: "structure", Message: "toolbar cannot start with a separator or spacer"}
+	if !items[0].isContent() {
+		return &customui.Error{Code: customui.CodeInvalidSpec, Operation: operation, WindowID: f.windowID, TargetID: items[0].id, Capability: "structure", Message: "toolbar cannot start with a separator or spacer"}
 	}
-	if !f.items[len(f.items)-1].isContent() {
-		return &customui.Error{Code: customui.CodeInvalidSpec, Operation: operation, WindowID: f.windowID, TargetID: f.items[len(f.items)-1].id, Capability: "structure", Message: "toolbar cannot end with a separator or spacer"}
+	if !items[len(items)-1].isContent() {
+		return &customui.Error{Code: customui.CodeInvalidSpec, Operation: operation, WindowID: f.windowID, TargetID: items[len(items)-1].id, Capability: "structure", Message: "toolbar cannot end with a separator or spacer"}
 	}
-	for index := 1; index < len(f.items); index++ {
-		if !f.items[index-1].isContent() && !f.items[index].isContent() {
-			return &customui.Error{Code: customui.CodeInvalidSpec, Operation: operation, WindowID: f.windowID, TargetID: f.items[index].id, Capability: "structure", Message: "toolbar cannot contain consecutive separator or spacer items"}
+	for index := 1; index < len(items); index++ {
+		if !items[index-1].isContent() && !items[index].isContent() {
+			return &customui.Error{Code: customui.CodeInvalidSpec, Operation: operation, WindowID: f.windowID, TargetID: items[index].id, Capability: "structure", Message: "toolbar cannot contain consecutive separator or spacer items"}
 		}
 	}
 	return nil

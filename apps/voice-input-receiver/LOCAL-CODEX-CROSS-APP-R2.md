@@ -1,41 +1,48 @@
-# GOAL：Cross-App Voice Buffer R2.1 — 底部语音工具分组与本机验收
+# Cross-App Voice Buffer R2.1 本机验收
 
-任务 ID：OD-CROSS-APP-VOICE-BUFFER-R2.1-GROUPED-LIVE。仓库 shopable-ai/opendesk，唯一 master，本地 /Users/shopme/Documents/workspace/opendesk。已实现 R2 源码基线 aa94dc0b50c0e98df470ea763f4718567fc46f4a；执行前读取最新 master（包括本合同）和本地状态。此合同替换上一版 LOCAL-CODEX-CROSS-APP-R2.md，不再并行执行旧提示词。
+任务 OD-CROSS-APP-VOICE-BUFFER-R2.1-GROUPED-LIVE。R2 源码基线 aa94dc0b50c0e98df470ea763f4718567fc46f4a。本轮从远端 master 的 24ceffe8f63f6283ceedfe0786a7e967925e80e2 创建分离工作树，保留并行的 R1.3 修改。
 
-## 原始目标与本轮唯一新增需求
+接收器在进程内存中保留明确未写入的合格语音原文。用户点击 macOS 快捷栏底部的麦克风复制全部缓存，再自行粘贴。复制后可再次取用，退出接收器即丢失。竖栏依次显示 OpenDesk 管理入口、原提示词区（含空库占位）、一条原生横线和唯一的麦克风。[产品要求](../codex-prompt-shortcuts/docs/requirements.zh-CN.md#独立语音恢复工具)
 
-手机定稿明确未输入编辑器时，接收器仅在内存保留原文。用户不打开接收器，只点击日常使用的提示词快捷栏麦克风按钮，即可复制全部当前缓存，自行粘贴。复制不清空，不自动粘贴/发送，不共享语音正文、不新增数据库。
+## 交付版本
 
-用户确认顺序：OpenDesk 管理入口 → 原提示词区（含原空库占位）→ 一条原生横向分隔线 → 唯一麦克风按钮和数量 badge。保持尺寸、对齐、跟窗和原词条顺序；不加文字标题、弹窗、列表、第二业务按钮。正式要求 PS-VOICE-01/02/03 见 ../codex-prompt-shortcuts/docs/requirements.zh-CN.md。
+- Runtime 2.6.0。macOS 原子替换允许在相邻按钮间声明原生分隔线，按声明顺序仅返回按钮 ID。支持 80 条提示词、管理入口和麦克风，分隔线使用独立的结构项名额。
+- 快捷栏 0.3.1-dev，最低 Runtime 2.6.0。计数变化只更新麦克风。点击等待状态查询时若原绑定失效，取消尚未发出的复制请求。
+- 接收器 0.4.1。状态查询检查完整读取授权，只有 metadata.read 时返回 PERMISSION_DENIED。现有 App Automation 继续传递操作状态与回执，接收器直接写系统剪贴板。
 
-## 接续状态
+## 验收矩阵
 
-DONE（已有源码成果，不重做）：App Automation 能力核对；R2 接收器 0.4.0、快捷栏 0.3.0-dev 候选；内存缓存、授权、状态/复制合同、状态轮询、revision、native badge 回执、82 项容量调整及 18/18 网页 V8 逻辑测试。
+路径以本轮分离工作树的 `.runtime/tests/voice-input-receiver/r2.1-live/` 为根。运行证据留在本地。R2 的网页 V8 与 R1.2 的 TextEdit 记录属于历史基线。
 
-TODO：原生分隔线与按钮底部排列；兼容原动态原子替换；补齐版本与旧 Runtime 兼容合同。
+| 项目 | 状态 | 本轮证据 |
+| --- | --- | --- |
+| T1 分组、替换、容量和兼容性 | DONE | 签名构建和版本一致。当前 Runtime 原生定向 7/7，覆盖可见与隐藏替换、窗口身份、中心锚点、旧回调失效、纯按钮往返、82 按钮加分隔线及无效结构。见 `build-divider-fix.log` 和 `current-runtime-toolbar.log`。 |
+| T2 原生实窗与数量 | DONE | `badge-{disconnected,0,1,9,99,100}.png` 和 AX 记录。单词条实窗为 60×193 pt，按钮为 42×42 pt，原提示词间距 48 pt，末提示词到麦克风 57 pt，原生横线约 40 pt。计数变化时窗口 ID 保持。 |
+| T2 管理器和词库变化 | DONE | 实际打开、关闭管理器。菜单安装副本新增、上移、停用、启用和删除临时词条后，同一窗口仍保留底部麦克风与分隔间距。见 `dynamic-*-bar.ax.json`。源码入口点击正常提示词后，独立 AX 读回正常填写的合成草稿，剪贴板保持。 |
+| T2 换窗、位置与满库 | PARTIAL | 真实 Runtime 验证 82 按钮加分隔线，80 条应用词库有 Node 覆盖。实窗证实可见替换及焦点保持。真实支持应用双窗口换窗、拖动偏移和 80 条实窗整栏策略为 NOT_RUN。 |
+| T3 双应用真实复制 | DONE | `desktop-matrix.json` 记录合成 Markdown/Unicode 的 1、9、99、100 段与重复投递。真实鼠标点击后用系统剪贴板逐字节读回。100 段 7,900 字节，SHA-256 为 a7d62bb47f73f013cd0bc5a68d4538b2cd7e63ae4ab6eee012d081e26c7a90f2。覆盖剪贴板后重复制，缓存保持。 |
+| T3 正式菜单入口和复制权限 | DONE | 通过隔离主产品的「小应用」安装、替换 ZIP，从菜单启动并核对 helper 实际加载路径和载荷。`final-menu-matrix.json` 记录点击已安装麦克风后从系统剪贴板读回原文，接收器保持隐藏，草稿与缓存保持。仅有元数据权限时麦克风禁用，恢复完整授权后仍可复制同一份缓存。 |
+| T3 撤权、启动、退出和过期 | DONE | 旧 revision 返回 STALE_BUFFER，保留剪贴板和缓存。首份桌面脚本误判实际撤权返回码，`lifecycle-matrix.json` 补齐 PERMISSION_DENIED、禁用、重新授权、正常退出和新实例归零。接收器先启动、快捷栏先启动均有记录。 |
+| T3 绑定隔离和成功写入 | DONE | 真实 TextEdit 非空选区使跨范围投递返回 409 SCOPE_MISMATCH，草稿保持。光标恢复后新投递及重复回执为 APPLIED。独立 AX 比对草稿增量等于投递原文，原缓存仍为 1 段。见 `fixtures/final-scope-rejected.json`、`fixtures/final-applied.json`、`applied-after-status.json`。 |
+| T3 UNKNOWN、剪贴板故障与替换超时 | PARTIAL | UNKNOWN、剪贴板写失败和等待期间绑定失效由 Node 覆盖。真实 UNKNOWN、系统剪贴板故障与原生替换回执超时为 NOT_RUN。既有驱动在替换回执超时时可能出现跨层按钮 ID 分叉，现场未触发。 |
+| T3 性能 | PARTIAL | 4 个批次的回执完成到 badge 可观察为 0.788–1.427 s，源码入口点击到剪贴板读回 301–372 ms，最终安装副本 319 ms。状态 CLI 10 次，p50 65.40 ms，最大 81.33 ms，含进程包装开销。四次有追踪的 1 秒主进程快照中，接收器 0–0.3%、快捷栏 3.6–12.3%。稳态基线及子进程成本分摊为 NOT_RUN，轮询频率沿用 2 s / 4 s。 |
+| 日用安装 | BLOCKED | 已验收同一真实 macOS 桌面会话下的隔离安装。日用 OpenDesk 2.3.5 低于新版快捷栏所需 Runtime，正式本机升级待单独安排。 |
+| 手机硬件、LAN 与 Windows | NOT_RUN | 本轮投递使用独立 loopback 客户端。 |
+| 原生替换超时后的跨层恢复 | TODO | 属于既有进程驱动的回执恢复机制。本轮没有通过故障注入验证该机制。 |
+| 自动化回归 | PARTIAL | 接收器 Node 19/19、快捷栏 R2 定向 5/5、Go customui 和 Runtime 版本测试、API 合同检查通过。更广的快捷栏回归有在同一基线复现的旧填写失败。完整 Custom UI 门禁未通过。 |
 
-NOT_RUN：完整 Node 快捷栏/接收器、Go/Runtime/native 构建、真实双应用/实际剪贴板/实窗/安装入口以及性能实测。不要把原 R1.2 历史 TextEdit 或 R2 V8 证据当作这些门禁已完成。
+原生定向测试复用 `tests/runtime-api/custom-ui.js` 的 case loader，装入 replace、vertical、negative、label、primitives 五个正式 case 文件，在签名 Runtime 执行。ZIP 构建入口从仓库根运行 `/bin/bash scripts/package_prompt_shortcuts_macos.sh --linked-app`。用 OpenDesk 菜单复核实际加载的安装包，并按[本机授权](CROSS-APP-VOICE-BUFFER-R2.zh-CN.md#一次性授权从仓库根macos)核对接收器实例和运行权限。投递、系统剪贴板读回与编辑器校验由独立工具完成。
 
-## T1：只修新增布局及必要 Runtime 兼容
+## 六位独立评审
 
-先读 AGENTS.md、CROSS-APP-VOICE-BUFFER-R2.zh-CN.md、上述 PS-VOICE 要求、docs/api/ui.md、docs/api/.rules.md、types/FloatingWindow.d.ts。核对最新 master、并行 R1.3 与本地未提交改动，禁止覆盖。
+各角色独立记录评审时看到的设计、源码和实测证据。评审快照横跨修复及补测阶段，以下保留原分。各列为六人算术平均，总均分 85.17。
 
-已知阻塞：addSeparator 只可在首次 show 前声明；replaceButtons 拒绝任何非按钮项，限制跨 automation/floating_window_replace.go、pkg/customui/toolbar_replace.go、pkg/customui/machost/native_darwin.m。优先在原 toolbar item model + 原生 separator renderer + 原子替换链上做最小兼容扩展，沿用现有纯按钮行为和对不支持项的拒绝。具体 API 由真实实现和测试确定，不预设已存在新 API。必要时对首次 show 前的结构调整也提供受限路径。不能假横线、占按钮配额、丢弃回调栅栏或反复销毁面板规避。
-
-修改 apps/codex-prompt-shortcuts/tool.js 的初始声明及所有重建/轮换路径。原提示词 ID 顺序、原生回执与 guard 不可偏移；语音 ID 从实际返回映射取得，分隔线没有业务回调；保留语音投影、已有授权及复制逻辑。计数变化不触发结构替换。80 条词条+管理+语音=82 内容项，另一个结构项，不再扩大容量。
-
-按版本 Skill 对齐主产品版本源、小应用版本及最低兼容版本或能力检查；用当前签名构建重建 Runtime/native host。旧 CLI/Browser/Windows 的语音集成不在本轮，但既有纯按钮及基础工具栏跨平台合同不能回归。先执行定向测试与真实 UI 布局检查，再进入剩余门禁；发现失败修复复测。
-
-## T2：仅补齐 R2 未运行的本地门禁
-
-复用已有测试与独立 simulator.py，从仓库根运行 node --test tests/voice-input-receiver/*.test.js；node --test --test-name-pattern='R2 ' tests/custom-ui/codex-prompt-shortcuts.test.cjs；完整快捷栏相关回归；linked ZIP 依赖测试；原工具栏 Go 模型、公开 JS Runtime replacement/vertical/negative 用例和版本对齐测试。为真实分隔线初始/重建增加稳定用例：0/1/80 条启用词条，删除/排序/启停、首次 show 前变化、隐藏更新/再显示、换窗、失效回调、原纯按钮及原错误合同。确认原生主窗不意外重建、无闪烁和焦点抢夺、几何/拖动偏移不回归。80 条实窗受屏幕尺寸约束时用结构/几何证明容量，不伪造屏幕可见结果。
-
-在同一真实 macOS 会话用兼容 Runtime 启动两独立 App Mode，核对实际路径/版本/PID/签名/权限，按 R2 合同完成一次明确授权。使用合成文本和独立协议客户端；真实鼠标点底部语音按钮，独立 pbpaste 逐字验证原文。覆盖 0/1/9/99/100 数量、空与未授权禁用、复制不消耗、剪贴板覆盖后重复制、失败保留、APPLIED/UNKNOWN 不入缓存、同范围与去重、任意启动顺序、隐藏、退出/重启、撤权、过期状态与故障恢复。确认不自动输入、粘贴或发送，不干扰在途提示词输入。记录 native 截图（真正一条横线+一个按钮，尺寸对齐）与独立 Oracle。测实际状态更新时间、子进程耗时和 CPU；仅有实际性能缺陷才调整轮询，不重做通信。
-
-按现有小应用安装说明生成版本化 ZIP、核对用户实际使用的菜单安装副本；如果明确授权更新该本机安装版，则用正式菜单更新并验证加载新版，不覆盖未保存草稿、不强制关闭未知进程；未获授权或环境不足按 BLOCKED/NOT_RUN 记录。
-
-## T3：证据、修复与交付
-
-仅针对失败项修复，复用成功证据（同源码/构建及环境才有效）。证据放 .runtime/tests/voice-input-receiver/ 专属目录，用户正文、凭据不进入 Git/日志。更新已有 R2 合同和 README/版本说明，按 DONE/PARTIAL/TODO/BLOCKED/NOT_RUN 记录每项的源码/测试/实际证据。提交并核验 master，保留并行成果。
-
-按产品、UI/UX、架构、安全、性能、测试六维各 100 分评审；综合为算术平均，设计/源码/真实运行分开。提示词和设计评分不能替代产品验收；未运行不打虚拟分。成功判据：在日常真实快捷栏原提示词下方，一条原生分隔线之后，用户直接点击唯一语音按钮即可取回明确未输入的累计原文，同时原提示词行为正常。最终回答能否实际使用、哪些门禁通过、剩余阻塞及 Git SHA。不重复架构研究，不提前宣布完成。
+| 角色 | 设计 | 源码质量 | 已见实测 |
+| --- | ---: | ---: | ---: |
+| 产品 | 96 | 94 | 98 |
+| UI/UX | 95 | 91 | 100 |
+| 架构 | 92 | 84 | 70 |
+| 安全 | 89 | 74 | 59 |
+| 性能 | 88 | 81 | 56 |
+| 测试 | 90 | 82 | 94 |
+| 平均 | **91.67** | **84.33** | **79.50** |

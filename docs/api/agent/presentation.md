@@ -48,7 +48,7 @@ docType: index
 | `FloatingWindow.removeButton(id: string): void;` | 首次 show 前删除 Button 及需要清理的相邻结构边界。 Button id。 `undefined`。 show 后返回 `INVALID_STATE`；不存在…（摘要） | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [FloatingWindow.removeButton](../ui.md#floatingwindowremovebuttonid)；`read ui FloatingWindow.removeButton` |
 | `FloatingWindow.removeControl(id: string): void;` | 首次 show 前删除 Switch/Checkbox/Input/Select/Slider/SegmentedControl/Progress。 control id…（摘要） | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [FloatingWindow.removeControl](../ui.md#floatingwindowremovecontrolid)；`read ui FloatingWindow.removeControl` |
 | `FloatingWindow.removeLabel(id: string): void;` | 首次 show 前删除 Label。 Label id。 `undefined`。 遵循与 removeButton 相同的生命周期限制。 | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [FloatingWindow.removeLabel](../ui.md#floatingwindowremovelabelid)；`read ui FloatingWindow.removeLabel` |
-| `FloatingWindow.replaceButtons(buttons: readonly ClawdeskFloatingButtonReplacement[]): Promise<string[]>;` | macOS 原地替换已创建工具栏的整组按键。 | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [FloatingWindow.replaceButtons](../ui.md#floatingwindowreplacebuttonsbuttons)；`read ui FloatingWindow.replaceButtons` |
+| `FloatingWindow.replaceButtons(buttons: readonly ClawdeskFloatingToolbarReplacementItem[]): Promise<string[]>;` | macOS 原地替换已创建工具栏的整组按钮与分隔线。 | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [FloatingWindow.replaceButtons](../ui.md#floatingwindowreplacebuttonsbuttons)；`read ui FloatingWindow.replaceButtons` |
 | `FloatingWindow.run(): Promise<ClawdeskUIWindowState>;` | 无。 与 `waitUntilClosed()` 相同。 没有独立 run loop，也不会创建第二个 Runtime。与 waitUntilClosed 相同，必须先 …（摘要） | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [FloatingWindow.run](../ui.md#floatingwindowrun)；`read ui FloatingWindow.run` |
 | `FloatingWindow.setAlwaysOnTop(alwaysOnTop: boolean): Promise<boolean \| ClawdeskUIWindowState>;` | 切换 native window level。 boolean。 首次创建完成前保存本地声明并 resolve boolean；已有窗口时 resolve host re…（摘要） | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [FloatingWindow.setAlwaysOnTop](../ui.md#floatingwindowsetalwaysontopalwaysontop)；`read ui FloatingWindow.setAlwaysOnTop` |
 | `FloatingWindow.setDraggable(enabled: boolean): Promise<ClawdeskUIWindowState>;` | 运行时切换 native dragging。 boolean。 首次创建完成前返回本地 declared `WindowState`（hidden、visible=fal…（摘要） | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [FloatingWindow.setDraggable](../ui.md#floatingwindowsetdraggableenabled)；`read ui FloatingWindow.setDraggable` |
@@ -134,11 +134,11 @@ docType: index
 维护命令：`node scripts/api-docs.js generate`；校验：`node scripts/api-docs.js check`。不能手工改本表；修改 canonical 正文/类型后重生成。下面是内容版本，不把旧行号当成当前定位。
 
 
-- `docs/api/ui.md` SHA-256 `0cd3762adaa5f58b12ea7b2c50221e1b4dc5cbf7622b9e4ecbadb255c74d8c4a`
+- `docs/api/ui.md` SHA-256 `dc3902541ded3c27298a448936b5a2f78a50e1f92c270826ab1079ab3cd6035e`
 
 - `types/CustomUI.d.ts` SHA-256 `835dead50a1b77a59ada1bb775fcac9fc4af2f863ce0180b523163389c23ae5a`
 
-- `types/FloatingWindow.d.ts` SHA-256 `8c9f80dad03e256410d7cb818bed2bb9dfa92b9bfb4a62f4a64b642514ef0ad7`
+- `types/FloatingWindow.d.ts` SHA-256 `a0e7f1ef1d4da25219793e8ebbbc0a48d961985dbd40d621b5afb90f8155d708`
 
 - `docs/api/dialog.md` SHA-256 `036636cf39c5cbf9cda0bebc86a4aab54acbd0a4ad78b3e7352fe1ed7e410283`
 

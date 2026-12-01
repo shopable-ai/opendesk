@@ -107,11 +107,20 @@ async function harness(initial = library(), follow = true, mode, shared, executi
       options: clone(options), position: { bounds: { x: options.position.x, y: options.position.y,
         width: 60, height: 88 } } }); // Simulated native geometry, not a Runtime claim.
     const buttons = new Map();
+    const items = [];
+    const updateHeight = () => { panel.state.bounds.height=40+48*buttons.size+8*(items.length-buttons.size); };
+    const checkStructure = () => {
+      for(const [index,item] of items.entries()) if(item.separator)
+        assert.ok(items[index-1]&&!items[index-1].separator&&items[index+1]&&!items[index+1].separator,
+          'separator must be between buttons');
+      assert.ok(buttons.size<=82,'native vertical button capacity');
+    };
     const {show,close}=panel;
     const nativeWindowId=panel.state.nativeWindowId;
     let shown=false;
     panel.state.nativeWindowId=null;
     panel.show=async()=>{
+      checkStructure();
       shown=true;
       panel.state.nativeWindowId=nativeWindowId;
       return show();
@@ -122,17 +131,23 @@ async function harness(initial = library(), follow = true, mode, shared, executi
       return close();
     };
     panel.buttons = buttons;
+    panel.items = items;
     panel.addButton = (id, label, icon, callback) => {
       assert.equal(shown,false,'native structure is immutable after show');
       assert.ok(buttons.size < 82, 'native vertical capacity');
-      assert.ok(!buttons.has(id));
+      assert.ok(!items.some(item=>item.id===id));
       buttons.set(id, { label, icon: clone(icon), callback, disabled: false });
-      panel.state.bounds.height=40+48*buttons.size;
+      items.push({id});
+      updateHeight();
     };
     panel.removeButton = id => {
       assert.equal(shown,false,'native structure is immutable after show');
       assert.ok(buttons.delete(id));
-      panel.state.bounds.height=40+48*buttons.size;
+      const index=items.findIndex(item=>item.id===id);
+      const start=items[index-1]?.separator?index-1:index;
+      const end=items[index+1]?.separator?index+2:index+1;
+      items.splice(start,end-start);
+      updateHeight();
     };
     if(automationHost){
       let nextButton=0;
@@ -140,15 +155,32 @@ async function harness(initial = library(), follow = true, mode, shared, executi
         assert.equal(shown,true);
         assert.equal(panel.state.visible,false);
         await hooks.replaceButtons?.(panel,entries);
-        const ids=entries.map(()=> 'replacement-'+(++nextButton));
+        const ids=[];
         buttons.clear();
-        for(const [i,{label,icon,callback}] of entries.entries())
-          buttons.set(ids[i],{label,icon:clone(icon),callback,disabled:false,active:false});
-        panel.state.bounds.height=40+48*buttons.size;
+        items.length=0;
+        for(const entry of entries){
+          if(entry.separator===true){
+            assert.deepEqual(Object.keys(entry),['separator']);
+            items.push({separator:true});
+            continue;
+          }
+          const {label,icon,callback}=entry,id='replacement-'+(++nextButton);
+          ids.push(id);
+          items.push({id});
+          buttons.set(id,{label,icon:clone(icon),callback,disabled:false,active:false});
+        }
+        checkStructure();
+        updateHeight();
         return ids;
       };
     }
-    panel.addSeparator = () => {};
+    panel.addSeparator = id => {
+      assert.equal(shown,false,'native structure is immutable after show');
+      assert.ok(!items.some(item=>item.id===id),'unique separator id');
+      assert.ok(items.length&&!items.at(-1).separator,'separator must follow content');
+      items.push({id,separator:true});
+      updateHeight();
+    };
     panel.setPlacement = async placement => { panel.placement = clone(placement); };
     panel.updateButton = async (id, patch) => {
       assert.ok(buttons.has(id));
@@ -5908,9 +5940,10 @@ test('fallback copy exception never claims copied and a later click remains usab
   assert.deepEqual(toast.position,{mode:'anchor',horizontal:'right',vertical:'top',margin:24,display:'active'});
 });
 
-async function followTransitionFixture() {
+async function followTransitionFixture(voiceBuffer = false) {
   const appMode = {
     desktopFollow: true,
+    voiceBuffer,
     readPermission: () => true,
     libraryDirectory: '/isolated-app-data',
     mainId: 'promptToolbar',
@@ -6016,10 +6049,11 @@ test('menu follow: only current buttons act after switching windows, detaching a
   assert.match(button().label, /填写草稿/);
 });
 
-test('menu follow: a target change during native button replacement keeps the final toolbar usable', async t => {
-  const h = await followTransitionFixture();
+test('R2 grouped menu follow: a target change during native replacement keeps the final toolbar usable', async t => {
+  const h = await followTransitionFixture(true);
   t.after(() => h.api.closeRecovery());
   const bar = h.api.bar();
+  assertVoiceGroup(bar,['你好']);
   const first = Array.from(bar.buttons.values())[1];
   let release;
   let markReplacing;
@@ -6042,6 +6076,7 @@ test('menu follow: a target change during native button replacement keeps the fi
   assert.equal(h.api.bar(), bar);
   assert.equal(bar.state.visible, true);
   assert.equal(bar.state.bounds.x, 626);
+  assertVoiceGroup(bar,['你好']);
   const logCount = h.calls.logs.length;
   await first.callback();
   assert.equal(h.calls.logs.length, logCount);
@@ -6051,6 +6086,25 @@ test('menu follow: a target change during native button replacement keeps the fi
   assert.ok(h.calls.logs.slice(logCount).some(line => line.startsWith('PROMPT_SHORTCUT_INPUT_TIMING=') &&
     line.includes('"phase":"click"')));
 });
+
+function assertVoiceGroup(bar,promptIcons){
+  const ids=[...bar.buttons.keys()];
+  assert.equal(ids.length,promptIcons.length+2);
+  assert.deepEqual(bar.items.map(item=>item.separator?'separator':item.id),[...ids.slice(0,-1),'separator',ids.at(-1)]);
+  assert.match(bar.buttons.get(ids[0]).label,/管理提示词/);
+  assert.deepEqual(ids.slice(1,-1).map(id=>bar.buttons.get(id).icon.text),promptIcons);
+  assert.equal(bar.buttons.get(ids.at(-1)).icon,'mic.fill');
+  return {settingsId:ids[0],promptIds:ids.slice(1,-1),voiceId:ids.at(-1)};
+}
+
+function acknowledgeManagerProjections(h){
+  h.hooks.trustedMessage=async(panel,message)=>{
+    if(message.projection)await panel.emitMessage({...message.projection,type:'projectionAck',
+      ...(message.editor?{editor:'applied',inputSeq:message.inputSeq}:{})});
+    if(message.type==='draftBarrier')await panel.emitMessage({type:'draftBarrierAck',token:message.token,seq:0,ok:true});
+    if(message.type==='quitSnapshot')await panel.emitMessage({type:'quitSnapshot',token:message.token,seq:0,ok:true});
+  };
+}
 
 test('R2 native App Mode projects one independent voice action without consuming prompt slots',async t=>{
   let state={sessionId:'11111111-1111-4111-8111-111111111111',revision:1,count:0,enabled:true,warning:null};
@@ -6076,13 +6130,19 @@ test('R2 native App Mode projects one independent voice action without consuming
       {sessionId:state.sessionId,revision:state.revision});
     return {exitCode:0,stdout:JSON.stringify({ok:true,result}),stderr:''};
   };
+  let managerActions;
   const h=await harness(library(),false,'copy',undefined,{}, {external:true,voiceTransport:transport,
     appMode:{desktopFollow:true,voiceBuffer:true,readPermission:()=>false,
-      libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+      libraryDirectory:'/isolated-app-data',mainId:'promptToolbar',attach(_panel,actions){managerActions=actions;}}},{});
   t.after(()=>h.api.closeRecovery());
   await h.api.main(false);
   const bar=h.api.bar();
-  assert.deepEqual([...bar.buttons.keys()],['settings','voice-buffer','p0']);
+  assert.deepEqual(bar.items,[{id:'settings'},{id:'p0'},{id:'voice-divider',separator:true},{id:'voice-buffer'}]);
+  const initialWindow=bar.state.nativeWindowId;
+  const firstVoice=bar.buttons.get('voice-buffer');
+  const firstPrompt=bar.buttons.get('p0');
+  let replacements=0;
+  h.hooks.replaceButtons=()=>{replacements++;};
   const runTick=async delay=>{
     const timer=[...h.timers].find(([id])=>h.timerDelays.get(id)===delay);
     assert.ok(timer,'expected voice poll '+delay);
@@ -6100,6 +6160,8 @@ test('R2 native App Mode projects one independent voice action without consuming
     assert.equal(bar.buttons.get('voice-buffer').badge,String(count));
     assert.equal(bar.buttons.get('voice-buffer').disabled,false);
   }
+  assert.equal(replacements,0,'polling must update the existing button only');
+  assert.equal(bar.buttons.get('voice-buffer'),firstVoice);
   await bar.click('voice-buffer');
   assert.equal(requests.filter(a=>a[4]==='voiceBuffer.copy').length,1);
   assert.equal(bar.buttons.get('voice-buffer').badge,'100');
@@ -6107,21 +6169,110 @@ test('R2 native App Mode projects one independent voice action without consuming
   assert.deepEqual(h.calls.inserts,[]);
   await bar.click('p0');
   assert.deepEqual(h.calls.copies,[prompt.body]);
+
+  acknowledgeManagerProjections(h);
+  await bar.click('settings');
+  assert.equal(bar.state.visible,false);
+  assert.equal(h.api.manager().state.visible,true);
+  await h.panels.at(-1).emitMessage({type:'ready',protocol:1});
+  const second={...prompt,id:'ps_voice_order',label:'二',body:'Second body',order:0};
+  await h.api.persist(next=>{next.prompts=[second,{...prompt,order:1}];});
+  assert.equal(replacements,1);
+  assert.equal(bar.state.visible,false);
+  assertVoiceGroup(bar,['二','你好']);
+  await h.api.persist(next=>{next.prompts.reverse().forEach((row,order)=>{row.order=order;});});
+  const reordered=assertVoiceGroup(bar,['你好','二']);
+  await bar.buttons.get(reordered.voiceId).callback();
+  assert.equal(requests.filter(a=>a[4]==='voiceBuffer.copy').length,1);
+  await h.api.persist(next=>{next.prompts[0].enabled=false;});
+  assertVoiceGroup(bar,['二']);
+  await h.api.persist(next=>{next.prompts=[];});
+  const empty=assertVoiceGroup(bar,['空']);
+  assert.equal(bar.buttons.get(empty.promptIds[0]).disabled,true);
+  await managerActions.hide();
+  assert.equal(bar.state.visible,true);
+  assert.equal(h.api.bar(),bar);
+  assert.equal(bar.state.nativeWindowId,initialWindow);
+  const visible=assertVoiceGroup(bar,['空']);
+  await firstVoice.callback();
+  await firstPrompt.callback();
+  assert.equal(requests.filter(a=>a[4]==='voiceBuffer.copy').length,1);
+  assert.deepEqual(h.calls.copies,[prompt.body]);
+  assert.equal(bar.buttons.get(visible.voiceId).badge,'100');
+  await bar.click(visible.voiceId);
+  assert.equal(requests.filter(a=>a[4]==='voiceBuffer.copy').length,2);
+  assert.equal(bar.buttons.get(visible.voiceId).badge,'100');
   assert.equal(await h.api.allowAppQuit(),true);
   assert.equal([...h.timers.keys()].some(id=>[2000,4000].includes(h.timerDelays.get(id))),false);
 });
+
+test('R2 edits before first show keep the same declaration and move its voice group to the end',async t=>{
+  let managerActions;
+  const initial=library();
+  initial.prompts=[];
+  const h=await harness(initial,false,'copy',undefined,{}, {external:true,
+    appMode:{desktopFollow:true,voiceBuffer:true,readPermission:()=>false,
+      libraryDirectory:'/isolated-app-data',mainId:'promptToolbar',attach(_panel,actions){managerActions=actions;}}},{});
+  t.after(()=>h.api.closeRecovery());
+  acknowledgeManagerProjections(h);
+  await h.api.openManager();
+  await h.panels.at(-1).emitMessage({type:'ready',protocol:1});
+  await h.api.main(false);
+  const bar=h.api.bar();
+  assert.equal(bar.state.nativeWindowId,null);
+  const empty=assertVoiceGroup(bar,['空']);
+  assert.equal(bar.buttons.get(empty.promptIds[0]).disabled,true);
+  h.hooks.replaceButtons=()=>assert.fail('must not replace native items before the first show');
+  const second={...prompt,id:'ps_voice_pre_show',label:'二',order:1};
+  await h.api.persist(next=>{next.prompts=[prompt,second];});
+  assertVoiceGroup(bar,['你好','二']);
+  await h.api.persist(next=>{next.prompts=[second];});
+  const single=assertVoiceGroup(bar,['二']);
+  assert.equal(bar.state.nativeWindowId,null);
+  h.hooks.beforeShow=panel=>{
+    if(panel!==bar)return;
+    assert.deepEqual(assertVoiceGroup(panel,['二']),single);
+    assert.equal(panel.buttons.get(single.voiceId).disabled,true);
+    assert.equal(h.api.manager().state.visible,false);
+  };
+  await managerActions.hide();
+  assert.equal(h.api.bar(),bar);
+  assert.equal(bar.state.visible,true);
+  assert.ok(bar.state.nativeWindowId);
+  assert.deepEqual(assertVoiceGroup(bar,['二']),single);
+  await bar.click(single.promptIds[0]);
+  assert.deepEqual(h.calls.copies,[second.body]);
+  await h.api.allowAppQuit();
+});
+
+test('R2 Windows App Mode retains its pure-button toolbar and uses the supported rebuild path',async t=>{
+  const h=await harness(library(),false,'copy',undefined,{}, {external:true,
+    appMode:{desktopFollow:false,voiceBuffer:true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}},{});
+  t.after(()=>h.api.closeRecovery());
+  h.hooks.replaceButtons=()=>assert.fail('native replacements are macOS only');
+  await h.api.main(false);
+  assert.deepEqual(h.api.bar().items,[{id:'settings'},{id:'p0'}]);
+  await h.api.persist(next=>{next.prompts.push({...prompt,id:'ps_windows_second',order:1});});
+  assert.deepEqual(h.api.bar().items,[{id:'settings'},{id:'p0'},{id:'p1'}]);
+  await h.api.allowAppQuit();
+});
 test('R2 full enabled prompt library preserves all eighty actions plus the two utility buttons',async t=>{
   const doc=library();
-  doc.prompts=Array.from({length:80},(_,i)=>({...prompt,id:'ps_voice_full_'+i,name:'提示词 '+i,body:'正文'+i,order:i}));
+  doc.prompts=Array.from({length:80},(_,i)=>({...prompt,id:'ps_voice_full_'+i,name:'提示词 '+i,label:String(i+1),body:'正文'+i,order:i}));
   const h=await harness(doc,false,'copy',undefined,{}, {external:true,
     appMode:{desktopFollow:true,voiceBuffer:true,readPermission:()=>false,
-      libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+      libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}},{});
   t.after(()=>h.api.closeRecovery());
   await h.api.main(false);
   const bar=h.api.bar();
   assert.equal(bar.buttons.size,82);
-  assert.equal(bar.buttons.has('voice-buffer'),true);
-  assert.equal(bar.buttons.has('p79'),true);
+  assert.deepEqual(bar.items.slice(-3),[{id:'p79'},{id:'voice-divider',separator:true},{id:'voice-buffer'}]);
   assert.equal(h.api.state().data.prompts.length,80);
+  await h.api.persist(next=>{next.prompts[79].label='尾';});
+  const replacement=assertVoiceGroup(bar,[...Array.from({length:79},(_,i)=>String(i+1)),'尾']);
+  assert.equal(h.api.bar(),bar);
+  assert.equal(bar.items.length,83);
+  await bar.click(replacement.promptIds[79]);
+  assert.deepEqual(h.calls.copies,['正文79']);
   await h.api.allowAppQuit();
 });

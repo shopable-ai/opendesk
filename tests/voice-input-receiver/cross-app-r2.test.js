@@ -13,7 +13,8 @@ function fixture(options){
   const {peer}=receiver.enable(),sessionId=randomUUID();
   let clip='',failCopy=false,allowed=true;
   const ops=operations({receiver,buffer,sessionId,writeText:s=>{if(failCopy)throw Error('COPY_FAILED');clip=s;}});
-  const host={clientId:clientAPI.clientId,fence:fn=>{if(!allowed)throw Error('PERMISSION_DENIED');return fn();}};
+  const host={clientId:clientAPI.clientId,scopes:['metadata.read','content.read'],
+    fence:fn=>{if(!allowed)throw Error('PERMISSION_DENIED');return fn();}};
   const invoke=(op,input={})=>ops.find(o=>o.name===op).handler(input,host);
   const status=()=>invoke('voiceBuffer.status');
   const copy=()=>{const {sessionId,revision}=status();return invoke('voiceBuffer.copy',{sessionId,revision});};
@@ -61,6 +62,8 @@ test('owner fence, stale revision, clear, revoke and capacity preserve prior con
   assert.throws(()=>f.invoke('voiceBuffer.copy',old));assert.equal(f.status().count,1);
   f.permit(false);assert.throws(()=>f.copy());f.permit(true);
   f.host.clientId='other';assert.throws(()=>f.status());f.host.clientId=clientAPI.clientId;
+  f.host.scopes=['metadata.read'];assert.throws(()=>f.status(),{code:'PERMISSION_DENIED'});
+  f.host.scopes.push('content.read');assert.equal(f.status().count,1);
   f.copy();f.buffer.clear();assert.equal(f.status().count,0);
   assert.throws(()=>f.invoke('voiceBuffer.copy',old));
   f.receiver.revoke();assert.equal(f.status().enabled,false);assert.equal(f.status().count,0);
@@ -83,6 +86,7 @@ test('badge 0,1,9,99,100,4096 and unique instance selection',()=>{
   for(const count of [0,1,9,99,100,4096]){
     const p=clientAPI.buttonPatch({enabled:true,count,warning:null});
     assert.equal(p.badge,String(count));assert.equal(p.disabled,count===0);
+    assert.equal(p.label.includes('点击复制全部'),count>0);
   }
   assert.equal(clientAPI.buttonPatch(null).disabled,true);
   const i={packageId:'com.opendesk.voice-input-receiver',libraryPath:'/user/receiver',ref:'a'.repeat(32),
@@ -91,6 +95,26 @@ test('badge 0,1,9,99,100,4096 and unique instance selection',()=>{
   assert.equal(clientAPI.selectReceiver([i],i.libraryPath).ref,i.ref);
   assert.throws(()=>clientAPI.selectReceiver([i,i],i.libraryPath));
   assert.throws(()=>clientAPI.selectReceiver([i],'/wrong'));
+});
+
+test('a toolbar binding invalidated during refresh cannot dispatch a copy',async()=>{
+  const f=fixture();await f.send(f.delivery(1));
+  let finish,copies=0,current=true;
+  const client=clientAPI.create({canConnect:()=>true,discover:async()=>({}),call:async(_,op)=>{
+    if(op==='voiceBuffer.copy'){copies++;return f.copy();}
+    if(finish===null)await new Promise(resolve=>finish=resolve);
+    return f.status();
+  }});
+  const snapshot=await client.refresh();
+  finish=null;
+  const refresh=client.refresh();
+  const pending=client.copy(snapshot,()=>current);
+  current=false;
+  finish();
+  await refresh;
+  assert.deepEqual(await pending,{ok:false,code:'STALE_PROJECTION'});
+  assert.equal(copies,0);assert.equal(f.clip(),'');assert.equal(client.current().count,1);
+  assert.equal((await client.copy()).ok,true);assert.equal(copies,1);
 });
 
 test('native projection fences pending, mismatched and replaced button readbacks',async()=>{

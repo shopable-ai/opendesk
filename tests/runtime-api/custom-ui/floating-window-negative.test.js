@@ -67,12 +67,12 @@
     const verticalMaximum = new FloatingWindow({ orientation: 'vertical' });
     for (let index = 0; index < 82; index += 1) verticalMaximum.addButton('vertical' + index, 'Vertical ' + index, 'timer');
     const verticalOverflow = await helper.expectUIError(() => verticalMaximum.addButton('vertical82', 'Vertical 82', 'timer'), 'INVALID_SPEC', 'FloatingWindow.addButton');
-    equal(verticalOverflow.targetId, 'vertical81');
+    equal(verticalOverflow.targetId, 'vertical82');
     const constrained = new FloatingWindow({ toolbar: { maxColumns: 2, maxRows: 2 } });
     for (let index = 0; index < 4; index += 1) constrained.addButton('constrained' + index, 'Constrained ' + index, 'timer');
     const constrainedOverflow = await helper.expectUIError(() => constrained.addButton('constrained4', 'Constrained 4', 'timer'), 'INVALID_SPEC', 'FloatingWindow.addButton');
     equal(constrainedOverflow.targetId, 'constrained4');
-    helper.evidence.negative = { status: 'passed', unsafeIconsRejected: 10, invalidLayoutRejected: 5, invalidPlacementRejected: 8, invalidOrientationRejected: true, duplicateRejected: true, invalidStateRejected: true, thirtyThirdRejected: true, verticalEightySecondRejected: true, constrainedFifthRejected: true };
+    helper.evidence.negative = { status: 'passed', unsafeIconsRejected: 10, invalidLayoutRejected: 5, invalidPlacementRejected: 8, invalidOrientationRejected: true, duplicateRejected: true, invalidStateRejected: true, thirtyThirdRejected: true, verticalEightyThirdRejected: true, constrainedFifthRejected: true };
     helper.persist();
   });
 })();

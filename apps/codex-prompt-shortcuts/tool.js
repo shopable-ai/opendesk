@@ -1891,16 +1891,19 @@ async function activateToolbarItem(item,current){
 }
 function voiceAction(valid){
   return {label:'语音缓存',icon:'mic.fill',callback:safe(async()=>{
-    if(!valid()||stopping||barUpdating||!barReady||toolbarProjection?.state!=='visible'||openingManager||!voiceClient)return;
+    const button=voiceButton,guard=projectionGuard;
+    const visible=()=>valid()&&!stopping&&!barUpdating&&barReady&&toolbarProjection?.state==='visible'&&
+      !openingManager&&button&&voiceButton===button&&button.panel===bar&&!followHides.has(bar)&&
+      (!following||presentedTarget||detachedPanel===bar)&&(!coordinator||(guard&&projectionGuard===guard&&coordinator.allowsProjection()));
+    if(!voiceClient||!visible())return;
     if(copying||writing||activeInputBarrier||insertionBlocked){await toast('当前输入尚未结束，请先核对草稿。','warning');return;}
-    if(followHides.has(bar)||following&&!presentedTarget&&detachedPanel!==bar)return;
-    if(coordinator&&(!projectionGuard||!coordinator.allowsProjection()))return;
-    const expected=voiceButton?.projection?.current();
+    const expected=button.projection?.current();
     if(!expected?.enabled||!expected.count)return;
     copying=true;
     try{
-      const result=await voiceClient.copy(expected);
-      await toast(result.ok?'已复制 '+result.count+' 段语音缓存，可手动粘贴':'语音缓存复制未确认，请重新点击。',result.ok?'info':'warning');
+      const result=await voiceClient.copy(expected,()=>visible()&&!writing&&!activeInputBarrier&&!insertionBlocked);
+      if(result.code!=='STALE_PROJECTION')
+        await toast(result.ok?'已复制 '+result.count+' 段语音缓存，可手动粘贴':'语音缓存复制未确认，请重新点击。',result.ok?'info':'warning');
     }finally{copying=false;await updateVoiceButton();await sync();}
   })};
 }
@@ -1945,6 +1948,16 @@ function toolbarLogo(valid){
     icon:{path:File.join(scriptDir,'assets','opendesk-logo.png'),renderingMode:'original'},
     callback:safe(async()=>{if(valid()&&!barUpdating)await openFromLogo();})};
 }
+async function replaceToolbarButtons(panel,prompts,valid,current){
+  const entries=[toolbarLogo(valid),...prompts];
+  if(voiceEnabled)entries.push({separator:true},voiceAction(valid));
+  const ids=await panel.replaceButtons(entries);
+  if(!current())return null;
+  if(!Array.isArray(ids)||ids.length!==prompts.length+(voiceEnabled?2:1))
+    throw failure('STALE_PROJECTION','竖栏按钮替换未确认');
+  if(voiceEnabled)await attachVoiceButton(panel,ids[ids.length-1]);
+  return current()?ids.slice(1,1+prompts.length):null;
+}
 function desktopToolbarTooltip(item,copy){
   const name=Array.from(item.name||toolbarLabel(item)).slice(0,12).join('');
   return name+(copy?' · 复制全文':' · 填写草稿');
@@ -1964,14 +1977,9 @@ async function prepareDesktopToolbar(panel,current,rotate){
     const valid=()=>current()&&barBinding===binding;
     const replacements=buttons.map(({label,icon},i)=>({label,icon,
       callback:safe(()=>activateToolbarItem(barItems[i],valid))}));
-    const ids=await panel.replaceButtons([toolbarLogo(valid),...(voiceEnabled?[voiceAction(valid)]:[]),...replacements]);
-    if(!sameRender())return;
-    const offset=voiceEnabled?2:1;
-    if(!Array.isArray(ids)||ids.length!==buttons.length+offset)
-      throw failure('STALE_PROJECTION','竖栏按钮替换未确认');
-    if(voiceEnabled)await attachVoiceButton(panel,ids[1]);
-    if(!sameRender())return;
-    buttons=buttons.map((button,i)=>({...button,id:ids[i+offset],revision:undefined}));
+    const ids=await replaceToolbarButtons(panel,replacements,valid,sameRender);
+    if(!ids||!sameRender())return;
+    buttons=buttons.map((button,i)=>({...button,id:ids[i],revision:undefined}));
     for(const button of buttons){
       if(!button.disabled)continue;
       const receipt=await panel.updateButton(button.id,{disabled:true});
@@ -2003,7 +2011,7 @@ async function refreshBar(staging=false,started=null){
     const items=(!coordinator||staging||coordinator.allowsProjection())?data.prompts.filter(p=>p.enabled):[];
     const count=Math.max(1,items.length);
     const mounted=bar&&bar!==barDeclaration;
-    const replace=coordinator&&mounted&&typeof bar.replaceButtons==='function';
+    const replace=desktopFollow&&coordinator&&mounted&&typeof bar.replaceButtons==='function';
     // Closing an unshown declaration leaves its fixed Runtime ID reserved.
     // Keep it mutable until first show and stage each hidden revision in place.
     if(mounted&&!replace&&(barItemCount!==count||staging)){
@@ -2030,15 +2038,13 @@ async function refreshBar(staging=false,started=null){
       bar.onError(logError);
       const settings=toolbarLogo(()=>epoch===barId&&barBinding===initialBinding);
       bar.addButton('settings',settings.label,settings.icon,settings.callback);
-      if(voiceEnabled){
-        const voice=voiceAction(()=>epoch===barId&&barBinding===initialBinding);
-        bar.addButton('voice-buffer',voice.label,voice.icon,voice.callback);
-        await attachVoiceButton(bar,'voice-buffer');
-      }
       bar.on('move',e=>{void drag(e,epoch).catch(logError);});
       bar.on('close',safe(async()=>{
         ownedWindows.delete(ownedBar);
         if(barDeclaration===ownedBar)barDeclaration=null;
+        if(voiceButton?.panel===ownedBar){
+          voiceButton.projection?.close();voiceButton=null;
+        }
         if(stopping||epoch!==barId)return;
         bar=null;barId++;barReady=false;barItems=[];
         if(appMode)return;
@@ -2073,17 +2079,17 @@ async function refreshBar(staging=false,started=null){
       const valid=()=>current()&&barBinding===binding;
       const replacements=buttons.map(({label,icon},i)=>({label,icon,
         callback:safe(()=>activateToolbarItem(items[i],valid))}));
-      const replacementsIds=await panel.replaceButtons([toolbarLogo(valid),...(voiceEnabled?[voiceAction(valid)]:[]),...replacements]);
-      if(!current())return;
-      const offset=voiceEnabled?2:1;
-      if(!Array.isArray(replacementsIds)||replacementsIds.length!==count+offset)
-        throw failure('STALE_PROJECTION','竖栏按钮替换未确认');
-      if(voiceEnabled)await attachVoiceButton(panel,replacementsIds[1]);
-      if(!current())return;
-      ids=replacementsIds.slice(offset);
+      ids=await replaceToolbarButtons(panel,replacements,valid,current);
+      if(!ids||!current())return;
       barBinding=binding;
       barItemCount=count;
     }else{
+      if(voiceEnabled&&voiceButton?.panel===panel&&barItemCount!==count){
+        // Removing the last button also removes its adjacent separator.
+        voiceButton.projection?.close();
+        panel.removeButton('voice-buffer');
+        voiceButton=null;
+      }
       while(barItemCount>count){
         panel.removeButton('p'+(barItemCount-1));
         barItemCount--;
@@ -2093,6 +2099,13 @@ async function refreshBar(staging=false,started=null){
       for(let i=barItemCount;i<count;i++){
         panel.addButton('p'+i,'暂无提示词',{text:'空'},safe(()=>activateToolbarItem(barItems[i],valid)));
         barItemCount++;
+      }
+      if(voiceEnabled&&voiceButton?.panel!==panel){
+        const voice=voiceAction(valid);
+        panel.addSeparator('voice-divider');
+        panel.addButton('voice-buffer',voice.label,voice.icon,voice.callback);
+        await attachVoiceButton(panel,'voice-buffer');
+        if(!current())return;
       }
       ids=buttons.map((_,i)=>'p'+i);
     }

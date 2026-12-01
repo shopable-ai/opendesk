@@ -981,7 +981,8 @@ static NSArray *CDVisibleAccessibilityChildren(NSArray<NSView *> *children) {
 @property(nonatomic, strong) CDDragOverlayView *dragOverlay;
 @property(nonatomic, strong) CDWebIconOverlayView *webIconOverlay;
 @property(nonatomic, strong) CDToolbarView *floatingToolbarView;
-@property(nonatomic) BOOL buttonOnlyToolbar;
+// Nil for toolbars containing items outside the replacement contract.
+@property(nonatomic, copy) NSSet<NSString *> *replaceableToolbarItemIDs;
 @property(nonatomic) BOOL replacingToolbar;
 @property(nonatomic, copy) NSDictionary *toolbarPlacement;
 @property(nonatomic) NSPoint toolbarPlacementOrigin;
@@ -2223,10 +2224,15 @@ static void CDHandleCreate(NSDictionary *request, NSString *requestID) {
 		toolbarView.eventDelegate = controller;
 		toolbarView.fileDropDelegate = controller;
 		controller.floatingToolbarView = toolbarView;
-		controller.buttonOnlyToolbar = YES;
+		NSMutableSet<NSString *> *replaceableItemIDs = [NSMutableSet set];
 		for (NSDictionary *item in toolbarSpec[@"items"]) {
-			if (![item[@"type"] isEqual:@"button"]) controller.buttonOnlyToolbar = NO;
+			if (![item[@"type"] isEqual:@"button"] && ![item[@"type"] isEqual:@"separator"]) {
+				replaceableItemIDs = nil;
+				break;
+			}
+			[replaceableItemIDs addObject:item[@"id"]];
 		}
+		controller.replaceableToolbarItemIDs = replaceableItemIDs;
 		controller.toolbarPlacement = placement;
 		controller.toolbarPlacementOrigin = window.frame.origin;
 		window.contentView = toolbarView;
@@ -2397,22 +2403,25 @@ static void CDEvaluateControl(CDWindowController *controller, NSDictionary *requ
 
 static void CDReplaceToolbarButtons(CDWindowController *controller, NSDictionary *request, NSString *requestID) {
 	NSString *operation = @"replaceToolbarButtons";
-	if (!controller.floatingToolbarView || !controller.buttonOnlyToolbar || controller.closed ||
+	if (!controller.floatingToolbarView || !controller.replaceableToolbarItemIDs || controller.closed ||
 		![controller.window isKindOfClass:NSPanel.class]) {
-		CDFail(requestID, @"INVALID_STATE", operation, controller.windowID, nil, @"replacement requires a live button-only panel");
+		CDFail(requestID, @"INVALID_STATE", operation, controller.windowID, nil, @"replacement requires a live panel containing only buttons and separators");
 		return;
 	}
 	NSDictionary *spec = [request[@"payload"] isKindOfClass:NSDictionary.class] ? request[@"payload"] : nil;
 	NSArray *items = [spec[@"items"] isKindOfClass:NSArray.class] ? spec[@"items"] : nil;
-	NSMutableSet<NSString *> *ids = [NSMutableSet set];
+	NSMutableSet<NSString *> *itemIDs = [NSMutableSet set];
+	NSMutableSet<NSString *> *buttonIDs = [NSMutableSet set];
 	for (id rawItem in items) {
 		NSDictionary *item = [rawItem isKindOfClass:NSDictionary.class] ? rawItem : nil;
 		NSString *target = [item[@"id"] isKindOfClass:NSString.class] ? item[@"id"] : nil;
-		if (![item[@"type"] isEqual:@"button"] || !target.length || [controller.controlIDs containsObject:target]) {
-			CDFail(requestID, @"INVALID_SPEC", operation, controller.windowID, nil, @"replacement must contain only fresh buttons");
+		BOOL isButton = [item[@"type"] isEqual:@"button"];
+		if ((!isButton && ![item[@"type"] isEqual:@"separator"]) || !target.length || [controller.replaceableToolbarItemIDs containsObject:target]) {
+			CDFail(requestID, @"INVALID_SPEC", operation, controller.windowID, nil, @"replacement must contain only fresh buttons and separators");
 			return;
 		}
-		[ids addObject:target];
+		[itemIDs addObject:target];
+		if (isButton) [buttonIDs addObject:target];
 	}
 	NSError *error = nil;
 	NSWindow *window = controller.window;
@@ -2445,7 +2454,8 @@ static void CDReplaceToolbarButtons(CDWindowController *controller, NSDictionary
 	view.eventDelegate = controller;
 	view.fileDropDelegate = controller;
 	controller.floatingToolbarView = view;
-	controller.controlIDs = ids.copy;
+	controller.controlIDs = buttonIDs.copy;
+	controller.replaceableToolbarItemIDs = itemIDs;
 	window.contentView = view;
 	window.minSize = NSZeroSize;
 	window.maxSize = size;

@@ -132,13 +132,13 @@
 
     const verticalMaxItems = new FloatingWindow({ orientation: 'vertical' });
     verticalMaxItems.addButton('button0', 'Button 0', 'timer');
-    for (let index = 1; index < 81; index += 1) {
+    for (let index = 1; index < 82; index += 1) {
       verticalMaxItems.addSpacer('space' + index);
       verticalMaxItems.addButton('button' + index, 'Button ' + index, 'timer');
     }
     const verticalItemOverflow = await helper.expectUIError(
       () => verticalMaxItems.addSeparator('over-vertical-item-limit'), 'INVALID_SPEC', 'FloatingWindow.addSeparator');
-    equal(verticalItemOverflow.capability, 'item', '162nd vertical item did not hit the total-item limit');
+    equal(verticalItemOverflow.capability, 'item', '164th vertical item did not hit the total-item limit');
     equal(verticalItemOverflow.targetId, 'over-vertical-item-limit');
 
     helper.evidence.primitives = {

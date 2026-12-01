@@ -18,7 +18,10 @@ function voiceBufferOperations({receiver, buffer, sessionId, writeText}) {
   }
   return [
     {name:'voiceBuffer.status',version:1,scopes:['metadata.read'],inputSchema:schema({}),outputSchema:stateSchema,
-      handler(_input,host){return authorized(host,state);}},
+      handler(_input,host){return authorized(host,()=>{
+        if(!Array.prototype.includes.call(host.scopes??[],'content.read'))fail('PERMISSION_DENIED');
+        return state();
+      });}},
     {name:'voiceBuffer.copy',version:1,scopes:['content.read'],
       inputSchema:schema({sessionId:str,revision:int}),outputSchema:schema({sessionId:str,revision:int,count:int}),
       handler(input,host){return authorized(host,()=>{

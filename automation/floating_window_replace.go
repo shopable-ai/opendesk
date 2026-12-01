@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"slices"
 	"strconv"
 	"sync/atomic"
 
@@ -33,8 +34,8 @@ func (f *floatingWindow) replaceButtons(call goja.FunctionCall) goja.Value {
 		fail(customui.CodeInvalidState, "button replacement requires a live toolbar after the first show()")
 	}
 	for _, item := range f.items {
-		if item.button == nil {
-			fail(customui.CodeInvalidState, "button replacement requires a button-only toolbar")
+		if item.button == nil && item.typeName != toolbar.ItemSeparator {
+			fail(customui.CodeInvalidState, "button replacement requires a toolbar containing only buttons and separators")
 		}
 	}
 	// Reading declaration properties can execute JS accessors. Reserve the
@@ -51,18 +52,37 @@ func (f *floatingWindow) replaceButtons(call goja.FunctionCall) goja.Value {
 		fail(customui.CodeInvalidSpec, "buttons must be an array")
 	}
 	length := array.Get("length").ToInteger()
-	if length < 1 || length > int64(f.maxButtons()) {
-		fail(customui.CodeInvalidSpec, fmt.Sprintf("toolbar requires between 1 and %d buttons", f.maxButtons()))
+	if length < 1 || length > int64(f.maxItems()) {
+		fail(customui.CodeInvalidSpec, fmt.Sprintf("toolbar requires between 1 and %d items", f.maxItems()))
 	}
 	items := make([]floatingToolbarItem, 0, length)
-	ids := make([]string, 0, length)
+	maxButtons := f.maxButtons()
+	ids := make([]string, 0, min(int(length), maxButtons))
 	totalImageBytes := 0
 	for i := 0; i < int(length); i++ {
 		entry, ok := array.Get(strconv.Itoa(i)).(*goja.Object)
 		if !ok || entry.ClassName() != "Object" {
-			fail(customui.CodeInvalidSpec, "each button must be an object with label and icon")
+			fail(customui.CodeInvalidSpec, "each toolbar item must be a button or separator declaration")
 		}
-		for _, field := range entry.Keys() {
+		var id string
+		for {
+			id = "replacement-" + strconv.FormatUint(floatingReplacementTargetSequence.Add(1), 10)
+			if f.item(id) == nil {
+				break
+			}
+		}
+		fields := entry.Keys()
+		if slices.Contains(fields, "separator") {
+			if len(entry.GetOwnPropertyNames()) != 1 || len(entry.Symbols()) != 0 || entry.Get("separator") != f.ui.runtime.ToValue(true) {
+				fail(customui.CodeInvalidSpec, "separator accepts only the field separator: true")
+			}
+			items = append(items, floatingToolbarItem{typeName: toolbar.ItemSeparator, id: id})
+			continue
+		}
+		if len(ids) >= maxButtons {
+			fail(customui.CodeInvalidSpec, fmt.Sprintf("toolbar supports at most %d buttons", maxButtons))
+		}
+		for _, field := range fields {
 			if field != "label" && field != "icon" && field != "callback" {
 				fail(customui.CodeInvalidSpec, "button accepts only label, icon, and callback fields")
 			}
@@ -71,13 +91,6 @@ func (f *floatingWindow) replaceButtons(call goja.FunctionCall) goja.Value {
 		label, ok := labelValue.(goja.String)
 		if !ok {
 			fail(customui.CodeInvalidSpec, "button label must be a string")
-		}
-		var id string
-		for {
-			id = "replacement-" + strconv.FormatUint(floatingReplacementTargetSequence.Add(1), 10)
-			if f.item(id) == nil {
-				break
-			}
 		}
 		button, err := f.decodeFloatingButton(id, label.String(), entry.Get("icon"), operation, totalImageBytes)
 		if err != nil {
@@ -93,6 +106,9 @@ func (f *floatingWindow) replaceButtons(call goja.FunctionCall) goja.Value {
 		button.setRevision(f.nextRevision())
 		items = append(items, floatingToolbarItem{typeName: toolbar.ItemButton, id: id, button: &button})
 		ids = append(ids, id)
+	}
+	if err := f.validateStructure(items, operation); err != nil {
+		panic(customUIJSError(f.ui.runtime, err))
 	}
 	spec := f.toolbarSpecForItems(items)
 	if _, err := toolbar.Plan(spec); err != nil {
@@ -111,8 +127,10 @@ func (f *floatingWindow) replaceButtons(call goja.FunctionCall) goja.Value {
 			return
 		}
 		for _, item := range f.items {
-			item.button.callback = nil
-			item.button.inFlight = false
+			if item.button != nil {
+				item.button.callback = nil
+				item.button.inFlight = false
+			}
 		}
 		f.items = items
 	})

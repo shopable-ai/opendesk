@@ -1061,13 +1061,13 @@ static BOOL CDToolbarIsContentItem(NSDictionary *item) {
 	return CDToolbarIsButtonItem(item) || CDToolbarIsLabelItem(item) || CDToolbarIsControlItem(item);
 }
 
-static CGFloat CDToolbarItemWidth(NSDictionary *item) {
+static CGFloat CDToolbarItemWidth(NSDictionary *item, BOOL vertical) {
 	if (CDToolbarIsButtonItem(item)) return CDToolbarButtonSize;
 	if (CDToolbarIsLabelItem(item)) return [item[@"label"][@"width"] doubleValue];
 	if (CDToolbarIsControlItem(item)) return [item[@"control"][@"width"] doubleValue];
 	NSString *type = item[@"type"];
-	if ([type isEqualToString:@"separator"]) return CDToolbarSeparatorThickness;
-	if ([type isEqualToString:@"spacer"]) return CDToolbarSpacerIntrinsicSize;
+	if ([type isEqualToString:@"separator"]) return vertical ? CDToolbarContentItemHeight : CDToolbarSeparatorThickness;
+	if ([type isEqualToString:@"spacer"]) return vertical ? CDToolbarContentItemHeight : CDToolbarSpacerIntrinsicSize;
 	return 0;
 }
 
@@ -1085,7 +1085,7 @@ static CGFloat CDToolbarRowWidth(NSArray<NSDictionary *> *row) {
 	CGFloat width = 0;
 	for (NSUInteger index = 0; index < row.count; index++) {
 		if (index && ![row[index - 1][@"type"] isEqualToString:@"spacer"]) width += CDToolbarContentItemGap;
-		width += CDToolbarItemWidth(row[index]);
+		width += CDToolbarItemWidth(row[index], NO);
 	}
 	return width;
 }
@@ -1294,7 +1294,7 @@ static NSDictionary *CDToolbarLayoutForSpec(NSDictionary *spec, NSString **messa
 		for (NSUInteger index = 0; index < items.count; index++) {
 			if (index && ![items[index - 1][@"type"] isEqualToString:@"spacer"]) height += CDToolbarContentItemGap;
 			height += CDToolbarItemHeight(items[index], YES);
-			contentWidth = MAX(contentWidth, CDToolbarItemWidth(items[index]));
+			contentWidth = MAX(contentWidth, CDToolbarItemWidth(items[index], YES));
 		}
 		return @{@"rows": @[items], @"width": @(MAX(CDToolbarMinOuterWidth, contentWidth + CDToolbarHorizontalPadding * 2)), @"height": @(height), @"structural": @(structural)};
 	}
@@ -1325,7 +1325,7 @@ static NSDictionary *CDToolbarLayoutForSpec(NSDictionary *spec, NSString **messa
 				rowContent++;
 			} else {
 				flush();
-				if (CDToolbarItemWidth(item) > contentCap + 0.0001) {
+				if (CDToolbarItemWidth(item, NO) > contentCap + 0.0001) {
 					if (message) *message = @"toolbar item exceeds maxWidth";
 					return nil;
 				}
@@ -1338,7 +1338,7 @@ static NSDictionary *CDToolbarLayoutForSpec(NSDictionary *spec, NSString **messa
 		NSMutableArray *candidate = row.mutableCopy;
 		[candidate addObject:item];
 		if (rowContent >= columns || CDToolbarRowWidth(candidate) > contentCap + 0.0001) flush();
-		if (CDToolbarItemWidth(item) > contentCap + 0.0001) {
+		if (CDToolbarItemWidth(item, NO) > contentCap + 0.0001) {
 			if (message) *message = @"toolbar item exceeds maxWidth";
 			return nil;
 		}
@@ -1557,7 +1557,7 @@ static NSDictionary *CDToolbarLayoutForSpec(NSDictionary *spec, NSString **messa
 				return nil;
 			}
 			view.translatesAutoresizingMaskIntoConstraints = NO;
-			CGFloat width = CDToolbarItemWidth(item);
+			CGFloat width = CDToolbarItemWidth(item, vertical);
 			CGFloat height = CDToolbarItemHeight(item, vertical);
 			[NSLayoutConstraint activateConstraints:@[
 				[view.widthAnchor constraintEqualToConstant:width],

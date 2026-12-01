@@ -21,7 +21,7 @@ function selectReceiver(instances,libraryPath){
 }
 function buttonPatch(state){
   const count=state?.enabled?state.count:0;
-  return {label:state?.enabled?'语音缓存 '+count+' 段 · 点击复制全部'+
+  return {label:state?.enabled?'语音缓存 '+count+' 段'+(count?' · 点击复制全部':'')+
     (state.warning?' · 缓存受限，请在接收器处理':''):'语音缓存 · 接收器未连接或未授权',
     disabled:!count,badge:state?.enabled?String(count):null,active:false};
 }
@@ -47,7 +47,7 @@ function create({discover,call,canConnect,cancel=()=>{}}){
     })().finally(()=>{inFlight=null;});
     return inFlight;
   }
-  async function copy(expected=state){
+  async function copy(expected=state,canDispatch=()=>true){
     if(stopped||copying||!expected?.enabled||!expected.count)return {ok:false,code:'BUFFER_UNAVAILABLE'};
     copying=true;
     try{
@@ -55,6 +55,7 @@ function create({discover,call,canConnect,cancel=()=>{}}){
       if(stopped||!target||!state||!canConnect()||expected.sessionId!==state.sessionId||
           expected.revision!==state.revision||expected.count!==state.count||!state.enabled)
         throw Error('STALE_BUFFER');
+      if(!canDispatch())return {ok:false,code:'STALE_PROJECTION'};
       const result=await call(target,'voiceBuffer.copy',{sessionId:expected.sessionId,revision:expected.revision});
       if(stopped||!result||result.sessionId!==expected.sessionId||result.revision!==expected.revision||
         result.count!==expected.count)throw Error('COPY_UNCONFIRMED');

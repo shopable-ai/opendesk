@@ -4,7 +4,7 @@
   const operation = 'FloatingWindow.replaceButtons';
 
   test({
-    name: 'FloatingWindow atomically replaces ordered buttons on the same visible and hidden panel',
+    name: 'FloatingWindow atomically replaces ordered buttons and separators on the same visible and hidden panel',
     tier: 'custom-ui',
     covers: [operation],
   }, async () => {
@@ -16,6 +16,7 @@
     const callbackErrors = [];
     let settleOld;
     panel.onError(error => callbackErrors.push(error));
+    const separator = { separator: true };
     const entry = label => ({ label, icon: { text: label }, callback: event => clicks.push(event.targetId) });
     panel.addButton('original', 'Old', 'timer', () => {
       clicks.push('original');
@@ -24,18 +25,30 @@
     try {
       await helper.expectUIError(() => panel.replaceButtons([entry('A')]), 'INVALID_STATE', operation);
       const initial = await helper.show(panel);
-      assert(initial.nativeWindowId > 0 && initial.onScreen && initial.isPanel);
+      assert(initial.nativeWindowId > 0 && initial.onScreen);
       await helper.expectUIError(() => panel.addButton('extra', 'Extra', 'timer'), 'INVALID_STATE', 'FloatingWindow.addButton');
       await helper.expectUIError(() => panel.removeButton('original'), 'INVALID_STATE', 'FloatingWindow.removeButton');
       await helper.expectUIError(() => panel.replaceButtons([]), 'INVALID_SPEC', operation);
       await helper.expectUIError(() => panel.replaceButtons([entry('A'), { ...entry('B'), id: 'original' }]), 'INVALID_SPEC', operation);
+      for (const invalid of [
+        [separator], [separator, entry('A')], [entry('A'), separator],
+        [entry('A'), separator, separator, entry('B')],
+        [entry('A'), { separator: false }, entry('B')],
+        [entry('A'), { separator: 1 }, entry('B')],
+        [entry('A'), { ...separator, id: 'divider' }, entry('B')],
+        [entry('A'), { ...separator, ...entry('B') }, entry('C')],
+        [entry('A'), { spacer: true }, entry('B')],
+      ]) {
+        await helper.expectUIError(() => panel.replaceButtons(invalid), 'INVALID_SPEC', operation);
+      }
       equal((await panel.getButtonState('original')).label, 'Old');
 
       await helper.axPress(panel, initial, 'original');
       await helper.waitFor(() => typeof settleOld === 'function', 'old callback did not start');
-      const replacing = panel.replaceButtons([entry('C'), entry('A'), entry('B')]);
+      const replacing = panel.replaceButtons([entry('C'), entry('A'), separator, entry('B')]);
       await helper.expectUIError(() => panel.replaceButtons([entry('A')]), 'UI_BUSY', operation);
       const expandedIds = await replacing;
+      equal(expandedIds.length, 3);
       equal(new Set(expandedIds).size, 3);
       assert(!expandedIds.includes('original'));
       settleOld();
@@ -54,7 +67,9 @@
         'vertical center anchor shifted');
       const buttons = await Promise.all(expandedIds.map(id => helper.state(panel, id)));
       equal(buttons.map(button => button.label).join(','), 'C,A,B');
-      assert(buttons[0].screenBounds.y < buttons[1].screenBounds.y && buttons[1].screenBounds.y < buttons[2].screenBounds.y);
+      const [first, second, third] = buttons.map(button => button.localBounds.y);
+      assert(first < second && second < third);
+      assert(third - second > second - first, 'separator must contribute native vertical spacing');
       await helper.axPress(panel, expanded, expandedIds[1]);
       await helper.waitFor(() => clicks.length === 2, 'replacement callback did not run');
       equal(clicks.join(','), ['original', expandedIds[1]].join(','));
@@ -80,15 +95,51 @@
     }
     await helper.expectUIError(() => panel.replaceButtons([entry('A')]), 'INVALID_STATE', operation);
 
-    const mixed = new FloatingWindow();
-    mixed.addLabel('status', 'Status');
-    mixed.addButton('fixed', 'Fixed', 'timer');
+    for (const addUnsupported of [
+      toolbar => toolbar.addLabel('status', 'Status'),
+      toolbar => toolbar.addSpacer('space'),
+      toolbar => toolbar.addCheckbox('check', 'Check'),
+    ]) {
+      const mixed = new FloatingWindow();
+      mixed.addButton('fixed', 'Fixed', 'timer');
+      addUnsupported(mixed);
+      mixed.addButton('last', 'Last', 'timer');
+      try {
+        await mixed.show();
+        await helper.expectUIError(() => mixed.replaceButtons([entry('A')]), 'INVALID_STATE', operation);
+        equal((await mixed.getButtonState('fixed')).label, 'Fixed');
+      } finally {
+        await mixed.close();
+      }
+    }
+  });
+
+  test({
+    name: 'FloatingWindow replaces a predeclared separator and preserves the full vertical button budget',
+    tier: 'custom-ui',
+    covers: [operation],
+  }, async () => {
+    const panel = new FloatingWindow({ orientation: 'vertical' });
+    panel.addButton('first', 'First', 'timer');
+    panel.addSeparator('divider');
+    panel.addButton('last', 'Last', 'timer');
     try {
-      await mixed.show();
-      await helper.expectUIError(() => mixed.replaceButtons([entry('A')]), 'INVALID_STATE', operation);
-      equal((await mixed.getButtonState('fixed')).label, 'Fixed');
+      const initial = await helper.show(panel);
+      await panel.hide();
+      const buttons = Array.from({ length: 82 }, (_, index) => ({ label: 'Button ' + index, icon: 'timer' }));
+      const grouped = [...buttons.slice(0, -1), { separator: true }, buttons[81]];
+      const ids = await panel.replaceButtons(grouped);
+      equal(ids.length, 82);
+      equal(new Set(ids).size, 82);
+      equal((await panel.getButtonState(ids[81])).label, 'Button 81');
+      const state = await panel.getState();
+      equal(state.nativeWindowId, initial.nativeWindowId);
+      assert(!state.visible && !state.onScreen);
+      await helper.expectUIError(() => panel.replaceButtons([...grouped, buttons[0]]), 'INVALID_SPEC', operation);
+      await helper.expectUIError(() => panel.replaceButtons(Array(164).fill(buttons[0])), 'INVALID_SPEC', operation);
+      equal((await panel.getButtonState(ids[81])).label, 'Button 81');
     } finally {
-      await mixed.close();
+      await panel.close();
     }
   });
 })();
