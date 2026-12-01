@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "com.opendesk.voice-input-receiver",
   "name": "Voice Input Receiver",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "runtime": {
     "minVersion": "2.2.0"
   },
@@ -19,6 +19,14 @@
       "macos": "assets/tray-template.png"
     },
     "tooltip": "Voice Input Receiver",
-    "primaryAction": "opendesk.open"
+    "primaryAction": "opendesk.open",
+    "menuMode": "merge",
+    "menu": [
+      {
+        "id": "voice-buffer.clear.menu",
+        "label": "清空语音缓存",
+        "action": "voice-buffer.clear"
+      }
+    ]
   }
 }

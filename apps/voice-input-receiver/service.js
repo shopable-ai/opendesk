@@ -2,6 +2,14 @@
 function createService(C,db,randomUUID,clock=()=>Date.now()){
   let peer,doc,tail=Promise.resolve(),queued=0,enabled=false,paused=true,consentUntil=0,fault=false,closing=false;
   const MAX_RECORDS=10000,MAX_BYTES=64*1024*1024;
+  const createBuffer=typeof module==='object'&&module.exports?require('./voice-buffer.js'):globalThis.VoiceReceiverBuffer;
+  const buffer=createBuffer();
+  // The single current recovery destination is the controlled document,
+  // whether or not its local apply lease is active.
+  function cacheUnapplied(d,bytes){
+    const scope=C.canonical([d.senderId,d.targetDeviceId,d.pairingEpoch,doc.documentId,doc.documentGeneration]);
+    buffer.append(d.deliveryId,d.payload,bytes,scope);
+  }
   const ok=(status,body)=>({status,body});
   const fail=C.fail;
   const json=JSON.stringify;
@@ -63,10 +71,14 @@ function createService(C,db,randomUUID,clock=()=>Date.now()){
       let plan;
       try{plan=C.append(doc,r,d);}catch(e){
         if(e.code!=='DOCUMENT_FULL')throw e;
-        r=C.changed(r,'NOT_APPLIED','REJECTED',{errorCode:e.code});await commit([writeReceipt(r)]);return ok(202,r);
+        r=C.changed(r,'NOT_APPLIED','REJECTED',{errorCode:e.code});await commit([writeReceipt(r)]);
+        cacheUnapplied(d,v.bytes);return ok(202,r);
       }
       await commit([writeDoc(plan.doc),writeReceipt(plan.receipt)]);doc=plan.doc;r=plan.receipt;
     }
+    // Fresh, durably accepted, definitely not applied. Duplicate requests
+    // return above, and failed/uncertain commits throw above.
+    if(r.state==='RECEIVED')cacheUnapplied(d,v.bytes);
     return ok(202,r);
   }
   async function undo(id,u,signal){
@@ -81,7 +93,9 @@ function createService(C,db,randomUUID,clock=()=>Date.now()){
     const result={version:1,operationId:u.operationId,deliveryId:id,state:plan.receipt.state,revision:plan.receipt.revision,receipt:plan.receipt};
     const steps=[writeReceipt(plan.receipt),statement('INSERT INTO operations VALUES(?,?,?,?,?)',[...lane(),u.operationId,C.canonical(u),json(result)])];
     if(plan.doc)steps.unshift(writeDoc(plan.doc));
-    await commit(steps);if(plan.doc)doc=plan.doc;return ok(200,result);
+    await commit(steps);if(plan.doc)doc=plan.doc;
+    if(plan.receipt.state==='CANCELLED'||plan.receipt.state==='UNDONE')buffer.remove(id);
+    return ok(200,result);
   }
   function errorResponse(e,requestId){const status=Number.isInteger(e.status)?e.status:503;const code=e.status?e.code:'NOT_READY';return ok(status,{version:1,error:{code,retryable:status===429||status===503,requestId,message:code}});}
   async function route(request){
@@ -102,14 +116,24 @@ function createService(C,db,randomUUID,clock=()=>Date.now()){
       fail(404,'NOT_FOUND');
     });}catch(e){return errorResponse(e,request.requestId||randomUUID());}
   }
-  const getState=()=>({enabled,paused,fault,applyReady:consent(),peer:{...peer},doc:{...doc},lanEnabled:false});
+  const getState=()=>({enabled,paused,fault,applyReady:consent(),peer:{...peer},doc:{...doc},voiceBuffer:buffer.summary(),lanEnabled:false});
   async function localEnable(){return serial(()=>{if(fault)fail(503,'NOT_READY');enabled=true;paused=false;consentUntil=0;});}
   async function localPause(){consentUntil=0;paused=true;return serial(()=>{consentUntil=0;paused=true;});}
   async function localBind(){return serial(()=>{if(!enabled||paused||fault)fail(503,'NOT_READY');consentUntil=clock()+30*60*1000;});}
-  async function localRevoke(){enabled=false;paused=true;consentUntil=0;return serial(async()=>{enabled=false;paused=true;consentUntil=0;if(fault)fail(503,'NOT_READY');const next={...peer,pairingEpoch:randomUUID()};await commit([statement("UPDATE meta SET value=? WHERE key='peer'",[json(next)])]);peer=next;});}
+  async function localRevoke(){enabled=false;paused=true;consentUntil=0;return serial(async()=>{enabled=false;paused=true;consentUntil=0;if(fault)fail(503,'NOT_READY');const next={...peer,pairingEpoch:randomUUID()};await commit([statement("UPDATE meta SET value=? WHERE key='peer'",[json(next)])]);peer=next;buffer.clear();});}
   async function localEdit(content,expectedRevision){return serial(async()=>{if(fault||!paused||expectedRevision!==doc.revision)fail(409,'ANCHOR_CONFLICT');if(C.utf8(content).length>1048576)fail(413,'PAYLOAD_TOO_LARGE');const next={...doc,content,revision:doc.revision+1};await commit([writeDoc(next)]);doc=next;});}
   async function configuration(){return serial(async()=>{if(!enabled||fault)fail(503,'NOT_READY');return {peer:{...peer},nextSequence:(await lastSequence())+1};});}
-  async function shutdown(){closing=true;enabled=false;paused=true;consentUntil=0;return serial(()=>db.close(),true);}
-  return {initialize,route,getState,localEnable,localPause,localBind,localRevoke,localEdit,configuration,shutdown};
+  async function localCopyBuffer(writeText){
+    return serial(()=>{
+      // An unconfirmed store transaction could have cancelled an entry.
+      // Fail closed instead of copying potentially stale recovery text.
+      if(fault||closing)fail(503,'NOT_READY');
+      if(!buffer.count())fail(409,'VOICE_BUFFER_EMPTY');
+      try{return buffer.copy(writeText);}catch(e){fail(503,'VOICE_BUFFER_COPY_FAILED');}
+    });
+  }
+  async function localClearBuffer(){return serial(()=>buffer.clear());}
+  async function shutdown(){closing=true;enabled=false;paused=true;consentUntil=0;return serial(()=>{buffer.clear();return db.close();},true);}
+  return {initialize,route,getState,localEnable,localPause,localBind,localRevoke,localEdit,configuration,localCopyBuffer,localClearBuffer,shutdown};
 }
 if(typeof module==='object'&&module.exports)module.exports=createService;else globalThis.VoiceReceiverService=createService;

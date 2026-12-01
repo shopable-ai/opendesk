@@ -1,4 +1,5 @@
 # Voice Input Receiver · OpenDesk 小应用迁移 R1
+当前增量：VOICE_BUFFER_R1_SOURCE_TESTED / DESKTOP_NOT_RUN；独立应用 0.2.0。原 R1.1 状态与记录如下，均为历史基线。
 状态：R1.1_SOURCE_DELIVERED / DESKTOP_NOT_RUN；2026-12-01。框架审计基线 `5f6eb884931a58d488caa60f5cdf5ae8d81c837f`（master），手机及桌面需求基线 `7c4aae2db89ad7006c7c9d1a55ee80882d33990d`（voice-input/main）。本目录新增正式 App Mode 源码、SQLite 业务层与独立模拟客户端；未在真实 OpenDesk 桌面加载，不声称已打包或完成真机联调。
 
 ## R1.1 开发入口（从仓库根目录）
@@ -47,3 +48,6 @@
 
 旧输入先删除、前回车、格式化、匹配命令，再 append/replace，最后后回车。命中命令提前返回 open ok；缺 action 时可返回 done 却未插入；wrapper 覆盖 prefix/postfix，replace 不使用 wrapper；str.replace 非前缀增量；按原始长度退格不含格式；日志包含正文；配置匹配及 lstrip 易误判。不得以 bug 等价为目标。
 
+
+## Voice Buffer R1（0.2.0）
+明确未应用的新收件进入进程内临时缓存，主窗口新增一个「语音缓存 N」按钮；主动点击复制全部，默认保留。托盘菜单可清空。复制不代表已粘贴。1 MiB UTF-8 正文 / 4096 段上限；超限不覆盖旧缓存，原有可靠投递记录保留。撤权清空旧 epoch 缓存、退出清空、隐藏窗口保留；不从 SQLite 重建。外部编辑器仍未资格化。详见 [Voice Buffer R1 合同与验收](VOICE-BUFFER-R1.zh-CN.md)。

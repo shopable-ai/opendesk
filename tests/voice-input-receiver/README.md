@@ -3,11 +3,11 @@
 工作目录：仓库根。工具使用 Python 3 标准库，模拟真实 HTTP 客户端，不依赖 OpenDesk 或 ASR。
 
 ```bash
-node --test tests/voice-input-receiver/core.test.js
+node --test tests/voice-input-receiver/core.test.js tests/voice-input-receiver/voice-buffer.test.js
 node --experimental-sqlite --test tests/voice-input-receiver/service.test.js
 go test -race ./internal/voiceinputingress
 ```
-第二条需 Node 22.13+（或支持 node:sqlite 的更新版本），是真 SQLite 测试 adapter，不是 OpenDesk Runtime API 测试。第三条为 Go 私有 native seam，不是 LAN/手机资格。未在本轮目标仓库真实执行这些命令；纯核心已在 V8 从相同 Git blob 实际执行 22 项断言。
+第二条需 Node 22.13+（或支持 node:sqlite 的更新版本），是真 SQLite 测试 adapter，不是 OpenDesk Runtime API 测试。第三条为 Go 私有 native seam，不是 LAN/手机资格。R1.1 历史交付仅在 V8 执行纯核心 22 项断言；本次 Voice Buffer R1 已在隔离 Linux 目录用相同 Git blob 实际运行上述两条 Node 命令，分别 PASS 7/7 与 9/9。Go native 及真实 Runtime 本轮 NOT_RUN。
 
 ## 同机 G1
 1. 使用新的隔离测试数据根（不要使用现有真实文稿）；从仓库根启动：
@@ -52,3 +52,6 @@ LAN 候选未注册，下面仅说明正式 owner 完成后的客户端输入格
 python3 tests/voice-input-receiver/tools/simulator/simulator.py oracle --db .runtime/tests/voice-input-receiver/app-data/voice-receiver.sqlite --prior .runtime/tests/voice-input-receiver/cross-device.json
 ```
 只有 receiver-side 文稿/receipt Oracle 通过并结合实际 UI、网络身份、权限与撤权证据，才可判跨设备 PASS。所有报告写 .runtime，不提交私密运行产物。
+
+## Voice Buffer R1 验收增量
+沿用隔离测试数据根、Webhook 配置和 held/basic 客户端。未绑定时 held 增加缓存数量，文稿不变；绑定后新 APPLIED 不增加缓存。重复 deliveryId 不补入；取消已接收段减少缓存。点击缓存按钮，以系统剪贴板读回核对原始 Unicode/CRLF/Markdown；覆盖剪贴板后再次点击仍得到相同文字。关窗隐藏后从托盘打开，计数不变；托盘清空后文稿、回执不变；再次接收后完整退出重启，缓存为零，旧回执可查询且重传不重建。撤权清空旧 epoch，新授权文字不混合。仅使用合成正文，不打印凭据。分别报告纯逻辑、SQLite adapter、真实 Runtime/Webhook、系统 Clipboard、窗口/托盘、外部目标、跨机/手机；未运行标 NOT_RUN。[本轮合同](../../apps/voice-input-receiver/VOICE-BUFFER-R1.zh-CN.md)。
