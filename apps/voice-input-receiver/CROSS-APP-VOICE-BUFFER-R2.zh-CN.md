@@ -62,3 +62,14 @@ credential_file="$HOME/Library/Application Support/com.opendesk.prompt-shortcuts
 直接读取该远端 SHA 的生产源码和四个 tests/voice-input-receiver/*.test.js，使用网页 V8 的 CommonJS/Node test/assert/randomUUID 轻量适配器逐条执行原测试函数。core 1（22 条断言）、service 3、voice-buffer 6、cross-app-r2 8，合计 18/18 PASS。首次批次 core 因网页执行器未注入 console 而在输出断言数量时失败；只补充 console.log 适配后原文件独立重跑 PASS，未修改业务代码。9 个应用 JS 解析和 2 个 manifest JSON 解析 PASS。此证据不能替代 Node CLI、Go 构建、完整快捷栏 UI harness 或 macOS 双应用。后续证据提交仅增加完整 harness 用例与文档，不改变已执行的 18 个测试及其生产源码。
 
 六角色内部复核（单次模型按角色审计，不是外部独立专家认证）：产品/UX/架构/安全/性能/测试，设计 96/97/95/94/92/97，平均 95.17；源码候选 94/90/92/93/89/88，平均 91.00；实际运行 NOT_RUN，不给虚拟分数。扣分主要为首次手工授权、CLI 子进程成本、旧 Runtime 容量兼容、真实窗口和 Clipboard、授权生命周期及完整回归缺少实测。设计可进入本机验收，不能以设计分数替代源码或运行放行。
+
+
+## R2.1 用户确认的布局增量（2026-12-02）
+
+R2 已提交源码基线 aa94dc0b50c0e98df470ea763f4718567fc46f4a。该版本的实际 tool.js 顺序仍为管理入口、语音按钮、提示词区。用户确认的新顺序是管理入口 → 原提示词区域 → 单条横向分隔线 → 唯一语音按钮，保留空库占位、尺寸与跟窗行为。正式 UI 要求归属 [提示词快捷栏需求](../codex-prompt-shortcuts/docs/requirements.zh-CN.md)，该要求覆盖之前聊天中的顶部语音按钮示意。
+
+定向源码核对已完成：docs/api/ui.md 和 types/FloatingWindow.d.ts 中已有 addSeparator（首次 show 前，非交互结构项）；replaceButtons 是原有动态、原子更新路径，仅允许纯按钮面板。限制同时存在于 automation/floating_window_replace.go、pkg/customui/toolbar_replace.go 及 pkg/customui/machost/native_darwin.m 的 CDReplaceToolbarButtons。初次声明中简单加入 addSeparator 会使随后 replaceButtons 返回 INVALID_STATE。不能把横线做成 disabled 按钮、伪造文本字符，不能丢弃旧原子更新/回调失效保护，也不能用反复关闭新建窗口来回避。原上限已为 82 个内容项 / 163 个总项；新增一条分隔线无需再次提高上限。
+
+建议下一步在实际 macOS 开发环境复用现有 toolbar item model 和原生 separator 渲染，优先最小扩展原有原子更新机制，使其兼容受限的按钮 + 分隔线声明；沿用既有纯按钮调用与错误合同。具体接口形式需经源码、测试与 native host 一致性核对后确定，不在这里宣布尚不存在的 API。初次显示前的动态声明调整、固定主窗口 ID、隐藏/重新显示、替换后回调与 badge readback 必须覆盖。
+
+本轮仅更新需求与本机执行合同，未修改生产 JS/Go/Objective-C、未构建 Runtime、未执行新的业务测试；旧 18/18 V8 证据仍仅属于原 R2 源码。新增分组实现 TODO，Node/Go/native 及真实双应用仍 NOT_RUN。注意当前根 VERSION 为 2.4.0，上一阶段已调整 native 容量；若本轮交付 Runtime 行为修改，需按 .agents/skills/bump-opendesk-version/SKILL.md 对齐正式版本及小应用兼容下限或能力探测，防止旧二进制被误认为可用。不要重新设计缓存通信或新增数据库。接续只使用更新后的 LOCAL-CODEX-CROSS-APP-R2.md，不再执行旧版 R2.1 聊天提示词。
