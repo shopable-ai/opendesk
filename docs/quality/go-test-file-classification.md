@@ -534,3 +534,9 @@ OPENDESK_LIVE_CLIPBOARD_TEST=1 go test ./automation -run '^TestDarwinRichClipboa
 | `internal/linkapp/store_test.go` | `KEEP_PACKAGE` | 是：暂存目录和注册表故障注入 | 预览不发布、确认原始下载、坏更新、离线解析、回退与移除 | 本地 TLS fixture、临时目录 | 防止确认前发布、旧版本丢失及业务数据被删 | 私有持久化契约；桌面行为另验。 |
 | `pkg/appshell/product_link_apps_test.go` | `KEEP_PACKAGE` | 是：原生菜单投影及私有派发 ID | 仅处理当前的菜单动作，刷新保留平台差异 | 内存宿主及语言目录 | 防止陈旧动作打开新版本或暴露不支持的布局编辑 | 原生适配器私有契约。 |
 | `cmd/opendesk/app_link_apps_test.go` | `KEEP_PACKAGE` | 是：私有子进程构造和来源展示 | 直接 Runtime 启动参数、工作目录和继承环境 | 临时路径及合成环境 | 防止 shell 解释、下载密钥展示或产品环境覆盖 | 不启动子进程；真实桌面启动另验。 |
+
+### Voice Input Receiver 独立 LAN 入站候选（2026-12-01）
+
+| 文件 | 分类 | 私有访问 | 业务边界 | 依赖 | 断言价值 | 保留理由 |
+|---|---|---|---|---|---|---|
+| `internal/voiceinputingress/ingress_test.go` | `KEEP_PACKAGE` | 是：未注册 native TLS listener、路由和身份 seam | TLS 1.3、严格 JSON、拒绝未授权、epoch、路由与资源关闭 | 临时 loopback TLS socket、内存 securestore fake/owner | 防止任意动作路由、重复 key、旧 epoch、未验证证书和不释放端口 | 私有 transport seam，未暴露公开 Runtime API；不替代正式真实 LAN、OS securestore 或桌面测试。 |

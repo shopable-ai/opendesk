@@ -1,8 +1,20 @@
 # Voice Input Receiver · OpenDesk 小应用迁移 R1
-状态：DESIGN_ONLY；2026-12-01。框架审计基线 `5f6eb884931a58d488caa60f5cdf5ae8d81c837f`（master），手机及桌面需求基线 `7c4aae2db89ad7006c7c9d1a55ee80882d33990d`（voice-input/main）。本目录尚无可运行 App package，不声称已移植、打包或完成真机联调。
+状态：R1.1_SOURCE_DELIVERED / DESKTOP_NOT_RUN；2026-12-01。框架审计基线 `5f6eb884931a58d488caa60f5cdf5ae8d81c837f`（master），手机及桌面需求基线 `7c4aae2db89ad7006c7c9d1a55ee80882d33990d`（voice-input/main）。本目录新增正式 App Mode 源码、SQLite 业务层与独立模拟客户端；未在真实 OpenDesk 桌面加载，不声称已打包或完成真机联调。
+
+## R1.1 开发入口（从仓库根目录）
+```bash
+./dist/opendesk -app ./apps/voice-input-receiver -console-mode script
+```
+以上命令依据既有 App Mode 合同，尚未在本轮环境实际执行。需要与当前源码匹配的 OpenDesk 2.2.0 构建与 Custom UI host。窗口、独立托盘与单实例声明复用现有宿主。新应用版本 0.1.0，未改变主产品运行时版本，也未自动安装、加入官方菜单或开机启动。
+
+打开后仅本地用户可启用测试设备、绑定受控文稿 30 分钟、暂停、撤权、修改或退出。现有 Webhook 绑定真实动态 loopback URL，不使用旧 8088；配置通过用户主动复制，含本机临时认证，不应记录于日志、仓库、同步剪贴板或截图。默认 LAN 关闭。文稿在用户数据根目录的 voice-receiver.sqlite 内，实际权限、持久落盘与 UI 回显需本机验收。
+
+- [R1.1 实现与验收边界](R1.1-DELIVERY.zh-CN.md)
+- [本地 Codex 接续合同](LOCAL-CODEX-R1.1.md)
+- [独立模拟器命令](../../tests/voice-input-receiver/README.md)
 
 ## 正式产品目录与发布定位
-本目录是独立小应用的 canonical source（`apps/voice-input-receiver/`），参照 `apps/ai-assistant/` 的 App Mode 产品组织。G1 技术验证直接在此目录演进，避免再建一套示例实现；可复用公共示例继续放 `examples/`。测试归顶层 `tests/`，公共宿主 API 归对应 Runtime/native owner。未来按 [OpenDesk 小应用安装指南](../../docs/maintenance/opendesk-mini-apps.zh-CN.md) 单独打包、安装与登记菜单；建议独立托盘常驻，关闭窗口隐藏，退出才停止服务。目录归属不等于已打包、已安装、内置启用或生产验收；本轮仅迁移设计文件。
+本目录是独立小应用的 canonical source（`apps/voice-input-receiver/`），参照 `apps/ai-assistant/` 的 App Mode 产品组织。G1 技术验证直接在此目录演进，避免再建一套示例实现；可复用公共示例继续放 `examples/`。测试归顶层 `tests/`，公共宿主 API 归对应 Runtime/native owner。未来按 [OpenDesk 小应用安装指南](../../docs/maintenance/opendesk-mini-apps.zh-CN.md) 单独打包、安装与登记菜单；建议独立托盘常驻，关闭窗口隐藏，退出才停止服务。目录归属不等于已打包、已安装、内置启用或生产验收；R1.1 已增加源码；后续真实运行资格由本地 Codex 完成。
 
 ## 目标与唯一需求来源
 将手机作为独立语音输入设备，将已定稿 Markdown 可靠投递给授权电脑并自动输入明确绑定的编辑目标；用 OpenDesk App Mode 复用常驻/托盘/输入/存储/事件能力，避免第二套通用桌面自动化框架。保留手机 R1.22 交互与 R1.24 ASR，不重新设计手机 UI。
