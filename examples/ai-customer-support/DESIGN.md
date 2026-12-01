@@ -1,5 +1,11 @@
 # OpenDesk Desktop · AI 客服助手｜产品设计基线
 
+## 2026-11-30 · Product Intelligence R1 已确认边界与候选交互
+需求来源：OD-AI-CUSTOMER-SUPPORT-PRODUCT-INTELLIGENCE-R1 用户正文。**本段只将明确且不冲突的范围写入正式基线，下面链接中的新 UI/合同是提案，不是已实现设计。**
+保持现有六业务 Tab、约 380px 侧附、独立设置、唯一 React→preview 生成物、人工审核与草稿/未知回执保护。业务能力与渠道解耦，真实身份及业务查询权限不得由 OCR 指纹、窗口标题或虚构客户授予；保留 Fixture，Manual/Vision/Official 作为不同能力边界。客服在原聊天中工作；不将产品改成大型 CRM。知识不足时允许澄清或人工核实。
+推荐回复优先承载当前任务的依据与相关业务信息，但具体新增入口、组合素材或 Tab 合并须按六个场景对照评审、保留现有三候选首屏等硬门槛并经用户确认；本轮无 UI/源码修改。详见[候选交互及通用合同](../../docs/research/ai-customer-support-channel-and-workspace-r1.md)及[验收矩阵](../../docs/quality/ai-customer-support-product-intelligence-r1.md)。微信与真实 Query 未解决的历史事实不变。
+
+
 ## 2026-11-20 · 首期客服界面收起多店选择
 
 采用用户审阅的 [380px 离线预览](preview/index.html) 和本次反馈。页头直接衔接六个业务标签。首期从默认演示资料开始，客服可直接处理来信、核对依据、编辑和填入草稿，也可查看客户档案、商品、图片与订单。

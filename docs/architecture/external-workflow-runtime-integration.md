@@ -1080,3 +1080,19 @@ OpenDesk Desktop Automation Runtime
 > **不要让模型控制所有确定性桌面步骤。**
 
 > **把 OpenDesk 做成可靠的桌面执行层，并允许成熟语言与工作流生态通过稳定合同使用它。**
+
+
+## 18. 生态取舍与整段替换（2026-11-30）
+
+[生态决策 R1](../research/desktop-automation/2026-11-30-ecosystem-evolution-r1.md)
+补充本文件的产品边界：具体native执行、Recorder/编译、验证和工作流实现都可替换；
+目标、业务数据、参数、成功条件、失败fixture与结果证据应可迁移。这里的现有CLI bridge
+不是要求所有任务永久经过OpenDesk，也不表示HTTP、外部框架或服务已经接入。
+
+若外部Agent/Flow拥有一个完整子任务，保留一个步骤/恢复主控；OpenDesk只承担已约定的
+输入、取消、结果和会话交接。也允许外部主控调用一个OpenDesk步骤，或用户直接使用外部产品。
+同设备的输入控制权不能从Scheduler DB锁、单个提供方Control或MCP连接自动推定。
+未知副作用必须先对账，不能因换框架而重放；ACK、模型判定、schema通过与独立业务核验保持区分。
+
+本轮仅形成决策与来源，不新增公共API、统一IR或执行器适配。当前优先核对并修复/停用旧
+Browser Source Adapter的事实投影，详细范围和采用/停止条件只在上述决策及其验收附件维护。

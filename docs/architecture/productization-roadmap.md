@@ -221,9 +221,11 @@ tests
 
 尽量不要与正在验证的 Recorder / Script Runner UI 文件重叠。
 
-### 4.3 Scheduler DB / Multiple Runtime Ownership — IN PROGRESS
+### 4.3 Scheduler DB / Multiple Runtime Ownership — IMPLEMENTED P0 BASELINE
 
-Endpoint isolation 之后必须继续确认：
+2026-11-30 重新核对：`docs/architecture/scheduler-runtime-concurrency.md` 与 `pkg/scheduler/service.go`
+已有 shared Store、single-active runner、standby takeover 和 process-lock 基线；本轮未重跑运行验收。
+以下问题继续由该 owner 管理，不再按“尚无 ownership 实现”启动重复工程：
 
 ```text
 多个 Runtime
@@ -465,3 +467,18 @@ Windows distribution
 - 不在这里维护大量 API 参数、算法或 UI 细节。
 
 每次开始新的产品化对话时，优先读取本文件，再读取对应子系统设计和当前源码。
+
+## 9. 自动化生态取舍复核（2026-11-30）
+
+`OD-ECOSYSTEM-EVOLUTION-R1` 已对 `master@b25f4321c77c51c061b8f8fc93a045045d0db142`
+重新核对源码和相关质量记录。本页此前的时间化状态不应当作所有子系统的当前验收结论。
+
+- 任务、八项生态初筛、三项深入、条件取舍与有限跟进，统一维护在
+  [生态决策 R1](../research/desktop-automation/2026-11-30-ecosystem-evolution-r1.md)，不复制另一张路线表。
+- 下一项仅为 `OD-BROWSER-SOURCE-TRUTH-P0-R1`：先核对活动消费者，再修复或停用旧Browser
+  Source Adapter的状态失真；现行已安装浏览器Task是独立链，不受本结论否定。
+- 用户目标、数据、参数与验收资产应可迁移；Recorder、Recipe、Runtime、验证、编排乃至顶层主控
+  都可被证据支持的方案替换，不把本页既有结构当永久自研范围。
+- 外部接入及现场对照均未开展；停止通用parity/无场景泛化投入不等于立即删除兼容代码。
+
+本次为研究文档更新，不递增产品版本，不宣称Windows/发行包/真实任务新增通过。
