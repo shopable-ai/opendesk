@@ -4,11 +4,109 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"opendesk/pkg/customui/toolbar"
 )
+
+func TestWatchedWindowVisibilitySurvivesSessionClose(t *testing.T) {
+	ctx := context.Background()
+	session, err := NewSession("window-restore", t.TempDir(), NewMemoryDriver(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close(ctx)
+	var states []bool
+	session.WatchWindowVisibility("main", true, func(open bool) { states = append(states, open) })
+	window, err := session.Create(ctx, testWindowSpec("main"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if window.spec.AppCloseBehavior != "hide" || len(states) != 0 {
+		t.Fatalf("creation must keep the window hidden and unrecorded: %v", states)
+	}
+	if _, err := window.Show(ctx); err != nil {
+		t.Fatal(err)
+	}
+	window.handleEvent(Event{Type: "appWindowHidden", Reason: "user", Sequence: 2})
+	window.observeVisibility(1, true, false) // A Show acknowledgement already superseded by the native hide.
+	window.observeVisibility(2, true, false) // The next Show acknowledges the native hide sequence.
+	if err := session.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if want := []bool{true, false, true}; !slices.Equal(states, want) {
+		t.Fatalf("visibility = %v, want %v", states, want)
+	}
+}
+
+func TestAppMainToolbarCanReplaceConfirmedClosedLayout(t *testing.T) {
+	ctx := context.Background()
+	session, err := NewSession("app-toolbar-rebuild", t.TempDir(), NewMemoryDriver(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close(ctx)
+
+	spec := WindowSpec{
+		ID: "main", Kind: "floating", AppOwned: true, AppCloseBehavior: "hide",
+		Bounds: Bounds{X: 10, Y: 20, Width: 60, Height: 160},
+		Toolbar: &toolbar.ToolbarSpec{
+			SchemaVersion: toolbar.SchemaVersion,
+			Revision:      1,
+			Orientation:   toolbar.OrientationVertical,
+			Items: []toolbar.ToolbarItemSpec{toolbar.ButtonItem(toolbar.ButtonSpec{
+				ID: "first", Label: "First", Text: "1", State: toolbar.ButtonState{Revision: 1},
+			})},
+		},
+	}
+	first, err := session.Create(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstVisible, err := first.Show(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Hide(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var uiErr *Error
+	if _, err := session.Create(ctx, spec); !errors.As(err, &uiErr) || uiErr.Code != CodeDuplicateID {
+		t.Fatalf("hidden main toolbar must still reserve its ID: %v", err)
+	}
+	if _, err := first.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	spec.Toolbar.Revision = 2
+	spec.Toolbar.Items = append(spec.Toolbar.Items, toolbar.ButtonItem(toolbar.ButtonSpec{
+		ID: "second", Label: "Second", Text: "2", State: toolbar.ButtonState{Revision: 2},
+	}))
+	replacement, err := session.Create(ctx, spec)
+	if err != nil {
+		t.Fatalf("create replacement toolbar with the App Mode main ID: %v", err)
+	}
+	visible, err := replacement.Show(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replacement == first || visible.NativeWindowID == firstVisible.NativeWindowID || visible.Bounds.Height <= firstVisible.Bounds.Height {
+		t.Fatalf("replacement must be a distinct native window with the new layout: before %+v, after %+v", firstVisible, visible)
+	}
+	if _, err := first.Show(ctx); !errors.As(err, &uiErr) || uiErr.Code != CodeInvalidState {
+		t.Fatalf("the retired handle must not operate on the replacement: %v", err)
+	}
+	if _, err := first.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if current, ok := session.Window(spec.ID); !ok || current != replacement || session.WindowCount() != 1 {
+		t.Fatal("closing the original handle must leave the replacement registered")
+	}
+}
 
 // This seam controls the otherwise inaccessible session-close/create lock
 // handoff. Public FloatingWindow cancellation assertions live in Runtime JS.

@@ -15,23 +15,28 @@ import (
 )
 
 const (
-	flowRunnerToolbarID = "flowRunnerToolbar"
-	linkedWindowRootEnv = "OPENDESK_LINKED_WINDOW_STATE_ROOT"
+	flowRunnerToolbarID    = "flowRunnerToolbar"
+	linkedWindowRootEnv    = "OPENDESK_LINKED_WINDOW_STATE_ROOT"
 	linkedWindowRestoreEnv = "OPENDESK_LINKED_WINDOW_RESTORE"
 )
 
 type productWindowState struct {
-	path        string
-	defaultOpen bool
-	open        bool
-	mu          sync.Mutex
+	path  string
+	open  bool
+	saved bool
+	mu    sync.Mutex
 }
 
 func loadProductWindowState(root, name string, defaultOpen bool) *productWindowState {
 	path := filepath.Join(root, "window-"+name)
-	info, err := os.Lstat(path)
-	marked := err == nil && info.Mode().IsRegular() && info.Size() == 0
-	return &productWindowState{path: path, defaultOpen: defaultOpen, open: defaultOpen != marked}
+	state := &productWindowState{path: path, open: defaultOpen}
+	if info, err := os.Lstat(path); err == nil && info.Mode().IsRegular() && info.Size() == 1 {
+		if data, err := os.ReadFile(path); err == nil && (string(data) == "0" || string(data) == "1") {
+			state.open = string(data) == "1"
+			state.saved = true
+		}
+	}
+	return state
 }
 
 func (s *productWindowState) watch(ctx context.Context, session *customui.Session, id string, hideOnClose bool, onHidden func()) {
@@ -41,10 +46,14 @@ func (s *productWindowState) watch(ctx context.Context, session *customui.Sessio
 		if ctx.Err() != nil {
 			return
 		}
-		if err := s.save(open); err != nil {
-			log.Printf("[WINDOW_STATE] Could not save %s: %v", id, err)
-		}
 		changed := s.open != open
+		if changed || !s.saved {
+			err := s.save(open)
+			s.saved = err == nil
+			if err != nil {
+				log.Printf("[WINDOW_STATE] Could not save %s: %v", id, err)
+			}
+		}
 		s.open = open
 		if changed && !open && onHidden != nil {
 			onHidden()
@@ -53,21 +62,20 @@ func (s *productWindowState) watch(ctx context.Context, session *customui.Sessio
 }
 
 func (s *productWindowState) save(open bool) error {
-	if open == s.defaultOpen {
-		err := os.Remove(s.path)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
-	}
-	file, err := os.OpenFile(s.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, os.ErrExist) {
-		return nil
-	}
+	file, err := os.CreateTemp(filepath.Dir(s.path), ".window-state-")
 	if err != nil {
 		return err
 	}
-	return file.Close()
+	defer os.Remove(file.Name())
+	value := "0"
+	if open {
+		value = "1"
+	}
+	_, err = file.WriteString(value)
+	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), s.path)
 }
 
 func linkedWindowSession(ctx context.Context, app *appshell.Package) (*linkapp.WindowSession, bool, error) {
@@ -81,6 +89,10 @@ func linkedWindowSession(ctx context.Context, app *appshell.Package) (*linkapp.W
 	}
 	if !filepath.IsAbs(root) || !appshell.IsThirdPartyPackageID(app.Manifest.ID) {
 		return nil, restore, errors.New("invalid linked app window state owner")
+	}
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, restore, err
 	}
 	store, err := linkapp.Open(ctx, root, nil)
 	if err != nil {

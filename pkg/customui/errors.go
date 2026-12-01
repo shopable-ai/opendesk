@@ -1,6 +1,9 @@
 package customui
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // Stable error codes exposed to the JavaScript Runtime.
 const (
@@ -29,6 +32,18 @@ type Error struct {
 	TargetID   string
 	Capability string
 	Cause      error
+	// CreateNotRegistered means this create attempt cannot emit a native close event.
+	CreateNotRegistered bool `json:"-"`
+}
+
+func withoutCreateRegistration(err error) error {
+	var uiErr *Error
+	if !errors.As(err, &uiErr) {
+		return err
+	}
+	copy := *uiErr
+	copy.CreateNotRegistered = true
+	return &copy
 }
 
 func (e *Error) Error() string {

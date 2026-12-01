@@ -49,6 +49,7 @@ type Manifest struct {
 	Tray               TrayManifest                 `json:"tray"`
 	Capabilities       []string                     `json:"capabilities,omitempty"`
 	productSupportMenu []officialconfig.SupportMenuItem
+	productMarketplace bool
 }
 
 type RuntimeCompatibilityManifest struct {

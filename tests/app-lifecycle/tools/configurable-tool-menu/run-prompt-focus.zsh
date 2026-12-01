@@ -23,7 +23,7 @@ run=$(mktemp -d "$root/live-focus.XXXXXXXX")
 print -r -- "$run"
 fixture_app="$run/Synthetic Input Target.app"
 fixture="$fixture_app/Contents/MacOS/fixture"
-source_dir="$repo/examples/custom-ui/codex-prompt-shortcuts"
+source_dir="$repo/apps/codex-prompt-shortcuts"
 scripts="$run/package/tools/prompt-shortcuts"
 mkdir -p "$fixture_app/Contents/MacOS" "$run/package/tools" "$run/home" "$run/data/analytics" "$run/library" "$run/runtime"
 cp -R "$source_dir" "$scripts"

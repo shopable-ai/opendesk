@@ -4,13 +4,44 @@ package browsercli
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"opendesk/internal/browserbridge"
 )
+
+func TestLocalAgentAuthorizationBindsReviewedFileBytes(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "reviewed.json")
+	reviewed := []byte(`{"prompt":"review this"}`)
+	reviewedSHA256 := fmt.Sprintf("%x", sha256.Sum256(reviewed))
+	if err := os.WriteFile(filename, reviewed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := readLocalAgentCommandFile(filename, strings.ToUpper(reviewedSHA256))
+	if err != nil || !bytes.Equal(data, reviewed) {
+		t.Fatalf("reviewed bytes did not match: %q %v", data, err)
+	}
+	if err := os.WriteFile(filename, []byte(`{"prompt":"change this"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"--command-file", filename},
+		{"--command-sha256", reviewedSHA256},
+		{"--command-file", filename, "--command-sha256", "invalid"},
+		{"--command-file", filename, "--command-sha256", reviewedSHA256},
+	} {
+		var out, diagnostics bytes.Buffer
+		command := append([]string{"browser", "workspace", "local-agent-authorize"}, args...)
+		if code := Execute(command, &out, &diagnostics); code == 0 || !strings.Contains(diagnostics.String(), "E_LOCAL_AGENT_COMMAND_SHA256") {
+			t.Fatalf("unexpected authorization result %d: %s (%s)", code, out.String(), diagnostics.String())
+		}
+	}
+}
 
 func TestWorkspaceCLIExplicitGrantListAndRevoke(t *testing.T) {
 	home, err := os.MkdirTemp("/tmp", "od-workspace-cli-")

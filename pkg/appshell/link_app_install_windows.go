@@ -49,6 +49,7 @@ const (
 	installerMenuText
 	installerFeedback
 	installerSecondary
+	installerRetryMenu
 )
 
 var (
@@ -66,20 +67,21 @@ type windowsLinkAppInstaller struct {
 	done   chan struct{}
 
 	// Only the dialog thread may access presentation and operation state.
-	state   LinkAppInstallState
-	details bool
-	busy    string
-	result  <-chan LinkAppInstallState
-	stop    context.CancelFunc
-	picking bool
-	picker  win.HWND
-	icon    win.HICON
+	state        LinkAppInstallState
+	details      bool
+	busy         string
+	result       <-chan LinkAppInstallState
+	stop         context.CancelFunc
+	picking      bool
+	picker       win.HWND
+	icon         win.HICON
+	launchFailed bool
 
 	mu   sync.Mutex // Protects hwnd against asynchronous notifications.
 	hwnd win.HWND
 }
 
-func RunLinkAppInstaller(ctx context.Context, labels map[string]string, _ string, handle func(context.Context, LinkAppInstallAction) LinkAppInstallState) error {
+func RunLinkAppInstaller(ctx context.Context, labels map[string]string, _ string, _ <-chan LinkAppInstallAction, handle func(context.Context, LinkAppInstallAction) LinkAppInstallState) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -156,8 +158,12 @@ func windowsLinkAppInstallerProc(hwnd win.HWND, msg uint32, wParam, _ uintptr) u
 		d.complete(hwnd)
 		return 1
 	case installerLaunchFailedMsg:
-		if d.busy == "" && d.ctx.Err() == nil {
-			d.start(hwnd, LinkAppInstallAction{Type: "launchFailed"})
+		if d.ctx.Err() == nil {
+			if d.busy == "" {
+				d.start(hwnd, LinkAppInstallAction{Type: "launchFailed"})
+			} else {
+				d.launchFailed = true
+			}
 		}
 		return 1
 	case win.WM_CLOSE, linkAppCancelMsg:
@@ -188,7 +194,7 @@ func (d *windowsLinkAppInstaller) clearWindow() {
 }
 
 func (d *windowsLinkAppInstaller) closeAllowed() bool {
-	return d.busy != "install" && d.busy != "launch"
+	return d.busy != "install" && d.busy != "launch" && d.busy != "retryMenu"
 }
 
 func (d *windowsLinkAppInstaller) canEditSource() bool {
@@ -249,11 +255,13 @@ func (d *windowsLinkAppInstaller) command(hwnd win.HWND, id int32) bool {
 		case "review":
 			d.start(hwnd, LinkAppInstallAction{Type: "install"})
 		case "result":
-			if d.state.MenuPending {
-				d.close(hwnd)
-			} else if !d.state.LaunchRequested {
+			if !d.state.LaunchRequested {
 				d.start(hwnd, LinkAppInstallAction{Type: "launch"})
 			}
+		}
+	case installerRetryMenu:
+		if d.busy == "" && d.state.Stage == "result" && d.state.MenuPending {
+			d.start(hwnd, LinkAppInstallAction{Type: "retryMenu"})
 		}
 	case installerPick:
 		if d.canEditSource() {
@@ -323,7 +331,7 @@ func (d *windowsLinkAppInstaller) complete(hwnd win.HWND) {
 				d.details = false
 			}
 			d.state = state
-			if state.LaunchExit != nil {
+			if d.busy == "launch" && state.LaunchExit != nil {
 				go func() {
 					select {
 					case <-d.done:
@@ -342,14 +350,19 @@ func (d *windowsLinkAppInstaller) complete(hwnd win.HWND) {
 		d.stop()
 		d.stop = nil
 	}
-	wasStopping := d.busy == "stopping"
+	operation := d.busy
 	d.busy, d.result = "", nil
 	if d.ctx.Err() != nil {
 		d.close(hwnd)
 		return
 	}
+	if d.launchFailed {
+		d.launchFailed = false
+		d.start(hwnd, LinkAppInstallAction{Type: "launchFailed"})
+		return
+	}
 	d.render(hwnd)
-	if wasStopping {
+	if operation == "stopping" {
 		return
 	}
 	switch d.state.Stage {
@@ -366,7 +379,9 @@ func (d *windowsLinkAppInstaller) complete(hwnd win.HWND) {
 		}
 	case "result":
 		switch {
-		case d.state.MenuPending, d.state.Message != "" && !d.state.LaunchRequested:
+		case operation == "retryMenu" && d.state.MenuPending:
+			installerFocus(hwnd, installerRetryMenu)
+		case d.state.Message != "" && !d.state.LaunchRequested:
 			installerFocus(hwnd, linkAppOK)
 		case d.state.LaunchRequested:
 			installerFocus(hwnd, installerSecondary)
@@ -516,10 +531,12 @@ func (d *windowsLinkAppInstaller) render(hwnd win.HWND) {
 	show(installerMenuLabel, result)
 	show(installerMenuIcon, result && !d.state.MenuPending && d.icon != 0)
 	show(installerMenuText, result)
+	show(installerRetryMenu, result && d.state.MenuPending)
+	enable(installerRetryMenu, idle)
 
 	var title, help, secondary, primary string
 	feedback, sourceError := d.state.Message, ""
-	secondaryVisible, primaryEnabled, secondaryEnabled := true, idle, idle
+	primaryEnabled, secondaryEnabled := idle, idle
 	switch d.state.Stage {
 	case "source":
 		title, help = labels["sourceTitle"], labels["sourceHelp"]
@@ -570,13 +587,16 @@ func (d *windowsLinkAppInstaller) render(hwnd win.HWND) {
 		}
 		menuText := installerLines(labels["menuOrigin"]+"  ›  "+menuLabel, "", labels["trayHint"])
 		if d.state.MenuPending {
-			title, menuTitle, menuText = labels["menuPending"], "", labels["refreshHint"]
-			primary, secondaryVisible = labels["done"], false
-		} else if d.busy == "launch" {
+			menuTitle, menuText = "", labels["refreshHint"]
+		}
+		switch {
+		case d.busy == "retryMenu":
+			feedback = labels["refreshingMenu"]
+		case d.busy == "launch":
 			feedback = labels["launching"]
-		} else if d.state.LaunchRequested {
+		case d.state.LaunchRequested:
 			feedback, primaryEnabled = labels["launchRequested"], false
-		} else if feedback != "" {
+		case feedback != "":
 			primary = labels["retryLaunch"]
 		}
 		set(installerMenuLabel, strings.ReplaceAll(menuTitle, "&", "&&"))
@@ -591,13 +611,13 @@ func (d *windowsLinkAppInstaller) render(hwnd win.HWND) {
 	set(installerSecondary, strings.ReplaceAll(secondary, "&", "&&"))
 	set(linkAppOK, strings.ReplaceAll(primary, "&", "&&"))
 	show(linkAppOK, true)
-	show(installerSecondary, secondaryVisible)
+	show(installerSecondary, true)
 	enable(linkAppOK, primaryEnabled)
 	enable(installerSecondary, secondaryEnabled)
 	defaultID := uintptr(linkAppCancel)
 	if primaryEnabled {
 		defaultID = linkAppOK
-	} else if secondaryVisible && secondaryEnabled {
+	} else if secondaryEnabled {
 		defaultID = installerSecondary
 	}
 	win.SendMessage(hwnd, installerSetDefault, defaultID, 0)
@@ -674,6 +694,7 @@ func windowsLinkAppInstallerTemplate(labels map[string]string) []uint16 {
 	readOnly(installerMenuText, margin+29, 77, bodyWidth-37, 62, "")
 	readOnly(installerFeedback, margin, 197, bodyWidth, 23, "")
 	static(0xffff, win.WS_VISIBLE|win.SS_ETCHEDHORZ, margin, 221, bodyWidth, 1, "")
+	add(buttonClass, installerRetryMenu, win.WS_TABSTOP, 0, 18, 228, 102, 16, labels["retryMenu"])
 	add(buttonClass, installerSecondary, win.WS_TABSTOP, 0, 128, 228, 102, 16, "")
 	add(buttonClass, linkAppOK, win.WS_TABSTOP|win.BS_DEFPUSHBUTTON, 0, 238, 228, 102, 16, "")
 	return template

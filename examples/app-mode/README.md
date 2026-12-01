@@ -68,3 +68,16 @@ $opendesk = 'C:\OpenDesk\opendesk.exe'
 左键点击 tray / menu bar icon 会显示合并菜单；右键（macOS 也可 Control-click）继续兼容。菜单中的 “Open / Show” 执行系统 `opendesk.open`，选择 “Run sample action” 会在当前 Runtime 更新 status item；选择系统 Quit 或窗口内 “Quit app” 会进入统一 shutdown。
 
 普通 Script Mode 不会读取这个目录的 Manifest，也不会自动进入 App Mode。
+
+## macOS Script App 自动化示例
+
+在 OpenDesk Runtime 2.3.0 的 App Mode 中，示例在窗口准备后调用 `automation.app.automation.register`，注册 `sample.counter.read` 和 `sample.counter.add`。每项操作声明版本、输入和输出 JSON Schema 以及所需授权。宿主只通过当前运行实例分发注册的方法。写操作在宿主的同步 `invocation.commit` 中更新计数，然后刷新窗口。计数随示例实例退出而结束。
+
+从仓库根目录运行前述 App Mode 启动命令。将 `$package_path` 设为预期的示例包目录，发现当前实例并核对包路径，再使用返回的 ref 授权。在宿主签发的私有授权文件可用后，CLI 可调用如下命令。
+
+```bash
+./dist/opendesk app automation list --json
+printf '%s\n' '{"delta":2}' | ./dist/opendesk app automation call "$ref" sample.counter.add --package "$package_path" --credential-file "$credential_file" --input - --json
+```
+
+相同的授权、撤销和 MCP 命令也适用于这个计数器。MCP 调用 `sample.counter.add` 时，将预期的示例包目录作为 `expectedPackagePath` 传入工具参数。[提示词快捷栏的 Script App CLI 和 MCP 用法](../../apps/codex-prompt-shortcuts/AUTOMATION.zh-CN.md)

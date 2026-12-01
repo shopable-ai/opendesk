@@ -19,6 +19,15 @@ import (
 
 const floatingMaxLabelRunes = 60
 
+// Bound the native state operations used to confirm an ordered toolbar hide.
+// An unacknowledged show must release the window's operation lock before the
+// hide can reach the host and prove that the old frame is off screen.
+const floatingAcknowledgmentTimeout = 2 * time.Second
+
+// Allow the canceled creation's three-second cleanup to finish before
+// starting the separate native close acknowledgment deadline.
+const floatingCreationRetirementTimeout = 4 * time.Second
+
 var floatingButtonIDPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
 
 type floatingButton struct {
@@ -152,7 +161,9 @@ type floatingWindow struct {
 	windowID              string
 	window                *customui.Window
 	creation              *floatingWindowCreation
+	createNotRegistered   bool
 	starting              bool
+	replacingButtons      bool
 	closed                bool
 	items                 []floatingToolbarItem
 	bounds                customui.Bounds
@@ -175,10 +186,11 @@ type floatingWindow struct {
 // before reading window, including when a driver ignores cancellation and
 // delivers a native resource late. No worker reads the EventLoop-owned state.
 type floatingWindowCreation struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-	window *customui.Window
+	ctx                 context.Context
+	cancel              context.CancelFunc
+	done                chan struct{}
+	window              *customui.Window
+	createNotRegistered bool
 }
 
 func newDefaultFloatingWindow(ui *CustomUIRuntime) *floatingWindow {
@@ -475,6 +487,7 @@ func (f *floatingWindow) jsObject() *goja.Object {
 			}
 			panic(customUIJSError(f.ui.runtime, f.buttonNotFound("FloatingWindow.removeButton", id)))
 		},
+		"replaceButtons": f.replaceButtons,
 		"removeLabel": func(call goja.FunctionCall) goja.Value {
 			f.requireMutable("removeLabel")
 			id := f.stringArgument(call, 0, "id", "FloatingWindow.removeLabel")
@@ -503,7 +516,7 @@ func (f *floatingWindow) jsObject() *goja.Object {
 			if f.window == nil {
 				return f.resolved(publicFloatingButtonState(button.spec, toolbar.ButtonResult{}))
 			}
-			return f.ui.startAsync("FloatingWindow.getButtonState", func(ctx context.Context) (any, error) {
+			return f.startAcknowledged("FloatingWindow.getButtonState", func(ctx context.Context) (any, error) {
 				state, err := f.window.ToolbarButtonState(ctx, id)
 				return state, customUIOperationError(err, "FloatingWindow.getButtonState", f.windowID)
 			}, func(value any) goja.Value {
@@ -523,8 +536,9 @@ func (f *floatingWindow) jsObject() *goja.Object {
 			if f.window == nil {
 				return f.resolved(publicFloatingLabelState(label.spec, toolbar.LabelResult{}))
 			}
-			return f.ui.startAsync("FloatingWindow.getLabelState", func(ctx context.Context) (any, error) {
-				state, err := f.window.ToolbarLabelState(ctx, id)
+			window := f.window
+			return f.startAcknowledged("FloatingWindow.getLabelState", func(ctx context.Context) (any, error) {
+				state, err := window.ToolbarLabelState(ctx, id)
 				return state, customUIOperationError(err, "FloatingWindow.getLabelState", f.windowID)
 			}, func(value any) goja.Value {
 				current := f.label(id)
@@ -578,7 +592,8 @@ func (f *floatingWindow) jsObject() *goja.Object {
 			if f.window == nil {
 				return f.resolved(nil)
 			}
-			return f.ui.startAsync("FloatingWindow.hide", func(ctx context.Context) (any, error) { return f.window.Hide(ctx) }, nil)
+			window := f.window
+			return f.startAcknowledged("FloatingWindow.hide", func(ctx context.Context) (any, error) { return window.Hide(ctx) }, nil)
 		},
 		"close":        func(goja.FunctionCall) goja.Value { return f.close() },
 		"setPosition":  func(call goja.FunctionCall) goja.Value { return f.setPosition(call) },
@@ -589,7 +604,8 @@ func (f *floatingWindow) jsObject() *goja.Object {
 				return f.resolved(f.alwaysOnTop)
 			}
 			enabled := f.alwaysOnTop
-			return f.ui.startAsync("FloatingWindow.setAlwaysOnTop", func(ctx context.Context) (any, error) { return f.window.SetAlwaysOnTop(ctx, enabled) }, nil)
+			window := f.window
+			return f.startAcknowledged("FloatingWindow.setAlwaysOnTop", func(ctx context.Context) (any, error) { return window.SetAlwaysOnTop(ctx, enabled) }, nil)
 		},
 		"setDraggable":    func(call goja.FunctionCall) goja.Value { return f.setDraggable(call) },
 		"waitUntilClosed": func(goja.FunctionCall) goja.Value { return f.waitUntilClosed("FloatingWindow.waitUntilClosed") },
@@ -612,13 +628,14 @@ func (f *floatingWindow) setPosition(call goja.FunctionCall) goja.Value {
 		f.placement = nil
 		return f.resolved(f.bounds)
 	}
-	return f.ui.startAsync("FloatingWindow.setPosition", func(ctx context.Context) (any, error) {
-		state, err := f.window.State(ctx)
+	window := f.window
+	return f.startAcknowledged("FloatingWindow.setPosition", func(ctx context.Context) (any, error) {
+		state, err := window.State(ctx)
 		if err != nil {
 			return nil, customUIOperationError(err, "FloatingWindow.setPosition", f.windowID)
 		}
 		state.Bounds.X, state.Bounds.Y = x, y
-		result, err := f.window.SetBounds(ctx, state.Bounds)
+		result, err := window.SetBounds(ctx, state.Bounds)
 		return result, customUIOperationError(err, "FloatingWindow.setPosition", f.windowID)
 	}, func(value any) goja.Value {
 		state := value.(customui.WindowState)
@@ -645,8 +662,9 @@ func (f *floatingWindow) setPlacement(call goja.FunctionCall) goja.Value {
 		f.placement = &placement
 		return f.resolved(jsonCompatible(placement))
 	}
-	return f.ui.startAsync("FloatingWindow.setPlacement", func(ctx context.Context) (any, error) {
-		state, err := f.window.SetPlacement(ctx, placement)
+	window := f.window
+	return f.startAcknowledged("FloatingWindow.setPlacement", func(ctx context.Context) (any, error) {
+		state, err := window.SetPlacement(ctx, placement)
 		return state, customUIOperationError(err, "FloatingWindow.setPlacement", f.windowID)
 	}, func(value any) goja.Value {
 		state := value.(customui.WindowState)
@@ -673,6 +691,10 @@ func (f *floatingWindow) declaredState(operation string) (customui.WindowState, 
 	}, nil
 }
 
+func (f *floatingWindow) startAcknowledged(operation string, worker func(context.Context) (any, error), convert func(any) goja.Value) goja.Value {
+	return f.ui.startAcknowledged(operation, floatingAcknowledgmentTimeout, worker, convert)
+}
+
 func (f *floatingWindow) getState() goja.Value {
 	if f.window == nil {
 		state, err := f.declaredState("FloatingWindow.getState")
@@ -681,8 +703,9 @@ func (f *floatingWindow) getState() goja.Value {
 		}
 		return f.resolved(state)
 	}
-	return f.ui.startAsync("FloatingWindow.getState", func(ctx context.Context) (any, error) {
-		state, err := f.window.State(ctx)
+	window := f.window
+	return f.startAcknowledged("FloatingWindow.getState", func(ctx context.Context) (any, error) {
+		state, err := window.State(ctx)
 		return state, customUIOperationError(err, "FloatingWindow.getState", f.windowID)
 	}, func(value any) goja.Value {
 		state := value.(customui.WindowState)
@@ -705,8 +728,9 @@ func (f *floatingWindow) setDraggable(call goja.FunctionCall) goja.Value {
 		}
 		return f.resolved(state)
 	}
-	return f.ui.startAsync("FloatingWindow.setDraggable", func(ctx context.Context) (any, error) {
-		state, err := f.window.SetDraggable(ctx, enabled)
+	window := f.window
+	return f.startAcknowledged("FloatingWindow.setDraggable", func(ctx context.Context) (any, error) {
+		state, err := window.SetDraggable(ctx, enabled)
 		return state, customUIOperationError(err, "FloatingWindow.setDraggable", f.windowID)
 	}, func(value any) goja.Value {
 		state := value.(customui.WindowState)
@@ -766,7 +790,7 @@ func (f *floatingWindow) show() goja.Value {
 	}
 	if f.window != nil {
 		window := f.window
-		return f.ui.startAsync("FloatingWindow.show", func(ctx context.Context) (any, error) { return window.Show(ctx) }, nil)
+		return f.startAcknowledged("FloatingWindow.show", func(ctx context.Context) (any, error) { return window.Show(ctx) }, nil)
 	}
 	if f.starting || f.creation != nil {
 		panic(customUIJSError(f.ui.runtime, &customui.Error{Code: customui.CodeBusy, Operation: "FloatingWindow.show", WindowID: f.windowID, Capability: "lifecycle", Message: "floating toolbar is being created"}))
@@ -793,7 +817,9 @@ func (f *floatingWindow) show() goja.Value {
 	}
 	spec = f.ui.appWindowSpec(spec)
 	ctx, cancel := context.WithCancel(f.ui.context)
-	creation := &floatingWindowCreation{ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	// The previous proof remains valid if this worker is canceled before reaching Session.Create.
+	creation := &floatingWindowCreation{ctx: ctx, cancel: cancel, done: make(chan struct{}), createNotRegistered: f.createNotRegistered}
+	f.createNotRegistered = false
 	f.creation = creation
 	session := f.ui.session
 	canceled := func() error {
@@ -807,6 +833,8 @@ func (f *floatingWindow) show() goja.Value {
 			return nil, canceled()
 		}
 		window, err := session.Create(creation.ctx, spec)
+		var uiErr *customui.Error
+		creation.createNotRegistered = errors.As(err, &uiErr) && uiErr.CreateNotRegistered
 		// Create retains and returns a delivered resource when its bounded
 		// failure cleanup could not close it. Keep the same owner for retry.
 		creation.window = window
@@ -858,6 +886,7 @@ func (f *floatingWindow) show() goja.Value {
 	}, func(err error) {
 		f.starting = false
 		if err != nil && !f.closed && creation.window == nil && f.creation == creation {
+			f.createNotRegistered = creation.createNotRegistered
 			f.creation = nil
 		}
 	})
@@ -866,7 +895,7 @@ func (f *floatingWindow) show() goja.Value {
 func (f *floatingWindow) close() goja.Value {
 	if creation := f.creation; creation != nil {
 		f.release()
-		return f.ui.startAsync("FloatingWindow.close", func(ctx context.Context) (any, error) {
+		return f.ui.startAcknowledged("FloatingWindow.close", floatingCreationRetirementTimeout, func(ctx context.Context) (any, error) {
 			select {
 			case <-creation.done:
 			case <-ctx.Done():
@@ -875,26 +904,49 @@ func (f *floatingWindow) close() goja.Value {
 			if creation.window == nil {
 				return nil, nil
 			}
-			return creation.window.Close(ctx)
+			closeContext, cancel := context.WithTimeout(f.ui.context, floatingAcknowledgmentTimeout)
+			defer cancel()
+			return creation.window.Close(closeContext)
 		}, func(value any) goja.Value {
 			f.window = creation.window
 			if f.creation == creation {
 				f.creation = nil
+			}
+			state, _ := value.(customui.WindowState)
+			if creation.createNotRegistered || state.CreateRejected {
+				f.unregister()
 			}
 			return f.ui.runtime.ToValue(jsonCompatible(value))
 		})
 	}
 	if f.window == nil {
 		f.release()
+		if f.createNotRegistered {
+			f.unregister()
+		}
 		return f.resolved(nil)
 	}
 	window := f.window
-	return f.ui.startAsync("FloatingWindow.close", func(ctx context.Context) (any, error) { return window.Close(ctx) }, nil)
+	return f.startAcknowledged("FloatingWindow.close", func(ctx context.Context) (any, error) { return window.Close(ctx) }, nil)
+}
+
+func (f *floatingWindow) unregister() {
+	if f.ui.floatingToolbars[f.windowID] == f {
+		delete(f.ui.floatingToolbars, f.windowID)
+	}
 }
 
 func (f *floatingWindow) toolbarSpec() toolbar.ToolbarSpec {
-	items := make([]toolbar.ToolbarItemSpec, 0, len(f.items))
-	for _, item := range f.items {
+	return f.toolbarSpecForItems(f.items)
+}
+
+func (f *floatingWindow) toolbarSpecForItems(declaredItems []floatingToolbarItem) toolbar.ToolbarSpec {
+	items := make([]toolbar.ToolbarItemSpec, 0, len(declaredItems))
+	contentCount := 0
+	for _, item := range declaredItems {
+		if item.isContent() {
+			contentCount++
+		}
 		if item.control != nil {
 			items = append(items, toolbar.ControlItem(item.control.spec))
 			continue
@@ -915,7 +967,7 @@ func (f *floatingWindow) toolbarSpec() toolbar.ToolbarSpec {
 	}
 	columns := 0
 	if orientation == toolbar.OrientationHorizontal && f.layout.configured {
-		columns, _ = toolbar.ColumnsForContentCount(f.contentCount(), f.layout.columns(), f.layout.maxRows)
+		columns, _ = toolbar.ColumnsForContentCount(contentCount, f.layout.columns(), f.layout.maxRows)
 	}
 	if orientation == toolbar.OrientationVertical {
 		columns = 1
@@ -1232,8 +1284,9 @@ func (f *floatingWindow) updateButton(call goja.FunctionCall) goja.Value {
 	if f.window == nil {
 		return f.resolved(publicFloatingButtonState(spec, toolbar.ButtonResult{}))
 	}
-	return f.ui.startAsync("FloatingWindow.updateButton", func(ctx context.Context) (any, error) {
-		state, err := f.window.ApplyToolbarButton(ctx, spec)
+	window := f.window
+	return f.startAcknowledged("FloatingWindow.updateButton", func(ctx context.Context) (any, error) {
+		state, err := window.ApplyToolbarButton(ctx, spec)
 		return state, customUIOperationError(err, "FloatingWindow.updateButton", f.windowID)
 	}, func(value any) goja.Value {
 		current := f.button(id)
@@ -1263,8 +1316,9 @@ func (f *floatingWindow) updateLabel(call goja.FunctionCall) goja.Value {
 	if f.window == nil {
 		return f.resolved(publicFloatingLabelState(spec, toolbar.LabelResult{}))
 	}
-	return f.ui.startAsync("FloatingWindow.updateLabel", func(ctx context.Context) (any, error) {
-		state, err := f.window.ApplyToolbarLabel(ctx, spec)
+	window := f.window
+	return f.startAcknowledged("FloatingWindow.updateLabel", func(ctx context.Context) (any, error) {
+		state, err := window.ApplyToolbarLabel(ctx, spec)
 		return state, customUIOperationError(err, "FloatingWindow.updateLabel", f.windowID)
 	}, func(value any) goja.Value {
 		current := f.label(id)
@@ -1527,12 +1581,16 @@ func validateFloatingButtonSpec(button toolbar.ButtonSpec) error {
 }
 
 func (f *floatingWindow) newFloatingButtonFromValue(id, label string, value goja.Value, operation string) (floatingButton, error) {
+	return f.decodeFloatingButton(id, label, value, operation, f.customIconBytesExcept(""))
+}
+
+func (f *floatingWindow) decodeFloatingButton(id, label string, value goja.Value, operation string, previousImageBytes int) (floatingButton, error) {
 	icon, iconImage, text, err := f.resolveFloatingButtonIcon(value, operation, id)
 	if err != nil {
 		return floatingButton{}, err
 	}
 	button := toolbar.ButtonSpec{ID: id, Label: label, Icon: icon, IconImage: iconImage, Text: text}
-	if f.customIconBytesExcept("")+customIconBytes(button) > toolbar.MaxToolbarImageBytes {
+	if previousImageBytes+customIconBytes(button) > toolbar.MaxToolbarImageBytes {
 		return floatingButton{}, &customui.Error{Code: customui.CodeInvalidSpec, Operation: operation, WindowID: f.windowID, TargetID: id, Capability: "icon", Message: fmt.Sprintf("custom toolbar icon data exceeds the %d-byte window limit", toolbar.MaxToolbarImageBytes)}
 	}
 	if err := validateFloatingButtonSpec(button); err != nil {
@@ -1597,7 +1655,7 @@ func (f *floatingWindow) dispatch(event customui.Event, argument goja.Value) {
 	}
 	if event.Type == "close" {
 		f.release()
-		delete(f.ui.floatingToolbars, f.windowID)
+		f.unregister()
 		return
 	}
 	if (event.Type == "change" || event.Type == "input") && !f.closed {
@@ -1615,7 +1673,7 @@ func (f *floatingWindow) dispatch(event customui.Event, argument goja.Value) {
 		}
 		return
 	}
-	if event.Type != "click" || f.closed {
+	if event.Type != "click" || f.closed || f.replacingButtons {
 		return
 	}
 	button := f.button(event.TargetID)
@@ -1708,7 +1766,7 @@ func (f *floatingWindow) finishCallback(button *floatingButton, callbackErr erro
 		f.reportCallbackError(structured)
 	}
 	f.syncButtonState(button.spec, func(updateErr error) {
-		if updateErr != nil {
+		if updateErr != nil && !f.replacingButtons && f.button(button.spec.ID) == button {
 			f.ui.reportAsyncError(updateErr)
 		}
 	})

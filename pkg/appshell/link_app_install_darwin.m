@@ -3,6 +3,36 @@
 #import <WebKit/WebKit.h>
 #include "_cgo_export.h"
 
+@interface ODLinkInstallWindow : NSWindow
+@property(nonatomic, copy) void (^cancelInstall)(void);
+@end
+
+@implementation ODLinkInstallWindow
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    NSEventModifierFlags modifiers = event.modifierFlags &
+        (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl | NSEventModifierFlagShift);
+    if (self.isKeyWindow && !modifiers && event.keyCode == 53 && self.cancelInstall) {
+        self.cancelInstall();
+        return YES;
+    }
+    // The menu bar app has no Edit menu to dispatch these WebKit commands.
+    if (self.isKeyWindow && modifiers == NSEventModifierFlagCommand) {
+        NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+        SEL action = NULL;
+        if ([key isEqualToString:@"c"]) action = @selector(copy:);
+        else if ([key isEqualToString:@"v"]) action = @selector(paste:);
+        else if ([key isEqualToString:@"x"]) action = @selector(cut:);
+        else if ([key isEqualToString:@"a"]) action = @selector(selectAll:);
+        if (action && [NSApp sendAction:action to:nil from:self]) return YES;
+    }
+    return [super performKeyEquivalent:event];
+}
+- (void)dealloc {
+    [_cancelInstall release];
+    [super dealloc];
+}
+@end
+
 @interface ODLinkInstallView : WKWebView
 @property(nonatomic, copy) BOOL (^canDrop)(void);
 @property(nonatomic, copy) void (^receiveDrop)(NSArray<NSURL *> *);
@@ -31,7 +61,7 @@
 
 @interface ODLinkInstaller : NSObject <NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandler>
 @property(nonatomic) uintptr_t token;
-@property(nonatomic, retain) NSWindow *window;
+@property(nonatomic, retain) ODLinkInstallWindow *window;
 @property(nonatomic, retain) ODLinkInstallView *web;
 @property(nonatomic, retain) NSDictionary *labels;
 @property(nonatomic, copy) NSString *stage;
@@ -41,6 +71,8 @@
 @property(nonatomic) BOOL canManage;
 - (BOOL)canPick;
 - (void)chooseFiles:(NSArray<NSURL *> *)urls;
+- (void)cancelOrClose;
+- (void)focus;
 @end
 
 // All native state is confined to the AppKit main queue.
@@ -60,12 +92,13 @@ static id ODLinkInstallDecode(const char *raw) {
     NSRect workArea = NSScreen.mainScreen.visibleFrame;
     CGFloat width = MIN(620, MAX(320, NSWidth(workArea) - 60));
     NSRect bounds = NSMakeRect(0, 0, width, 368);
-    self.window = [[[NSWindow alloc] initWithContentRect:bounds
+    self.window = [[[ODLinkInstallWindow alloc] initWithContentRect:bounds
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
         backing:NSBackingStoreBuffered defer:NO] autorelease];
     self.window.title = self.labels[@"title"];
     self.window.releasedWhenClosed = NO;
     self.window.delegate = self;
+    self.window.cancelInstall = ^{ [self cancelOrClose]; };
     [self.window center];
     self.web = [[[ODLinkInstallView alloc] initWithFrame:bounds configuration:config] autorelease];
     self.web.navigationDelegate = self;
@@ -97,6 +130,7 @@ static id ODLinkInstallDecode(const char *raw) {
     self.closing = YES;
     if (self.picker) [self.picker cancel:nil];
     self.window.delegate = nil;
+    self.window.cancelInstall = nil;
     self.web.navigationDelegate = nil;
     self.web.canDrop = nil;
     self.web.receiveDrop = nil;
@@ -155,9 +189,28 @@ static id ODLinkInstallDecode(const char *raw) {
     [self.window makeKeyAndOrderFront:nil];
 }
 
+- (void)focus {
+    if (!self.presented || self.closing) return;
+    [NSApp activateIgnoringOtherApps:YES];
+    [self.window makeKeyAndOrderFront:nil];
+}
+
+- (void)cancelOrClose {
+    if (self.picker || self.closing) return;
+    if ([self.pending isEqualToString:@"check"]) {
+        if (!self.stopping) {
+            self.stopping = YES;
+            [self emit:@"stop" source:nil];
+        }
+    } else if (!self.pending) {
+        [self windowShouldClose:self.window];
+    }
+}
+
 - (void)publish:(NSDictionary *)state {
     if (self.closing) return;
     self.stage = state[@"stage"];
+    if ([self.stage isEqualToString:@"marketplace"] && self.picker) [self.picker cancel:nil];
     NSString *manageTitle = self.labels[@"manageTitle"];
     self.canManage = manageTitle.length && [state[@"canManage"] boolValue];
     self.window.title = manageTitle.length && [self.stage isEqualToString:@"manage"] ? manageTitle : self.labels[@"title"];
@@ -170,6 +223,8 @@ static id ODLinkInstallDecode(const char *raw) {
                 [self emit:@"failed" source:nil];
             } else if (!self.presented) {
                 [self presentWithHeight:result];
+            } else if ([state[@"checkMarketplace"] boolValue]) {
+                [self focus];
             }
         }];
 }
@@ -203,18 +258,23 @@ static id ODLinkInstallDecode(const char *raw) {
     } else if (!self.pending && !self.picker) {
         NSString *source = nil;
         BOOL atSource = [self.stage isEqualToString:@"source"];
+        BOOL atMarketplace = [self.stage isEqualToString:@"marketplace"];
         BOOL atReview = [self.stage isEqualToString:@"review"];
+        BOOL atResult = [self.stage isEqualToString:@"result"];
         BOOL atManager = [self.stage isEqualToString:@"manage"] && [self.labels[@"manageTitle"] length];
         if (atSource && [action isEqualToString:@"check"]) {
             source = body[@"source"];
             if (![source isKindOfClass:NSString.class]) return;
+        } else if (atReview && [action isEqualToString:@"install"]) {
+            source = [body[@"source"] isKindOfClass:NSString.class] ? body[@"source"] : nil;
         } else if (atManager && [@[@"open", @"pin", @"unpin", @"remove"] containsObject:action]) {
             source = body[@"source"];
             if (![source isKindOfClass:NSString.class] || source.length == 0) return;
-        } else if (!((atReview &&
-                ([action isEqualToString:@"back"] || [action isEqualToString:@"install"])) ||
-                ([self.stage isEqualToString:@"result"] && [action isEqualToString:@"launch"]) ||
-                (atSource && self.canManage && [action isEqualToString:@"manage"]) ||
+        } else if (!((atReview && [action isEqualToString:@"back"]) ||
+                (atMarketplace && [action isEqualToString:@"check"]) ||
+                (atResult && [action isEqualToString:@"launch"]) ||
+                ((atResult || atManager) && [action isEqualToString:@"retryMenu"]) ||
+                ((atSource || atMarketplace) && self.canManage && [action isEqualToString:@"manage"]) ||
                 (atManager && [action isEqualToString:@"source"]))) return;
         self.pending = action;
         [self emit:action source:source];
@@ -291,4 +351,8 @@ void ODLinkInstallClose(uintptr_t token) {
         [ODLinkInstallers removeObjectForKey:@(token)];
         opendeskLinkInstallClosed(token);
     });
+}
+
+void ODLinkInstallFocus(uintptr_t token) {
+    dispatch_async(dispatch_get_main_queue(), ^{ [ODLinkInstallers[@(token)] focus]; });
 }

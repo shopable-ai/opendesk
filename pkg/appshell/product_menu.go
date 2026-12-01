@@ -22,6 +22,7 @@ const (
 	ActionProductHome          = "opendesk.home"
 	ActionProductHelp          = "opendesk.help"
 	ActionProductCustomize     = "opendesk.customize"
+	ActionProductMarketplace   = "opendesk.marketplace"
 	ActionProductExamples      = "opendesk.examples"
 	ActionProductAPIDocs       = "opendesk.api-docs"
 	ActionProductAbout         = "opendesk.about"
@@ -158,7 +159,7 @@ func composeOpenDeskProductMenu(manifest Manifest, configurable, managed bool) [
 				items = append(items, item)
 			}
 		}
-		items = append(items, separator, installFlow, managedProductLinkAppMenu(), separator)
+		items = append(items, separator, installFlow, managedProductLinkAppMenu(manifest.productMarketplace), separator)
 		items = append(items, systemItems...)
 	}
 	var developer []nativeMenuItem

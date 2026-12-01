@@ -8,7 +8,7 @@
 
 - 个人菜单属于同一个官方 macOS 桌面产品。官方构建输出 `dist/OpenDesk.app`，安装及后续升级使用 `/Applications/OpenDesk.app`。包内显示名称为 **OpenDesk**，Bundle ID `com.opendesk.cli`、Manifest ID `com.opendesk.desktop` 及数据路径沿用原值。若装有同身份的过渡包 `/Applications/OpenDesk Personal Menu.app`，先退出，再按[启动、升级与回退](../maintenance/opendesk-personal-menu-local.md)核验并备份移出。
 - [产品原生菜单](../../pkg/appshell/product_menu.go)合成系统入口和产品分组；[产品 Manifest](../../apps/opendesk/opendesk.app.json)已声明示例和 API 文档；Recorder 由 App Shell 注入并分发。[普通 App Shell API](../api/app-shell.md)只支持更新已有项的状态，未开放动态菜单注册。
-- [提示词快捷栏](../../examples/custom-ui/codex-prompt-shortcuts/README.zh-CN.md)独立交付。官方包不含脚本、资源或菜单动作；外置脚本复用已安装 Runtime，在自己的 Execution 中运行。
+- [提示词快捷栏](../../apps/codex-prompt-shortcuts/README.zh-CN.md)独立交付。官方包不含脚本、资源或菜单动作；外置脚本复用已安装 Runtime，在自己的 Execution 中运行。
 - 菜单配置只编辑已登记的第一方菜单项，不接收脚本路径、命令、参数、URL 或自动运行设置。
 
 ## 菜单与配置
@@ -21,11 +21,11 @@
 
 ## 打开工具与资源归属
 
-官方构建标记、包位置和 App Builder 派生凭据仍决定能否使用官方个人菜单。仅匹配 Manifest ID 的普通 App Builder 产物不取得该入口。快捷栏的下载、运行、退出、更新和用户库均与个人菜单独立。外置包的验收见[发行验收方案](../quality/opendesk-prompt-shortcuts-external-release.md)。
+官方构建标记、包位置和 App Builder 派生凭据仍决定能否使用官方个人菜单。仅匹配 Manifest ID 的普通 App Builder 产物不取得该入口。快捷栏的下载、运行、退出、更新和用户库均与个人菜单独立。签名 Finder 发行的历史判据见[独立发行方案](../../apps/codex-prompt-shortcuts/docs/HISTORY.zh-CN.md#外置试用与独立发行方案)。
 
 ## 完成目标和关键测试
 
-以下矩阵保留为 **2026-11-27 菜单内置候选的历史记录**，涉及快捷栏入口的用例不适用于新默认包。当前候选使用[外置发行验收](../quality/opendesk-prompt-shortcuts-external-release.md)。
+以下矩阵保留为 **2026-11-27 菜单内置候选的历史记录**，涉及快捷栏入口的用例不适用于新默认包。当前候选使用[产品需求](../../apps/codex-prompt-shortcuts/docs/requirements.zh-CN.md)。
 
 全部通过才可交付。先冻结改动前的菜单/窗口基线和允许变化清单。开发态用固定签名开发入口和隔离用户数据；安装态从与仓库分离的干净账户以正常用户路径启动。使用多行 Unicode 合成提示词。运行证据放入 `.runtime/tests/configurable-tool-menu/`；保存源版本、实际包路径/签名、主程序和 UI host 指纹、配置和工具资源指纹、PID 与测试结果。
 

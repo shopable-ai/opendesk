@@ -81,6 +81,7 @@ type Runtime interface {
 }
 
 type Server struct {
+	appAutomation   AppAutomationBackend
 	webFileTest     *webFileTest
 	filesBridge     *filesBridge
 	runtime         Runtime
@@ -188,10 +189,16 @@ func (s *Server) ServeStream(in io.Reader, out io.Writer) error {
 	buf := make([]byte, 0, 64*1024)
 	scanner.Buffer(buf, maxMCPFrameBytes)
 	encoder := json.NewEncoder(out)
+	writeResponse := func(resp Response) error {
+		if s.appAutomation != nil {
+			return s.writeAppAutomationResponse(out, resp)
+		}
+		return encoder.Encode(resp)
+	}
 	for scanner.Scan() {
 		if s.filesBridge != nil && len(scanner.Bytes()) > filesBridgeMaxFrameBytes {
 			resp := s.errorResponse(json.RawMessage("null"), ErrCodeInvalidRequest, "file bridge frame exceeds budget", nil)
-			if err := encoder.Encode(resp); err != nil {
+			if err := writeResponse(resp); err != nil {
 				return err
 			}
 			continue
@@ -204,28 +211,38 @@ func (s *Server) ServeStream(in io.Reader, out io.Writer) error {
 		raw := []byte(line)
 		if !json.Valid(raw) {
 			resp := s.errorResponse(json.RawMessage("null"), ErrCodeParseError, "invalid jsonrpc payload", nil)
-			if encodeErr := encoder.Encode(resp); encodeErr != nil {
+			if encodeErr := writeResponse(resp); encodeErr != nil {
 				return encodeErr
 			}
 			continue
 		}
 		if s.filesBridge != nil && !validFilesBridgeEnvelope(raw) {
 			resp := s.errorResponse(json.RawMessage("null"), ErrCodeInvalidRequest, "invalid file bridge envelope", nil)
-			if encodeErr := encoder.Encode(resp); encodeErr != nil {
+			if encodeErr := writeResponse(resp); encodeErr != nil {
 				return encodeErr
 			}
 			continue
 		}
 		if s.webFileTest != nil && !validWebFileEnvelope(raw) {
 			resp := s.errorResponse(json.RawMessage("null"), ErrCodeInvalidRequest, "invalid or duplicate jsonrpc envelope fields", nil)
-			if encodeErr := encoder.Encode(resp); encodeErr != nil {
+			if encodeErr := writeResponse(resp); encodeErr != nil {
 				return encodeErr
 			}
 			continue
 		}
+		if s.appAutomation != nil {
+			// Check the original keys before encoding/json can fold case or overwrite duplicates.
+			if _, ok := appAutomationFields(raw, "jsonrpc", "id", "method", "params"); !ok {
+				resp := s.errorResponse(json.RawMessage("null"), ErrCodeInvalidRequest, "invalid or duplicate jsonrpc envelope fields", nil)
+				if encodeErr := writeResponse(resp); encodeErr != nil {
+					return encodeErr
+				}
+				continue
+			}
+		}
 		if err := json.Unmarshal(raw, &req); err != nil {
 			resp := s.errorResponse(json.RawMessage("null"), ErrCodeInvalidRequest, "invalid jsonrpc request", err.Error())
-			if encodeErr := encoder.Encode(resp); encodeErr != nil {
+			if encodeErr := writeResponse(resp); encodeErr != nil {
 				return encodeErr
 			}
 			continue
@@ -234,7 +251,7 @@ func (s *Server) ServeStream(in io.Reader, out io.Writer) error {
 		if len(req.ID) == 0 && req.JSONRPC == "2.0" && strings.TrimSpace(req.Method) != "" {
 			continue
 		}
-		err := encoder.Encode(resp)
+		err := writeResponse(resp)
 		if s.filesBridge != nil {
 			s.filesBridge.noteDelivery(req, err)
 		}
@@ -283,6 +300,9 @@ func (s *Server) handleToolsList(req Request) Response {
 	if s.webFileTest != nil {
 		order = []string{"tm_status", "tm_test_write_nonce", "tm_test_read_nonce"}
 	}
+	if s.appAutomation != nil {
+		order = []string{appAutomationList, appAutomationCall}
+	}
 	for _, name := range order {
 		if tool, ok := s.tools[name]; ok && (!s.readOnly || readOnlyTool(name)) {
 			if s.protocolVersion == "2024-11-05" {
@@ -295,6 +315,9 @@ func (s *Server) handleToolsList(req Request) Response {
 }
 
 func (s *Server) handleToolsCall(req Request) Response {
+	if s.appAutomation != nil {
+		return s.handleAppAutomationCall(req)
+	}
 	if s.filesBridge != nil {
 		return s.handleFilesBridgeCall(req)
 	}
@@ -656,11 +679,15 @@ func (s *Server) callToolCore(name string, args map[string]any) (map[string]any,
 }
 
 func (s *Server) resultResponse(id json.RawMessage, payload any) Response {
-	data, err := json.Marshal(payload)
+	marshal := json.Marshal
+	if s.appAutomation != nil {
+		marshal = encodeAppAutomationJSON
+	}
+	data, err := marshal(payload)
 	if err != nil {
 		return s.errorResponse(id, ErrCodeInternal, "failed to encode result", err.Error())
 	}
-	return Response{JSONRPC: "2.0", ID: id, Result: data}
+	return Response{JSONRPC: "2.0", ID: id, Result: bytes.TrimSuffix(data, []byte{'\n'})}
 }
 
 func (s *Server) errorResponse(id json.RawMessage, code int, message string, data any) Response {

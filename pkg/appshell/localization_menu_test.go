@@ -168,9 +168,15 @@ func TestOpenDeskProductMenuLocalizesAndMarksPreference(t *testing.T) {
 	if err := manager.SetLocalePreference(localization.LocaleZhCN); err != nil {
 		t.Fatal(err)
 	}
-	manifest := localizationProductManifest(t)
+	manifest := localizationProductManifest(t).WithOfficialProductMenu(officialconfig.Config{
+		Actions: map[string]officialconfig.Action{"marketplace": {Visible: true, URL: "https://example.com/mini-apps"}},
+	})
+	policy := (*ProductMenuPolicy)(nil).WithProductLinkAppManager(nil, nil)
 
-	zh := nativeMenuForManifest(manifest)
+	zh := nativeMenuWithProductPolicy(manifest, policy)
+	requireNativeLabel(t, zh, ActionProductMarketplace, "应用市场")
+	requireNativeLabel(t, zh, linkAppAdd, "安装小应用")
+	requireNativeLabel(t, zh, linkAppManage, "管理小应用")
 	requireNativeLabel(t, zh, ActionOpen, "显示主窗口")
 	requireNativeLabel(t, zh, ActionRecorder, "录制自动化")
 	requireNativeLabel(t, zh, ActionProductHome, "官网")
@@ -183,7 +189,10 @@ func TestOpenDeskProductMenuLocalizesAndMarksPreference(t *testing.T) {
 	if err := manager.SetLocalePreference(localization.LocaleEnUS); err != nil {
 		t.Fatal(err)
 	}
-	en := nativeMenuForManifest(manifest)
+	en := nativeMenuWithProductPolicy(manifest, policy)
+	requireNativeLabel(t, en, ActionProductMarketplace, "App Marketplace")
+	requireNativeLabel(t, en, linkAppAdd, "Install App")
+	requireNativeLabel(t, en, linkAppManage, "Manage Apps")
 	requireNativeLabel(t, en, ActionOpen, "Show OpenDesk")
 	requireNativeLabel(t, en, ActionRecorder, "Recorder")
 	requireNativeLabel(t, en, menuProductDeveloper, "Developer")
@@ -217,11 +226,11 @@ func TestOpenDeskProductMenuLocalizesAndMarksPreference(t *testing.T) {
 func TestConfigurableSupportMenuOrderAndAction(t *testing.T) {
 	systemLocale := "zh-CN"
 	manager := localization.ConfigureDefault(localizationTestOptions(t, &systemLocale))
-	manifest := localizationProductManifest(t).WithProductSupportMenu([]officialconfig.SupportMenuItem{
+	manifest := localizationProductManifest(t).WithOfficialProductMenu(officialconfig.Config{SupportMenu: []officialconfig.SupportMenuItem{
 		{ID: "help"},
 		{ID: "contact", LabelKey: "menu.apiDocs", URL: "https://example.com/contact"},
 		{ID: "home"},
-	})
+	}})
 	const customAction = "opendesk.support.contact"
 	for _, check := range []struct{ locale, label string }{
 		{localization.LocaleZhCN, "API 文档"}, {localization.LocaleEnUS, "API Docs"},
@@ -263,7 +272,7 @@ func TestConfigurableSupportMenuOrderAndAction(t *testing.T) {
 	if len(business) != 1 || business[0].ID != customAction {
 		t.Fatalf("received actions: %#v", business)
 	}
-	empty := manifest.WithProductSupportMenu([]officialconfig.SupportMenuItem{})
+	empty := manifest.WithOfficialProductMenu(officialconfig.Config{SupportMenu: []officialconfig.SupportMenuItem{}})
 	if _, ok := findNativeMenuItem(nativeMenuForManifest(empty), menuProductHelp); ok {
 		t.Fatal("empty support list left a native submenu")
 	}

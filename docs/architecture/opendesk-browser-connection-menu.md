@@ -12,7 +12,7 @@
 | 授权浏览器 JS 文件… | 选择 .js 或 .mjs 文件，指定运行方式和网站来源。 | 日常开发从 CLI 启动目录工作区。旧单文件授权的添加仍走原 CLI。 |
 | 撤销浏览器文件授权… | 选择已有绑定。撤销会阻止后续读取，已经启动的任务可继续使用启动时冻结的源码。 | 从「高级 → 旧版单文件授权」撤销。 |
 
-依据：[当前菜单定义](../../pkg/appshell/product_menu.go)、[动作与提示](../../cmd/opendesk/app_browser.go)、[原生授权窗口](../../pkg/appshell/native_darwin.m)、[文件授权存储](../../internal/browserbridge/project_store_unix.go)、[同一安装的多连接规则](../integrations/browser/native-messaging-host.zh-CN.md)。2026-11-27 的[既有菜单实窗记录](../quality/opendesk-prompt-shortcuts-menu-live-20261127.md)确认了一级入口的实际位置；该记录测试的是快捷栏，不是本功能。
+依据：[当前菜单定义](../../pkg/appshell/product_menu.go)、[动作与提示](../../cmd/opendesk/app_browser.go)、[原生授权窗口](../../pkg/appshell/native_darwin.m)、[文件授权存储](../../internal/browserbridge/project_store_unix.go)、[同一安装的多连接规则](../integrations/browser/native-messaging-host.zh-CN.md)。2026-11-27 的[既有菜单实窗记录](../../apps/codex-prompt-shortcuts/docs/HISTORY.zh-CN.md#跟随拖动与内置菜单)确认了一级入口的实际位置；该记录测试的是快捷栏，不是本功能。
 
 ## 菜单和窗口
 

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "com.example.marketplace-demo",
+  "name": "市场演示面板 · Marketplace Demo Panel",
+  "version": "1.0.0",
+  "entry": "main.js",
+  "singleInstance": true,
+  "window": {"mainId": "main", "closeBehavior": "quit"}
+}

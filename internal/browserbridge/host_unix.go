@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"opendesk/internal/browserai"
@@ -76,6 +77,24 @@ type Host struct {
 	localFiles bool
 	files *nativeFiles
 	filesPending int
+	localAgentEnabled bool
+	localAgentRevoked atomic.Bool
+	localAgentEpoch atomic.Uint64
+	localAgentRevocationDrained bool
+	localAgentRegrantID string
+	localAgentRegrantWake chan struct{}
+	localAgentWorkers sync.WaitGroup
+	localAgentPending int
+	localAgentStatusPending int
+	localAgentInterruptPending int
+	localAgentInterruptReviewPending int
+	localAgentEvents chan localAgentPush
+	localAgentStopChecks chan localAgentPush
+	localAgentWorkspaceProbes chan struct{}
+	localAgentSourceChecks map[string]*localAgentSourceCheck
+	localAgentMu sync.Mutex
+	localAgentDraining sync.WaitGroup
+	localAgent map[[2]string]*localAgentRuntime
 	done chan struct{}
 	closeOnce sync.Once
 }
@@ -94,8 +113,13 @@ func NewHost(cfg Installation,origin string,input io.Reader,output io.Writer) (*
 		internalIDs:make(map[string]bool),modern:make(map[*localClient]*modernProvider),leases:make(map[string]devLease),legacyQueries:make(map[string]chan Fields),ai:browserai.NewManager(browserai.Options{}),files:files,done:make(chan struct{})},nil
 }
 func (h *Host) sendChrome(raw []byte) error {
+	return h.sendChromeChecked(func() []byte { return raw })
+}
+func (h *Host) sendChromeChecked(frame func() []byte) error {
 	h.writeMu.Lock();defer h.writeMu.Unlock()
 	select{case <-h.done:return ErrClosed;default:}
+	raw:=frame()
+	if raw==nil{return nil}
 	if err:=WriteFrame(h.output,raw);err!=nil{go h.Close();return err}
 	return nil
 }
@@ -140,6 +164,7 @@ func (h *Host) Close() {
 		aiHTTP:=h.aiHTTPServer
 		files:=h.files
 		h.mu.Unlock()
+		h.closeLocalAgent()
 		if aiHTTP!=nil{_ = aiHTTP.Close()}
 		if files!=nil{files.Close()}
 		if ai!=nil{ai.Close()}
@@ -238,7 +263,12 @@ func (h *Host) serveLocal(c *localClient) {
 		subtle.ConstantTimeCompare([]byte(String(auth,"credential")),[]byte(h.cfg.ClientCredential))!=1{
 		return
 	}
-	h.mu.Lock();ready:=h.ready;extensionVersion:=h.extensionVersion;dev:=h.localDev;multi:=h.localDevMulti;devAccess:=h.localDevAccess;devSource:=h.localDevSource;filesReady:=h.localFiles;servicesReady:=h.managedServices;h.mu.Unlock()
+	h.mu.Lock();ready:=h.ready;extensionVersion:=h.extensionVersion;dev:=h.localDev;multi:=h.localDevMulti;devAccess:=h.localDevAccess;devSource:=h.localDevSource;filesReady:=h.localFiles;servicesReady:=h.managedServices
+	agentVersion := 0
+	if h.cfg.ConnectionID != "" && h.localAgentEnabled && !h.closed && !h.localAgentRevoked.Load() {
+		agentVersion = localAgentVersion
+	}
+	h.mu.Unlock()
 	if err=h.sendLocal(c,MustEncode(map[string]any{
 		"v":1,"kind":"authenticated","browserReady":ready,
 		"connectionId":h.cfg.ConnectionID,"extensionId":h.cfg.ExtensionID,"extensionVersion":extensionVersion,
@@ -249,6 +279,7 @@ func (h *Host) serveLocal(c *localClient) {
         "localDevSourceVersion":func()int{if devSource{return LocalDevSourceVersion};return 0}(),
         "localFilesVersion":func()int{if filesReady{return FilesVersion};return 0}(),
 		"desktopWorkspaceStatusVersion":desktopWorkspaceStatusVersion,
+		"localAgentVersion": agentVersion,
 	}));err!=nil{return}
 	_ = c.socket.SetReadDeadline(time.Now().Add(10*time.Second))
 	payload,err:=ReadLine(reader)
@@ -379,7 +410,22 @@ func (h *Host) handleChrome(raw []byte) error {
 		if Int(f,"v")!=1 || String(f,"kind")!="welcome" ||
 			String(f,"extensionId")!=h.cfg.ExtensionID ||
 			String(f,"extensionVersion")==""{return errors.New("E_NATIVE_HANDSHAKE")}
-		h.mu.Lock();h.ready=true;h.extensionVersion=String(f,"extensionVersion");h.managedServices=Int(f,"managedServicesVersion")==ManagedServicesVersion;h.localDev=Int(f,"localDevVersion")==1;h.localDevMulti=Int(f,"localDevMultiVersion")==1;h.localDevAccess=Int(f,"localDevAccessVersion")==1;h.localDevSource=Int(f,"localDevSourceVersion")==LocalDevSourceVersion;h.localFiles=Int(f,"localFilesVersion")==FilesVersion;h.mu.Unlock()
+		if Int(f,"localAgentVersion")==localAgentVersion && decodeFilesObject(raw,&f)!=nil {
+			return errors.New("E_NATIVE_HANDSHAKE")
+		}
+		h.mu.Lock();h.ready=true;h.extensionVersion=String(f,"extensionVersion");h.managedServices=Int(f,"managedServicesVersion")==ManagedServicesVersion;h.localDev=Int(f,"localDevVersion")==1;h.localDevMulti=Int(f,"localDevMultiVersion")==1;h.localDevAccess=Int(f,"localDevAccessVersion")==1;h.localDevSource=Int(f,"localDevSourceVersion")==LocalDevSourceVersion;h.localFiles=Int(f,"localFilesVersion")==FilesVersion
+		if h.cfg.ConnectionID != "" && Int(f,"localAgentVersion")==localAgentVersion && !h.closed {
+			h.localAgentEnabled = true
+			h.localAgentEvents = make(chan localAgentPush, localAgentEventLimit)
+			h.localAgentStopChecks = make(chan localAgentPush, localAgentInterruptLimit)
+			h.localAgentRegrantWake = make(chan struct{}, 1)
+			h.localAgentWorkspaceProbes = make(chan struct{}, localAgentWorkspaceProbeLimit)
+			h.localAgentSourceChecks = make(map[string]*localAgentSourceCheck)
+			h.localAgent = make(map[[2]string]*localAgentRuntime)
+			go h.watchLocalAgent()
+			go h.forwardLocalAgentEvents()
+		}
+		h.mu.Unlock()
 		// The built-in Go provider never touches the disk before the browser
 		// has authorized Native and completed the exact welcome handshake.
 		// With no user file grants, keep Node's original disconnected state.
@@ -403,6 +449,14 @@ func (h *Host) handleChrome(raw []byte) error {
 		return h.handleFiles(raw)
 	case "ai.request":
 		return h.handleAI(raw)
+	case "local-agent.request", "local-agent.inspect":
+		return h.handleLocalAgent(raw, f)
+	case "local-agent.source-proof":
+		return h.handleLocalAgentSourceProof(raw)
+	case "local-agent.revoke":
+		return h.handleLocalAgentRevocation(raw)
+	case "local-agent.regrant":
+		return h.handleLocalAgentRegrant(raw)
 	case "response":
 		if err=ValidateResponse(f);err!=nil{return err}
 		id:=String(f,"requestId")
@@ -504,7 +558,14 @@ func (h *Host) Run() error {
 	if err:=h.startSocket();err!=nil{return err}
 	go h.watchConnectionAuthorization()
 	if err:=h.startAIHTTP();err!=nil{return err}
-	if err:=h.sendChrome(MustEncode(map[string]any{"v":1,"kind":"hello","managedServicesVersion":ManagedServicesVersion,"workflowAiVersion":1,"localFilesVersion":FilesVersion,"localDevMultiVersion":1,"localDevAccessVersion":1,"localDevSourceVersion":LocalDevSourceVersion}));err!=nil{return err}
+	hello:=map[string]any{"v":1,"kind":"hello","managedServicesVersion":ManagedServicesVersion,"workflowAiVersion":1,"localFilesVersion":FilesVersion,"localDevMultiVersion":1,"localDevAccessVersion":1,"localDevSourceVersion":LocalDevSourceVersion}
+	if h.cfg.ConnectionID != "" {
+		hello["connectionId"]=h.cfg.ConnectionID
+		hello["localAgentVersion"]=localAgentVersion
+		hello["localAgentRegrantVersion"]=1
+		hello["localAgentInspectionVersion"]=1
+	}
+	if err:=h.sendChrome(MustEncode(hello));err!=nil{return err}
 	timer:=time.AfterFunc(handshakeTimeout,func(){
 		h.mu.Lock();ready:=h.ready;h.mu.Unlock()
 		if !ready{h.Close()}

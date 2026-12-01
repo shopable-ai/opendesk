@@ -56,16 +56,16 @@ async function run() {
     // Reuse only the fixtures, without registering their test suites. Wrap the
     // test adapters to use frozen resources and expose the registered callback.
     const { harness, codex, library } = loadFixture('codex-prompt-shortcuts.test.cjs', 'const model = harness();', source => {
-      source = replaceOnce(source, "const toolPath = path.resolve(__dirname, '../../examples/custom-ui/codex-prompt-shortcuts/tool.js');",
+      source = replaceOnce(source, "const toolPath = path.resolve(__dirname, '../../apps/codex-prompt-shortcuts/tool.js');",
         "const toolPath = path.join(resources, 'tool.js');");
       source = replaceOnce(source, "path.join(path.dirname(toolPath), 'message-demo.json')", 'demoFixture');
       source = replaceOnce(source, 'const panel = { spec, state,',
         'const panel = { spec, state, emitNative: (type, payload) => emit(listeners, type, payload),');
       return replaceOnce(source, '    useRealInsertion(){', '    setInput(input){context.Execution.input=input;},\n    useRealInsertion(){');
     }, '{ harness, codex, library }', { resources, demoFixture: path.join(root,
-      'examples/custom-ui/codex-prompt-shortcuts/message-demo.json') });
+      'apps/codex-prompt-shortcuts/message-demo.json') });
     const storageFixture = loadFixture('codex-prompt-storage.test.cjs', '\nconst code=value=>', source => {
-      source = replaceOnce(source, "const scripts=path.join(repo,'examples/custom-ui/codex-prompt-shortcuts');", 'const scripts=resources;');
+      source = replaceOnce(source, "const scripts=path.join(repo,'apps/codex-prompt-shortcuts');", 'const scripts=resources;');
       return replaceOnce(source, "const run=fs.mkdtempSync((fs.mkdirSync(path.join(repo,'.runtime/tests/codex-prompt-storage'),{recursive:true}),\n  path.join(repo,'.runtime/tests/codex-prompt-storage/node-')));", 'const run=fixtureRun;');
     }, 'fixture', { resources, fixtureRun });
 

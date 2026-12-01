@@ -23,7 +23,6 @@
           <div><h1 data-label="sourceTitle"></h1><p id="source-instruction" data-label="sourceHelp"></p></div>
         </div>
         <div class="input-row">
-          <label class="source-prefix" for="source-input" data-label="sourceLabel"></label>
           <input id="source-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="source-instruction" required>
           <button class="source-picker" type="button" id="pick-file"><i class="icon-folder" aria-hidden="true"></i></button>
         </div>
@@ -40,30 +39,49 @@
       </footer>
     </form>
 
+    <section id="marketplace" aria-labelledby="marketplace-heading" hidden>
+      <div class="stage-body">
+        <div class="stage-heading">
+          <span class="stage-icon" aria-hidden="true"><i class="icon-app"></i></span>
+          <div>
+            <h1 id="marketplace-heading" tabindex="-1" data-label="marketTitle"></h1>
+            <p id="marketplace-status" role="status"></p>
+            <p id="marketplace-message" role="alert"></p>
+          </div>
+        </div>
+      </div>
+      <footer class="window-footer">
+        <div class="actions">
+          <button class="button secondary" type="button" id="marketplace-cancel"></button>
+          <button class="button secondary" type="button" id="marketplace-manage" data-label="manageButton" hidden></button>
+          <button class="button primary" type="button" id="marketplace-retry" data-label="marketRetry" hidden></button>
+        </div>
+      </footer>
+    </section>
+
     <section id="review" aria-labelledby="review-heading" hidden>
       <div class="stage-body">
         <div class="stage-heading">
           <span class="stage-icon" aria-hidden="true"><i class="icon-app"></i></span>
-          <div><h1 id="review-heading" tabindex="-1" data-label="stepReview"></h1><p id="review-help" data-label="reviewHelp"></p></div>
+          <div><h1 id="review-heading" tabindex="-1" data-label="stepReview"></h1><p id="review-help" data-label="replaceHelp" hidden></p></div>
         </div>
-        <dl class="metadata">
-          <div><dt data-label="name"></dt><dd class="metadata-name" id="review-name"></dd></div>
-          <div><dt data-label="version"></dt><dd id="review-version"></dd></div>
-          <div><dt data-label="sourceLabel"></dt><dd id="review-source"></dd></div>
-          <div id="redirect-row" hidden><dt data-label="redirect"></dt><dd id="review-redirect"></dd></div>
-        </dl>
-        <button id="toggle-details" type="button" class="text-button" aria-expanded="false" aria-controls="review-details"></button>
-        <div id="review-details" hidden>
+        <div class="review-card">
           <dl class="metadata">
-            <div><dt id="review-full-label"></dt><dd id="review-full-source"></dd></div>
-            <div id="full-redirect-row" hidden><dt data-label="fullRedirect"></dt><dd id="review-full-redirect"></dd></div>
-            <div><dt data-label="appID"></dt><dd id="review-app-id"></dd></div>
+            <div><dt data-label="name"></dt><dd class="metadata-name" id="review-name"></dd></div>
+            <div id="installed-version-row" hidden><dt data-label="marketCurrent"></dt><dd id="installed-version"></dd></div>
+            <div><dt id="review-version-label" data-label="version"></dt><dd id="review-version"></dd></div>
+            <div><dt data-label="sourceLabel"></dt><dd id="review-source"></dd></div>
+            <div id="redirect-row" hidden><dt data-label="redirect"></dt><dd id="review-redirect"></dd></div>
+            <div id="full-source-row" data-review-detail><dt id="review-full-label"></dt><dd id="review-full-source"></dd></div>
+            <div id="full-redirect-row" data-review-detail hidden><dt data-label="fullRedirect"></dt><dd id="review-full-redirect"></dd></div>
+            <div id="app-id-row" data-review-detail><dt data-label="appID"></dt><dd id="review-app-id"></dd></div>
           </dl>
-          <p id="query-omitted" class="field-help" data-label="omitted" hidden></p>
+          <p id="query-omitted" data-review-detail data-label="omitted" hidden></p>
+          <button id="toggle-details" type="button" class="review-disclosure" aria-expanded="false" aria-controls="full-source-row full-redirect-row app-id-row query-omitted"></button>
         </div>
+        <p id="install-advice" class="field-help" data-label="advice"></p>
       </div>
       <footer class="window-footer">
-        <p class="notice neutral trust-advice" id="install-advice"><span class="notice-icon" aria-hidden="true">i</span><span data-label="advice"></span></p>
         <div class="footer-feedback">
           <p class="footer-status" id="install-status" role="status"></p>
           <p class="footer-status error-text" id="save-error" role="alert"></p>
@@ -90,12 +108,15 @@
           <p class="menu-path-help" id="tray-hint" data-label="trayHint"></p>
         </div>
         <p class="notice warning" id="refresh-hint" hidden><span class="notice-icon" aria-hidden="true">!</span><span data-label="refreshHint"></span></p>
+        <p class="field-help" id="reopen-app" data-label="reopenApp" hidden></p>
+        <p class="notice neutral" id="menu-refresh-status" role="status"></p>
         <p class="notice neutral" id="launch-status" role="status"></p>
         <p class="notice error" id="result-error" role="alert"></p>
       </div>
       <footer class="window-footer">
         <div class="actions">
           <button class="button secondary" type="button" id="done" data-label="done"></button>
+          <button class="button secondary" type="button" id="retry-menu" data-label="retryMenu" hidden></button>
           <button class="button primary" type="button" id="launch"><span id="launch-label"></span><span class="button-direction" aria-hidden="true">↗</span></button>
         </div>
       </footer>
@@ -133,6 +154,7 @@
       <footer class="window-footer">
         <div class="actions">
           <button class="button secondary" type="button" id="manage-done" data-label="manageClose"></button>
+          <button class="button secondary" type="button" id="manage-retry-menu" data-label="retryMenu" hidden></button>
           <button class="button primary" type="button" id="manage-install" data-label="manageInstall"></button>
         </div>
       </footer>

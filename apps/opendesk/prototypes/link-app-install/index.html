@@ -67,27 +67,25 @@
         <div id="review" hidden>
           <div class="stage-body">
             <div class="stage-heading">
-              <span class="stage-icon app-icon" aria-hidden="true"><img id="prompt-app-icon" src="../../../../examples/custom-ui/codex-prompt-shortcuts/assets/prompt-shortcuts-template.png" width="30" height="30" alt=""><i id="timer-app-icon" class="icon-clock" hidden></i></span>
-              <div><h3 tabindex="-1">核对应用</h3><p>确认应用名称、版本和来源后再安装。</p></div>
+              <span class="stage-icon app-icon" aria-hidden="true"><img id="prompt-app-icon" src="../../../../apps/codex-prompt-shortcuts/assets/prompt-shortcuts-template.png" width="30" height="30" alt=""><i id="timer-app-icon" class="icon-clock" hidden></i></span>
+              <div><h3 tabindex="-1">核对应用</h3></div>
             </div>
-            <dl class="metadata">
-              <div><dt>应用名称</dt><dd class="metadata-name" id="review-name"></dd></div>
-              <div><dt>版本</dt><dd id="review-version"></dd></div>
-              <div><dt>来源</dt><dd id="review-source"></dd></div>
-              <div id="redirect-row" hidden><dt>实际下载来源</dt><dd id="review-redirect"></dd></div>
-            </dl>
-            <button id="toggle-details" type="button" class="text-button" aria-expanded="false" aria-controls="review-details">查看来源详情和应用 ID</button>
-            <div id="review-details" hidden>
+            <div class="review-card">
               <dl class="metadata">
-                <div><dt id="review-full-label">来源域名与路径</dt><dd id="review-full-source"></dd></div>
-                <div id="full-redirect-row" hidden><dt>实际下载地址</dt><dd id="review-full-redirect"></dd></div>
-                <div><dt>应用 ID</dt><dd id="review-app-id"></dd></div>
+                <div><dt>应用名称</dt><dd class="metadata-name" id="review-name"></dd></div>
+                <div><dt>版本</dt><dd id="review-version"></dd></div>
+                <div><dt>来源</dt><dd id="review-source"></dd></div>
+                <div id="redirect-row" hidden><dt>实际下载来源</dt><dd id="review-redirect"></dd></div>
+                <div id="full-source-row" data-review-detail><dt id="review-full-label">来源域名与路径</dt><dd id="review-full-source"></dd></div>
+                <div id="full-redirect-row" data-review-detail hidden><dt>实际下载地址</dt><dd id="review-full-redirect"></dd></div>
+                <div id="app-id-row" data-review-detail><dt>应用 ID</dt><dd id="review-app-id"></dd></div>
               </dl>
-              <p id="query-omitted" class="field-help" hidden>来源地址已省略查询参数。</p>
+              <p id="query-omitted" data-review-detail hidden>来源地址已省略查询参数。</p>
+              <button id="toggle-details" type="button" class="review-disclosure" aria-expanded="false" aria-controls="full-source-row full-redirect-row app-id-row query-omitted" aria-label="查看来源详情和应用 ID" title="查看来源详情和应用 ID"></button>
             </div>
+            <p id="install-advice" class="field-help">打开后，应用会以当前用户的权限运行。</p>
           </div>
           <footer class="window-footer">
-            <p class="notice neutral trust-advice" id="install-advice"><span class="notice-icon" aria-hidden="true">i</span><span>安装会解包到本机并添加菜单入口。请确认你信任此来源。打开时，应用会使用你的用户权限运行。</span></p>
             <div class="footer-feedback">
               <p class="footer-status" id="install-status" role="status"></p>
               <p class="footer-status error-text" id="save-error" role="alert" hidden></p>
@@ -115,12 +113,13 @@
               </p>
               <p class="menu-path-help" id="menu-path-help" hidden>没看到图标？点击任务栏的「显示隐藏的图标」箭头。</p>
             </div>
-            <p class="notice warning" id="refresh-error" hidden><span class="notice-icon" aria-hidden="true">!</span><span>退出并重新打开 OpenDesk。若菜单仍未显示此应用，请到「菜单配置 → 管理本地应用」查看。</span></p>
+            <p class="notice warning" id="refresh-error" hidden><span class="notice-icon" aria-hidden="true">!</span><span>菜单未能更新。可以重试刷新，或直接打开应用。</span></p>
             <p class="notice" id="launch-status" role="status"></p>
           </div>
           <footer class="window-footer">
             <div class="actions">
               <button class="button secondary" type="button" id="done">完成</button>
+              <button class="button secondary" type="button" id="retry-menu" hidden>重试刷新菜单</button>
               <button class="button primary" type="button" id="launch"><span id="launch-label">打开应用</span><span class="button-direction" aria-hidden="true">↗</span></button>
             </div>
           </footer>
@@ -142,7 +141,7 @@
           <button type="button" data-scenario="unavailable" aria-pressed="false"><span class="scene-dot" aria-hidden="true"></span><span>来源读取失败<small>原地修改链接并重新检查</small></span></button>
           <button type="button" data-scenario="duplicate" aria-pressed="false"><span class="scene-dot" aria-hidden="true"></span><span>应用已安装<small>前往管理本地应用检查更新</small></span></button>
           <button type="button" data-scenario="save" aria-pressed="false"><span class="scene-dot" aria-hidden="true"></span><span>安装保存失败<small>保留核对信息并重试</small></span></button>
-          <button type="button" data-scenario="refresh" aria-pressed="false"><span class="scene-dot" aria-hidden="true"></span><span>菜单未刷新<small>已安装，提示重新打开 OpenDesk</small></span></button>
+          <button type="button" data-scenario="refresh" aria-pressed="false"><span class="scene-dot" aria-hidden="true"></span><span>菜单未刷新<small>已安装，可重试刷新菜单</small></span></button>
           <button type="button" data-scenario="launch" aria-pressed="false"><span class="scene-dot" aria-hidden="true"></span><span>首次打开失败<small>保留入口，可重试打开</small></span></button>
         </div>
         <p class="demo-note"><span class="notice-icon" aria-hidden="true">i</span>示例数据。此预览模拟检查、安装和打开。</p>

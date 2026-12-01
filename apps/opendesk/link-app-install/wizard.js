@@ -9,7 +9,7 @@
   const stepBar = wizard.querySelector('.steps');
   const steps = [...stepBar.children];
   const wizardStages = ['source', 'review', 'result'];
-  const panels = { source: element('source-form'), review: element('review'), result: element('result'), manage: element('manage') };
+  const panels = { source: element('source-form'), marketplace: element('marketplace'), review: element('review'), result: element('result'), manage: element('manage') };
   const manageList = element('manage-apps');
   let labels;
   let manageEnabled = false;
@@ -42,13 +42,16 @@
   }
 
   function setDetails(open) {
-    element('review-details').hidden = !open;
-    element('toggle-details').setAttribute('aria-expanded', String(open));
-    write('toggle-details', open ? labels.hideDetails : labels.details);
+    const toggle = element('toggle-details');
+    const action = open ? labels.hideDetails : labels.details;
+    toggle.closest('.review-card').toggleAttribute('data-details-open', open);
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.setAttribute('aria-label', action);
+    toggle.title = action;
   }
 
   function renderStage() {
-    const active = wizardStages.indexOf(state.stage);
+    const active = wizardStages.indexOf(state.stage === 'marketplace' ? 'review' : state.stage);
     stepBar.hidden = state.stage === 'manage';
     for (const [stage, panel] of Object.entries(panels)) panel.hidden = stage !== state.stage;
     steps.forEach((step, index) => {
@@ -60,9 +63,12 @@
   }
 
   function renderReview(review) {
-    write('review-help', review.replacesApp ? labels.replaceHelp : labels.reviewHelp);
+    element('review-help').hidden = !review.replacesApp;
     write('review-name', review.name);
     write('review-version', review.version);
+    write('review-version-label', review.previousVersion ? labels.marketNew : labels.version);
+    write('installed-version', review.previousVersion);
+    element('installed-version-row').hidden = !review.previousVersion;
     write('review-source', review.source);
     write('review-redirect', review.redirect);
     write('review-full-label', review.local ? labels.fullLocal : labels.fullSource);
@@ -75,9 +81,7 @@
   }
 
   function renderResult(review) {
-    const menuPending = state.menuPending;
-    const hideLaunch = Boolean(menuPending && !manageEnabled);
-    write('result-heading', menuPending ? labels.menuPending : (review.replacesApp ? labels.replaced : labels.installed));
+    write('result-heading', review.replacesApp ? labels.replaced : labels.installed);
     write('result-identity', [review.name, review.version].filter(Boolean).join(' · '));
     const route = element('menu-route-items');
     route.replaceChildren(route.firstElementChild);
@@ -94,13 +98,10 @@
       destination.append(chevron, name);
       route.append(document.createElement('wbr'), destination);
     }
-    write('result-icon', menuPending ? '!' : '✓');
-    element('result-icon').classList.toggle('warning-icon', Boolean(menuPending));
-    element('menu-path').hidden = Boolean(menuPending);
-    element('refresh-hint').hidden = !menuPending;
-    element('launch').hidden = hideLaunch;
-    element('done').classList.toggle('primary', hideLaunch);
-    element('done').classList.toggle('secondary', !hideLaunch);
+    write('result-icon', '✓');
+    element('menu-path').hidden = Boolean(state.menuPending);
+    element('refresh-hint').hidden = !state.menuPending;
+    element('reopen-app').hidden = !review.replacesApp;
   }
 
   function renderManage() {
@@ -131,7 +132,6 @@
     write('manage-summary', state.summary);
     write('manage-hint', state.hint);
     element('manage-hint').hidden = !state.hint;
-    write('manage-message', state.message);
   }
 
   function renderControls() {
@@ -149,6 +149,10 @@
     element('toggle-details').disabled = busy;
     element('done').disabled = busy;
     element('launch').disabled = busy || Boolean(state.launchRequested);
+    for (const id of ['retry-menu', 'manage-retry-menu']) {
+      element(id).hidden = !state.menuPending;
+      element(id).disabled = busy;
+    }
     element('manage-done').disabled = busy;
     element('manage-install').disabled = busy;
     panels.manage.setAttribute('aria-busy', String(busy && state.stage === 'manage'));
@@ -157,10 +161,17 @@
     }
     write('cancel-source', checking ? labels.stop : labels.cancel);
     write('source-status', checking ? labels.checking : '');
+    write('marketplace-cancel', checking ? labels.stop : labels.cancel);
+    write('marketplace-status', checking ? labels.checking : '');
+    element('marketplace-cancel').disabled = busy && pending !== 'check';
+    element('marketplace-retry').hidden = busy || !state.retryMarketplace;
+    element('marketplace-manage').hidden = busy || !state.canManage;
     write('install-status', pending === 'install' ? labels.installing : '');
     write('install', state.stage === 'review' && state.message ? labels.retryInstall : (state.review?.replacesApp ? labels.replace : labels.install));
     write('launch-label', result && state.message ? labels.retryLaunch : labels.launch);
     write('launch-status', pending === 'launch' ? labels.launching : (result && state.launchRequested ? labels.launchRequested : ''));
+    write('menu-refresh-status', result && pending === 'retryMenu' ? labels.refreshingMenu : '');
+    write('manage-message', pending === 'retryMenu' ? labels.refreshingMenu : state.message);
   }
 
   function start(action, payload = {}, appID = '') {
@@ -168,7 +179,7 @@
     pending = action;
     pendingRow = appID;
     renderControls();
-    if (action === 'check') element('cancel-source').focus();
+    if (action === 'check') element(state.stage === 'marketplace' ? 'marketplace-cancel' : 'cancel-source').focus();
     post({ action, ...payload });
   }
 
@@ -189,6 +200,7 @@
       const key = node.dataset.label;
       node.textContent = labels[key] ?? (key === 'manageButton' ? labels.manageTitle : '') ?? '';
     }
+    source.setAttribute('aria-label', labels.sourceLabel);
     picker.setAttribute('aria-label', labels.pick);
     picker.title = labels.pick;
     setDetails(false);
@@ -208,9 +220,13 @@
     pending = '';
     pendingRow = '';
     showSourceError(next.stage === 'source' ? next.message : '', next.stage === 'source' && next.invalidSource);
+    write('marketplace-message', next.stage === 'marketplace' ? next.message : '');
     write('save-error', next.stage === 'review' ? next.message : '');
     write('result-error', next.stage === 'result' ? next.message : '');
-    if (next.stage === 'review' && next.review) renderReview(next.review);
+    if (next.stage === 'review' && next.review) {
+      if (previousStage !== 'review') setDetails(false);
+      renderReview(next.review);
+    }
     if (next.stage === 'result' && next.review) renderResult(next.review);
     renderStage();
     if (next.stage === 'manage') renderManage();
@@ -219,15 +235,25 @@
     if (next.stage === 'source') {
       source.focus();
     }
+    if (next.stage === 'marketplace') {
+      if (next.checkMarketplace) start('check');
+      else element(next.retryMarketplace ? 'marketplace-retry' : 'marketplace-heading').focus();
+    }
     if (next.stage === 'review') {
       element(previousStage === 'review' && next.message ? 'install' : 'review-heading').focus();
     }
     if (next.stage === 'result') {
-      if (next.launchRequested) element('done').focus();
-      else if ((operation === 'launch' || previouslyRequested) && next.message && !element('launch').hidden) element('launch').focus();
+      if (operation === 'retryMenu' && next.menuPending) element('retry-menu').focus();
+      else if (operation === 'retryMenu') element('result-heading').focus();
+      else if (next.launchRequested) element('done').focus();
+      else if ((operation === 'launch' || previouslyRequested) && next.message) element('launch').focus();
       else element('result-heading').focus();
     }
     if (next.stage === 'manage') {
+      if (operation === 'retryMenu' && next.menuPending) {
+        element('manage-retry-menu').focus();
+        return;
+      }
       const row = [...manageList.children].find((item) => item.dataset.appId === appID);
       const actions = row?.querySelectorAll('[data-action]:enabled') ?? [];
       const button = [...actions].find(({dataset}) => dataset.action === operation ||
@@ -259,17 +285,28 @@
   source.addEventListener('input', () => showSourceError('', false));
   picker.addEventListener('click', () => start('pick'));
   element('cancel-source').addEventListener('click', closeOrStop);
-  element('toggle-details').addEventListener('click', () => setDetails(element('review-details').hidden));
+  element('marketplace-cancel').addEventListener('click', closeOrStop);
+  element('marketplace-manage').addEventListener('click', () => start('manage'));
+  element('marketplace-retry').addEventListener('click', () => {
+    write('marketplace-message', '');
+    start('check');
+  });
+  element('toggle-details').addEventListener('click', ({ currentTarget }) => {
+    setDetails(currentTarget.getAttribute('aria-expanded') !== 'true');
+    currentTarget.scrollIntoView({ block: 'nearest' });
+  });
   for (const action of ['back', 'install', 'launch']) {
     element(action).addEventListener('click', () => {
       if (action === 'install') write('save-error', '');
       if (action === 'launch') write('result-error', '');
-      start(action);
+      start(action, action === 'install' && state.reviewToken ? { source: state.reviewToken } : {});
     });
   }
   element('done').addEventListener('click', () => start('close'));
+  element('retry-menu').addEventListener('click', () => start('retryMenu'));
   element('source-manage').addEventListener('click', () => start('manage'));
   element('manage-done').addEventListener('click', () => start('close'));
+  element('manage-retry-menu').addEventListener('click', () => start('retryMenu'));
   element('manage-install').addEventListener('click', () => start('source'));
   manageList.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-action]');

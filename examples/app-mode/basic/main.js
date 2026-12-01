@@ -55,4 +55,35 @@ automation.app.onAction(async event => {
 });
 
 await panel.show();
+const automationAPI = automation.app.automation;
+if (automationAPI?.available) {
+  let count = 0;
+  const counterResult = {
+    type: 'object', properties: { count: { type: 'integer', minimum: 0 } },
+    required: ['count'], additionalProperties: false,
+  };
+  automationAPI.register({
+    libraryPath: Execution.scriptDir,
+    operations: [
+      {
+        name: 'sample.counter.read', version: 1, scopes: ['metadata.read'],
+        inputSchema: { type: 'object', additionalProperties: false }, outputSchema: counterResult,
+        handler: () => ({ count }),
+      },
+      {
+        name: 'sample.counter.add', version: 1, scopes: ['config.write'],
+        inputSchema: {
+          type: 'object', properties: { delta: { type: 'integer', minimum: 1, maximum: 10 } },
+          required: ['delta'], additionalProperties: false,
+        },
+        outputSchema: counterResult,
+        async handler({ delta }, invocation) {
+          const updated = invocation.commit(() => { count += delta; return count; });
+          await panel.control('status').update({ text: 'Counter: ' + updated });
+          return { count: updated };
+        },
+      },
+    ],
+  });
+}
 console.log('APP_MODE_READY=' + JSON.stringify({ executionId: Execution.id, packageId: capabilities.packageId }));

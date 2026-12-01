@@ -9,11 +9,13 @@ import (
 
 const productSupportActionPrefix = "opendesk.support."
 
-// WithProductSupportMenu attaches validated product configuration to the
+// WithOfficialProductMenu attaches validated product configuration to the
 // runtime manifest so startup and locale refresh compose the same native menu.
-func (m Manifest) WithProductSupportMenu(items []officialconfig.SupportMenuItem) Manifest {
+func (m Manifest) WithOfficialProductMenu(config officialconfig.Config) Manifest {
 	if IsOpenDeskProduct(m) {
-		m.productSupportMenu = slices.Clone(items)
+		m.productSupportMenu = slices.Clone(config.SupportMenu)
+		marketplace := config.Actions["marketplace"]
+		m.productMarketplace = marketplace.Visible && marketplace.URL != ""
 	}
 	return m
 }

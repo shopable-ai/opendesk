@@ -130,7 +130,7 @@ returns to the owned OpenCode process. Keep an independent toolbar `placement`
 receipt and window screenshot for each observation. This helper does not drag
 the toolbar or enter text. If an action times out after dispatch, re-observe
 the front PID and window state before deciding what to do next. See the
-[real window record](../../../../docs/quality/opendesk-prompt-shortcuts-macos-window-followup.md).
+[real window record](../../../../apps/codex-prompt-shortcuts/docs/HISTORY.zh-CN.md#跟随拖动与内置菜单).
 
 To collect a before/after focus timeline without sending input, build the
 separate sampler in the same evidence directory:
@@ -197,7 +197,7 @@ RUN/TRIAL.json` for exact draft comparison. A witnessed click with an empty or
 partial draft exits with an error; keep the evidence and do not replay it. A
 passing comparison alone does not prove native co-visibility or absence of
 submission. See the
-[menu and draft record](../../../../docs/quality/opendesk-prompt-shortcuts-opencode-menu-draft.md).
+[menu and draft record](../../../../apps/codex-prompt-shortcuts/docs/HISTORY.zh-CN.md#opencode-空稿与单次真实按钮样本).
 
 ### Prompt toolbar focus and window order
 
@@ -224,4 +224,4 @@ already occurred and the probe stops, keep the evidence and do not replay it
 in the same run. Each run records hashes, launch logs, and `click-samples.csv`
 under `.runtime/tests/prompt-shortcuts-focus/live-focus.*`. For visual
 acceptance, also review before and after window captures. See the
-[focus regression record](../../../../docs/quality/opendesk-prompt-shortcuts-focus-regression.md).
+[focus regression record](../../../../apps/codex-prompt-shortcuts/docs/HISTORY.zh-CN.md#跟随拖动与内置菜单).

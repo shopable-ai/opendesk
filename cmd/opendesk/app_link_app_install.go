@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,14 +44,15 @@ func linkInstallLabels() map[string]string {
 		"omitted":           "Query parameters are omitted from the displayed addresses.",
 		"details":           "Show source details and app ID",
 		"hideDetails":       "Hide source details",
-		"advice":            "Installing extracts the app and adds a menu entry. Make sure you trust the source. The app will run with your user permissions when opened.",
+		"advice":            "When opened, the app runs with your user permissions.",
 		"back":              "Back",
 		"install":           "Install App",
 		"installing":        "Installing and updating the menu…",
 		"retryInstall":      "Retry Installation",
 		"installed":         "App Installed",
-		"menuPending":       "App Installed, Menu Refresh Pending",
-		"refreshHint":       "Quit and reopen OpenDesk. If the app still does not appear, check %s → %s.",
+		"refreshHint":       "The menu could not update. Retry the refresh or open the app here.",
+		"retryMenu":         "Retry Menu Refresh",
+		"refreshingMenu":    "Refreshing the menu…",
 		"menuPath":          "Open from the menu next time",
 		"menuOriginMac":     "OpenDesk icon in the menu bar",
 		"menuOriginWindows": "OpenDesk icon in the system tray",
@@ -65,7 +67,6 @@ func linkInstallLabels() map[string]string {
 	for key, fallback := range labels {
 		labels[key] = linkText("wizard."+key, fallback)
 	}
-	labels["refreshHint"] = fmt.Sprintf(labels["refreshHint"], linkText("configuration", "Local Apps"), linkText("manage", "Manage Local Apps"))
 	labels["menuOrigin"] = labels["menuOriginMac"]
 	if runtime.GOOS == "windows" {
 		labels["menuOrigin"] = labels["menuOriginWindows"]
@@ -90,16 +91,21 @@ func configureLinkAppManagerLabels(labels map[string]string) {
 		"manageRemove":  "Remove…",
 		"manageClose":   "Close",
 		"replace":       "Replace App",
-		"replaceHelp":   "Review the selected package to replace the installed app. Its data will be kept.",
+		"replaceHelp":   "Replacing the app keeps its data.",
 		"replaced":      "App Replaced",
+		"reopenApp":     "If the previous version is still running, close that app before opening the new version.",
+		"marketTitle":   "Check Marketplace App",
+		"marketRetry":   "Check Again",
+		"marketBack":    "Review paused. Check again or return to the Marketplace.",
+		"marketCurrent": "Installed version",
+		"marketNew":     "Selected version",
 	} {
 		labels[key] = linkText("wizard."+key, fallback)
 	}
 	labels["title"] = linkText("wizard.managedInstallTitle", "Install App")
 	labels["sourceTitle"] = labels["title"]
 	labels["install"] = labels["title"]
-	labels["manageButton"] = linkText("manageApps", "Manage Apps…")
-	labels["refreshHint"] = linkText("wizard.managedRefreshHint", "You can open the app now. Quit and reopen OpenDesk to refresh its menu.")
+	labels["manageButton"] = linkText("wizard.manageButton", "Manage Apps…")
 }
 
 func (c *productLinkAppController) sourceState(ctx context.Context) appshell.LinkAppInstallState {
@@ -118,8 +124,13 @@ func (c *productLinkAppController) managerState(ctx context.Context, message str
 	state := appshell.LinkAppInstallState{Stage: "manage", Message: message}
 	entries, items, err := c.readEntries(ctx)
 	if err != nil {
+		state.MenuPending = true
 		state.Message = linkText("storageUnavailable", "Local app storage could not be opened.")
 		return state
+	}
+	state.MenuPending = !slices.Equal(items, c.published)
+	if state.MenuPending && state.Message == "" {
+		state.Message = linkText("refreshFailed", "The menu could not update.")
 	}
 	labels := appshell.ProductLinkAppMenuLabels(items)
 	positions := make(map[string]int, len(c.published))
@@ -154,6 +165,15 @@ func (c *productLinkAppController) managerState(ctx context.Context, message str
 }
 
 func (c *productLinkAppController) handleManagerAction(ctx context.Context, action appshell.LinkAppInstallAction) appshell.LinkAppInstallState {
+	if action.Type == "retryMenu" {
+		message := ""
+		if c.refreshMenu(ctx) != nil {
+			message = linkText("refreshFailed", "The menu could not update.")
+		}
+		state := c.managerState(ctx, message)
+		state.MenuPending = state.MenuPending || message != ""
+		return state
+	}
 	entry, found := c.entry(action.Source)
 	if !found {
 		return c.managerState(ctx, linkText("wizard.manageChanged", "This entry changed. Select the app again."))
@@ -166,16 +186,70 @@ func (c *productLinkAppController) handleManagerAction(ctx context.Context, acti
 		return c.managerState(ctx, message)
 	}
 	message, changed := c.change(ctx, action.Type, entry)
-	if changed && c.refreshMenu(ctx) != nil {
-		message = linkText("refreshFailed", "The change was saved. Quit and reopen OpenDesk to refresh the menu.")
+	refreshFailed := changed && c.refreshMenu(ctx) != nil
+	if refreshFailed {
+		message = linkText("refreshFailed", "The menu could not update.")
 	} else if changed && action.Type == "remove" {
 		message = fmt.Sprintf(linkText("wizard.manageRemoved", "Removed %s."), entry.Current.Name)
 	}
-	return c.managerState(ctx, message)
+	state := c.managerState(ctx, message)
+	state.MenuPending = state.MenuPending || refreshFailed
+	return state
 }
 
-func (c *productLinkAppController) install(manage bool) {
-	wizard := linkAppInstall{controller: c, state: appshell.LinkAppInstallState{Stage: "source"}}
+func (c *productLinkAppController) requestMiniInstall(intent miniAppIntent) {
+	if c.ctx.Err() != nil {
+		return
+	}
+	log.Printf("[MINI_APP_MARKETPLACE] requested appId=%s releaseId=%s", intent.AppID, intent.ReleaseID)
+	if c.store == nil {
+		go c.notice(linkText("storageUnavailable", "Local app storage could not be opened."))
+		return
+	}
+	c.openInstaller(false, intent)
+}
+
+func (c *productLinkAppController) openInstaller(manage bool, intent miniAppIntent) {
+	c.installerMu.Lock()
+	defer c.installerMu.Unlock()
+	if c.installerRequests != nil {
+		if intent.AppID == "" {
+			return
+		}
+		if intent != c.latestIntent {
+			// Only the latest distinct selection needs review.
+			select {
+			case <-c.installerRequests:
+			default:
+			}
+			c.installerRequests <- appshell.LinkAppInstallAction{Type: "marketplace", Source: intent.AppID, ReleaseID: intent.ReleaseID}
+			c.latestIntent = intent
+		} else {
+			select {
+			case c.installerRequests <- appshell.LinkAppInstallAction{Type: "marketplace-focus"}:
+			default:
+			}
+		}
+		return
+	}
+	if !c.dialog.TryLock() {
+		return
+	}
+	requests := make(chan appshell.LinkAppInstallAction, 1)
+	c.installerRequests, c.latestIntent = requests, intent
+	go func() {
+		defer func() {
+			c.installerMu.Lock()
+			defer c.installerMu.Unlock()
+			c.installerRequests, c.latestIntent = nil, miniAppIntent{}
+			c.dialog.Unlock()
+		}()
+		c.install(manage, intent, requests)
+	}()
+}
+
+func (c *productLinkAppController) install(manage bool, intent miniAppIntent, requests <-chan appshell.LinkAppInstallAction) {
+	wizard := linkAppInstall{controller: c, intent: intent, state: appshell.LinkAppInstallState{Stage: "source"}}
 	labels := linkInstallLabels()
 	if c.managed() {
 		configureLinkAppManagerLabels(labels)
@@ -184,7 +258,7 @@ func (c *productLinkAppController) install(manage bool) {
 		}
 	}
 	defer wizard.discardCandidate()
-	if err := appshell.RunLinkAppInstaller(c.ctx, labels, opendeskproduct.LinkAppInstallHTML(), wizard.handle); err != nil && c.ctx.Err() == nil {
+	if err := appshell.RunLinkAppInstaller(c.ctx, labels, opendeskproduct.LinkAppInstallHTML(), requests, wizard.handle); err != nil && c.ctx.Err() == nil {
 		log.Printf("[LINK_APPS] Installer window: %v", err)
 		c.notice(linkText("wizard.windowFailed", "Could not open the app installation window."))
 	}
@@ -193,6 +267,7 @@ func (c *productLinkAppController) install(manage bool) {
 type linkAppInstall struct {
 	controller *productLinkAppController
 	state      appshell.LinkAppInstallState
+	intent     miniAppIntent
 	candidate  *linkapp.Candidate
 	installed  linkapp.Entry
 }
@@ -204,12 +279,38 @@ func (w *linkAppInstall) discardCandidate() {
 	}
 }
 
+func (w *linkAppInstall) refreshResultMenu(ctx context.Context) {
+	c := w.controller
+	if c.refreshMenu(ctx) != nil {
+		return
+	}
+	key := w.installed.Current.Key
+	if c.managed() {
+		w.state.MenuPath = appshell.ProductLinkAppMenuPath(c.published, key)
+		w.state.MenuPending = len(w.state.MenuPath) == 0
+	} else {
+		w.state.MenuLabel = appshell.ProductLinkAppTopLevelLabels(c.published)[key]
+		w.state.MenuPending = w.state.MenuLabel == ""
+	}
+}
+
 func (w *linkAppInstall) handle(ctx context.Context, action appshell.LinkAppInstallAction) appshell.LinkAppInstallState {
 	if ctx.Err() != nil {
 		return w.state
 	}
 	c := w.controller
 	switch {
+	case action.Type == "marketplace" || (action.Type == "ready" && w.intent.AppID != ""):
+		w.discardCandidate()
+		if action.Type == "marketplace" {
+			w.intent = miniAppIntent{AppID: action.Source, ReleaseID: action.ReleaseID}
+		}
+		w.state = appshell.LinkAppInstallState{Stage: "marketplace", CheckMarketplace: true}
+	case action.Type == "check" && w.state.Stage == "marketplace":
+		w.prepareMarketplace(ctx)
+	case action.Type == "manage" && w.state.Stage == "marketplace" && w.state.CanManage:
+		w.intent = miniAppIntent{}
+		w.state = c.managerState(ctx, "")
 	case c.managed() && action.Type == "ready":
 		if w.state.Stage == "manage" {
 			w.state = c.managerState(ctx, "")
@@ -246,16 +347,28 @@ func (w *linkAppInstall) handle(ctx context.Context, action appshell.LinkAppInst
 		w.state.Review.ReplacesApp = candidate.ReplacesApp()
 	case action.Type == "back" && w.state.Stage == "review":
 		w.discardCandidate()
+		if w.intent.AppID != "" {
+			w.state = appshell.LinkAppInstallState{Stage: "marketplace", RetryMarketplace: true,
+				Message: linkText("wizard.marketBack", "Review paused. Check again or return to the Marketplace.")}
+			break
+		}
 		w.state = appshell.LinkAppInstallState{Stage: "source"}
 		if c.managed() {
 			w.state = c.sourceState(ctx)
 		}
 	case action.Type == "install" && w.state.Stage == "review":
+		if w.intent.AppID != "" && action.Source != w.candidate.Entry().Current.Key {
+			break // An install click for a superseded review must not commit a different ZIP.
+		}
 		if err := c.store.Confirm(ctx, w.candidate); err != nil {
 			w.state.Message = linkText("wizard.retrySave", "Could not save the installation. Check the available disk space and retry.")
 			if c.managed() && errors.Is(err, linkapp.ErrChanged) {
 				w.discardCandidate()
-				w.state = c.sourceState(ctx)
+				if w.intent.AppID != "" {
+					w.state = appshell.LinkAppInstallState{Stage: "marketplace", RetryMarketplace: true}
+				} else {
+					w.state = c.sourceState(ctx)
+				}
 				w.state.Message = linkText("wizard.reviewChanged", "The app registrations changed. Review the package again.")
 			} else if errors.Is(err, linkapp.ErrAlreadyInstalled) || errors.Is(err, linkapp.ErrMenuFull) {
 				w.sourceError("", err)
@@ -266,17 +379,13 @@ func (w *linkAppInstall) handle(ctx context.Context, action appshell.LinkAppInst
 		w.discardCandidate()
 		c.pruneReleases(ctx)
 		w.state = appshell.LinkAppInstallState{Stage: "result", Review: w.state.Review, MenuPending: true}
-		if c.refreshMenu(ctx) == nil {
-			key := w.installed.Current.Key
-			if c.managed() {
-				w.state.MenuPath = appshell.ProductLinkAppMenuPath(c.published, key)
-				w.state.MenuPending = len(w.state.MenuPath) == 0
-			} else {
-				w.state.MenuLabel = appshell.ProductLinkAppMenuLabels(c.published)[key]
-				w.state.MenuPending = w.state.MenuLabel == ""
-			}
+		w.refreshResultMenu(ctx)
+		if w.intent.AppID != "" {
+			log.Printf("[MINI_APP_MARKETPLACE] installed appId=%s releaseId=%s version=%s menuPending=%t", w.intent.AppID, w.intent.ReleaseID, w.installed.Current.Version, w.state.MenuPending)
 		}
-	case action.Type == "launch" && w.state.Stage == "result" && (c.managed() || !w.state.MenuPending) && !w.state.LaunchRequested:
+	case action.Type == "retryMenu" && w.state.Stage == "result" && w.state.MenuPending:
+		w.refreshResultMenu(ctx)
+	case action.Type == "launch" && w.state.Stage == "result" && !w.state.LaunchRequested:
 		w.state.Message = ""
 		exit, err := c.requestFirstOpen(ctx, w.installed)
 		w.state.LaunchExit, w.state.LaunchRequested = exit, err == nil
@@ -287,6 +396,50 @@ func (w *linkAppInstall) handle(ctx context.Context, action appshell.LinkAppInst
 		w.openFailed()
 	}
 	return w.state
+}
+
+func (w *linkAppInstall) prepareMarketplace(ctx context.Context) {
+	w.state = appshell.LinkAppInstallState{Stage: "marketplace"}
+	candidate, err := w.controller.miniCatalog.prepare(ctx, w.controller.store, w.intent)
+	if ctx.Err() != nil {
+		if candidate != nil {
+			candidate.Close()
+		}
+		w.state.RetryMarketplace = true
+		w.state.Message = linkText("wizard.marketBack", "Review paused. Check again or return to the Marketplace.")
+		return
+	}
+	if err != nil {
+		code := "download"
+		switch {
+		case errors.Is(err, linkapp.ErrAlreadyInstalled):
+			code = "already-installed"
+			w.state.CanManage = true
+			w.state.Message = linkText("wizard.marketAlready", "This version is already installed. Open it from Manage Apps.")
+		case errors.Is(err, linkapp.ErrMarketplaceMismatch):
+			code = "package-mismatch"
+			w.state.Message = linkText("wizard.marketMismatch", "The ZIP did not match the selected release. Return to the Marketplace and choose the release again.")
+		case errors.Is(err, errMiniReleaseUnavailable):
+			code = "unavailable"
+			w.state.Message = linkText("wizard.marketUnavailable", "This release is unavailable in OpenDesk. Return to the Marketplace and choose another release.")
+		case errors.Is(err, linkapp.ErrMenuFull):
+			code = "storage-full"
+			w.state.CanManage = true
+			w.state.Message = linkText("wizard.newAppFull", "Remove an app from Manage Apps to make room for this app.")
+		default:
+			w.state.RetryMarketplace = true
+			w.state.Message = linkText("wizard.marketDownload", "OpenDesk could not download or read the ZIP. Check the connection and try again.")
+		}
+		log.Printf("[MINI_APP_MARKETPLACE] %s appId=%s releaseId=%s", code, w.intent.AppID, w.intent.ReleaseID)
+		return
+	}
+	w.candidate = candidate
+	entry := candidate.Entry()
+	review := linkInstallReview(entry)
+	review.ReplacesApp = candidate.ReplacesApp()
+	review.PreviousVersion = candidate.PreviousVersion()
+	w.state = appshell.LinkAppInstallState{Stage: "review", Review: review, ReviewToken: entry.Current.Key}
+	log.Printf("[MINI_APP_MARKETPLACE] review appId=%s releaseId=%s version=%s replaces=%t", w.intent.AppID, w.intent.ReleaseID, entry.Current.Version, review.ReplacesApp)
 }
 
 func (w *linkAppInstall) sourceError(source string, err error) {

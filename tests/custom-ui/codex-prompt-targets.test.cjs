@@ -6,7 +6,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const source=fs.readFileSync(path.resolve(__dirname,
-  '../../examples/custom-ui/codex-prompt-shortcuts/targets.js'),'utf8');
+  '../../apps/codex-prompt-shortcuts/targets.js'),'utf8');
 function load(){
   const context=vm.createContext({});
   vm.runInContext(source,context);

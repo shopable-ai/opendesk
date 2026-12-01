@@ -1,0 +1,1211 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>OpenDesk · 提示词管理</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --canvas: #f3f5fa;
+      --surface: #ffffff;
+      --side: #f8f9fc;
+      --hover: #eef1f7;
+      --line: #dde3ed;
+      --field-line: #818ea2;
+      --text: #182439;
+      --muted: #4f5f76;
+      --primary: #2452c3;
+      --primary-hover: #183e9e;
+      --on-primary: #ffffff;
+      --focus: #2452c3;
+      --selected: #e8efff;
+      --selected-text: #1d439f;
+      --danger: #a32c42;
+      --danger-soft: #fff0f2;
+      --notice: #805014;
+      --ready: #246444;
+      --ready-soft: #e7f2ea;
+      --attention-soft: #fbefd9;
+      --shadow: 0 4px 16px #233c6010;
+      background: var(--canvas);
+      color: var(--text);
+      font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #151922;
+        --surface: #202633;
+        --side: #1c222e;
+        --hover: #2b3548;
+        --line: #353f52;
+        --field-line: #75839a;
+        --text: #f1f4fb;
+        --muted: #adb9cf;
+        --primary: #a9c2ff;
+        --primary-hover: #c7d7ff;
+        --on-primary: #132550;
+        --focus: #a9c2ff;
+        --selected: #2a3c64;
+        --selected-text: #dce6ff;
+        --danger: #ffacb9;
+        --danger-soft: #432731;
+        --notice: #ffd09a;
+        --ready: #ade0bc;
+        --ready-soft: #263d34;
+        --attention-soft: #493a2a;
+        --shadow: 0 4px 16px #0002;
+      }
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body, h1, h2, h3, p { margin: 0; }
+    main { --gutter: 24px; max-width: 64rem; margin-inline: auto; height: 100vh; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+    .manager-content { display: grid; align-content: start; gap: 16px; padding: 24px var(--gutter) 16px; overflow-y: auto; scroll-padding-block: 8px; }
+    h1 { font-size: 26px; line-height: 1.25; }
+    h2 { font-size: 16px; line-height: 1.4; }
+    h3 { font-size: 14px; }
+    .muted { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+    .lead { margin-top: 5px; }
+    .heading, .field-heading, .list-heading, .editor-heading, .list-tools, .bottom, .dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    button, input, textarea { font: inherit; color: inherit; }
+    button {
+      min-height: 36px;
+      padding: 6px 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface);
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button:enabled:hover { background: var(--hover); }
+    button:disabled { opacity: .48; cursor: default; }
+    :focus-visible, .bottom button:focus { outline: 2px solid var(--focus); outline-offset: 3px; }
+    label { font-weight: 650; }
+    input[type="text"], textarea {
+      display: block;
+      width: 100%;
+      padding: 8px 11px;
+      border: 1px solid var(--field-line);
+      border-radius: 8px;
+      background: var(--surface);
+    }
+    textarea { min-height: 13.5rem; height: 100%; resize: vertical; line-height: 1.7; }
+    textarea::placeholder { color: var(--muted); opacity: 1; }
+    [aria-invalid="true"] { border-color: var(--danger) !important; }
+    .with-icon { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
+    .workspace {
+      display: grid;
+      grid-template-columns: clamp(220px, 37%, 304px) minmax(0, 1fr);
+      min-height: 450px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    .sidebar { display: flex; flex-direction: column; min-width: 0; padding: 15px 12px 12px; gap: 10px; border-inline-end: 1px solid var(--line); border-radius: 13px 0 0 13px; background: var(--side); }
+    .list-heading { padding-inline: 4px 0; }
+    #new { color: var(--selected-text); padding-inline: 9px; }
+    #listRows { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; min-width: 0; }
+    #listRows button {
+      display: flex;
+      align-items: center;
+      width: 100%;
+      min-width: 0;
+      min-height: 42px;
+      padding: 6px 8px;
+      text-align: start;
+      font-weight: 400;
+      white-space: nowrap;
+      border-color: transparent;
+      background: transparent;
+    }
+    #listRows button:enabled:hover { background: var(--hover); }
+    #listRows button[aria-pressed="true"] { background: var(--selected); color: var(--selected-text); box-shadow: inset 3px 0 var(--focus); }
+    #listRows button[aria-pressed="true"]:hover { background: var(--selected); }
+    .row-prefix { display: flex; flex: none; max-width: 40%; }
+    .row-shortcut, .row-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .row-title { flex: 1; }
+    #listRows button[data-inactive="true"] .row-title { text-decoration: line-through; }
+    #emptyList { padding: 11px 4px; }
+    .list-tools { padding-top: 9px; border-top: 1px solid var(--line); gap: 5px; }
+    .icon-group { display: flex; flex: none; align-items: center; gap: 4px; }
+    .icon-button { display: inline-grid; place-items: center; width: 36px; min-height: 36px; padding: 0; color: var(--muted); }
+    .button-icon { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+    .editor { min-width: 0; display: flex; flex-direction: column; gap: 15px; padding: 17px 19px; }
+    .editor-heading { min-height: 36px; }
+    #selection { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .editor-heading > div:first-child { min-width: 0; }
+    .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 10px 13px; }
+    .meta-field {
+      display: grid;
+      grid-template-columns: 6.2em minmax(0, 1fr);
+      border: 1px solid var(--field-line);
+      border-radius: 8px;
+    }
+    .meta-field label {
+      display: flex;
+      align-items: center;
+      padding-inline: 10px;
+      border-inline-end: 1px solid var(--line);
+      border-radius: 7px 0 0 7px;
+      background: var(--side);
+      color: var(--muted);
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    .meta-field label[for="label"] { background: var(--selected); color: var(--selected-text); }
+    .meta-field input { min-width: 0; border: 0; border-radius: 0 7px 7px 0; }
+    .meta-field input::placeholder { color: var(--muted); opacity: 1; }
+    .meta-field input:focus-visible { outline: none; }
+    .meta-field:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 3px; }
+    .meta-field:has([aria-invalid="true"]) { border-color: var(--danger); }
+    .required { margin-inline-start: 4px; color: var(--danger); }
+    .body-editor { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+    .field-heading { margin-bottom: 5px; }
+    #bodyLength { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .editor-meta { justify-content: space-between; }
+    .check { display: inline-flex; align-items: center; min-height: 36px; gap: 8px; cursor: pointer; }
+    #enabled { width: 16px; height: 16px; margin: 0; accent-color: var(--primary); }
+    #dirty { color: var(--notice); }
+    #dirty:empty, #optionsStatus:empty { display: none; }
+    #delete { color: var(--danger); }
+    #delete:enabled:hover { background: var(--danger-soft); }
+    .bottom {
+      position: relative;
+      padding: 10px var(--gutter) 13px;
+      border-top: 1px solid var(--line);
+      background: var(--canvas);
+    }
+    #status { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+    #status[data-validation] {
+      position: absolute;
+      z-index: 1;
+      inset-inline-end: var(--gutter);
+      bottom: calc(100% + 8px);
+      max-width: calc(100% - 2 * var(--gutter));
+      padding: 8px 12px;
+      border: 1px solid var(--danger);
+      border-radius: 8px;
+      background: var(--danger-soft);
+      color: var(--danger);
+      box-shadow: var(--shadow);
+      pointer-events: none;
+    }
+    .bottom .actions { flex: none; margin-inline-start: auto; flex-wrap: nowrap; }
+    .bottom button { min-height: 40px; min-width: 76px; }
+    #reopenPreview { position: fixed; inset-inline-end: 24px; inset-block-end: 12px; }
+    .primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+    .primary:enabled:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+    dialog {
+      width: min(34rem, calc(100% - 24px));
+      max-height: calc(100% - 24px);
+      padding: 17px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 12px 48px #10182833;
+      overflow-wrap: anywhere;
+    }
+    dialog::backdrop { background: #10182870; }
+    .settings-section { padding-top: 13px; margin-top: 13px; border-top: 1px solid var(--line); }
+    .settings-section > :is(h3, p, input) + * { margin-top: 7px; }
+    .settings-section details, details.settings-section { min-width: 0; }
+    summary { min-height: 36px; cursor: pointer; font-weight: 650; padding-block: 7px; }
+    .settings-group { margin: 9px 0 5px; display: grid; gap: 9px; }
+    .notice { padding: 9px 12px; margin-top: 7px; border-inline-start: 3px solid var(--focus); background: var(--side); }
+    .notice p { margin-top: 4px; white-space: pre-wrap; }
+    #optionsDialog { width: min(31rem, calc(100% - 24px)); padding: clamp(16px, 4.6vw, 26px); }
+    #optionsHeading { font-size: 23px; letter-spacing: -.025em; }
+    #optionsDone { border-color: transparent; background: var(--side); font-size: 21px; font-weight: 400; line-height: 1; }
+    #optionsDone:enabled:hover { background: var(--hover); }
+    .automation-card {
+      margin-top: 18px;
+      padding: clamp(13px, 4vw, 17px);
+      display: grid;
+      gap: 8px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--side);
+    }
+    .automation-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+    .automation-heading h3, #backupHeading { font-size: 15px; }
+    .automation-state {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 9px;
+      border-radius: 20px;
+      background: var(--hover);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 650;
+    }
+    .automation-state::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .automation-card[data-state="enabled"] .automation-state { background: var(--ready-soft); color: var(--ready); }
+    .automation-card:is([data-state="denied"], [data-state="revoked"], [data-state="insertion-blocked"]) .automation-state { background: var(--attention-soft); color: var(--notice); }
+    .settings-copy { color: var(--muted); font-size: 13px; line-height: 1.65; }
+    .permission-actions { margin-top: 3px; }
+    #backupTools { display: grid; gap: 8px; margin-top: 18px; }
+    .settings-form { display: grid; gap: 7px; padding-top: 5px; }
+    .settings-form label { font-size: 13px; }
+    #backup::placeholder { color: var(--muted); opacity: 1; }
+    #backup:focus { border-color: var(--focus); }
+    #import:disabled { background: var(--hover); border-color: var(--line); color: var(--muted); opacity: 1; }
+    .settings-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; border-top: 1px solid var(--line); margin-top: 19px; padding-top: 9px; }
+    .settings-footer summary { color: var(--muted); font-size: 13px; }
+    .settings-footer summary:hover { color: var(--text); }
+    .settings-footer details[open] { flex-basis: 100%; }
+    .recovery-actions { display: grid; justify-items: start; gap: 8px; padding-bottom: 8px; }
+    .text-button { border-color: transparent; background: transparent; color: var(--muted); font-size: 13px; }
+    #quit { margin-inline-start: auto; }
+    #quit:enabled:hover { background: var(--danger-soft); color: var(--danger); }
+    #optionsStatus { margin-top: 12px; padding: 9px 11px; border-radius: 8px; background: var(--side); color: var(--text); }
+    #quitDialog > * + *, #previewConfirm > * + * { margin-top: 10px; }
+    @media (max-width: 720px) {
+      main { --gutter: 16px; }
+      .manager-content { padding-top: 16px; }
+      .editor { padding-inline: 13px; }
+      .sidebar { padding-inline: 10px; }
+      #listRows { gap: 4px; }
+      #listRows button { min-height: 38px; }
+    }
+    @media (max-width: 540px) {
+      main { --gutter: 12px; }
+      .manager-content { gap: 12px; }
+      h1 { font-size: 22px; }
+      .heading { align-items: flex-start; }
+      .workspace { grid-template-columns: minmax(0, 1fr); }
+      .sidebar { border-inline-end: 0; border-bottom: 1px solid var(--line); border-radius: 13px 13px 0 0; }
+      #listRows { max-height: 8.5rem; overflow-y: auto; padding: 4px; margin: -4px; }
+      .editor { gap: 11px; }
+      textarea { min-height: 11.25rem; }
+      .bottom { flex-wrap: wrap; gap: 6px 10px; }
+    }
+    @media (max-width: 380px) {
+      .bottom { padding-block: 8px; }
+    }
+    @media (max-height: 360px) {
+      main { height: auto; }
+      .manager-content { overflow: visible; }
+    }
+  </style>
+</head>
+<body>
+<main id="manager">
+  <div class="manager-content">
+  <header>
+    <div class="heading">
+      <div>
+        <h1>提示词管理</h1>
+        <p class="lead muted" id="lead">管理快捷栏中的提示词。</p>
+      </div>
+      <button type="button" id="optionsOpen" class="with-icon" aria-haspopup="dialog" disabled>
+        <span id="optionsLabel">设置</span>
+        <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <section class="sidebar" aria-labelledby="listHeading">
+      <div class="list-heading">
+        <h2 id="listHeading">提示词库</h2>
+        <button type="button" id="new" class="with-icon" aria-label="新建提示词">
+          <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          新建
+        </button>
+      </div>
+      <p id="libraryCounts" class="muted" hidden></p>
+      <div id="listRows" role="group" aria-labelledby="listHeading">
+        <p id="emptyList" class="muted" hidden>还没有提示词。填写编辑区即可添加第一条。</p>
+        <button type="button" id="row0" aria-pressed="false" hidden disabled>
+          <span class="row-prefix"><span id="row0Shortcut" class="row-shortcut"></span>：</span>
+          <span id="row0Title" class="row-title"></span>
+        </button>
+        <button type="button" id="row1" aria-pressed="false" hidden disabled>
+          <span class="row-prefix"><span id="row1Shortcut" class="row-shortcut"></span>：</span>
+          <span id="row1Title" class="row-title"></span>
+        </button>
+        <button type="button" id="row2" aria-pressed="false" hidden disabled>
+          <span class="row-prefix"><span id="row2Shortcut" class="row-shortcut"></span>：</span>
+          <span id="row2Title" class="row-title"></span>
+        </button>
+        <button type="button" id="row3" aria-pressed="false" hidden disabled>
+          <span class="row-prefix"><span id="row3Shortcut" class="row-shortcut"></span>：</span>
+          <span id="row3Title" class="row-title"></span>
+        </button>
+        <button type="button" id="row4" aria-pressed="false" hidden disabled>
+          <span class="row-prefix"><span id="row4Shortcut" class="row-shortcut"></span>：</span>
+          <span id="row4Title" class="row-title"></span>
+        </button>
+        <button type="button" id="row5" aria-pressed="false" hidden disabled>
+          <span class="row-prefix"><span id="row5Shortcut" class="row-shortcut"></span>：</span>
+          <span id="row5Title" class="row-title"></span>
+        </button>
+      </div>
+      <div class="list-tools" id="listTools" hidden>
+        <div class="icon-group" id="sortTools" role="group" aria-label="调整提示词顺序">
+          <button type="button" id="up" class="icon-button" aria-label="上移提示词" title="上移提示词" disabled>
+            <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+          </button>
+          <button type="button" id="down" class="icon-button" aria-label="下移提示词" title="下移提示词" disabled>
+            <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg>
+          </button>
+        </div>
+        <div class="icon-group" id="pageTools" role="group" aria-label="翻页">
+          <button type="button" id="prev" class="icon-button" aria-label="上一页" title="上一页" disabled>
+            <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg>
+          </button>
+          <button type="button" id="next" class="icon-button" aria-label="下一页" title="下一页" disabled>
+            <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="editor" aria-labelledby="selection">
+      <div class="editor-heading">
+        <div>
+          <h2 id="selection">提示词编辑</h2>
+          <p id="dirty" class="muted" role="status"></p>
+        </div>
+        <div class="icon-group" id="editorTools" role="group" aria-label="当前提示词操作">
+          <button type="button" id="copySelected" class="icon-button" aria-label="复制完整正文" title="复制完整正文">
+            <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+          </button>
+          <button type="button" id="delete" class="icon-button" aria-label="删除提示词" title="删除提示词">
+            <svg class="button-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13m-8 4v5m4-5v5"/></svg>
+          </button>
+        </div>
+      </div>
+      <div id="metaFields" class="pair">
+        <div class="meta-field">
+          <label for="label">快捷栏标签</label>
+          <input id="label" type="text" maxlength="16" placeholder="留空自动生成" autocomplete="off">
+        </div>
+        <div class="meta-field">
+          <label for="name">显示名称</label>
+          <input id="name" type="text" maxlength="60" autocomplete="off">
+        </div>
+      </div>
+      <div class="body-editor">
+        <div class="field-heading">
+          <label for="body">提示词正文<span class="required" aria-hidden="true">*</span></label>
+          <span id="bodyLength" class="muted">0 / 8192</span>
+        </div>
+        <textarea id="body" rows="7" maxlength="8192" spellcheck="false" placeholder="输入提示词正文…" required aria-describedby="bodyLength"></textarea>
+      </div>
+      <div class="actions editor-meta">
+        <label class="check"><input id="enabled" type="checkbox" checked>启用提示词</label>
+        <span id="preview" class="muted"></span>
+      </div>
+    </section>
+  </div>
+  </div>
+
+  <footer class="bottom">
+    <p id="status" role="status">正在载入管理器…</p>
+    <div class="actions">
+      <button type="button" id="close">关闭</button>
+      <button type="button" id="discard" hidden>取消</button>
+      <button type="button" id="save" class="primary" hidden>保存</button>
+    </div>
+  </footer>
+
+  <dialog id="optionsDialog" aria-labelledby="optionsHeading">
+    <div class="dialog-heading">
+      <h2 id="optionsHeading">设置</h2>
+      <button type="button" class="icon-button" id="optionsDone" aria-label="关闭设置" autofocus>×</button>
+    </div>
+    <section id="previewTools" class="settings-section" aria-labelledby="demoHeading" hidden>
+      <h3 id="demoHeading">演示词库</h3>
+      <p class="muted">可切换两种初始状态，切换后会重置当前预览。</p>
+      <div class="actions">
+        <button type="button" id="sampleDemo">载入示例</button>
+        <button type="button" id="emptyDemo">从空词库开始</button>
+      </div>
+    </section>
+
+    <section id="appSettings" class="automation-card" aria-labelledby="automationTitle" hidden>
+      <div class="automation-heading">
+        <h3 id="automationTitle">窗口跟随与插入</h3>
+        <span id="automationStatus" class="automation-state" role="status">正在检查</span>
+      </div>
+      <p id="automationDetail" class="settings-copy">正在检查窗口跟随与插入状态。</p>
+      <div id="automationActions" class="actions permission-actions" hidden>
+        <button type="button" class="primary" id="automationSettings" aria-describedby="automationDetail" hidden>打开系统设置</button>
+        <button type="button" id="automationCheck" hidden>重新检查</button>
+      </div>
+    </section>
+
+    <details id="legacyControls" class="settings-section">
+      <summary>目标应用与写入</summary>
+      <section class="settings-group" aria-labelledby="deliveryHeading">
+        <h3 id="deliveryHeading">写入方式</h3>
+        <div class="actions">
+          <button type="button" id="calibrate">检查写入条件</button>
+          <button type="button" id="copyMode">仅复制</button>
+        </div>
+        <p id="deliveryMode" class="muted"></p>
+      </section>
+      <section class="settings-group" aria-label="目标应用">
+        <label for="bundleId">目标应用标识（可留空）</label>
+        <input id="bundleId" type="text" maxlength="200" placeholder="由目标配置指定时无需填写" autocomplete="off">
+        <div class="actions">
+          <button type="button" id="appSave">保存标识</button>
+          <button type="button" id="reset">重置位置</button>
+          <button type="button" id="follow">开启窗口跟随</button>
+        </div>
+      </section>
+    </details>
+
+    <section id="backupTools" aria-labelledby="backupHeading">
+      <h3 id="backupHeading">词库备份</h3>
+      <p class="settings-copy">导入追加词条，导出生成 JSON 备份。</p>
+      <div class="actions">
+        <button type="button" id="importOpen" aria-controls="importForm" aria-expanded="false">导入备份</button>
+        <button type="button" id="export">导出备份</button>
+        <button type="button" id="copyExportPath" class="text-button" disabled hidden>复制备份路径</button>
+      </div>
+      <div id="importForm" class="settings-form" hidden>
+        <label for="backup">JSON 备份文件路径</label>
+        <input id="backup" type="text" maxlength="4096" placeholder="粘贴备份文件的完整路径" autocomplete="off" spellcheck="false" aria-describedby="backupHint">
+        <p id="backupHint" class="settings-copy">在 Finder 中选中备份文件，按 ⌥⌘C 复制路径。</p>
+        <div class="actions">
+          <button type="button" class="primary" id="import" disabled>预览导入</button>
+          <button type="button" class="text-button" id="importCancel">取消导入</button>
+        </div>
+      </div>
+    </section>
+
+    <details id="legacyPresentation" class="settings-section">
+      <summary>展示配置</summary>
+      <div class="settings-group">
+        <p id="presentationVersion" class="muted">展示配置 · 等待加载</p>
+        <div class="actions"><button type="button" id="checkUpdates">检查更新</button></div>
+        <p id="presentationStatus" class="muted" role="status"></p>
+        <aside id="notice" class="notice" aria-label="公告" hidden>
+          <h3 id="noticeTitle"></h3>
+          <p id="noticeText" class="muted"></p>
+        </aside>
+      </div>
+    </details>
+
+    <div id="windowTools" class="settings-footer">
+      <details id="advancedTools">
+        <summary>高级</summary>
+        <div class="recovery-actions">
+          <p class="settings-copy">用于处理保存冲突或恢复草稿。</p>
+          <button type="button" id="reconcile">核对词库版本</button>
+        </div>
+      </details>
+      <button type="button" id="quit" class="text-button">退出提示词快捷栏</button>
+    </div>
+    <p id="optionsStatus" class="settings-copy" role="status"></p>
+  </dialog>
+
+  <dialog id="previewConfirm" aria-labelledby="confirmTitle" aria-describedby="confirmDetail">
+    <h2 id="confirmTitle"></h2>
+    <p id="confirmDetail" class="muted"></p>
+    <div class="actions">
+      <button id="confirmCancel" type="button" autofocus>继续编辑</button>
+      <button id="confirmAccept" type="button">放弃修改</button>
+    </div>
+  </dialog>
+  <dialog id="quitDialog" aria-labelledby="quitHeading" aria-describedby="quitProblem">
+    <h2 id="quitHeading">草稿尚未确认保存</h2>
+    <p id="quitProblem">窗口和编辑仍保留。你可以重试保存或取消退出。</p>
+    <div class="actions">
+      <button type="button" id="quitRetry">重试保存</button>
+      <button type="button" id="quitCancel" autofocus>取消退出</button>
+      <button type="button" id="quitDiscard">明确丢弃草稿后退出</button>
+    </div>
+  </dialog>
+</main>
+<button type="button" id="reopenPreview" hidden>重新打开预览</button>
+<script>
+(() => {
+  'use strict';
+  const byId = id => document.getElementById(id);
+  const rowIds = ['row0', 'row1', 'row2', 'row3', 'row4', 'row5'];
+  const actions = new Set([...rowIds, 'prev', 'next', 'new', 'up', 'down', 'calibrate', 'copyMode',
+    'save', 'delete', 'discard', 'copySelected', 'appSave', 'reset', 'follow', 'import', 'export', 'copyExportPath',
+    'reconcile', 'close', 'quit', 'checkUpdates', 'automationSettings', 'automationCheck',
+    'quitRetry','quitCancel','quitDiscard']);
+  const automationStates = new Set(['enabled', 'denied', 'revoked', 'unverified', 'unavailable', 'insertion-blocked']);
+  const limits = new Map([['body', 8192], ['label', 16], ['name', 60], ['bundleId', 200], ['backup', 4096]]);
+  const fields = new Set([...limits.keys(), 'enabled']);
+  const editorFields = ['body', 'label', 'name', 'enabled'];
+  const projectedActions = new Set([...rowIds, 'prev', 'next', 'up', 'down', 'save', 'delete', 'discard', 'copySelected']);
+  const labels = new Set(['deliveryMode', 'preview', 'status', 'dirty', 'selection', 'libraryCounts']);
+  const interactive = [...actions, ...fields].map(byId);
+  const bridge = window.OpenDeskApp;
+  const native = typeof bridge?.postMessage === 'function';
+  const presentationLimit = 8192;
+  const noticeTitleLimit = 120;
+  const noticeTextLimit = 2000;
+  const presentationStatus = new Map([
+    ['bundled', '正在使用随包配置。'], ['cached', '已加载上次可用配置。'], ['checking', '正在检查展示配置…'],
+    ['updated', '已应用展示配置。'], ['unchanged', '已是当前版本。'], ['downgrade', '已保留当前版本；不接受旧版本。'],
+    ['version-conflict', '同版配置内容不一致，已保留当前版本。'], ['invalid-source', '更新来源无效，正在使用随包配置。'],
+    ['request-failed', '检查更新失败，已保留当前配置。'], ['invalid-response', '收到无效配置，已保留当前配置。'],
+    ['transport-unavailable', '当前无法检查更新，已保留当前配置。'], ['cache-error', '配置缓存未通过核验，已保留当前配置。']
+  ]);
+  let initialized = false;
+  let appMode = false, draftFrozen = false;
+  const composing = new Set();
+  let barrierToken = null, projection = null, pendingEditor = null, editorReceipt = null;
+  let quitFocus;
+  let inputSeq = 0, lastDraftInputSeq = 0;
+  let readyTimer, validationTimer;
+  const controlParts = [];
+  const unsent = new Map();
+  const sentValues = new Map();
+
+  const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const keysAre = (value, keys) => record(value) && Object.keys(value).length === keys.length &&
+    keys.every(key => Object.prototype.hasOwnProperty.call(value, key));
+  const bounded = (value, max) => typeof value === 'string' && value.length <= max && !value.includes('\0');
+  const versionNumber = value => Number.isSafeInteger(value) && value >= 0;
+  function text(id, value) {
+    const node = byId(id);
+    if (id === 'status' && node.getAttribute('data-validation')) {
+      clearTimeout(validationTimer);
+      node.removeAttribute('data-validation');
+    }
+    if (node.textContent !== value) node.textContent = value;
+    if (id === 'status' && byId('optionsDialog').open) text('optionsStatus', value);
+  }
+  function setField(id, value) {
+    const node = byId(id);
+    if (id === 'enabled') {
+      if (node.checked !== value) node.checked = value;
+      sentValues.set(id, node.checked);
+    } else {
+      const visible = id === 'body' ? value.replace(/\r\n?/g, '\n') : value;
+      if (node.value !== visible) {
+        const selection = document.activeElement === node && typeof node.selectionStart === 'number' ?
+          [node.selectionStart, node.selectionEnd, node.selectionDirection] : null;
+        node.value = visible;
+        if (selection) node.setSelectionRange(...selection);
+      }
+      sentValues.set(id, node.value);
+      showFieldError(id, '');
+      if (id === 'backup') byId('import').disabled = !node.value.trim();
+    }
+  }
+  function showFieldError(id, error, submitted = false) {
+    const node = byId(id);
+    const status = byId('status');
+    if (!error) {
+      node.removeAttribute('aria-invalid');
+      if (status.getAttribute('data-validation') === id) text('status', '');
+      return;
+    }
+    node.setAttribute('aria-invalid', 'true');
+    if (submitted) {
+      node.focus();
+      text('status', error);
+      status.setAttribute('data-validation', id);
+      validationTimer = setTimeout(() => text('status', ''), 3800);
+    }
+  }
+  function renderRows() {
+    let visible = 0;
+    let selected = false;
+    for (const id of rowIds) {
+      const row = byId(id);
+      row.hidden = row.disabled && !byId(id + 'Title').textContent;
+      if (row.hidden) continue;
+      visible++;
+      selected ||= row.getAttribute('aria-pressed') === 'true';
+    }
+    byId('emptyList').hidden = !initialized || visible;
+    const canPage = !byId('prev').disabled || !byId('next').disabled;
+    byId('pageTools').hidden = !canPage;
+    byId('sortTools').hidden = visible < 2 && !canPage;
+    byId('listTools').hidden = byId('pageTools').hidden && byId('sortTools').hidden;
+    byId('editorTools').hidden = !selected;
+  }
+  function updateLength() {
+    text('bodyLength', byId('body').value.length + ' / ' + limits.get('body'));
+  }
+  function renderRowLabel(id, name, shortcut, inactive) {
+    const title = name.replace(/[\r\n\u2028\u2029]+/g, ' ');
+    text(id + 'Title', title);
+    text(id + 'Shortcut', shortcut);
+    const row = byId(id);
+    row.setAttribute('data-inactive', String(inactive));
+    row.setAttribute('aria-label', (shortcut ? shortcut + '：' : '') + title + (inactive ? '，已停用' : ''));
+  }
+  function renderDraftActions(dirty) {
+    const close = byId('close'), discard = byId('discard'), save = byId('save');
+    const focused = document.activeElement;
+    if (dirty && !close.hidden) text('status', '');
+    text('dirty', dirty ? '有未保存修改' : '');
+    close.hidden = dirty;
+    discard.hidden = save.hidden = !dirty;
+    if (dirty && focused === close) discard.focus();
+    if (!dirty && (focused === discard || focused === save)) close.focus();
+  }
+  function applyControls(controls, applyFields, applyDraftState = true) {
+    for (const [id, patch] of Object.entries(controls)) {
+      if ((!fields.has(id) && !actions.has(id) && !labels.has(id)) || !record(patch)) continue;
+      const node = byId(id);
+      const row = rowIds.includes(id);
+      if ((actions.has(id) || labels.has(id)) && bounded(patch.text, row ? limits.get('body') : 512)) {
+        if (row) renderRowLabel(id, patch.text,
+          bounded(patch.shortcut, limits.get('body')) ? patch.shortcut : '', patch.inactive === true);
+        else if (id === 'dirty') {
+          if (applyDraftState) renderDraftActions(Boolean(patch.text));
+        } else if (id !== 'status' || patch.text !== '编辑尚未保存') text(id, patch.text);
+        if (id === 'libraryCounts') node.hidden = !patch.text;
+      }
+      if ((actions.has(id) || fields.has(id)) && typeof patch.disabled === 'boolean') node.disabled = patch.disabled;
+      if (id === 'copyExportPath') node.hidden = node.disabled;
+      if (actions.has(id) && typeof patch.active === 'boolean') node.setAttribute('aria-pressed', String(patch.active));
+      if (unsent.has(id) || composing.has(id)) continue;
+      if (applyFields) {
+        if (limits.has(id) && bounded(patch.value, limits.get(id))) setField(id, patch.value);
+        if (id === 'enabled' && typeof patch.checked === 'boolean') setField(id, patch.checked);
+      }
+      if (id === 'label' && !draftFrozen && record(patch.validation) &&
+          patch.validation.value === node.value && bounded(patch.validation.error, 250)) {
+        showFieldError(id, patch.validation.error, applyFields && patch.validation.focus === true);
+      }
+    }
+    renderRows();
+    updateLength();
+    if (applyFields && controls.body && document.activeElement === byId('new') &&
+        byId('selection').textContent === '新建提示词' && byId('editorTools').hidden) byId('body').focus();
+  }
+  function validNotice(value) {
+    return value === null || (keysAre(value, ['title', 'text']) &&
+      bounded(value.title, noticeTitleLimit) && bounded(value.text, noticeTextLimit));
+  }
+  function adoptPendingEditor() {
+    if (!pendingEditor || draftFrozen || !snapshotInputs(editorFields)) return;
+    const { inputSeq: offeredSeq, controls } = pendingEditor;
+    pendingEditor = null;
+    const applied = lastDraftInputSeq <= offeredSeq;
+    if (applied) applyControls(controls, true);
+    editorReceipt = { ...projection, type:'projectionAck', editor:applied?'applied':'preserved', inputSeq };
+    send(editorReceipt);
+  }
+  function renderPresentation({ version, source, status, notice }) {
+    text('presentationVersion', '展示配置 v' + version + ' · ' + (source || '随包'));
+    text('presentationStatus', presentationStatus.get(status) ?? status);
+    const title = notice?.title ?? '';
+    const body = notice?.text ?? '';
+    text('noticeTitle', title);
+    text('noticeText', body);
+    byId('notice').hidden = !title.trim() && !body.trim();
+    byId('noticeTitle').hidden = !title.trim();
+    byId('noticeText').hidden = !body.trim();
+  }
+  function receive(message) {
+    if (!record(message)) return;
+    if (message.type === 'controlsPart') {
+      if (message.index === 0) controlParts.length = 0;
+      if (message.index !== controlParts.length || controlParts.length >= 96 ||
+          typeof message.text !== 'string' || message.text.length > 8192) {
+        controlParts.length = 0;
+        return;
+      }
+      controlParts.push(message.text);
+      if (message.last !== true) return;
+      const json = controlParts.join('');
+      controlParts.length = 0;
+      try { message = JSON.parse(json); } catch (_) { return; }
+      if (message?.type !== 'controls') return;
+    }
+    if (message.type === 'controls' && record(message.controls)) {
+      controlParts.length = 0;
+      const next = message.projection;
+      if (next && projection && (next.windowId !== projection.windowId || next.generation < projection.generation)) return;
+      // Acknowledged changes may intentionally replace even a focused field.
+      const currentFields = versionNumber(message.inputSeq) && message.inputSeq === inputSeq;
+      const first = !initialized && currentFields;
+      if (first) {
+        initialized = true;
+        clearInterval(readyTimer);
+        for (const [node, disabled] of initialDisabled) node.disabled = disabled;
+        text('status', '');
+        byId('optionsOpen').disabled = false;
+        if (message.appMode === true) {
+          appMode = true;
+          byId('appSettings').hidden = false;
+          for (const id of ['legacyControls','legacyPresentation']) byId(id).hidden = true;
+        }
+      }
+      const currentDraft = versionNumber(message.inputSeq) && message.inputSeq >= lastDraftInputSeq &&
+        !composing.size && ![...unsent.keys()].some(id => id !== 'backup');
+      applyControls(message.controls, currentFields && !draftFrozen && !message.editor, currentDraft);
+      if (appMode && initialized && keysAre(next, ['windowId', 'revision', 'generation']) &&
+          bounded(next.windowId, 128) && versionNumber(next.revision) && versionNumber(next.generation) &&
+          (!projection || next.generation >= projection.generation)) {
+        if (!projection || next.generation > projection.generation) {
+          const update = message.editor;
+          pendingEditor = keysAre(update, ['inputSeq', 'controls']) && versionNumber(update.inputSeq) &&
+            record(update.controls) ? update : null;
+          editorReceipt = null;
+        }
+        projection = next;
+        if (pendingEditor) adoptPendingEditor();
+        else send(editorReceipt ?? { ...next, type:'projectionAck' });
+      }
+      if (first && appMode) (rowIds.map(byId).find(row => row.getAttribute('aria-pressed') === 'true') || byId('body')).focus();
+      if (!initialized) for (const node of interactive) node.disabled = true;
+    }
+    if (message.type === 'presentation' && versionNumber(message.version) &&
+        (message.source === null || bounded(message.source, 96)) &&
+        bounded(message.status, 512) && validNotice(message.notice)) {
+      renderPresentation(message);
+    }
+    if (!appMode) return;
+    if (message.type === 'draftBarrier' && versionNumber(message.token)) {
+      const ok = (barrierToken === null || message.token > barrierToken) && !draftFrozen && snapshotInputs();
+      if (ok) barrierToken = message.token;
+      send({ type:'draftBarrierAck', token:message.token, seq:inputSeq, ok });
+    }
+    if (message.type === 'releaseDraftBarrier' && message.token === barrierToken) barrierToken = null;
+    if (message.type === 'automation' && automationStates.has(message.state) &&
+        bounded(message.status, 150) && bounded(message.detail, 350)) {
+      byId('appSettings').dataset.state = message.state;
+      text('automationStatus', message.status);
+      text('automationDetail', message.detail);
+      const controls = ['automationSettings', 'automationCheck'].map(byId);
+      const focused = document.activeElement;
+      for (const control of controls) control.hidden = !Array.isArray(message.visible) || !message.visible.includes(control.id);
+      byId('automationActions').hidden = controls.every(control => control.hidden);
+      if (controls.includes(focused) && focused.hidden) (controls.find(control => !control.hidden) || byId('optionsDone')).focus();
+    }
+    if (message.type === 'freezeDraft' && versionNumber(message.token)) {
+      const ok = message.discard === true || snapshotInputs();
+      if (!ok) { send({ type:'quitSnapshot', token:message.token, seq:inputSeq, ok:false }); return; }
+      draftFrozen = true;
+      for (const id of fields) byId(id).setAttribute('inert', '');
+      send({ type:'quitSnapshot', token:message.token, seq:inputSeq, ok:true });
+    }
+    if (message.type === 'quitState') {
+      draftFrozen = false;
+      for (const id of fields) byId(id).removeAttribute('inert');
+      adoptPendingEditor();
+      const dialog = byId('quitDialog');
+      if (message.failed === true) {
+        if (bounded(message.detail, 350)) text('quitProblem', message.detail);
+        if (!dialog.open) { quitFocus = document.activeElement; dialog.showModal(); }
+        byId('quitCancel').focus();
+      } else if (dialog.open) {
+        dialog.close();
+        (quitFocus || byId('quit')).focus();
+      }
+    }
+  }
+  function send(message) {
+    try {
+      bridge.postMessage(message);
+      return true;
+    } catch (_) {
+      text('status', '未能连接 OpenDesk；保留当前编辑，请重试。');
+      return false;
+    }
+  }
+  function flushInputs() {
+    // Replay the form receipt before accepting input that uses its new baseline.
+    if (editorReceipt && !send(editorReceipt)) return false;
+    for (const [id, value] of unsent) {
+      const seq = ++inputSeq;
+      if (!send({ type: 'input', id, value, seq })) {
+        inputSeq--;
+        return false;
+      }
+      sentValues.set(id, value);
+      if (id !== 'backup') lastDraftInputSeq = seq;
+      unsent.delete(id);
+    }
+    return true;
+  }
+  function snapshotInputs(ids = fields) {
+    if (composing.size) return false;
+    for (const id of ids) {
+      const node = byId(id);
+      const value = id === 'enabled' ? node.checked : node.value;
+      if (id !== 'enabled' && !bounded(value, limits.get(id))) return false;
+      if (sentValues.has(id) && sentValues.get(id) !== value) unsent.set(id, value);
+    }
+    return flushInputs();
+  }
+  const initialDisabled = interactive.map(node => [node, node.disabled]);
+  function startNative() {
+    for (const node of interactive) node.disabled = true;
+    for (const id of fields) sentValues.set(id, id === 'enabled' ? byId(id).checked : byId(id).value);
+    if (typeof bridge.onMessage !== 'function') {
+      text('status', 'OpenDesk 的管理页消息接口不可用。');
+      return;
+    }
+    bridge.onMessage(receive);
+    // The host may still be installing its listener on first document load.
+    let attempts = 1;
+    readyTimer = setInterval(() => {
+      if (initialized) return;
+      if (attempts++ >= 4) {
+        clearInterval(readyTimer);
+        text('status', '未收到 OpenDesk 初始化数据，请关闭后重开管理器。');
+      } else send({ type: 'ready', protocol: 1 });
+    }, 500);
+    send({ type: 'ready', protocol: 1 });
+  }
+
+  // Browser preview owns a synthetic model with no filesystem access.
+  const blank = () => ({ name: '', label: '', body: '', enabled: true });
+  const demoFirstLine = body => body.trim().split(/[\r\n\u2028\u2029]/, 1)[0].trim();
+  function demoName(row) {
+    if (row.name.trim()) return row.name.trim();
+    const characters = [...demoFirstLine(row.body)];
+    return characters.length > 120 ? characters.slice(0, 120).join('') + '…' : characters.join('');
+  }
+  function demoShortcut(row) {
+    if (row.label.trim()) return row.label.trim();
+    const parts = typeof Intl.Segmenter === 'function'
+      ? Array.from(new Intl.Segmenter().segment(row.body), part => part.segment) : [...row.body];
+    return parts.filter(part => /[\p{L}\p{N}\p{M}\p{P}\p{S}]/u.test(part)).slice(0, 2).join('');
+  }
+  const demo = { rows: [], page: 0, selected: -1, draft: blank(), dirty: false };
+  function demoSelection(index) {
+    demo.selected = index;
+    demo.draft = { ...(demo.rows[index] || blank()) };
+    demo.dirty = false;
+    renderDemo();
+  }
+  function resetDemo(sample) {
+    demo.rows = sample ? [
+      { name: '整理会议记录', label: '纪要', enabled: true,
+        body: '请将下面的会议笔记整理成一份简明纪要。\n\n1. 写出已确认的决定。\n2. 整理待办事项，标明负责人和日期。\n3. 将尚无结论的问题单独列出。\n\n会议笔记：\n（在这里粘贴合成笔记）' },
+      { name: '', label: '润色', enabled: false,
+        body: '请润色下面的中文段落，保留原意和语气。\n给出改写后的段落，并列出有实质变化的地方。' }
+    ] : [];
+    demo.page = 0;
+    demoSelection(sample ? 0 : -1);
+    text('status', '');
+  }
+  function demoIndicators() {
+    renderDraftActions(demo.dirty);
+    byId('copySelected').disabled = demo.dirty || !demo.rows[demo.selected]?.enabled;
+    const caption = demoShortcut(demo.draft);
+    text('preview', caption ? '按钮预览：' + caption : '');
+    updateLength();
+  }
+  function renderDemo() {
+    const { rows, page, selected, draft } = demo;
+    text('selection', selected < 0 ? '新建提示词' : demoName(rows[selected]));
+    rowIds.forEach((id, slot) => {
+      const index = page * rowIds.length + slot;
+      const row = rows[index];
+      const button = byId(id);
+      const title = row ? row.name.trim() || demoFirstLine(row.body) : '';
+      renderRowLabel(id, title, row ? demoShortcut(row) || '提示' : '', row?.enabled === false);
+      button.disabled = !row;
+      button.setAttribute('aria-pressed', String(index === selected));
+    });
+    byId('prev').disabled = page === 0;
+    byId('next').disabled = (page + 1) * rowIds.length >= rows.length;
+    byId('up').disabled = selected <= 0;
+    byId('down').disabled = selected < 0 || selected >= rows.length - 1;
+    byId('delete').disabled = selected < 0;
+    for (const [id, value] of Object.entries(draft)) setField(id, value);
+    renderRows();
+    demoIndicators();
+  }
+  const confirmDialog = byId('previewConfirm');
+  function confirmDemo(title, detail, accept, cancel = '继续编辑') {
+    text('confirmTitle', title);
+    text('confirmDetail', detail);
+    text('confirmAccept', accept);
+    text('confirmCancel', cancel);
+    confirmDialog.returnValue = '';
+    confirmDialog.showModal();
+    return new Promise(resolve => confirmDialog.addEventListener('close', () => {
+      resolve(confirmDialog.returnValue === 'accept');
+    }, { once: true }));
+  }
+  const discardDemo = () => !demo.dirty || confirmDemo('放弃未保存的修改？', '当前词条会恢复到上次保存的内容。', '放弃修改');
+  async function demoAction(id) {
+    const { rows, page, selected, draft } = demo;
+    if (id === 'checkUpdates') { void checkPreviewUpdates(); return; }
+    if (id === 'close') {
+      byId('manager').hidden = true;
+      byId('reopenPreview').hidden = false;
+      byId('reopenPreview').focus();
+      return;
+    }
+    if (id === 'copySelected') {
+      try {
+        await navigator.clipboard.writeText(rows[selected].body);
+        text('status', '已复制正文。');
+      } catch (_) {
+        text('status', '无法访问剪贴板，请手动选中正文复制。');
+      }
+      return;
+    }
+    if (id === 'save') {
+      if (selected < 0 && rows.length >= 80) { text('status', '最多 80 条提示词。'); return; }
+      const index = selected < 0 ? rows.length : selected;
+      rows[index] = { ...draft, name: draft.name.trim(), label: draft.label.trim() };
+      demo.page = Math.floor(index / rowIds.length);
+      demoSelection(index);
+      text('status', '已保存到当前预览。');
+      return;
+    }
+    if (id === 'delete' && selected >= 0) {
+      const name = byId('selection').textContent;
+      const detail = '「' + name + '」将从当前预览词库中移除。' + (demo.dirty ? '这条提示词的未保存修改也会丢弃。' : '');
+      if (!await confirmDemo('删除提示词？', detail, '删除', '取消')) return;
+      rows.splice(selected, 1);
+      demo.page = Math.min(page, Math.max(0, Math.ceil(rows.length / rowIds.length) - 1));
+      demoSelection(rows.length ? Math.min(selected, rows.length - 1) : -1);
+      (rowIds.map(byId).find(row => !row.hidden && row.getAttribute('aria-pressed') === 'true') || byId('new')).focus();
+      text('status', '已删除提示词。');
+      return;
+    }
+    if (!await discardDemo()) return;
+    text('status', '');
+    if (rowIds.includes(id)) demoSelection(page * rowIds.length + rowIds.indexOf(id));
+    else if (id === 'new' || id === 'discard') {
+      demoSelection(id === 'new' ? -1 : selected);
+      if (id === 'new') byId('body').focus();
+      else {
+        text('status', '已放弃未保存的修改。');
+        byId('close').focus();
+      }
+    }
+    else if (id === 'prev' || id === 'next') {
+      demo.page += id === 'prev' ? -1 : 1;
+      demoSelection(demo.page * rowIds.length);
+      byId('row0').focus();
+    } else if ((id === 'up' || id === 'down') && selected >= 0) {
+      const index = selected + (id === 'up' ? -1 : 1);
+      [rows[selected], rows[index]] = [rows[index], rows[selected]];
+      demo.page = Math.floor(index / rowIds.length);
+      demoSelection(index);
+      if (byId(id).disabled) byId(id === 'up' ? 'down' : 'up').focus();
+      text('status', '已调整词库顺序。');
+    }
+  }
+
+  let demoPresentation = { version: 0, source: '随包预览', status: 'bundled', notice: null };
+  async function readPreviewConfig(response) {
+    if (response.status !== 200 || !response.body ||
+        Number(response.headers.get('content-length')) > presentationLimit) throw new Error();
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+    let size = 0;
+    let json = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > presentationLimit) throw new Error();
+      json += decoder.decode(value, { stream: true });
+    }
+    const body = json + decoder.decode();
+    const config = JSON.parse(body);
+    if (!keysAre(config, ['schema', 'version', 'notice']) || config.schema !== 1 ||
+        !versionNumber(config.version) || config.version === 0 || !validNotice(config.notice)) throw new Error();
+    // Once parsed, count separators outside quoted strings to reject duplicate keys.
+    const tokens = body.match(/"(?:[^"\\]|\\[\s\S])*"|:/g);
+    if (tokens.filter(token => token === ':').length !== (config.notice === null ? 3 : 5)) throw new Error();
+    return { version: config.version, notice: config.notice, body };
+  }
+  async function checkPreviewUpdates() {
+    if (!/^https?:$/.test(location.protocol)) {
+      text('presentationStatus', '通过本地 HTTP 预览才能检查更新。');
+      return;
+    }
+    const button = byId('checkUpdates');
+    button.disabled = true;
+    text('presentationStatus', '正在检查展示配置…');
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 2500);
+    try {
+      const response = await fetch('/presentation.json', { mode: 'same-origin', credentials: 'omit',
+        cache: 'no-store', redirect: 'error', signal: controller.signal });
+      const config = await readPreviewConfig(response);
+      if (config.version > demoPresentation.version) {
+        demoPresentation = { ...config, source: 'HTTP 预览', status: 'updated' };
+        renderPresentation(demoPresentation);
+      } else {
+        const status = config.version < demoPresentation.version ? 'downgrade' :
+          config.body === demoPresentation.body ? 'unchanged' : 'version-conflict';
+        text('presentationStatus', presentationStatus.get(status));
+      }
+    } catch (_) {
+      text('presentationStatus', '未能加载有效的展示配置，已保留当前版本。');
+    } finally {
+      controller.abort();
+      clearTimeout(timeout);
+      button.disabled = false;
+    }
+  }
+  function startDemo() {
+    initialized = true;
+    byId('optionsOpen').disabled = false;
+    byId('previewTools').hidden = false;
+    for (const id of ['legacyControls', 'backupTools', 'windowTools']) byId(id).hidden = true;
+    text('optionsLabel', '预览选项');
+    text('optionsHeading', '预览选项');
+    text('lead', '使用演示词库，刷新页面会重置修改。');
+    byId('reopenPreview').addEventListener('click', () => {
+      byId('manager').hidden = false;
+      byId('reopenPreview').hidden = true;
+      byId('close').focus();
+    });
+    for (const [id, sample] of [['sampleDemo', true], ['emptyDemo', false]]) {
+      byId(id).addEventListener('click', async () => {
+        if (!await discardDemo()) return;
+        resetDemo(sample);
+        byId('optionsDialog').close();
+      });
+    }
+    resetDemo(new URLSearchParams(location.search).get('preview') !== 'empty');
+    renderPresentation(demoPresentation);
+  }
+  const optionsDialog = byId('optionsDialog');
+  const importForm = byId('importForm');
+  function showImport(visible, restoreFocus = true) {
+    importForm.hidden = !visible;
+    byId('importOpen').setAttribute('aria-expanded', String(visible));
+    if (visible) byId('backup').focus();
+    else if (restoreFocus) byId('importOpen').focus();
+  }
+  byId('importOpen').addEventListener('click', () => showImport(importForm.hidden));
+  byId('importCancel').addEventListener('click', () => showImport(false));
+  byId('backup').addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing || composing.has('backup')) return;
+    event.preventDefault();
+    if (!event.repeat) byId('import').click();
+  });
+  byId('optionsOpen').addEventListener('click', () => {
+    text('optionsStatus', '');
+    optionsDialog.showModal();
+    if (appMode) send({ type: 'action', id: 'settingsOpen' });
+  });
+  byId('optionsDone').addEventListener('click', () => optionsDialog.close());
+  optionsDialog.addEventListener('close', () => {
+    if (appMode) send({ type: 'action', id: 'settingsClose' });
+    showImport(false, false);
+    byId('advancedTools').open = false;
+    byId('optionsOpen').focus();
+  });
+  byId('confirmCancel').addEventListener('click', () => confirmDialog.close());
+  byId('confirmAccept').addEventListener('click', () => confirmDialog.close('accept'));
+  for (const id of actions) {
+    const button = byId(id);
+    let pointerProjection, keyProjection;
+    if (native && projectedActions.has(id)) {
+      button.addEventListener('pointerdown', event => {
+        if (appMode && event.isPrimary && event.button === 0) pointerProjection = projection?.generation ?? null;
+      });
+      button.addEventListener('pointercancel', () => { pointerProjection = undefined; });
+      button.addEventListener('keydown', event => {
+        if (!appMode || (event.key !== 'Enter' && event.key !== ' ')) return;
+        if (event.repeat) { event.preventDefault(); return; }
+        keyProjection = projection?.generation ?? null;
+      });
+      button.addEventListener('blur', () => { keyProjection = undefined; });
+    }
+    button.addEventListener('click', event => {
+      // A redraw can reuse this button for another row while it is pressed.
+      const activation = event.detail > 0 ? pointerProjection : keyProjection;
+      if (event.detail > 0) pointerProjection = undefined;
+      else keyProjection = undefined;
+      if (!initialized || draftFrozen || button.disabled) return;
+      if (id === 'close' && (button.hidden || composing.size)) return;
+      if (appMode && projectedActions.has(id) && activation !== undefined && activation !== projection?.generation) return;
+      if (id === 'quitCancel' || id === 'quitDiscard' || id === 'quitRetry') { send({ type:'action', id }); return; }
+      const inputs = id === 'save' ? ['body', 'label', 'name'] : id === 'appSave' ? ['bundleId'] : id === 'import' ? ['backup'] : [];
+      const invalid = inputs.find(key => !bounded(byId(key).value, limits.get(key)));
+      if (invalid) {
+        if (id === 'save') showFieldError(invalid, byId(invalid).value.length > limits.get(invalid)
+          ? '请将此字段缩短至 ' + limits.get(invalid) + ' 字符以内。' : '请移除输入中的空字符。', true);
+        else byId(invalid).focus();
+        return;
+      }
+      if (id === 'save' && !composing.size && !byId('body').value.trim()) {
+        showFieldError('body', '请输入提示词正文。', true);
+        return;
+      }
+      if (!native) { void demoAction(id); return; }
+      if (id === 'close') {
+        const before = lastDraftInputSeq;
+        if (!snapshotInputs()) return;
+        if (lastDraftInputSeq !== before) renderDraftActions(true);
+        else send({ type: 'action', id });
+        return;
+      }
+      if (appMode && projectedActions.has(id)) {
+        if (projection && snapshotInputs()) send({ type: 'action', id, generation: projection.generation });
+      } else if (flushInputs()) send({ type: 'action', id });
+    });
+  }
+  byId('quitDialog').addEventListener('cancel', event => { event.preventDefault(); byId('quitCancel').click(); });
+  for (const id of fields) {
+    function changed() {
+      const node = byId(id);
+      if (!initialized || draftFrozen || node.disabled || composing.has(id)) return;
+      const value = id === 'enabled' ? node.checked : node.value;
+      if (id === 'backup') byId('import').disabled = !value.trim();
+      if (id !== 'enabled' && !bounded(value, limits.get(id))) {
+        if (barrierToken !== null) send({ type:'draftBarrierInvalidated', token:barrierToken });
+        node.setAttribute('aria-invalid', 'true');
+        if (!editorFields.includes(id)) text('status', '输入含不支持的字符或超过长度限制。');
+        return;
+      }
+      if (id === 'label') {
+        if (!native || !value.trim()) showFieldError(id, '');
+      } else if (id !== 'body' || value.trim()) showFieldError(id, '');
+      if (!native) {
+        demo.draft[id] = value;
+        const baseline = demo.rows[demo.selected] || blank();
+        demo.dirty = editorFields.some(field => demo.draft[field] !== baseline[field]);
+        if (!byId('status').getAttribute('data-validation')) text('status', '');
+        demoIndicators();
+        return;
+      }
+      if (!unsent.has(id) && sentValues.get(id) === value) {
+        adoptPendingEditor();
+        return;
+      }
+      if (id !== 'backup') renderDraftActions(true);
+      updateLength();
+      unsent.set(id, value);
+      flushInputs();
+      adoptPendingEditor();
+    }
+    let compositionEpoch = 0;
+    byId(id).addEventListener('compositionstart', () => {
+      compositionEpoch++;
+      composing.add(id);
+      if (barrierToken !== null) send({ type:'draftBarrierInvalidated', token:barrierToken });
+    });
+    byId(id).addEventListener('compositionend', () => {
+      // WebKit can deliver the final input event after compositionend.
+      const epoch = compositionEpoch;
+      setTimeout(() => {
+        if (epoch !== compositionEpoch) return;
+        composing.delete(id);
+        changed();
+      }, 0);
+    });
+    byId(id).addEventListener(id === 'enabled' ? 'change' : 'input', changed);
+  }
+  if (native) startNative();
+  else startDemo();
+})();
+</script>
+</body>
+</html>

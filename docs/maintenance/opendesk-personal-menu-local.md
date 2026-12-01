@@ -70,13 +70,13 @@ v2 只接受 `schemaVersion` 和上述两个列表。字段名和 ID 区分大�
 
 ## 日常使用
 
-在 Finder 的「应用程序」双击 **OpenDesk**。安装提示词快捷栏 ZIP 后，从菜单栏的 **OpenDesk 图标 → 提示词快捷栏** 打开或唤回管理窗口。默认入口在「录制自动化」下方。安装、更新和移除步骤见[快捷栏使用说明](../../examples/custom-ui/codex-prompt-shortcuts/INSTALL.zh-CN.md)。
+在 Finder 的「应用程序」双击 **OpenDesk**。安装提示词快捷栏 ZIP 后，从菜单栏的 **OpenDesk 图标 → 提示词快捷栏** 打开或唤回快捷栏。固定后入口在「录制自动化」下方。安装、更新和移除步骤见[快捷栏使用说明](../../apps/codex-prompt-shortcuts/INSTALL.zh-CN.md)。
 
 ## 升级和回退
 
 macOS 官方 OpenDesk 桌面产品的构建产物为 `dist/OpenDesk.app`，固定安装在 `/Applications/OpenDesk.app`。包内显示名称仍为 **OpenDesk**，macOS Bundle ID 仍为 `com.opendesk.cli`，App Mode Manifest ID 仍为 `com.opendesk.desktop`。用 Finder 中的文件名或「显示简介」核对路径。
 
-升级前，保存编辑并从菜单退出 OpenDesk。备份 `~/.opendesk/apps/com.opendesk.desktop/menu.json`（如果存在）以及整个提示词库目录 `~/Library/Application Support/OpenDesk/codex-prompt-shortcuts/`，它包含已保存的库和 `draft-recovery/`。
+升级前，保存编辑并从菜单退出 OpenDesk。备份 `~/.opendesk/apps/com.opendesk.desktop/menu.json`（如果存在）以及[快捷栏安装说明列出的对应数据目录](../../apps/codex-prompt-shortcuts/INSTALL.zh-CN.md#已有提示词和草稿)。
 
 从仓库根目录安装刚构建的官方包与每用户 CLI：
 
@@ -90,7 +90,7 @@ bash scripts/install_macos_app.sh
 
 要回退，保存工作并退出 OpenDesk，移出当前包，再将选定的上一版恢复到它原来的安装路径。若备份里有两个版本，只恢复一个。需要让 CLI 一起回退时，将同一备份中的 `opendesk-launcher` 恢复至原 `bin` 目录。应用包和用户数据分开保存。换包不需要删除配置、提示词或草稿，也无需重置 macOS 权限。若还要回退数据，先退出 OpenDesk 并备份当前数据，再按需恢复升级前的备份，避免覆盖升级后新写入的内容。
 
-如果曾在旧仓库运行快捷栏，且库仍留在仓库的 `.runtime/`，安装版不会扫描仓库。备份并退出快捷栏后，按[原快捷栏说明](../../examples/custom-ui/codex-prompt-shortcuts/README.zh-CN.md#已有提示词和草稿)处理旧库及草稿。旧库和已使用的固定库同时存在时，应保留两边，避免手工覆盖。
+如果曾在旧仓库运行快捷栏，且库仍留在仓库的 `.runtime/`，安装版不会扫描仓库。备份并退出快捷栏后，按[快捷栏数据恢复说明](../../apps/codex-prompt-shortcuts/INSTALL.zh-CN.md#已有提示词和草稿)处理旧库及草稿。旧库和已使用的固定库同时存在时，应保留两边，避免手工覆盖。
 
 ## 早期本机开发版观察
 

@@ -6,8 +6,12 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
+	"unicode"
 
 	"opendesk/pkg/localization"
+
+	"golang.org/x/text/width"
 )
 
 // LinkAppPrompt is the internal native dialog used by the desktop product.
@@ -94,13 +98,16 @@ func linkAppLabel(key, fallback string) string {
 	return localization.TranslateWithFallback("menu.linkApps."+key, fallback)
 }
 
-func managedProductLinkAppMenu() nativeMenuItem {
-	storeEnabled := false
-	return nativeMenuItem{ID: linkAppPrefix + "menu.apps", Label: linkAppLabel("apps", "Apps"), Children: []nativeMenuItem{
-		{ID: linkAppAdd, Label: linkAppLabel("installApp", "Install App…")},
-		{ID: "opendesk.marketplace", Label: linkAppLabel("appStore", "App Store"), Enabled: &storeEnabled},
-		{ID: linkAppManage, Label: linkAppLabel("manageApps", "Manage Apps…")},
-	}}
+func managedProductLinkAppMenu(showMarketplace bool) nativeMenuItem {
+	items := make([]nativeMenuItem, 0, 3)
+	if showMarketplace {
+		items = append(items, nativeMenuItem{ID: ActionProductMarketplace, Label: linkAppLabel("appStore", "App Marketplace")})
+	}
+	items = append(items,
+		nativeMenuItem{ID: linkAppAdd, Label: linkAppLabel("installApp", "Install App")},
+		nativeMenuItem{ID: linkAppManage, Label: linkAppLabel("manageApps", "Manage Apps")},
+	)
+	return nativeMenuItem{ID: linkAppPrefix + "menu.apps", Label: linkAppLabel("apps", "Apps"), Children: items}
 }
 
 func projectManagedProductLinkApps(items []nativeMenuItem, apps []ProductLinkApp) []nativeMenuItem {
@@ -111,7 +118,7 @@ func projectManagedProductLinkApps(items []nativeMenuItem, apps []ProductLinkApp
 		}
 	}
 	sort.SliceStable(pinned, func(i, j int) bool { return pinned[i].PinPosition < pinned[j].PinPosition })
-	labels := ProductLinkAppMenuLabels(apps)
+	labels := ProductLinkAppTopLevelLabels(apps)
 	var daily []nativeMenuItem
 	for _, app := range pinned {
 		daily = append(daily, nativeMenuItem{ID: linkAppAction("launch", app.Key), Label: labels[app.Key]})
@@ -127,11 +134,11 @@ func projectManagedProductLinkApps(items []nativeMenuItem, apps []ProductLinkApp
 func ProductLinkAppMenuPath(items []ProductLinkApp, key string) []string {
 	for _, row := range items {
 		if row.Key == key {
-			label := ProductLinkAppMenuLabels(items)[key]
 			if row.PinPosition > 0 {
-				return []string{label}
+				return []string{ProductLinkAppTopLevelLabels(items)[key]}
 			}
-			return []string{linkAppLabel("apps", "Apps"), linkAppLabel("manageApps", "Manage Apps…"), label, linkAppLabel("wizard.manageOpen", "Open")}
+			label := ProductLinkAppMenuLabels(items)[key]
+			return []string{linkAppLabel("apps", "Apps"), linkAppLabel("manageApps", "Manage Apps"), label, linkAppLabel("wizard.manageOpen", "Open")}
 		}
 	}
 	return nil
@@ -147,15 +154,15 @@ func projectProductLinkApps(items []nativeMenuItem, policy *ProductMenuPolicy) [
 	config := []nativeMenuItem{{ID: linkAppAdd, Label: linkAppLabel("addLocal", "Add Local Entry…")}}
 	var launch, manage []nativeMenuItem
 	labels := ProductLinkAppMenuLabels(policy.linkApps.items)
+	topLevelLabels := ProductLinkAppTopLevelLabels(policy.linkApps.items)
 	for _, row := range policy.linkApps.items {
-		label := labels[row.Key]
-		launch = append(launch, nativeMenuItem{ID: linkAppAction("launch", row.Key), Label: label})
+		launch = append(launch, nativeMenuItem{ID: linkAppAction("launch", row.Key), Label: topLevelLabels[row.Key]})
 		actions := []nativeMenuItem{{ID: linkAppAction("update", row.Key), Label: linkAppLabel("update", "Check for Update…")}}
 		if row.HasPrevious {
 			actions = append(actions, nativeMenuItem{ID: linkAppAction("rollback", row.Key), Label: linkAppLabel("rollback", "Restore Previous Version…")})
 		}
 		actions = append(actions, nativeMenuItem{ID: linkAppAction("remove", row.Key), Label: linkAppLabel("remove", "Remove from Menu…")})
-		manage = append(manage, nativeMenuItem{Label: label, Children: actions})
+		manage = append(manage, nativeMenuItem{Label: labels[row.Key], Children: actions})
 	}
 	if len(manage) > 0 {
 		config = append(config, nativeMenuItem{ID: linkAppPrefix + "menu.manage", Label: linkAppLabel("manage", "Manage Local Apps"), Children: manage})
@@ -174,7 +181,7 @@ func projectProductLinkApps(items []nativeMenuItem, policy *ProductMenuPolicy) [
 	return slices.Insert(items, anchor, nativeMenuItem{ID: linkAppPrefix + "menu.config", Label: linkAppLabel("configuration", "Local Apps"), Children: config})
 }
 
-// ProductLinkAppMenuLabels returns the visible names of the current release keys.
+// ProductLinkAppMenuLabels returns full names for the installed app management views.
 func ProductLinkAppMenuLabels(items []ProductLinkApp) map[string]string {
 	counts, ordinals := make(map[string]int), make(map[string]int)
 	for _, item := range items {
@@ -190,6 +197,69 @@ func ProductLinkAppMenuLabels(items []ProductLinkApp) map[string]string {
 		labels[item.Key] = label
 	}
 	return labels
+}
+
+const (
+	maxProductLinkAppLabelWidth = 12 // Six full-width characters.
+	linkAppEllipsis             = '…'
+)
+
+// ProductLinkAppTopLevelLabels returns the bounded launch captions for the current release keys.
+func ProductLinkAppTopLevelLabels(items []ProductLinkApp) map[string]string {
+	fullLabels := ProductLinkAppMenuLabels(items)
+	labels := make(map[string]string, len(items))
+	used := make(map[string]bool, len(items))
+	// Reserve short names so a truncated caption cannot take an existing name.
+	for _, item := range items {
+		label := fullLabels[item.Key]
+		if !used[label] && linkAppCaption(label, "") == label {
+			labels[item.Key], used[label] = label, true
+		}
+	}
+	for _, item := range items {
+		if _, assigned := labels[item.Key]; assigned {
+			continue
+		}
+		name := fullLabels[item.Key]
+		label := linkAppCaption(name, "")
+		for ordinal := 2; used[label]; ordinal++ {
+			suffix := " " + strconv.Itoa(ordinal)
+			label = linkAppCaption(name, suffix)
+		}
+		labels[item.Key], used[label] = label, true
+	}
+	return labels
+}
+
+func linkAppCaption(name, suffix string) string {
+	remaining := maxProductLinkAppLabelWidth - len(suffix) // The suffix is ASCII.
+	ellipsisWidth := linkAppRuneWidth(linkAppEllipsis)
+	cut := 0
+	for index, r := range name {
+		if remaining >= ellipsisWidth {
+			cut = index
+		}
+		remaining -= linkAppRuneWidth(r)
+		if remaining < 0 {
+			return strings.TrimRightFunc(name[:cut], unicode.IsSpace) + string(linkAppEllipsis) + suffix
+		}
+	}
+	return name + suffix
+}
+
+func linkAppRuneWidth(r rune) int {
+	if unicode.In(r, unicode.M, unicode.Cf) {
+		return 0
+	}
+	if r == linkAppEllipsis {
+		return 2
+	}
+	switch width.LookupRune(r).Kind() {
+	case width.EastAsianWide, width.EastAsianFullwidth:
+		return 2
+	default:
+		return 1
+	}
 }
 
 // RefreshProductLinkApps installs a new immutable menu projection after the

@@ -7,7 +7,7 @@ const vm=require('node:vm');
 const {randomUUID}=require('node:crypto');
 
 const repo=path.resolve(__dirname,'../..');
-const scripts=path.join(repo,'examples/custom-ui/codex-prompt-shortcuts');
+const scripts=path.join(repo,'apps/codex-prompt-shortcuts');
 const load=name=>fs.readFileSync(path.join(scripts,name),'utf8');
 const tool=load('tool.js');
 // Use the product's validators and backup codec without starting the tool.

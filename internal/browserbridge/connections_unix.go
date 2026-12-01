@@ -364,12 +364,17 @@ func connectionBelongsToOtherInstallation(id string, current Installation) bool 
 // dialConnection verifies the server's connection identity before a request can
 // be sent. A mismatched endpoint is NOT_DISPATCHED and never tried elsewhere.
 func dialConnection(cfg Installation) (net.Conn, error) {
+	c, _, err := dialConnectionWithAuth(cfg)
+	return c, err
+}
+
+func dialConnectionWithAuth(cfg Installation) (net.Conn, Fields, error) {
 	dialer := net.Dialer{Timeout: 250 * time.Millisecond}
 	c, err := dialer.Dial("unix", cfg.SocketPath)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	fail := func(err error) (net.Conn, error) { _ = c.Close(); return nil, err }
+	fail := func(err error) (net.Conn, Fields, error) { _ = c.Close(); return nil, nil, err }
 	if err = c.SetDeadline(time.Now().Add(time.Second)); err != nil {
 		return fail(err)
 	}
@@ -385,7 +390,7 @@ func dialConnection(cfg Installation) (net.Conn, error) {
 		String(f, "connectionId") != cfg.ConnectionID || String(f, "extensionId") != cfg.ExtensionID {
 		return fail(errors.New("E_CONNECTION_IDENTITY"))
 	}
-	return c, nil
+	return c, f, nil
 }
 
 func connectionCandidates(parent Installation) ([]Installation, error) {

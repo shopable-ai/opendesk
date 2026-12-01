@@ -112,6 +112,7 @@ const floatingToolbarTestFiles = [
   'tests/runtime-api/custom-ui/floating-window-vertical.test.js',
   'tests/runtime-api/custom-ui/floating-window-callback.test.js',
   'tests/runtime-api/custom-ui/floating-window-lifecycle.test.js',
+  'tests/runtime-api/custom-ui/floating-window-replace.test.js',
   'tests/runtime-api/custom-ui/floating-window-negative.test.js',
 ];
 const testSourceRoot = File.join(FloatingToolbarTest.root, 'test-sources');

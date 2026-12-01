@@ -22,12 +22,16 @@ test('production Runner fences FloatingWindow create/show against close', {
   recorder.writeJSON('provenance.json', {binary, binarySha256: hash(binary),
     sources: Object.fromEntries(sources.map(p => [p, hash(p)])), driver: 'gated MemoryDriver', productionRunner: true, realGUI: false});
   const rows = [];
-  for (const scenario of ['create-late', 'create-cancel', 'show-late', 'immediate', 'normal', 'create-failure-retry', 'late-close-retry', 'close-all',
+  for (const scenario of ['create-late', 'create-cancel', 'show-late', 'immediate', 'normal', 'create-failure-retry',
+    'create-rejected-without-event', 'create-rejected-during-cleanup', 'create-rejected-retry-immediate',
+    'create-rejected-retry-in-driver', 'late-close-retry', 'close-all',
     'cleanup-create-timeout', 'cleanup-show-error-timeout', 'cleanup-show-timeout', 'cleanup-state-timeout', 'cleanup-state-retry', 'cleanup-state-teardown']) {
     await t.test(scenario, () => {
       const directory = path.join(run, scenario); fs.mkdirSync(directory);
+      const env = {HOME: directory, TMPDIR: directory};
+      if (process.env.GOMAXPROCS) env.GOMAXPROCS = process.env.GOMAXPROCS;
       const child = spawnSync(binary, [directory, script, scenario], {
-        cwd: root, env: {HOME: directory, TMPDIR: directory}, encoding: 'utf8', timeout: 12000, maxBuffer: 4 * 1024 * 1024,
+        cwd: root, env, encoding: 'utf8', timeout: 12000, maxBuffer: 4 * 1024 * 1024,
       });
       fs.writeFileSync(path.join(directory, 'process.json'), JSON.stringify({status: child.status, signal: child.signal,
         stdout: child.stdout, stderr: child.stderr, error: child.error && child.error.message}, null, 2));

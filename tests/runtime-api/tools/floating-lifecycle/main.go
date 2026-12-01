@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +59,16 @@ func (d *gatedDriver) Create(ctx context.Context, id string, spec customui.Windo
 	attempt := d.creates
 	d.mu.Unlock()
 	d.record("create:entered")
+	replacement := spec.Title == "Replacement"
+	if replacement {
+		d.record("create:replacement-entered")
+	}
+	if strings.HasPrefix(d.mode, "create-rejected-retry-") && attempt > 1 && !replacement {
+		d.record("create:retry-entered")
+		<-ctx.Done()
+		d.record("create:retry-canceled")
+		return nil, &customui.Error{Code: customui.CodeCanceled, Cause: ctx.Err(), CreateNotRegistered: true}
+	}
 	if d.mode == "create-failure-retry" && attempt == 1 {
 		d.record("create:failed")
 		return nil, errors.New("controlled create failure")
@@ -74,12 +85,19 @@ func (d *gatedDriver) Create(ctx context.Context, id string, spec customui.Windo
 		case <-d.release:
 		}
 	}
+	rejectedCreate := strings.HasPrefix(d.mode, "create-rejected-") && attempt == 1
+	if rejectedCreate {
+		// The provisional transport handle never published a native close event.
+		sink = nil
+		spec.AppOwned = true
+		spec.AppCloseBehavior = "hide"
+	}
 	window, err := d.base.Create(ctx, id, spec, sink)
 	if err != nil {
 		return nil, err
 	}
 	d.record("create:delivered")
-	return &gatedWindow{DriverWindow: window, owner: d}, nil
+	return &gatedWindow{DriverWindow: window, owner: d, rejectedCreate: rejectedCreate}, nil
 }
 func (d *gatedDriver) CloseSession(ctx context.Context, id string) error {
 	d.record("session:close")
@@ -95,10 +113,14 @@ func (d *gatedDriver) Close() error {
 
 type gatedWindow struct {
 	customui.DriverWindow
-	owner *gatedDriver
+	owner          *gatedDriver
+	rejectedCreate bool
 }
 
 func (w *gatedWindow) State(ctx context.Context) (customui.WindowState, error) {
+	if w.rejectedCreate {
+		return customui.WindowState{}, errors.New("controlled unacknowledged create")
+	}
 	if strings.HasPrefix(w.owner.mode, "cleanup-state-") {
 		w.owner.record("state:waiting")
 		<-ctx.Done()
@@ -154,6 +176,9 @@ func (w *gatedWindow) Close(ctx context.Context) (customui.WindowState, error) {
 		return customui.WindowState{}, errors.New("controlled close failure")
 	}
 	state, err := w.DriverWindow.Close(ctx)
+	if err == nil && w.rejectedCreate {
+		state.CreateRejected = true
+	}
 	w.owner.record("close:returned")
 	return state, err
 }
@@ -169,6 +194,11 @@ func run() error {
 		return fmt.Errorf("usage: floating-lifecycle absolute-fixture-root absolute-formal-js scenario")
 	}
 	root, script, scenario := os.Args[1], os.Args[2], os.Args[3]
+	if scenario == "create-rejected-retry-immediate" {
+		// Issue show and both closes in one JS turn on a single Go processor.
+		// The JS oracle checks that the canceled worker did not enter Create.
+		runtime.GOMAXPROCS(1)
+	}
 	source, err := os.ReadFile(script)
 	if err != nil {
 		return err
@@ -178,7 +208,7 @@ func run() error {
 		sessionID: id, release: make(chan struct{})}
 	if scenario == "late-close-retry" {
 		driver.failClose = 2
-	} else if scenario == "cleanup-create-timeout" || scenario == "cleanup-state-retry" || scenario == "cleanup-state-teardown" {
+	} else if scenario == "cleanup-create-timeout" || scenario == "cleanup-state-retry" || scenario == "cleanup-state-teardown" || scenario == "create-rejected-without-event" {
 		driver.failClose = 1
 	}
 	driver.record("host:ready")

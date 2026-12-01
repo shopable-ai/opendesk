@@ -10,7 +10,7 @@ const {promisify} = require('node:util');
 const vm = require('node:vm');
 
 const repo = path.resolve(__dirname, '../..');
-const modulePath = path.join(repo, 'examples/custom-ui/codex-prompt-shortcuts/presentation.js');
+const modulePath = path.join(repo, 'apps/codex-prompt-shortcuts/presentation.js');
 const api = require(modulePath);
 const exampleSource = 'http://127.0.0.1:53212/presentation.json';
 const notice = {title: '联调："第二版"', text: '一行\n二行 👋 <b>纯文本</b>'};

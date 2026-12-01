@@ -20,7 +20,7 @@
     examples: Object.freeze({id: 'opendesk.examples', label: '示例代码', title: '示例代码', placeholder: '示例代码暂不可用。'}),
     apiDocs: Object.freeze({id: 'opendesk.api-docs', label: 'API 文档', title: 'API 文档', placeholder: 'API 文档暂不可用。'}),
     customize: Object.freeze({id: 'opendesk.customize', label: '定制', title: '定制自动化', placeholder: '定制自动化服务待开放。'}),
-    marketplace: Object.freeze({id: 'opendesk.marketplace', label: '商店', title: '自动化市场', placeholder: '自动化市场待开放。'}),
+    marketplace: Object.freeze({id: 'opendesk.marketplace', label: '应用市场', title: '应用市场'}),
     upgrade: Object.freeze({id: 'opendesk.upgrade', label: '专业版', title: '升级专业版', placeholder: '专业版服务待开放。'}),
   });
 
@@ -349,9 +349,7 @@
 
     function listActions() { return Object.keys(ACTION_DEFINITIONS).map(name => getAction(ACTION_DEFINITIONS[name].id)); }
 
-    async function openExternal(url) {
-      const target = String(url || '').trim();
-      if (!HTTPS_URL_PATTERN.test(target)) throw new Error('official shell only opens https URLs');
+    async function openTarget(target) {
       const platform = system.getPlatformInfo().os;
       const options = {cwd: execution.workdir, timeout: 10000, maxOutputBytes: 256 * 1024};
       if (platform === 'windows') return command.run('explorer.exe', [target], options);
@@ -362,9 +360,11 @@
     async function activate(actionId) {
       const action = getAction(actionId);
       if (!action) throw new Error(`unknown official action: ${actionId}`);
-      if (!action.visible) return Object.freeze({status: 'unavailable', actionId: action.id, message: `${action.title}暂未开放。`});
+      if (!action.visible || (action.id === ACTION_DEFINITIONS.marketplace.id && !action.url)) {
+        return Object.freeze({status: 'unavailable', actionId: action.id, message: `${action.title}暂未开放。`});
+      }
       if (!action.url) return Object.freeze({status: 'pending', actionId: action.id, message: action.placeholder});
-      await openExternal(action.url);
+      await openTarget(action.url);
       return Object.freeze({status: 'opened', actionId: action.id, message: `已打开${action.title}。`});
     }
 

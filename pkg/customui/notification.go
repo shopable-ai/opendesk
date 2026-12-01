@@ -358,8 +358,10 @@ func notificationTextUnits(text string) int {
 }
 
 func (w *Window) UpdateNotification(ctx context.Context, patch NotificationPatch) (NotificationUpdateResult, error) {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "notification.update", w.ID()); err != nil {
+		return NotificationUpdateResult{}, err
+	}
+	defer w.operation.unlock()
 	if w.spec.Notification == nil {
 		return NotificationUpdateResult{}, invalidSpec("window is not a notification")
 	}

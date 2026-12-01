@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"opendesk/automation"
-	"opendesk/internal/recorderbundle"
+	"opendesk/internal/appautomation"
 	"opendesk/internal/promptmanager"
+	"opendesk/internal/recorderbundle"
 	"opendesk/pkg/appdata"
 	"opendesk/pkg/appshell"
 	"opendesk/pkg/customui"
@@ -19,11 +21,11 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
-	"strconv"
 )
 
 func validateAppModeConfig(config *Config) error {
@@ -150,7 +152,7 @@ func executeAppMode(config *Config) error {
 	}
 	appPackage.Manifest = appshell.EnsureRecorderMenu(appPackage.Manifest)
 	if appshell.IsOpenDeskProduct(appPackage.Manifest) {
-		appPackage.Manifest = appPackage.Manifest.WithProductSupportMenu(loadProductSupportMenu(appPackage.Root))
+		appPackage.Manifest = appPackage.Manifest.WithOfficialProductMenu(loadProductMenuConfig(appPackage.Root))
 	}
 	isAssistant := appPackage.Manifest.ID == appshell.OpenDeskAssistantPackageID
 	promptOwner := trustedStandalonePromptManager(config, appPackage)
@@ -189,7 +191,22 @@ func executeAppMode(config *Config) error {
 		}()
 	}
 	instanceHandoff := &appModeInstanceHandoff{}
-	lease, primary, err := appshell.AcquireSingleInstanceWithDocuments(appContext, appPackage.Manifest, config.FlowDocumentPaths, instanceHandoff.accept)
+	instanceManifest := appPackage.Manifest
+	var miniCatalog *miniMarketplaceCatalog
+	var miniRunRoot string
+	if bundledMiniMarketplaceDemo == "1" && appshell.IsOpenDeskProduct(appPackage.Manifest) {
+		bundled := bundledAppModePath()
+		if !config.bundledAppMode || !trustedProductMenu(appPackage, bundled) {
+			return errors.New("mini app Marketplace demo requires its bundled App Mode package")
+		}
+		miniCatalog, miniRunRoot, err = loadMiniMarketplaceDemo(bundled)
+		if err != nil {
+			return fmt.Errorf("initialize mini app Marketplace demo: %w", err)
+		}
+		// Keep the demo's single-instance handoff away from the installed app.
+		instanceManifest.ID = "com.opendesk.cli.mini-app-demo"
+	}
+	lease, primary, err := appshell.AcquireSingleInstanceWithDocuments(appContext, instanceManifest, config.FlowDocumentPaths, instanceHandoff.accept)
 	if err != nil {
 		return err
 	}
@@ -207,7 +224,17 @@ func executeAppMode(config *Config) error {
 	inheritedEnvironment := os.Environ()
 	var recoveredMarketplaceSession *marketplaceDevelopmentSession
 	var recoveredMarketplaceSessionPath string
-	if appshell.IsOpenDeskProduct(appPackage.Manifest) {
+	if miniRunRoot != "" {
+		inheritedEnvironment = append(inheritedEnvironment, appdata.RootEnvironment+"="+filepath.Join(miniRunRoot, "app-data"))
+		file, logErr := os.OpenFile(filepath.Join(miniRunRoot, "receiver.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if logErr != nil {
+			return fmt.Errorf("open mini app Marketplace demo log: %w", logErr)
+		}
+		defer file.Close()
+		previousLog := log.Writer()
+		log.SetOutput(io.MultiWriter(previousLog, file))
+		defer log.SetOutput(previousLog)
+	} else if appshell.IsOpenDeskProduct(appPackage.Manifest) {
 		if strings.TrimSpace(config.MarketplaceDevelopmentConfig) != "" {
 			developmentConfig, configErr := readMarketplaceDevelopmentConfig(config.MarketplaceDevelopmentConfig)
 			if configErr != nil {
@@ -235,9 +262,9 @@ func executeAppMode(config *Config) error {
 	var toolbarWindow, managerWindow, recorderWindow *productWindowState
 	if appshell.IsOpenDeskProduct(appPackage.Manifest) {
 		if root, stateErr := appModeDataRoot(appPackage.Manifest.ID, environment.Values); stateErr == nil {
-			toolbarWindow = loadProductWindowState(root, "flow-runner-hidden", true)
-			managerWindow = loadProductWindowState(root, "flow-manager-open", false)
-			recorderWindow = loadProductWindowState(root, "recorder-open", false)
+			toolbarWindow = loadProductWindowState(root, "flow-runner", true)
+			managerWindow = loadProductWindowState(root, "flow-manager", false)
+			recorderWindow = loadProductWindowState(root, "recorder", false)
 			environment.Values["OPENDESK_PRODUCT_RESTORE_TOOLBAR"] = strconv.FormatBool(toolbarWindow.open)
 			environment.Values["OPENDESK_PRODUCT_RESTORE_MANAGER"] = strconv.FormatBool(managerWindow.open)
 		} else {
@@ -276,6 +303,8 @@ func executeAppMode(config *Config) error {
 	}
 	if links != nil {
 		links.shell = shell
+		links.miniCatalog = miniCatalog
+		links.miniRunRoot = miniRunRoot
 	}
 	uiOptions := customui.ProcessDriverOptions{HostPath: config.CustomUIHostPath}
 	if promptOwner != nil {
@@ -534,6 +563,14 @@ func executeAppMode(config *Config) error {
 			// AppKit delivers the opaque OS activation on its own event loop. The
 			// handler parses only identifier-only intent and never turns raw URL
 			// data into a path, command, Runtime argument, or download URL.
+			if intent, matched, parseErr := parseMiniAppIntent(rawURL); matched {
+				if parseErr != nil || links == nil || !links.managed() {
+					log.Print("[MINI_APP_MARKETPLACE] rejected install intent")
+					return
+				}
+				links.requestMiniInstall(intent)
+				return
+			}
 			go func() {
 				if isBrowserPairingIntent(rawURL) {
 					if browserPair != nil {
@@ -787,7 +824,7 @@ func executeAppMode(config *Config) error {
 	}
 	selection := buildExecutionConsoleSelection(config)
 	request := pkgExecution.Request{
-		Context:       appContext,
+		Context:       appautomation.WithPackage(appContext, appPackage.Root, appPackage.Manifest.ID, appPackage.Manifest.Version, appPackage.ManifestPath, content, appPackage.EntryPath),
 		ExecutionID:   executionID,
 		SourceLabel:   "app:" + appPackage.Manifest.ID,
 		ScriptPath:    appPackage.EntryPath,
@@ -824,8 +861,8 @@ func executeAppMode(config *Config) error {
 				watchLinkedAppWindow(appContext, session, appPackage.Manifest.Window.MainID, linkedWindow)
 			}
 		},
-		AppShell:                        shell,
-		PromptManager:                   promptBinding,
+		AppShell:      shell,
+		PromptManager: promptBinding,
 		GracefulCancellation: func() bool {
 			state := shell.State()
 			return shell.TerminalError() == nil && (state == appshell.StateQuitting || state == appshell.StateStopped)

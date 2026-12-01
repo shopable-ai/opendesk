@@ -49,6 +49,50 @@ try {
     check(await ui.closeAll() === undefined, 'repeated ui.closeAll must resolve undefined');
     signal('close-returned');
     assertClosed();
+  } else if (input.scenario.startsWith('create-rejected-')) {
+    const duringCleanup = input.scenario !== 'create-rejected-without-event';
+    const show = await observe(toolbar.show());
+    check(!show.ok && show.message.includes('controlled unacknowledged create'), 'show lost the create failure');
+    check(show.message.includes('creation cleanup failed') === !duringCleanup, 'fixture reached the wrong cleanup path');
+    const duplicate = await observe(Promise.resolve().then(() => new FloatingWindow({id: 'probe'})));
+    check(!duplicate.ok && duplicate.code === 'DUPLICATE_ID', 'ambiguous create released its ID too soon');
+    const inDriver = input.scenario === 'create-rejected-retry-in-driver';
+    let expectedCreates = 1;
+    if (input.scenario.startsWith('create-rejected-retry-')) {
+      const retrying = observe(toolbar.show());
+      if (inDriver) {
+        await waitFor('create:retry-entered');
+        expectedCreates = 2;
+      }
+      const [firstClose, secondClose, retry] = await Promise.all([toolbar.close(), toolbar.close(), retrying]);
+      check(firstClose === null && secondClose === null, 'both closes must confirm that the retry did not register');
+      check(!retry.ok && retry.code === 'UI_CANCELED', 'retry did not reject for cancellation');
+    } else {
+      const close = await toolbar.close();
+      check(duringCleanup ? close === null : close.status === 'closed', 'explicit close did not settle after native rejection');
+    }
+    signal('before-replacement');
+    const beforeReplacement = oracle().calls;
+    check(beforeReplacement.filter(call => call === 'create:entered').length === expectedCreates,
+      'wrong number of driver Create entries before replacement');
+    check(beforeReplacement.includes('create:retry-canceled') === inDriver, 'retry canceled at the wrong stage');
+    check(beforeReplacement.filter(call => call === 'create:delivered').length === 1, 'unexpected native delivery before replacement');
+    const replacement = new FloatingWindow({id: 'probe', title: 'Replacement'});
+    replacement.addLabel('status', 'Replacement');
+    check((await replacement.show()).visible === true, 'same-ID replacement did not show');
+    const replacementCalls = oracle().calls;
+    check(replacementCalls.includes('create:replacement-entered') &&
+      replacementCalls.filter(call => call === 'create:entered').length === expectedCreates + 1 &&
+      replacementCalls.filter(call => call === 'create:delivered').length === 2, 'replacement was not created and delivered exactly once');
+    await toolbar.close();
+    check((await replacement.getState()).visible === true, 'the original handle retired its replacement');
+    check(oracle().calls.filter(call => call === 'close:entered').length ===
+      replacementCalls.filter(call => call === 'close:entered').length, 'the original handle reached the replacement driver');
+    const replacementDuplicate = await observe(Promise.resolve().then(() => new FloatingWindow({id: 'probe'})));
+    check(!replacementDuplicate.ok && replacementDuplicate.code === 'DUPLICATE_ID', 'the original handle released the replacement ID');
+    check((await replacement.close()).status === 'closed', 'replacement close failed');
+    signal('close-returned');
+    assertClosed();
   } else if (input.scenario === 'normal' || input.scenario === 'create-failure-retry') {
     if (input.scenario === 'create-failure-retry') {
       check(!(await observe(toolbar.show())).ok, 'controlled create failure was not rejected');

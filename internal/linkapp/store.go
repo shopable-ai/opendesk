@@ -4,6 +4,7 @@ package linkapp
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -23,12 +24,13 @@ const MaxEntries = 32
 const indexLimit = 512 << 10
 
 var (
-	ErrNoUpdate         = errors.New("no newer version")
-	ErrInvalidSource    = errors.New("invalid linked app source")
-	ErrAlreadyInstalled = errors.New("this app is already in the menu; use Check for Update")
-	ErrMenuFull         = errors.New("the local app menu is full")
-	ErrChanged          = errors.New("the menu entry changed; reopen the menu and try again")
-	releaseKey          = regexp.MustCompile("^[A-Z2-7]{26}$")
+	ErrNoUpdate            = errors.New("no newer version")
+	ErrInvalidSource       = errors.New("invalid linked app source")
+	ErrMarketplaceMismatch = errors.New("ZIP does not match the marketplace release")
+	ErrAlreadyInstalled    = errors.New("this app is already in the menu; use Check for Update")
+	ErrMenuFull            = errors.New("the local app menu is full")
+	ErrChanged             = errors.New("the menu entry changed; reopen the menu and try again")
+	releaseKey             = regexp.MustCompile("^[A-Z2-7]{26}$")
 )
 
 type Release struct {
@@ -175,27 +177,49 @@ func (s *Store) List(ctx context.Context) ([]Entry, error) {
 // Candidate is bound to the archive already staged. Confirm never reads the
 // original ZIP again. Close discards a candidate on cancellation or failure.
 type Candidate struct {
-	store         *Store
-	staging, root string
-	entry         Entry
-	expected      string
-	replace       bool
+	store           *Store
+	staging, root   string
+	entry           Entry
+	expected        string
+	previousVersion string
+	replace         bool
 }
 
 func (c *Candidate) Entry() Entry      { return c.entry }
 func (c *Candidate) Close()            { _ = os.RemoveAll(c.staging) }
 func (c *Candidate) ReplacesApp() bool { return c.replace && c.expected != "" }
 
+// PreviousVersion is the installed version bound to this candidate's replacement check.
+func (c *Candidate) PreviousVersion() string { return c.previousVersion }
+
 func (s *Store) Prepare(ctx context.Context, source string, update *Entry) (*Candidate, error) {
-	return s.prepare(ctx, source, update, false)
+	return s.prepare(ctx, source, update, false, s.client, nil)
 }
 
 // PrepareInstall stages the selected ZIP for installation or explicit replacement.
 func (s *Store) PrepareInstall(ctx context.Context, source string) (*Candidate, error) {
-	return s.prepare(ctx, source, nil, true)
+	return s.prepare(ctx, source, nil, true, s.client, nil)
 }
 
-func (s *Store) prepare(ctx context.Context, source string, update *Entry, replace bool) (*Candidate, error) {
+// MarketplaceRelease describes a release from a trusted catalog.
+type MarketplaceRelease struct {
+	AppID, Version string
+	Size           int64
+	SHA256         [sha256.Size]byte
+}
+
+// PrepareMarketplaceInstall stages a release using the catalog's download client.
+func (s *Store) PrepareMarketplaceInstall(ctx context.Context, source string, client *http.Client, release MarketplaceRelease) (*Candidate, error) {
+	if _, err := parseSource(source); err != nil || client == nil {
+		return nil, ErrInvalidSource
+	}
+	if release.Size <= 0 || release.Size > archiveMaxDownload {
+		return nil, ErrMarketplaceMismatch
+	}
+	return s.prepare(ctx, source, nil, true, client, &release)
+}
+
+func (s *Store) prepare(ctx context.Context, source string, update *Entry, replace bool, client *http.Client, release *MarketplaceRelease) (*Candidate, error) {
 	var expected string
 	if update != nil {
 		source, expected = update.Source, update.Current.Key
@@ -215,13 +239,16 @@ func (s *Store) prepare(ctx context.Context, source string, update *Entry, repla
 			c.Close()
 		}
 	}()
-	finalSource, root, err := stageArchive(ctx, s.client, source, staging)
+	finalSource, root, err := stageArchiveWithRelease(ctx, client, source, staging, release)
 	if err != nil {
 		return nil, err
 	}
 	m, err := validate(root)
 	if err != nil {
 		return nil, err
+	}
+	if release != nil && (m.ID != release.AppID || m.Version != release.Version) {
+		return nil, ErrMarketplaceMismatch
 	}
 	if update != nil {
 		if m.ID != update.ID {
@@ -236,10 +263,11 @@ func (s *Store) prepare(ctx context.Context, source string, update *Entry, repla
 			return nil, err
 		}
 		if i := find(entries, m.ID); i >= 0 {
-			if !replace {
+			if !replace || (release != nil && entries[i].Current.Version == m.Version) {
 				return nil, ErrAlreadyInstalled
 			}
 			c.expected = entries[i].Current.Key
+			c.previousVersion = entries[i].Current.Version
 		} else if len(entries) >= MaxEntries {
 			return nil, ErrMenuFull
 		}

@@ -16,9 +16,10 @@ import (
 // MemoryDriver is a deterministic non-GUI driver for core and Runtime tests.
 // It is injected directly by tests and is never selected by a public CLI flag.
 type MemoryDriver struct {
-	mu      sync.RWMutex
-	windows map[string]*memoryWindow
-	pid     int
+	mu           sync.RWMutex
+	windows      map[string]*memoryWindow
+	pid          int
+	nextWindowID int64
 }
 
 func NewMemoryDriver() *MemoryDriver {
@@ -72,7 +73,7 @@ func (d *MemoryDriver) Create(_ context.Context, sessionID string, spec WindowSp
 	}
 	window := &memoryWindow{
 		driver: d, sessionID: sessionID, spec: spec, sink: sink,
-		state:    WindowState{ID: spec.ID, SessionID: sessionID, Status: StatusHidden, Bounds: spec.Bounds, AlwaysOnTop: spec.AlwaysOnTop, Draggable: spec.Draggable, HostPID: d.pid, NativeWindowID: int64(len(d.windows) + 1), Layer: 0, Alpha: 1, Revision: 1},
+		state:    WindowState{ID: spec.ID, SessionID: sessionID, Status: StatusHidden, Bounds: spec.Bounds, AlwaysOnTop: spec.AlwaysOnTop, Draggable: spec.Draggable, HostPID: d.pid, NativeWindowID: d.nextWindowID + 1, Layer: 0, Alpha: 1, Revision: 1},
 		controls: map[string]ControlState{}, toolbarButtons: map[string]toolbar.ButtonResult{}, toolbarLabels: map[string]toolbar.LabelResult{}, toolbarControls: map[string]toolbar.ControlResult{},
 	}
 	if spec.Toolbar != nil {
@@ -141,6 +142,7 @@ func (d *MemoryDriver) Create(_ context.Context, sessionID string, spec WindowSp
 			}
 		}
 	}
+	d.nextWindowID++
 	d.windows[key] = window
 	return window, nil
 }
@@ -261,6 +263,14 @@ func (w *memoryWindow) Close(context.Context) (WindowState, error) {
 	w.mu.Unlock()
 	if !already && w.sink != nil {
 		w.sink(Event{SessionID: w.sessionID, WindowID: w.spec.ID, Type: "close", Reason: "script", Sequence: sequence, Timestamp: time.Now().UTC()})
+	}
+	if w.spec.isHideOnCloseAppMainToolbar() {
+		w.driver.mu.Lock()
+		key := w.sessionID + "/" + w.spec.ID
+		if w.driver.windows[key] == w {
+			delete(w.driver.windows, key)
+		}
+		w.driver.mu.Unlock()
 	}
 	return state, nil
 }

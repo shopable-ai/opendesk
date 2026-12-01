@@ -4,6 +4,8 @@
 
 固定桌面、视觉、Recorder 和 Browser 工具继续使用原有调用方式。高级 API 可先按能力组发现、取得选中方法完整契约，再在宿主已开启的普通 JavaScript execution 内调用。
 
+macOS 本地 Script App 有独立的 stdio 模式。`--app-automation-credential-file` 仅启用 `tm_app_automation_list` 和 `tm_app_automation_call`，把请求送到已运行的小应用。授权通过匹配的本机实例签发。MCP 客户端可先发现版本化 schema，再提交结构化业务请求。调用注册权限包含 `config.write` 的操作时，必须在工具参数中传入预期包路径 `expectedPackagePath`。纯读取操作也会核对显式传入的路径。缺少必需路径或路径解析结果与所选实例的包路径不符时，分发前返回 `TARGET_MISMATCH`。[配置和调用](../../../apps/codex-prompt-shortcuts/AUTOMATION.zh-CN.md)
+
 ## 本地宿主配置
 
 工作目录为仓库根目录；先构建当前源码的 `dist/opendesk-mcp`。仅连接可信本地客户端时可启动：

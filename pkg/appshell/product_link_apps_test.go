@@ -2,11 +2,14 @@ package appshell
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"opendesk/pkg/localization"
+	"opendesk/pkg/officialconfig"
 )
 
 func TestProductLinkAppMenuDispatchAndRefresh(t *testing.T) {
@@ -33,13 +36,22 @@ func TestProductLinkAppMenuDispatchAndRefresh(t *testing.T) {
 	shell.DispatchMenuItem(first, "tray-menu")
 	shell.DispatchMenuItem(linkAppAction("rollback", "v1"), "tray-menu")
 	shell.DispatchMenuItem(linkAppAdd, "tray-menu")
-	if err := shell.RefreshProductLinkApps(ctx, []ProductLinkApp{{Key: "v2", Label: "Example", HasPrevious: true}}); err != nil {
+	next := []ProductLinkApp{{Key: "v2", Label: "Example", HasPrevious: true}}
+	refreshErr := errors.New("native menu unavailable")
+	native.fail = refreshErr
+	if err := shell.RefreshProductLinkApps(ctx, next); !errors.Is(err, refreshErr) {
+		t.Fatalf("refresh error = %v, want %v", err, refreshErr)
+	}
+	shell.DispatchMenuItem(first, "tray-menu")
+	shell.DispatchMenuItem(linkAppAction("launch", "v2"), "tray-menu")
+	native.fail = nil
+	if err := shell.RefreshProductLinkApps(ctx, next); err != nil {
 		t.Fatal(err)
 	}
 	shell.DispatchMenuItem(first, "tray-menu")
 	shell.DispatchMenuItem(linkAppAction("launch", "v2"), "tray-menu")
 	shell.DispatchMenuItem(linkAppAction("rollback", "v2"), "tray-menu")
-	want := []ProductLinkAppEvent{{Action: "launch", Key: "v1"}, {Action: "add"}, {Action: "launch", Key: "v2"}, {Action: "rollback", Key: "v2"}}
+	want := []ProductLinkAppEvent{{Action: "launch", Key: "v1"}, {Action: "add"}, {Action: "launch", Key: "v1"}, {Action: "launch", Key: "v2"}, {Action: "rollback", Key: "v2"}}
 	if !slices.Equal(events, want) {
 		t.Fatalf("unexpected events: %+v", events)
 	}
@@ -55,7 +67,9 @@ func TestProductLinkAppMenuDispatchAndRefresh(t *testing.T) {
 }
 
 func TestManagedProductLinkAppMenu(t *testing.T) {
-	manifest := personalMenuManifest(t)
+	manifest := personalMenuManifest(t).WithOfficialProductMenu(officialconfig.Config{
+		Actions: map[string]officialconfig.Action{"marketplace": {Visible: true, URL: "https://example.com/mini-apps"}},
+	})
 	var entries []ProductLinkApp
 	for i := 1; i <= 5; i++ {
 		entries = append(entries, ProductLinkApp{Key: fmt.Sprint(i), Label: fmt.Sprintf("Example %d", i), PinPosition: i % 5})
@@ -81,13 +95,12 @@ func TestManagedProductLinkAppMenu(t *testing.T) {
 					got = append(got, item.ID)
 				}
 				if item.ID == linkAppPrefix+"menu.apps" {
-					wantChildren := []string{linkAppAdd, "opendesk.marketplace", linkAppManage}
+					wantChildren := []string{ActionProductMarketplace, linkAppAdd, linkAppManage}
 					var children []string
 					for _, child := range item.Children {
 						children = append(children, child.ID)
-						enabled := child.Enabled == nil || *child.Enabled
-						if enabled != (child.ID != "opendesk.marketplace") {
-							t.Fatalf("unexpected enabled state for %q: %v", child.ID, enabled)
+						if child.Enabled != nil && !*child.Enabled {
+							t.Fatalf("menu item %q is disabled", child.ID)
 						}
 					}
 					if !slices.Equal(children, wantChildren) {
@@ -128,7 +141,7 @@ func TestManagedProductLinkAppMenu(t *testing.T) {
 	if path := ProductLinkAppMenuPath(entries, "1"); len(path) != 1 || path[0] != "Example 1" {
 		t.Fatalf("wrong path for a pinned app: %v", path)
 	}
-	wantPath := []string{linkAppLabel("apps", "Apps"), linkAppLabel("manageApps", "Manage Apps…"), "Example 5", linkAppLabel("wizard.manageOpen", "Open")}
+	wantPath := []string{linkAppLabel("apps", "Apps"), linkAppLabel("manageApps", "Manage Apps"), "Example 5", linkAppLabel("wizard.manageOpen", "Open")}
 	if path := ProductLinkAppMenuPath(entries, "5"); !slices.Equal(path, wantPath) {
 		t.Fatalf("path for an unpinned app = %v, want %v", path, wantPath)
 	}
@@ -139,5 +152,128 @@ func TestManagedProductLinkAppMenu(t *testing.T) {
 	items := nativeMenuWithProductPolicy(manifest, policy)
 	if len(items) < 7 || items[1].ID != linkAppAction("launch", "1") || items[4].ID != linkAppAction("launch", "4") || items[5].Type != "separator" || items[6].ID != linkAppPrefix+"menu.apps" {
 		t.Fatalf("hidden rows displaced pins or left an empty group: %+v", items)
+	}
+}
+
+func TestProductLinkAppTopLevelCaptions(t *testing.T) {
+	prefix := "企业工作流"
+	entries := []ProductLinkApp{
+		{Key: "prompt", Label: "提示词快捷栏", PinPosition: 1},
+		{Key: "long-a", Label: prefix + "甲版", PinPosition: 2},
+		{Key: "long-b", Label: prefix + "乙版", PinPosition: 3},
+		{Key: "at-limit", Label: prefix + "…", PinPosition: 4},
+		{Key: "unpinned", Label: "A longer name in the app management window"},
+	}
+	want := map[string]string{
+		"prompt": "提示词快捷栏", "at-limit": prefix + "…",
+		"long-a":   "企业工作… 2",
+		"long-b":   "企业工作… 3",
+		"unpinned": "A longer n…",
+	}
+	for _, managed := range []bool{false, true} {
+		policy := (*ProductMenuPolicy)(nil).withProductLinkApps(entries, nil, managed)
+		menu := projectProductLinkApps([]nativeMenuItem{{ID: ActionRecorder}, {ID: ActionQuit}}, policy)
+		management, found := findNativeMenuItem(menu, linkAppPrefix+"menu.manage")
+		if !managed && (!found || len(management.Children) != len(entries)) {
+			t.Fatalf("missing legacy management rows: %+v", management)
+		}
+		for i, entry := range entries {
+			item, found := findNativeMenuItem(menu, linkAppAction("launch", entry.Key))
+			if managed && entry.PinPosition == 0 {
+				if found {
+					t.Fatal("unpinned app has a launch menu item")
+				}
+				if path := ProductLinkAppMenuPath(entries, entry.Key); len(path) != 4 || path[2] != entry.Label {
+					t.Fatalf("management path lost the full app name: %v", path)
+				}
+				continue
+			}
+			if !found || item.Label != want[entry.Key] {
+				t.Fatalf("managed=%t: %s caption = %q, want %q", managed, entry.Key, item.Label, want[entry.Key])
+			}
+			if managed {
+				if path := ProductLinkAppMenuPath(entries, entry.Key); !slices.Equal(path, []string{item.Label}) {
+					t.Fatalf("installer path for %s = %v, want %q", entry.Key, path, item.Label)
+				}
+			} else if name := management.Children[i].Label; name != entry.Label {
+				t.Fatalf("management name = %q, want %q", name, entry.Label)
+			}
+		}
+	}
+}
+
+func TestLinkAppCaptionDisplayWidth(t *testing.T) {
+	for _, test := range []struct{ name, want string }{
+		{"提示词快捷栏", "提示词快捷栏"},
+		{"提示词快捷栏管理", "提示词快捷…"},
+		{"ABCDEFGHIJKL", "ABCDEFGHIJKL"},
+		{"ABCDEFGHIJKLM", "ABCDEFGHIJ…"},
+		{"AI 提示词管理工具", "AI 提示词…"},
+		{"ＡＢＣＤＥＦＧ", "ＡＢＣＤＥ…"},
+		{"가나다라마바사", "가나다라마…"},
+		{strings.Repeat("é", 13), strings.Repeat("é", 10) + "…"},
+	} {
+		if got := linkAppCaption(test.name, ""); got != test.want {
+			t.Errorf("caption for %q = %q, want %q", test.name, got, test.want)
+		}
+	}
+}
+
+func TestProductMarketplaceNativeMenuDispatch(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		action  officialconfig.Action
+		visible bool
+	}{
+		{name: "configured", action: officialconfig.Action{Visible: true, URL: "https://example.com/mini-apps"}, visible: true},
+		{name: "missing URL", action: officialconfig.Action{Visible: true}},
+		{name: "hidden", action: officialconfig.Action{URL: "https://example.com/mini-apps"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := context.Background()
+			manifest := personalMenuManifest(t).WithOfficialProductMenu(officialconfig.Config{
+				Actions: map[string]officialconfig.Action{"marketplace": test.action},
+			})
+			policy := (*ProductMenuPolicy)(nil).WithProductLinkAppManager(nil, nil)
+			apps, found := findNativeMenuItem(nativeMenuWithProductPolicy(manifest, policy), linkAppPrefix+"menu.apps")
+			if !found {
+				t.Fatal("Apps submenu is missing")
+			}
+			var gotChildren []string
+			for _, item := range apps.Children {
+				gotChildren = append(gotChildren, item.ID)
+			}
+			wantChildren := []string{linkAppAdd, linkAppManage}
+			if test.visible {
+				wantChildren = append([]string{ActionProductMarketplace}, wantChildren...)
+			}
+			if !slices.Equal(gotChildren, wantChildren) {
+				t.Fatalf("Apps submenu = %v, want %v", gotChildren, wantChildren)
+			}
+			shell, err := NewWithProductMenu(manifest, newLocalizationFakeNative(manifest), policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := shell.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = shell.Teardown() })
+			var events []ActionEvent
+			if err := shell.BindActionSink(func(event ActionEvent) error {
+				events = append(events, event)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			shell.DispatchMenuItem(ActionProductMarketplace, "tray-primary")
+			shell.DispatchMenuItem(ActionProductMarketplace, "tray-menu")
+			var want []ActionEvent
+			if test.visible {
+				want = []ActionEvent{{ID: ActionProductMarketplace, Source: "tray-menu"}}
+			}
+			if !slices.Equal(events, want) {
+				t.Fatalf("marketplace events = %+v, want %+v", events, want)
+			}
+		})
 	}
 }

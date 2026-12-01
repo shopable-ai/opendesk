@@ -6,6 +6,16 @@
 交互/安全 Oracle：`ORACLE.md`  
 唯一整体方案：`docs/architecture/execution/flow-marketplace.md`
 
+## 小应用 ZIP 安装演示
+
+从仓库根目录运行以下命令，打开输出的 `pageURL`。网页的「安装」会唤起独立签名的 macOS 演示 App，由原生窗口核对和确认。保持终端运行以提供测试 ZIP。
+
+```bash
+node tests/prototypes/tools/marketplace-mini-app-demo.mjs
+```
+
+[小应用安装设计](../../../../docs/architecture/opendesk-mini-app-marketplace.md) · [macOS 实测用例与证据](../../../../docs/quality/opendesk-mini-app-marketplace-acceptance.md)
+
 ## 当前主链
 
 本轮没有新建第二套 Marketplace 或安装器。开发助手从现有主原型和 canonical Notify Demo 自动准备一次隔离静态站点：

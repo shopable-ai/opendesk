@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
-const helperPath = path.resolve(__dirname, '../../examples/custom-ui/codex-prompt-shortcuts/insert.js');
+const helperPath = path.resolve(__dirname, '../../apps/codex-prompt-shortcuts/insert.js');
 const source = fs.readFileSync(helperPath, 'utf8');
 function loadHelper() {
   const context = vm.createContext({});
@@ -146,6 +146,19 @@ async function transportHarness(inputMethod, editorModel='plain') {
   return h;
 }
 
+for(const current of [true,false,null])test('legacy paste stages only with a confirmed clipboard version '+current,async()=>{
+  const h=await transportHarness('paste'),body='  文字\n第二行 😀  ';
+  h.state.clipboard='clipboard sentinel';
+  const result=await h.inserter.insert(body,undefined,undefined,()=>current);
+  assert.equal(result.status,current===true?'inserted':'rejected');
+  assert.equal(result.code,current===true?'VERIFIED_TEXT':current===false?'CLIPBOARD_CHANGED':'CLIPBOARD_UNVERIFIABLE');
+  assert.equal(h.field.value,'draft '+(current===true?body:''));
+  assert.equal(h.calls.includes('paste'),current===true);
+  assert.equal(h.state.clipboard,'clipboard sentinel');
+  assert.equal(h.calls.includes('stage'),current===true);
+  assert.equal(h.calls.includes('restore'),current===true);
+});
+
 for(const [method, model, body, usesPaste] of [
   ['type','plain','文字\n第二行 😀',false], ['paste','plain','正文',true],
   ['auto','plain','single line',false], ['auto','plain','first\nsecond',true],
@@ -267,7 +280,7 @@ for(const method of ['auto','paste'])test(method+' stops when the clipboard cann
   assert.equal(h.field.value,'draft ');
 });
 
-for(const scenario of ['cancel','focus-after-staging','caret-after-staging','changed-before-dispatch','changed-after-dispatch','key-error','readback-timeout','restore-error'])
+for(const scenario of ['cancel','focus-after-staging','caret-after-staging','changed-before-dispatch','changed-after-dispatch','key-error','readback-timeout','partial-readback','unsettled-new-copy','restore-error'])
 test('paste cleanup: '+scenario,async()=>{
   const h=await transportHarness('paste');
   if(scenario==='cancel')h.hooks.stage=()=>{void h.inserter.dispose();};
@@ -277,18 +290,28 @@ test('paste cleanup: '+scenario,async()=>{
   if(scenario==='changed-after-dispatch')h.hooks.consume=async consume=>{await consume();h.state.clipboard='new copy';};
   if(scenario==='key-error')h.hooks.consume=()=>{throw fail('KEY_FAILED');};
   if(scenario==='readback-timeout')h.hooks.consume=()=>{};
+  if(scenario==='partial-readback')h.hooks.consume=()=>{h.field.value='draft BO';};
+  if(scenario==='unsettled-new-copy')h.hooks.consume=()=>{h.state.clipboard='new copy';};
   if(scenario==='restore-error')h.hooks.restore=()=>{throw fail('RESTORE_FAILED');};
   const result=await h.inserter.insert('BODY');
   const expected={cancel:'STALE_TARGET','focus-after-staging':'FOCUS_CHANGED','caret-after-staging':'CARET_CHANGED',
     'changed-before-dispatch':'CLIPBOARD_CHANGED','changed-after-dispatch':'VERIFIED_TEXT',
-    'key-error':'KEY_FAILED','readback-timeout':'READBACK_MISMATCH','restore-error':'VERIFIED_TEXT'};
+    'key-error':'KEY_FAILED','readback-timeout':'READBACK_MISMATCH','partial-readback':'READBACK_MISMATCH',
+    'unsettled-new-copy':'READBACK_MISMATCH','restore-error':'VERIFIED_TEXT'};
   assert.equal(result.code,expected[scenario]);assert.equal(pasted(h).length,0);
   const prevented=['cancel','focus-after-staging','caret-after-staging','changed-before-dispatch'].includes(scenario);
-  assert.deepEqual(mutations(h),prevented?['stage','restore']:['stage','paste','restore']);
+  const unsettled=['key-error','readback-timeout','partial-readback','unsettled-new-copy'].includes(scenario);
+  assert.deepEqual(mutations(h),prevented?['stage','restore']:unsettled?['stage','paste']:['stage','paste','restore']);
   if(prevented){assert.equal(result.actionState,'not_started');assert.equal(h.field.value,'draft ');}
   if(scenario==='restore-error')assert.equal(result.clipboardRestore,'failed');
-  else assert.equal(h.state.clipboard,scenario.startsWith('changed-')?'new copy':'original');
-  if(['key-error','readback-timeout'].includes(scenario))assert.equal((await h.inserter.insert('BODY')).code,'INPUT_BLOCKED');
+  else assert.equal(h.state.clipboard,scenario.startsWith('changed-')||scenario==='unsettled-new-copy'?'new copy':unsettled?'BODY':'original');
+  if(unsettled){
+    assert.equal(result.actionState,'unknown');
+    assert.equal(h.field.value,scenario==='partial-readback'?'draft BO':'draft ');
+    const actions=mutations(h);
+    assert.equal((await h.inserter.insert('NEXT')).code,'INPUT_BLOCKED');
+    assert.deepEqual(mutations(h),actions);
+  }
 });
 
 test('paste checks clipboard after the caller has entered its dispatch guard',async()=>{
@@ -573,6 +596,67 @@ async function claudePasteHarness(draft='',options={}) {
 const opencodePasteHarness=(draft='',trailingAX=false)=>claudePasteHarness(draft,{editorModel:'opencode',
   projection:text=>!text?'\n':text+(trailingAX?'\n':'')});
 
+test('OpenCode exact readback verifies three consecutive splices, a middle caret and a selection',async()=>{
+  const initial='【初稿】';
+  const A='【A】总结',B='  【B】中文 😀\n  第二行  ',C='【C】下一步';
+  const h=await opencodePasteHarness(initial);
+  const inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',inputMethod:'type',
+    editorModel:'opencode',recheckDraft:true});
+  h.runtime.clipboard.copy=()=>assert.fail('clipboard write');
+  h.runtime.clipboard.paste=()=>assert.fail('clipboard read');
+  const assertSplice=async (body,location,length,expected)=>{
+    h.field.textInputState.selection={location,length};
+    const receipt=await inserter.insert(body);
+    assert.equal(receipt.code,'VERIFIED_TEXT');
+    assert.equal(h.logical,expected);
+    assert.equal(h.field.value,expected);
+    assert.equal(h.field.focused,true);
+    assert.deepEqual(h.field.textInputState.selection,{location:location+body.length,length:0});
+  };
+  const prefix=initial+A;
+  await assertSplice(A,initial.length,0,prefix);
+  await assertSplice(B,prefix.length,0,prefix+B);
+  await assertSplice(C,(prefix+B).length,0,prefix+B+C);
+  await assertSplice('中间',initial.length,0,initial+'中间'+A+B+C);
+  await assertSplice('替换',(initial+'中间'+A).length,B.length,initial+'中间'+A+'替换'+C);
+  assert.deepEqual(pasted(h),[A,...B.split(/(\n)/),C,'中间','替换'].map(text=>['type',text]));
+});
+
+test('desktop type never dispatches if the last foreground check sees a changed selection',async()=>{
+  const h=await pasteHarness('prefix tail');
+  const getActiveWindow=h.runtime.window.getActiveWindow;
+  let checks=0;
+  h.runtime.window.getActiveWindow=async()=>{
+    if(++checks===2)h.field.textInputState.selection={location:0,length:6};
+    return getActiveWindow();
+  };
+  const inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',inputMethod:'type',recheckDraft:true});
+  const result=await inserter.insert('字面文本');
+  assert.equal(result.code,'CARET_CHANGED');
+  assert.equal(result.actionState,'not_started');
+  assert.equal(h.field.value,'prefix tail');
+  assert.deepEqual(h.field.textInputState.selection,{location:0,length:6});
+  assert.deepEqual(mutations(h),[]);
+});
+
+test('desktop OpenCode never acknowledges a partial splice or dispatches input again',async()=>{
+  const h=await opencodePasteHarness('前😀 尾');
+  const body='完整 中文 😀';
+  h.field.textInputState.selection={location:3,length:1};
+  h.hooks.paste=()=>{
+    h.field.value='前😀完 尾';
+    h.field.textInputState.selection={location:4,length:0};
+  };
+  const inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',inputMethod:'type',
+    editorModel:'opencode',recheckDraft:true});
+  const first=await inserter.insert(body);
+  assert.equal(first.code,'READBACK_MISMATCH');
+  assert.equal(first.actionState,'unknown');
+  assert.equal((await inserter.insert(body)).code,'INPUT_BLOCKED');
+  assert.deepEqual(mutations(h),[['type',body]]);
+  assert.equal(h.field.value,'前😀完 尾');
+});
+
 test('the OpenCode menu binding never discovers a replacement editor in the same window',async()=>{
   const h=await opencodePasteHarness();
   let searches=0;
@@ -631,6 +715,30 @@ test('the pinned OpenCode composer survives confirmed non-text focus until a fre
   await h.inserter.dispose();assert.equal(h.calls.at(-1),'release');
 });
 
+test('macOS OpenCode rejects a literal tab before typing any part of the entry',async()=>{
+  const h=await transportHarness('type','opencode');
+  const result=await h.inserter.insert('first\n\tsecond');
+  assert.equal(result.code,'OPENCODE_TAB_REQUIRES_PASTE');
+  assert.equal(result.actionState,'not_started');
+  assert.equal(h.logical,'');
+  assert.deepEqual(mutations(h),[]);
+});
+
+test('macOS OpenCode verifies a first insert that replaces the native empty placeholder',async()=>{
+  const h=await transportHarness('type','opencode');
+  h.field.value='\u200b';
+  h.field.textInputState.selection={location:1,length:0};
+  const inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',inputMethod:'type',
+    editorModel:'opencode',recheckDraft:true});
+  const body='请用三条要点总结以上内容。';
+  h.hooks.paste=text=>{
+    h.field.value=text;
+    h.field.textInputState.selection={location:text.length,length:0};
+  };
+  assert.equal((await inserter.insert(body)).code,'VERIFIED_TEXT');
+  assert.deepEqual(mutations(h),[['type',body]]);
+});
+
 test('macOS OpenCode preserves internal line breaks with soft breaks instead of Unicode LF',async()=>{
   const h=await transportHarness('type','opencode');
   await h.runtime.keyboard.type('prefix suffix');
@@ -657,6 +765,28 @@ test('macOS OpenCode stops after an unacknowledged soft break without typing the
   assert.equal(r.code,'READBACK_MISMATCH');assert.equal(r.actionState,'unknown');
   assert.deepEqual(pasted(h),[['type','first']]);
   assert.equal((await h.inserter.insert('first\nsecond')).code,'INPUT_BLOCKED');
+});
+
+test('macOS OpenCode verifies both lines across the trailing soft-break AX marker',async()=>{
+  const h=await claudePasteHarness('',{editorModel:'opencode',projection:text=>
+    text?(text.endsWith('\n')?text+'\n':text):'\u200b'});
+  h.runtime.System.getPlatformInfo=()=>({os:'darwin'});
+  h.field.textInputState.selection={location:1,length:0};
+  const nativeType=h.runtime.keyboard.type;
+  const type=h.runtime.keyboard.type=text=>{
+    if(h.field.value==='\u200b')h.field.textInputState.selection={location:0,length:0};
+    return nativeType(text);
+  };
+  h.runtime.keyboard.combination=(...keys)=>{
+    assert.deepEqual(keys,['Shift','Enter']);return type('\n');
+  };
+  const inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',inputMethod:'type',
+    editorModel:'opencode',recheckDraft:true});
+  const body='  第一行 😀\n  第二行 🚀  ';
+  assert.equal((await inserter.insert(body)).code,'VERIFIED_TEXT');
+  assert.equal(h.logical,body);
+  assert.deepEqual(h.field.textInputState.selection,{location:body.length,length:0});
+  assert.deepEqual(mutations(h),[['type','  第一行 😀'],['type','\n'],['type','  第二行 🚀  ']]);
 });
 
 test('macOS OpenCode allows delayed AX publication after one keyboard dispatch',async()=>{

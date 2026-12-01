@@ -111,8 +111,10 @@ func (w *Window) PostMessage(ctx context.Context, data json.RawMessage) error {
 	if err := ValidateTrustedJSON(data); err != nil {
 		return &Error{Code: CodeInvalidSpec, Operation: "postMessage", Message: err.Error()}
 	}
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "postMessage", w.ID()); err != nil {
+		return err
+	}
+	defer w.operation.unlock()
 	if w.spec.Trusted == nil {
 		return &Error{Code: CodeUnsupportedCapability, Operation: "postMessage", Message: "window is not trusted"}
 	}
@@ -136,8 +138,10 @@ func (w *processWindow) PostMessage(ctx context.Context, data json.RawMessage) e
 // native host vetoes the user's close and notifies the trusted document; only
 // a later owner Close actually closes the window. It is not a public UI API.
 func (w *Window) EnableManagedClose(ctx context.Context) error {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "enableManagedClose", w.ID()); err != nil {
+		return err
+	}
+	defer w.operation.unlock()
 	if err := w.requireOpen("enableManagedClose"); err != nil {
 		return err
 	}

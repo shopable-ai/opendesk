@@ -5,7 +5,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const repo=path.resolve(__dirname,'../..');
-const scripts=path.join(repo,'examples/custom-ui/codex-prompt-shortcuts');
+const scripts=path.join(repo,'apps/codex-prompt-shortcuts');
 const storageSource=fs.readFileSync(path.join(scripts,'storage.js'),'utf8');
 const lockSource=fs.readFileSync(path.join(scripts,'lock.js'),'utf8');
 const toolSource=fs.readFileSync(path.join(scripts,'tool.js'),'utf8');
@@ -17,7 +17,7 @@ let serial=0;
 const clone=value=>JSON.parse(JSON.stringify(value));
 function fixture(){
   const root=path.join(run,String(++serial));fs.mkdirSync(root,{recursive:true});
-  const cwd=path.join(root,'repo'),scriptDir=path.join(cwd,'examples/custom-ui/codex-prompt-shortcuts');
+  const cwd=path.join(root,'repo'),scriptDir=path.join(cwd,'apps/codex-prompt-shortcuts');
   fs.mkdirSync(scriptDir,{recursive:true});
   const legacy=base=>path.join(base,'.runtime/examples/custom-ui/codex-prompt-shortcuts');
   const stable=path.join(root,'user/Library/Application Support/OpenDesk/codex-prompt-shortcuts');
@@ -111,7 +111,8 @@ test('default user directory survives cwd changes and preserves saved revision/b
 
 test('one repository legacy library migrates exactly with a backup; later stable edits do not reimport it',async()=>{
   const f=fixture(),original=f.library();
-  const result=await f.initialize();assert.equal(result.status,'migrated');
+  const other=path.join(f.root,'other');fs.mkdirSync(other);
+  const result=await f.initialize({},f.context({workdir:other}));assert.equal(result.status,'migrated');
   assert.equal(fs.readFileSync(result.file,'utf8'),original);
   assert.equal(fs.readFileSync(path.join(result.migration.backupDir,'library.json'),'utf8'),original);
   assert.equal(fs.readFileSync(path.join(f.legacy(f.cwd),'library.json'),'utf8'),original);

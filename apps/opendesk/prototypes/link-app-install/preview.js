@@ -109,12 +109,12 @@ function stopPending() {
 }
 
 function setDetails(open) {
-  const details = element('review-details');
-  details.hidden = !open;
   const toggle = element('toggle-details');
+  const action = open ? '收起来源详情' : '查看来源详情和应用 ID';
+  toggle.closest('.review-card').toggleAttribute('data-details-open', open);
   toggle.setAttribute('aria-expanded', String(open));
-  toggle.textContent = open ? '收起来源详情' : '查看来源详情和应用 ID';
-  if (open) details.scrollIntoView({block: 'nearest'});
+  toggle.setAttribute('aria-label', action);
+  toggle.title = action;
 }
 
 function reset(nextScenario, focusTarget) {
@@ -287,16 +287,13 @@ function install() {
     }
     installedApps.add(reviewedApp.id);
     const refreshFailed = scenario === 'refresh';
-    element('result-heading').textContent = refreshFailed ? '已安装，菜单待刷新' : '应用已安装';
+    element('result-heading').textContent = '应用已安装';
     element('result-identity').textContent = reviewedApp.name + ' · ' + reviewedApp.version;
     element('menu-app-name').textContent = reviewedApp.name;
-    element('result-icon').textContent = refreshFailed ? '!' : '✓';
-    element('result-icon').classList.toggle('warning-icon', refreshFailed);
+    element('result-icon').textContent = '✓';
     element('menu-path').hidden = refreshFailed;
     element('refresh-error').hidden = !refreshFailed;
-    launchButton.hidden = refreshFailed;
-    element('done').classList.toggle('primary', refreshFailed);
-    element('done').classList.toggle('secondary', !refreshFailed);
+    element('retry-menu').hidden = !refreshFailed;
     showStage(2);
     focusStageHeading(element('result-heading'));
   }, 620);
@@ -350,12 +347,22 @@ dropZone.addEventListener('drop', (event) => {
 
 element('source-form').addEventListener('submit', checkSource);
 element('use-sample').addEventListener('click', (event) => reset(event.currentTarget.dataset.scenario, source));
-element('toggle-details').addEventListener('click', (event) => setDetails(event.currentTarget.getAttribute('aria-expanded') !== 'true'));
+element('toggle-details').addEventListener('click', ({ currentTarget }) => {
+  setDetails(currentTarget.getAttribute('aria-expanded') !== 'true');
+  currentTarget.scrollIntoView({ block: 'nearest' });
+});
 element('back').addEventListener('click', () => {
   showStage(0);
   source.focus();
 });
 element('install').addEventListener('click', install);
+element('retry-menu').addEventListener('click', () => {
+  if (pending !== undefined) return;
+  element('retry-menu').hidden = true;
+  element('refresh-error').hidden = true;
+  element('menu-path').hidden = false;
+  focusStageHeading(element('result-heading'));
+});
 launchButton.addEventListener('click', launch);
 for (const id of ['close-window', 'done']) element(id).addEventListener('click', closeWindow);
 element('cancel-source').addEventListener('click', cancelSource);

@@ -16,6 +16,7 @@ import (
 
 	"opendesk/internal/linkapp"
 	"opendesk/internal/macosbundle"
+	"opendesk/pkg/appdata"
 	"opendesk/pkg/appshell"
 	"opendesk/pkg/localization"
 )
@@ -42,13 +43,18 @@ func trustedWindowsLinkMenu(app *appshell.Package, bundledRoot string) bool {
 }
 
 type productLinkAppController struct {
-	ctx        context.Context
-	store      *linkapp.Store
-	productRoot string
-	shell      *appshell.Shell
-	executable string
-	dialog     sync.Mutex
-	published  []appshell.ProductLinkApp // Owned by the dialog, initialized before menu dispatch.
+	ctx               context.Context
+	store             *linkapp.Store
+	productRoot       string
+	shell             *appshell.Shell
+	miniCatalog       *miniMarketplaceCatalog
+	miniRunRoot       string
+	executable        string
+	dialog            sync.Mutex
+	installerMu       sync.Mutex
+	installerRequests chan appshell.LinkAppInstallAction
+	latestIntent      miniAppIntent
+	published         []appshell.ProductLinkApp // Owned by the dialog, initialized before menu dispatch.
 }
 
 func newProductLinkAppController(ctx context.Context, environment map[string]string) *productLinkAppController {
@@ -119,10 +125,13 @@ func (c *productLinkAppController) readEntries(ctx context.Context) ([]linkapp.E
 
 func (c *productLinkAppController) refreshMenu(ctx context.Context) error {
 	_, items, err := c.readEntries(ctx)
-	if err != nil {
-		return err
+	if err == nil {
+		err = c.shell.RefreshProductLinkApps(ctx, items)
 	}
-	if err := c.shell.RefreshProductLinkApps(ctx, items); err != nil {
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("[LINK_APPS] Menu refresh failed: %v", err)
+		}
 		return err
 	}
 	c.published = items
@@ -135,6 +144,10 @@ func (c *productLinkAppController) dispatch(event appshell.ProductLinkAppEvent) 
 	}
 	if event.Action == "launch" {
 		go c.launch(event.Key)
+		return
+	}
+	if c.store != nil && (event.Action == "add" || (event.Action == "manage" && c.managed())) {
+		c.openInstaller(event.Action == "manage", miniAppIntent{})
 		return
 	}
 	if !c.dialog.TryLock() {
@@ -167,21 +180,18 @@ func (c *productLinkAppController) manage(event appshell.ProductLinkAppEvent) {
 		c.notice(linkText("storageUnavailable", "Local app storage could not be opened."))
 		return
 	}
-	if event.Action == "add" {
-		c.install(false)
-		return
-	}
-	if event.Action == "manage" && c.managed() {
-		c.install(true)
-		return
-	}
 	entry, found := c.entry(event.Key)
 	if !found {
 		return
 	}
 	message, changed := c.change(c.ctx, event.Action, entry)
-	if changed && c.refreshMenu(c.ctx) != nil {
-		message = linkText("refreshFailed", "The change was saved. Quit and reopen OpenDesk to refresh the menu.")
+	if changed {
+		for c.refreshMenu(c.ctx) != nil && c.ctx.Err() == nil {
+			if !c.confirm(c.ctx, linkText("notice", "Local Apps"),
+				linkText("refreshFailed", "The menu could not update."), linkText("wizard.retryMenu", "Retry Menu Refresh")) {
+				return
+			}
+		}
 	}
 	if message != "" && c.ctx.Err() == nil {
 		c.notice(message)
@@ -330,6 +340,9 @@ func (c *productLinkAppController) startLinkedAppWindow(ctx context.Context, ent
 	}
 	if c.productRoot != "" {
 		cmd.Env = append(cmd.Env, linkedWindowRootEnv+"="+c.productRoot)
+	}
+	if c.miniRunRoot != "" {
+		cmd.Env = append(cmd.Env, appdata.RootEnvironment+"="+filepath.Join(c.miniRunRoot, "fixture-app-data", entry.ID))
 	}
 	if restore {
 		cmd.Env = append(cmd.Env, linkedWindowRestoreEnv+"=1")

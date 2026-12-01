@@ -35,7 +35,7 @@ function setup() {
     browserDirty: git(['status', '--porcelain=v1']), oraclePath: path.resolve(oraclePath),
     oracleSHA256: hash(oraclePath),
     browserUISHA256: hash(path.resolve(path.dirname(oraclePath), '../src/main.js')),
-    localToolSHA256: hash(path.resolve(__dirname, '../../examples/custom-ui/codex-prompt-shortcuts/tool.js')),
+    localToolSHA256: hash(path.resolve(__dirname, '../../apps/codex-prompt-shortcuts/tool.js')),
     node: process.version, browserUIImport: 'NOT RUN'
   } };
 }

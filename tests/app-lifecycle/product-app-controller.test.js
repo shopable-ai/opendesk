@@ -62,6 +62,7 @@ function harness(options = {}) {
     inspectorLauncher,
     permissionsCenter,
     about,
+    officialShell: options.officialShell,
     runtimeLog: {async open(source, trigger) { runtimeLogCalls.push(source); runtimeLogTriggers.push(trigger); }},
     developerTools: {async activate(id) { developerCalls.push(id); }},
     createPromptShortcuts: options.createPromptShortcuts,
@@ -95,6 +96,17 @@ async function settle() {
 
 const promptAction = {id: 'opendesk.prompt-shortcuts', source: 'tray-menu'};
 const quitAction = {id: 'app.quit-requested', source: 'tray-menu'};
+
+test('the native Apps submenu opens the marketplace through the official shell', async () => {
+  const activations = [];
+  const fixture = harness({officialShell: {async activate(id) { activations.push(id); }}});
+  fixture.controller.start();
+  fixture.dispatch({id: 'opendesk.marketplace', source: 'tray-primary'});
+  fixture.dispatch({id: 'opendesk.marketplace', source: 'tray-menu'});
+  await settle();
+  assert.deepEqual(activations, ['opendesk.marketplace']);
+  assert.deepEqual(fixture.errors, []);
+});
 
 test('the retired menu action cannot open the tool or block product actions', async () => {
   let attempts = 0;

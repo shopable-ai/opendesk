@@ -10,6 +10,7 @@ package appshell
 void ODLinkInstallOpen(uintptr_t token, const char *html, const char *labels);
 void ODLinkInstallPublish(uintptr_t token, const char *state);
 void ODLinkInstallClose(uintptr_t token);
+void ODLinkInstallFocus(uintptr_t token);
 */
 import "C"
 
@@ -26,7 +27,7 @@ type darwinLinkInstallView struct {
 	closed  chan struct{}
 }
 
-func RunLinkAppInstaller(ctx context.Context, labels map[string]string, html string, handle func(context.Context, LinkAppInstallAction) LinkAppInstallState) error {
+func RunLinkAppInstaller(ctx context.Context, labels map[string]string, html string, requests <-chan LinkAppInstallAction, handle func(context.Context, LinkAppInstallAction) LinkAppInstallState) error {
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -52,11 +53,16 @@ func RunLinkAppInstaller(ctx context.Context, labels map[string]string, html str
 	var stop context.CancelFunc
 	var launchExit <-chan error
 	manageEnabled := labels["manageTitle"] != ""
+	var incoming <-chan LinkAppInstallAction
+	var queued LinkAppInstallAction
 	start := func(action LinkAppInstallAction) {
 		if active != "" {
 			return
 		}
 		active = action.Type
+		if active == "marketplace" {
+			launchExit = nil
+		}
 		workCtx, stop = context.WithCancel(ctx)
 		go func() { result <- handle(workCtx, action) }()
 	}
@@ -76,19 +82,30 @@ func RunLinkAppInstaller(ctx context.Context, labels map[string]string, html str
 		select {
 		case <-ctx.Done():
 			return nil
+		case request := <-incoming:
+			if request.Type == "marketplace-focus" {
+				C.ODLinkInstallFocus(C.uintptr_t(token))
+			} else if active == "" {
+				start(request)
+			} else {
+				queued = request
+				if active == "check" {
+					stop()
+				}
+			}
 		case action := <-view.actions:
 			switch action.Type {
 			case "failed":
 				return errors.New("installer content could not be displayed")
 			case "close":
-				if active == "" || active == "check" {
+				if active == "" || active == "check" || active == "marketplace" {
 					return nil
 				}
 			case "stop":
 				if active == "check" {
 					stop()
 				}
-			case "check", "back", "install", "launch":
+			case "check", "back", "install", "launch", "retryMenu":
 				start(action)
 			case "ready", "manage", "source", "open", "pin", "unpin", "remove":
 				if manageEnabled {
@@ -103,9 +120,17 @@ func RunLinkAppInstaller(ctx context.Context, labels map[string]string, html str
 			if active == "launch" {
 				launchExit = state.LaunchExit
 			}
+			if active == "ready" {
+				incoming = requests
+			}
 			active = ""
 			if ctx.Err() != nil {
 				return nil
+			}
+			if queued.Type != "" {
+				start(queued)
+				queued = LinkAppInstallAction{}
+				continue
 			}
 			if err := publishDarwinLinkInstall(token, state); err != nil {
 				return err

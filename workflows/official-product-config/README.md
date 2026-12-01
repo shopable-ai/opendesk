@@ -95,7 +95,7 @@ upgrade
 - `home`、`help`、`customize`、`examples`、`apiDocs` 必须可见；
 - `home` URL 必须为非空 HTTPS；
 - 其他 URL 非空时也必须为 HTTPS；
-- `marketplace`、`upgrade` 在真实能力上线前可保持隐藏；
+- `marketplace`、`upgrade` 支持单独配置是否显示；
 - 不允许保存 token、License key、密码、私钥等 secret。
 
 `browserExtensionStoreUrl` 配置「浏览器连接 → 如何连接」内的可选 HTTPS 链接。修改后重新编译产品配置、运行 `go generate ./internal/officialassets` 并构建桌面应用。
@@ -123,6 +123,10 @@ Script Runner、Recorder、Tray 或其他官方品牌入口不得重新硬编码
 新增入口时添加一条记录，例如 `{"id":"contact","labelKey":"menu.support.contact","url":"https://example.com/support"}`，并在 `apps/opendesk/locales/zh-CN.json` 和 `apps/opendesk/locales/en-US.json` 中填写对应名称。`example.com` 是示例地址。ID 须唯一，由小写字母开头，可包含数字及连字符。每个新增项需要 `menu.` 开头的语言键和非空 HTTPS 地址，点击后由默认浏览器打开。
 
 调整数组顺序即可调整子项位置，移除记录即可从子菜单移除入口。空数组隐藏整个子菜单，省略 `supportMenu` 时使用默认布局。已有三个入口的网址继续在 `actions` 中维护。修改后重新编译、同步嵌入资源并构建发行包。
+
+## 小应用的应用市场
+
+macOS 产品菜单读取 `actions.marketplace`。设为 `"visible": true` 并填写 HTTPS 网址时，「应用市场」显示在「小应用」子菜单首位，点击后由默认浏览器打开该网址。网址为空或关闭可见性时，子菜单显示「安装小应用」和「管理小应用」。当前入口指向官方仓库的小应用指南，市场网页上线后可在此配置正式网址。修改后重新编译 `product.odcfg`、同步 Go 嵌入资源并重新构建应用。
 
 ## Flow 分发配置边界
 

@@ -168,7 +168,7 @@ func (r *appRecorder) request(ctx context.Context, executionID string) (pkgExecu
 			}
 			r.setSession(executionID, session)
 		},
-		Artifacts:         artifacts,
+		Artifacts: artifacts,
 		Selection: pkgExecution.TerminalSelection{
 			Mode:       "quiet",
 			Categories: map[string]bool{},

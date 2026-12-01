@@ -70,6 +70,38 @@ func TestLinkedAppLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if restore, err := s.WindowRestoreEntries(ctx); err != nil || len(restore) != 0 {
+		t.Fatalf("install alone selected a restore: %v, %v", restore, err)
+	}
+	windowSession, err := s.BeginWindowSession(ctx, v1.ID, path1, false)
+	if err != nil || windowSession == nil {
+		t.Fatalf("register window session: %v, %v", windowSession, err)
+	}
+	defer windowSession.Close(ctx)
+	if err := windowSession.SetOpen(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if restore, err := s.WindowRestoreEntries(ctx); err != nil || !slices.Equal(restore, []Entry{v1}) {
+		t.Fatalf("shown app restore = %v, %v", restore, err)
+	}
+	if duplicate, err := s.BeginWindowSession(ctx, v1.ID, path1, true); err != nil || duplicate != nil {
+		t.Fatalf("restoration duplicated a running app: %v, %v", duplicate, err)
+	}
+	windowSession.Close(ctx)
+	restoredWindow, err := s.BeginWindowSession(ctx, v1.ID, path1, true)
+	if err != nil || restoredWindow == nil {
+		t.Fatalf("restore after exit: %v, %v", restoredWindow, err)
+	}
+	defer restoredWindow.Close(ctx)
+	if err := restoredWindow.SetOpen(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if restore, err := s.WindowRestoreEntries(ctx); err != nil || len(restore) != 0 {
+		t.Fatalf("hidden app was selected for restore: %v, %v", restore, err)
+	}
+	if err := restoredWindow.SetOpen(ctx, true); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, invalid := range [][]byte{[]byte("bad ZIP"), storeTestArchive(t, "com.other.linked", "2.0.0")} {
 		content.Store(invalid)
@@ -121,6 +153,9 @@ func TestLinkedAppLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	v2 := listEntries(t, s)[0]
+	if restore, err := s.WindowRestoreEntries(ctx); err != nil || len(restore) != 0 {
+		t.Fatalf("an unopened update was selected for restore: %v, %v", restore, err)
+	}
 	if v2.Previous != v1.Current || v2.Current.Version != "1.1.0" {
 		t.Fatalf("bad replacement: %+v", v2)
 	}

@@ -22,6 +22,7 @@ func TestFrameSplitUTF8AndByteLimit(t *testing.T) {
 	binary.LittleEndian.PutUint32(oversize,uint32(MaxBytes+1))
 	if _,err=ReadFrame(bytes.NewReader(oversize));!errors.Is(err,ErrLimit){t.Fatalf("oversize: %v",err)}
 	if _,err=ReadFrame(bytes.NewReader(wire[:6]));!errors.Is(err,io.ErrUnexpectedEOF){t.Fatalf("truncated: %v",err)}
+	if _,err=ReadFrame(bytes.NewReader(wire[:4]));!errors.Is(err,io.ErrUnexpectedEOF){t.Fatalf("missing body: %v",err)}
 }
 func TestBoundedLineAndRequestSchema(t *testing.T) {
 	id:="abcdef-123"

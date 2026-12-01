@@ -1794,6 +1794,7 @@ static NSDictionary *CDToolbarLayoutForSpec(NSDictionary *spec, NSString **messa
 - (void)releaseResources {
  [[NSNotificationCenter defaultCenter] removeObserver:self];
 	self.eventDelegate = nil;
+	self.fileDropDelegate = nil;
 	[self invalidateTooltips];
 	for (CDToolbarButton *button in self.orderedButtons) {
 		button.target = nil; button.action = nil;

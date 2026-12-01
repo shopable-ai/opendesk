@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
+
 	"opendesk/pkg/customui"
 
 	"github.com/dop251/goja"
 )
+
+const trustedWindowAcknowledgmentTimeout = 1500 * time.Millisecond
 
 type customUITrustedDeclaration struct {
 	Kind     string                  `json:"kind,omitempty"`
@@ -49,6 +53,11 @@ func (u *CustomUIRuntime) jsCreateTrustedWindow(call goja.FunctionCall) goja.Val
 		}
 		object := u.jsWindowObject(window)
 		object["controls"] = func() any { return []customui.Control{} }
+		object["getState"] = func(goja.FunctionCall) goja.Value {
+			return u.startAcknowledged("getState", trustedWindowAcknowledgmentTimeout, func(ctx context.Context) (any, error) {
+				return window.State(ctx)
+			}, nil)
+		}
 		object["postMessage"] = func(call goja.FunctionCall) goja.Value {
 			value, err := u.trustedJSONValue(call.Argument(0), 0, new(int))
 			var data []byte
@@ -61,7 +70,7 @@ func (u *CustomUIRuntime) jsCreateTrustedWindow(call goja.FunctionCall) goja.Val
 			if err != nil {
 				panic(customUIJSError(u.runtime, &customui.Error{Code: customui.CodeInvalidSpec, Operation: "postMessage", Message: "message must be bounded JSON", Cause: err}))
 			}
-			return u.startAsync("postMessage", func(ctx context.Context) (any, error) {
+			return u.startAcknowledged("postMessage", trustedWindowAcknowledgmentTimeout, func(ctx context.Context) (any, error) {
 				return nil, customUIOperationError(window.PostMessage(ctx, data), "postMessage", window.ID())
 			}, func(any) goja.Value { return goja.Undefined() })
 		}

@@ -21,6 +21,7 @@ import (
 
 const (
 	defaultHostStartupTimeout   = 5 * time.Second
+	defaultHostRequestTimeout   = 10 * time.Second
 	defaultHostShutdownTimeout  = 2 * time.Second
 	defaultHostForceExitTimeout = 2 * time.Second
 )
@@ -56,8 +57,8 @@ type ProcessDriver struct {
 	mu              sync.RWMutex
 	process         hostProcess
 	stdin           io.WriteCloser
-	pending         map[string]chan protocolFrame
-	sinks           map[string]func(Event)
+	pending         map[string]pendingHostCall
+	sinks           map[string]*processWindow
 	controls        map[string]map[string]struct{}
 	sequences       map[string]uint64
 	ready           chan struct{}
@@ -71,8 +72,8 @@ type ProcessDriver struct {
 	leased          bool
 	fileDropHandler func(FileDropEvent)
 
-	writeMu sync.Mutex
-	nextID  atomic.Uint64
+	writeGate operationGate
+	nextID    atomic.Uint64
 }
 
 func NewProcessDriver(opts ProcessDriverOptions) *ProcessDriver {
@@ -89,8 +90,8 @@ func NewProcessDriver(opts ProcessDriverOptions) *ProcessDriver {
 		opts.Stderr = os.Stderr
 	}
 	return &ProcessDriver{
-		opts: opts, pending: map[string]chan protocolFrame{}, sinks: map[string]func(Event){}, fileDropHandler: opts.FileDropHandler,
-		controls: map[string]map[string]struct{}{}, sequences: map[string]uint64{},
+		opts: opts, pending: map[string]pendingHostCall{}, sinks: map[string]*processWindow{}, fileDropHandler: opts.FileDropHandler,
+		controls: map[string]map[string]struct{}{}, sequences: map[string]uint64{}, writeGate: make(operationGate, 1),
 	}
 }
 
@@ -192,15 +193,19 @@ func (d *ProcessDriver) Create(ctx context.Context, sessionID string, spec Windo
 		return nil, &Error{Code: CodeUnsupportedPlatform, Operation: "createWindow", WindowID: spec.ID, Capability: "ui", Message: "custom UI v1 is not available on " + platform}
 	}
 	if err := d.ensureStarted(ctx); err != nil {
+		if spec.Toolbar != nil {
+			err = withoutCreateRegistration(err)
+		}
 		return nil, err
 	}
 	key := windowKey(sessionID, spec.ID)
+	window := &processWindow{driver: d, sessionID: sessionID, id: spec.ID, sink: sink, requireCloseProof: platform == "darwin" && spec.Toolbar != nil}
 	d.mu.Lock()
 	if _, exists := d.sinks[key]; exists {
 		d.mu.Unlock()
 		return nil, &Error{Code: CodeDuplicateID, Operation: "createWindow", WindowID: spec.ID, Message: "window id already exists in native host"}
 	}
-	d.sinks[key] = sink
+	d.sinks[key] = window
 	controlIDs := make(map[string]struct{}, len(spec.Controls))
 	for _, control := range spec.Controls {
 		controlIDs[control.ID] = struct{}{}
@@ -210,15 +215,22 @@ func (d *ProcessDriver) Create(ctx context.Context, sessionID string, spec Windo
 	d.mu.Unlock()
 
 	var state WindowState
-	if err := d.call(ctx, sessionID, spec.ID, "create", spec, &state); err != nil {
+	var mayOwnNativeWindow bool
+	if err := d.callNative(ctx, sessionID, spec.ID, "create", spec, &state, nil, &mayOwnNativeWindow, window); err != nil {
+		if mayOwnNativeWindow {
+			// A lost reply leaves a potentially registered native ID. The session
+			// owns the ordered close and retains this handle if cleanup fails.
+			return window, err
+		}
 		d.mu.Lock()
-		delete(d.sinks, key)
-		delete(d.controls, key)
-		delete(d.sequences, key)
+		d.removeWindowLocked(key, window)
 		d.mu.Unlock()
+		if window.requireCloseProof && !window.closeObserved.Load() {
+			err = withoutCreateRegistration(err)
+		}
 		return nil, err
 	}
-	return &processWindow{driver: d, sessionID: sessionID, id: spec.ID}, nil
+	return window, nil
 }
 
 func (d *ProcessDriver) platform() string {
@@ -233,9 +245,12 @@ func (d *ProcessDriver) CloseSession(ctx context.Context, sessionID string) erro
 	processStarted := d.process != nil
 	fatal := d.fatalErr
 	d.mu.RUnlock()
-	if !processStarted || fatal != nil {
+	if !processStarted || d.hostExited() {
 		d.clearSessionResources(sessionID)
 		return nil
+	}
+	if fatal != nil {
+		return withUIErrorContext(fatal, "closeSession", "", "")
 	}
 	var states []WindowState
 	if err := d.call(ctx, sessionID, "", "closeSession", nil, &states); err != nil {
@@ -247,21 +262,36 @@ func (d *ProcessDriver) CloseSession(ctx context.Context, sessionID string) erro
 
 func (d *ProcessDriver) clearSessionResources(sessionID string) {
 	d.mu.Lock()
-	for key := range d.sinks {
+	for key, window := range d.sinks {
 		if len(key) > len(sessionID) && key[:len(sessionID)+1] == sessionID+"/" {
-			delete(d.sinks, key)
-			delete(d.controls, key)
-			delete(d.sequences, key)
+			d.removeWindowLocked(key, window)
 		}
 	}
 	d.mu.Unlock()
 }
 
+func (d *ProcessDriver) removeWindowLocked(key string, window *processWindow) {
+	if d.sinks[key] != window {
+		return
+	}
+	if d.pending[window.createRequestID].abandoned {
+		delete(d.pending, window.createRequestID)
+	}
+	delete(d.sinks, key)
+	delete(d.controls, key)
+	delete(d.sequences, key)
+}
+
 func (d *ProcessDriver) Close() error {
 	d.mu.Lock()
 	if d.closed {
+		exited := d.exited
+		processStarted := d.process != nil
 		d.mu.Unlock()
-		return nil
+		if !processStarted {
+			return nil
+		}
+		return d.awaitHostExit(exited, d.opts.ShutdownTimeout+d.opts.ForceExitTimeout, "shutdown")
 	}
 	d.closed = true
 	processStarted := d.process != nil
@@ -292,14 +322,13 @@ func (d *ProcessDriver) Close() error {
 			cancelShutdown()
 		case <-shutdownCtx.Done():
 			cancelShutdown()
-			// Closing stdin is also the parent-death/EOF signal used by the macOS
-			// AppKit host. Kill remains the final bounded fallback on every platform.
-			if stdin != nil {
-				_ = stdin.Close()
-			}
+			// Terminate independently of the write gate and any in-flight pipe IO.
 			var killErr error
 			if process != nil {
 				killErr = process.Kill()
+			}
+			if stdin != nil {
+				go stdin.Close()
 			}
 			forceCtx, cancelForce := context.WithTimeout(context.Background(), d.opts.ForceExitTimeout)
 			select {
@@ -308,7 +337,6 @@ func (d *ProcessDriver) Close() error {
 			case <-forceCtx.Done():
 				forceErr := forceCtx.Err()
 				cancelForce()
-				d.clearAllWindowResources()
 				// Do not release the process-wide native lease here. The host has
 				// not been observed exiting, so allowing another host to start could
 				// create two live native sessions. handleExit releases the lease when
@@ -330,7 +358,7 @@ func (d *ProcessDriver) Close() error {
 
 func (d *ProcessDriver) clearAllWindowResources() {
 	d.mu.Lock()
-	d.sinks = map[string]func(Event){}
+	d.sinks = map[string]*processWindow{}
 	d.controls = map[string]map[string]struct{}{}
 	d.sequences = map[string]uint64{}
 	d.mu.Unlock()
@@ -476,9 +504,20 @@ func (d *ProcessDriver) readFrames(reader io.Reader) {
 			d.mu.Lock()
 			pending := d.pending[frame.RequestID]
 			delete(d.pending, frame.RequestID)
+			// AppKit sends INVALID_SPEC for toolbar create only before registration.
+			// A registered window still requires a terminal close event or host exit.
+			if window := pending.toolbarCreate; window != nil && !frame.OK && frame.Error != nil &&
+				frame.Error.Code == CodeInvalidSpec && frame.Error.Operation == "create" && frame.Error.WindowID == window.id {
+				window.createRejected.Store(true)
+			}
+			if frame.OK && frame.Error == nil && pending.controls != nil && d.sinks[pending.windowKey] != nil {
+				// Install the replacement event allowlist before reading any
+				// events emitted by the newly attached native buttons.
+				d.controls[pending.windowKey] = pending.controls
+			}
 			d.mu.Unlock()
-			if pending != nil {
-				pending <- frame
+			if pending.response != nil {
+				pending.response <- frame
 			}
 		case protocolKindEvent:
 			if frame.Event == nil {
@@ -487,12 +526,12 @@ func (d *ProcessDriver) readFrames(reader io.Reader) {
 			}
 			d.mu.RLock()
 			key := windowKey(frame.Event.SessionID, frame.Event.WindowID)
-			sink := d.sinks[key]
+			window := d.sinks[key]
 			controls := d.controls[key]
 			lastSequence := d.sequences[key]
 			fileDropHandler := d.fileDropHandler
 			d.mu.RUnlock()
-			if sink == nil {
+			if window == nil {
 				d.failTransport(&Error{Code: CodeDriverFailure, Operation: "readHostEvent", WindowID: frame.Event.WindowID, TargetID: frame.Event.TargetID, Message: "native UI host emitted an event for an unknown window"})
 				return
 			}
@@ -516,14 +555,13 @@ func (d *ProcessDriver) readFrames(reader io.Reader) {
 			}
 			d.mu.Lock()
 			d.sequences[key] = frame.Event.Sequence
-			d.mu.Unlock()
-			sink(*frame.Event)
 			if frame.Event.Type == "close" {
-				d.mu.Lock()
-				delete(d.sinks, key)
-				delete(d.controls, key)
-				delete(d.sequences, key)
-				d.mu.Unlock()
+				window.closeObserved.Store(true)
+				d.removeWindowLocked(key, window)
+			}
+			d.mu.Unlock()
+			if window.sink != nil {
+				window.sink(*frame.Event)
 			}
 		default:
 			d.failTransport(&Error{Code: CodeDriverFailure, Operation: "readHost", Message: "native UI host emitted an unknown frame kind"})
@@ -545,7 +583,10 @@ func (d *ProcessDriver) handleExit(err error) {
 			err = errors.New("native UI host exited unexpectedly")
 		}
 		d.failTransport(&Error{Code: CodeDriverFailure, Operation: "hostExit", Message: "native UI host exited", Cause: err})
+	} else {
+		d.failAll(&Error{Code: CodeCanceled, Operation: "hostExit", Message: "native UI host exited during shutdown", Cause: err})
 	}
+	d.clearAllWindowResources()
 	if exited != nil {
 		close(exited)
 	}
@@ -554,28 +595,47 @@ func (d *ProcessDriver) handleExit(err error) {
 
 func (d *ProcessDriver) failTransport(err error) {
 	d.mu.Lock()
-	if d.fatalErr == nil {
-		d.fatalErr = err
+	if d.fatalErr != nil {
+		d.mu.Unlock()
+		return
 	}
+	d.fatalErr = err
 	if d.startErr == nil {
 		d.startErr = d.fatalErr
 	}
 	ready := d.ready
 	stdin := d.stdin
 	process := d.process
-	d.sinks = map[string]func(Event){}
-	d.controls = map[string]map[string]struct{}{}
-	d.sequences = map[string]uint64{}
 	d.mu.Unlock()
 	if ready != nil {
 		d.readyOnce.Do(func() { close(ready) })
 	}
 	d.failAll(err)
-	if stdin != nil {
-		_ = stdin.Close()
-	}
 	if process != nil {
 		_ = process.Kill()
+	}
+	if stdin != nil {
+		go stdin.Close()
+	}
+}
+
+func (d *ProcessDriver) hostExited() bool {
+	select {
+	case <-d.HostExit():
+		return true
+	default:
+		return false
+	}
+}
+
+func (d *ProcessDriver) awaitHostExit(exited <-chan struct{}, timeout time.Duration, operation string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	select {
+	case <-exited:
+		return nil
+	case <-ctx.Done():
+		return &Error{Code: CodeDriverFailure, Operation: operation, Message: "native UI host exit was not confirmed", Cause: ctx.Err()}
 	}
 }
 
@@ -647,63 +707,65 @@ func validateFileDropEvent(event Event, lastSequence uint64) error {
 func (d *ProcessDriver) failAll(err error) {
 	d.mu.Lock()
 	pending := d.pending
-	d.pending = map[string]chan protocolFrame{}
+	d.pending = map[string]pendingHostCall{}
 	d.mu.Unlock()
 	frame := protocolFrame{Version: ProtocolVersion, Kind: protocolKindResponse, Error: protocolFailure(err)}
-	for _, response := range pending {
-		response <- frame
+	for _, call := range pending {
+		call.response <- frame
 	}
 }
 
+type pendingHostCall struct {
+	response      chan protocolFrame
+	windowKey     string
+	controls      map[string]struct{}
+	toolbarCreate *processWindow
+	abandoned     bool
+}
+
 func (d *ProcessDriver) call(ctx context.Context, sessionID, windowID, operation string, payload any, result any) error {
+	return d.callWithControls(ctx, sessionID, windowID, operation, payload, result, nil)
+}
+
+func (d *ProcessDriver) callWithControls(ctx context.Context, sessionID, windowID, operation string, payload any, result any, controls map[string]struct{}) error {
+	return d.callNative(ctx, sessionID, windowID, operation, payload, result, controls, nil, nil)
+}
+
+func (d *ProcessDriver) callNative(ctx context.Context, sessionID, windowID, operation string, payload any, result any, controls map[string]struct{}, mayOwnNativeWindow *bool, createdWindow *processWindow) error {
+	ctx, cancel := context.WithTimeout(ctx, defaultHostRequestTimeout)
+	defer cancel()
 	payloadJSON, err := marshalPayload(payload)
 	if err != nil {
 		return err
 	}
 	requestID := strconv.FormatUint(d.nextID.Add(1), 10)
-	response := make(chan protocolFrame, 1)
-	d.mu.Lock()
-	if d.closed && operation != "shutdown" {
-		d.mu.Unlock()
-		return &Error{Code: CodeCanceled, Operation: operation, WindowID: windowID, Message: "custom UI driver is closed"}
-	}
-	if d.fatalErr != nil {
-		fatalErr := d.fatalErr
-		d.mu.Unlock()
-		return withUIErrorContext(fatalErr, operation, windowID, "")
-	}
-	d.pending[requestID] = response
-	d.mu.Unlock()
 	frame := protocolFrame{
 		Version: ProtocolVersion, Kind: protocolKindRequest, RequestID: requestID,
 		SessionID: sessionID, WindowID: windowID, Operation: operation, Payload: payloadJSON,
 	}
 	data, err := json.Marshal(frame)
 	if err != nil {
-		d.mu.Lock()
-		delete(d.pending, requestID)
-		d.mu.Unlock()
 		return err
 	}
-	d.writeMu.Lock()
-	d.mu.RLock()
-	stdin := d.stdin
-	d.mu.RUnlock()
-	if stdin == nil {
-		err = &Error{Code: CodeDriverFailure, Operation: operation, WindowID: windowID, Message: "native UI host input is unavailable"}
-	} else {
-		_, err = stdin.Write(append(data, '\n'))
+	response := make(chan protocolFrame, 1)
+	pending := pendingHostCall{response: response, windowKey: windowKey(sessionID, windowID), controls: controls}
+	if createdWindow != nil && createdWindow.requireCloseProof {
+		pending.toolbarCreate = createdWindow
 	}
-	d.writeMu.Unlock()
-	if err != nil {
-		d.mu.Lock()
-		delete(d.pending, requestID)
-		d.mu.Unlock()
-		return wrapDriver(operation, windowID, err)
+	if err := d.writeRequest(ctx, frame, append(data, '\n'), pending, mayOwnNativeWindow); err != nil {
+		return err
 	}
 	select {
 	case reply := <-response:
 		if reply.Error != nil {
+			if mayOwnNativeWindow != nil {
+				d.mu.RLock()
+				// Native create errors precede registration or follow the
+				// terminal close event. Synthetic transport errors do not
+				// give either guarantee.
+				*mayOwnNativeWindow = d.fatalErr != nil
+				d.mu.RUnlock()
+			}
 			return withUIErrorContext(reply.Error.asError(), operation, windowID, "")
 		}
 		if !reply.OK {
@@ -716,11 +778,113 @@ func (d *ProcessDriver) call(ctx context.Context, sessionID, windowID, operation
 		}
 		return nil
 	case <-ctx.Done():
-		d.mu.Lock()
-		delete(d.pending, requestID)
-		d.mu.Unlock()
+		// A sent replacement can still commit. A toolbar create can still
+		// produce the rejection needed to reconcile its fixed ID.
+		if controls == nil {
+			d.mu.Lock()
+			if pending, exists := d.pending[requestID]; exists {
+				if pending.toolbarCreate != nil && d.sinks[pending.windowKey] == pending.toolbarCreate {
+					pending.abandoned = true
+					d.pending[requestID] = pending
+				} else {
+					delete(d.pending, requestID)
+				}
+			}
+			d.mu.Unlock()
+		}
 		return &Error{Code: CodeCanceled, Operation: operation, WindowID: windowID, Message: "custom UI operation canceled", Cause: ctx.Err()}
 	}
+}
+
+// Own the pipe until the entire frame is written or the transport is terminal.
+// A response timeout after a complete write leaves the stream usable and the
+// next request ordered behind the effects of that frame in the native host.
+func (d *ProcessDriver) writeRequest(ctx context.Context, frame protocolFrame, data []byte, pending pendingHostCall, mayOwnNativeWindow *bool) error {
+	if err := d.writeGate.lock(ctx, frame.Operation, frame.WindowID); err != nil {
+		return err
+	}
+	defer d.writeGate.unlock()
+
+	d.mu.Lock()
+	if d.closed && frame.Operation != "shutdown" {
+		d.mu.Unlock()
+		return &Error{Code: CodeCanceled, Operation: frame.Operation, WindowID: frame.WindowID, Message: "custom UI driver is closed"}
+	}
+	if d.fatalErr != nil {
+		err := d.fatalErr
+		d.mu.Unlock()
+		return withUIErrorContext(err, frame.Operation, frame.WindowID, "")
+	}
+	stdin := d.stdin
+	if stdin == nil {
+		d.mu.Unlock()
+		return &Error{Code: CodeDriverFailure, Operation: frame.Operation, WindowID: frame.WindowID, Message: "native UI host input is unavailable"}
+	}
+	if err := ctx.Err(); err != nil {
+		d.mu.Unlock()
+		return &Error{Code: CodeCanceled, Operation: frame.Operation, WindowID: frame.WindowID, Message: "custom UI operation canceled before dispatch", Cause: err}
+	}
+	d.pending[frame.RequestID] = pending
+	if pending.toolbarCreate != nil {
+		pending.toolbarCreate.createRequestID = frame.RequestID
+	}
+	d.mu.Unlock()
+	if mayOwnNativeWindow != nil {
+		*mayOwnNativeWindow = true
+	}
+
+	type writeResult struct {
+		err       error
+		attempted bool
+	}
+	written := make(chan writeResult, 1)
+	go func() {
+		if err := ctx.Err(); err != nil {
+			written <- writeResult{err: err}
+			return
+		}
+		n, err := stdin.Write(data)
+		if err == nil && n != len(data) {
+			err = io.ErrShortWrite
+		}
+		written <- writeResult{err: err, attempted: true}
+	}()
+	var result writeResult
+	select {
+	case result = <-written:
+	case <-ctx.Done():
+		// Prefer an already completed write when cancellation and completion
+		// arrive together. Only an incomplete or uncertain frame is terminal.
+		select {
+		case result = <-written:
+		default:
+			result = writeResult{err: ctx.Err(), attempted: true}
+		}
+	}
+	err := result.err
+	if err == nil {
+		return nil
+	}
+	if !result.attempted {
+		if mayOwnNativeWindow != nil {
+			*mayOwnNativeWindow = false
+		}
+		d.mu.Lock()
+		delete(d.pending, frame.RequestID)
+		d.mu.Unlock()
+		return &Error{Code: CodeCanceled, Operation: frame.Operation, WindowID: frame.WindowID, Message: "custom UI operation canceled before dispatch", Cause: err}
+	}
+	failure := &Error{Code: CodeDriverFailure, Operation: frame.Operation, WindowID: frame.WindowID, Message: "native UI host request write did not complete", Cause: err}
+	d.failTransport(failure)
+	if frame.Operation != "shutdown" {
+		// Retirement can use the observed exit as proof. In the exceptional
+		// case that the OS cannot confirm it, retain the lease and report that.
+		if exitErr := d.awaitHostExit(d.HostExit(), d.opts.ForceExitTimeout, frame.Operation); exitErr != nil {
+			failure = &Error{Code: CodeDriverFailure, Operation: frame.Operation, WindowID: frame.WindowID,
+				Message: "native UI host request write and forced exit were not confirmed", Cause: errors.Join(err, exitErr)}
+		}
+	}
+	return failure
 }
 
 func (d *ProcessDriver) releaseLease() {
@@ -795,14 +959,22 @@ func uiHostCandidates(executable, platform string) []string {
 func windowKey(sessionID, windowID string) string { return sessionID + "/" + windowID }
 
 type processWindow struct {
-	driver    *ProcessDriver
-	sessionID string
-	id        string
+	driver            *ProcessDriver
+	sessionID         string
+	id                string
+	sink              func(Event)
+	requireCloseProof bool
+	createRequestID   string // guarded by driver.mu
+	createRejected    atomic.Bool
+	closeObserved     atomic.Bool
 }
 
 func (w *processWindow) stateCall(ctx context.Context, operation string, payload any) (WindowState, error) {
 	var state WindowState
 	err := w.driver.call(ctx, w.sessionID, w.id, operation, payload, &state)
+	if err == nil && w.requireCloseProof && state.Status == StatusClosed && !w.closeObserved.Load() {
+		return WindowState{}, &Error{Code: CodeDriverFailure, Operation: operation, WindowID: w.id, Message: "native toolbar close was not confirmed by a terminal event"}
+	}
 	return state, err
 }
 
@@ -815,15 +987,48 @@ func (w *processWindow) Hide(ctx context.Context) (WindowState, error) {
 }
 
 func (w *processWindow) Close(ctx context.Context) (WindowState, error) {
+	confirmedClosed := WindowState{ID: w.id, SessionID: w.sessionID, Status: StatusClosed}
+	if w.closeObserved.Load() || w.driver.hostExited() {
+		return confirmedClosed, nil
+	}
+	if w.retireRejectedCreate() {
+		confirmedClosed.CreateRejected = true
+		return confirmedClosed, nil
+	}
 	state, err := w.stateCall(ctx, "close", nil)
+	if w.retireRejectedCreate() {
+		confirmedClosed.CreateRejected = true
+		return confirmedClosed, nil
+	}
+	if w.closeObserved.Load() || w.driver.hostExited() {
+		if err != nil || state.Status != StatusClosed {
+			return confirmedClosed, nil
+		}
+		return state, nil
+	}
+	var nativeError *Error
+	if !w.requireCloseProof && errors.As(err, &nativeError) && nativeError.Code == CodeNotFound {
+		state, err = confirmedClosed, nil
+	}
+	if w.requireCloseProof && err == nil {
+		return WindowState{}, &Error{Code: CodeDriverFailure, Operation: "close", WindowID: w.id, Message: "native toolbar close was not confirmed by a terminal event"}
+	}
 	if err == nil {
 		w.driver.mu.Lock()
-		delete(w.driver.sinks, windowKey(w.sessionID, w.id))
-		delete(w.driver.controls, windowKey(w.sessionID, w.id))
-		delete(w.driver.sequences, windowKey(w.sessionID, w.id))
+		w.driver.removeWindowLocked(windowKey(w.sessionID, w.id), w)
 		w.driver.mu.Unlock()
 	}
 	return state, err
+}
+
+func (w *processWindow) retireRejectedCreate() bool {
+	if !w.createRejected.Load() {
+		return false
+	}
+	w.driver.mu.Lock()
+	w.driver.removeWindowLocked(windowKey(w.sessionID, w.id), w)
+	w.driver.mu.Unlock()
+	return true
 }
 
 func (w *processWindow) SetBounds(ctx context.Context, bounds Bounds) (WindowState, error) {
@@ -874,6 +1079,23 @@ func (w *processWindow) ToolbarButtonState(ctx context.Context, id string) (tool
 func (w *processWindow) ApplyToolbarButton(ctx context.Context, button toolbar.ButtonSpec) (toolbar.ButtonResult, error) {
 	var state toolbar.ButtonResult
 	err := w.driver.call(ctx, w.sessionID, w.id, "applyToolbarButton", toolbar.ButtonUpdate{Button: button}, &state)
+	return state, err
+}
+
+func (w *processWindow) ReplaceToolbarButtons(ctx context.Context, spec toolbar.ToolbarSpec, controls []Control) (WindowState, error) {
+	const operation = "replaceToolbarButtons"
+	if w.driver.platform() != "darwin" {
+		return WindowState{}, &Error{Code: "NOT_SUPPORTED", Operation: operation, WindowID: w.id, Message: "button replacement requires macOS"}
+	}
+	if err := ctx.Err(); err != nil {
+		return WindowState{}, &Error{Code: CodeCanceled, Operation: operation, WindowID: w.id, Cause: err}
+	}
+	ids := make(map[string]struct{}, len(controls))
+	for _, control := range controls {
+		ids[control.ID] = struct{}{}
+	}
+	var state WindowState
+	err := w.driver.callWithControls(ctx, w.sessionID, w.id, operation, spec, &state, ids)
 	return state, err
 }
 

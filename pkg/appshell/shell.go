@@ -531,6 +531,9 @@ func (s *Shell) DispatchMenuItem(itemID, source string) {
 		err = s.DispatchAction(ActionBrowserStatus, source)
 	} else if source == "tray-menu" && s.manifest.hasProductSupportLink(itemID) {
 		err = s.DispatchAction(itemID, source)
+	} else if itemID == ActionProductMarketplace && running && source == "tray-menu" &&
+		s.manifest.productMarketplace && policy != nil && policy.linkApps != nil && policy.linkApps.managed {
+		err = s.DispatchAction(itemID, source)
 	} else if isBuiltinAction(itemID) || isProductSystemAction(itemID) {
 		err = s.DispatchAction(itemID, source)
 	} else if action, ok := s.manifest.MenuAction(itemID); ok {

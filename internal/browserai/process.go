@@ -340,17 +340,27 @@ func ownedCommand(ctx context.Context, path, workspace string, args ...string) *
 	return cmd
 }
 
-func inspectExecutable(ctx context.Context, path, workspace string) (string, bool, error) {
+// InstalledCodexVersion probes a selected executable with the same process
+// ownership and bounded output as the App Server transport.
+func InstalledCodexVersion(ctx context.Context, path, workspace string) (string, error) {
 	var output limitedOutput
 	output.limit = 256
 	cmd := ownedCommand(ctx, path, workspace, "--version")
 	cmd.Stdout = &output
 	if cmd.Run() != nil || output.exceeded {
-		return "", false, failure("E_CODEX_UNSUPPORTED")
+		return "", failure("E_CODEX_UNSUPPORTED")
 	}
 	version := strings.TrimSpace(string(output.bytes))
 	if !strings.HasPrefix(version, "codex-cli ") || strings.ContainsAny(version, "\n\r") {
-		return "", false, failure("E_CODEX_UNSUPPORTED")
+		return "", failure("E_CODEX_UNSUPPORTED")
+	}
+	return version, nil
+}
+
+func inspectExecutable(ctx context.Context, path, workspace string) (string, bool, error) {
+	version, err := InstalledCodexVersion(ctx, path, workspace)
+	if err != nil {
+		return "", false, err
 	}
 	if !auditedCodexVersions[version] {
 		return version, false, failure("E_CODEX_UNSUPPORTED")
@@ -363,7 +373,7 @@ func inspectExecutable(ctx context.Context, path, workspace string) (string, boo
 		return "", false, failure("E_PROVIDER")
 	}
 	defer os.RemoveAll(schemaDir)
-	cmd = ownedCommand(ctx, path, workspace, "app-server", "generate-json-schema", "--experimental", "--out", schemaDir)
+	cmd := ownedCommand(ctx, path, workspace, "app-server", "generate-json-schema", "--experimental", "--out", schemaDir)
 	cmd.Stdout = io.Discard
 	if cmd.Run() != nil {
 		return version, false, failure("E_CODEX_UNSUPPORTED")
@@ -407,16 +417,20 @@ type rpcResult struct {
 	Error  json.RawMessage
 }
 type appServer struct {
-	cmd      *exec.Cmd
-	stdin    io.WriteCloser
-	mu       sync.Mutex
-	writeMu  sync.Mutex
-	seq      uint64
-	pending  map[string]chan rpcResult
-	messages chan Message
-	done     chan struct{}
-	closed   sync.Once
-	cancel   context.CancelFunc
+	cmd       *exec.Cmd
+	stdin     io.WriteCloser
+	stdout    *os.File
+	methods   map[string]bool
+	mu        sync.Mutex
+	writeSlot chan struct{}
+	seq       uint64
+	pending   map[string]chan rpcResult
+	messages  chan Message
+	done      chan struct{}
+	reaped    chan struct{}
+	closed    sync.Once
+	cancel    context.CancelFunc
+	stopTree  func() error
 }
 
 func launchServer(ctx context.Context, path, workspace string) (*appServer, error) {
@@ -432,8 +446,44 @@ func launchServer(ctx context.Context, path, workspace string) (*appServer, erro
 			return nil, failure("E_PROVIDER")
 		}
 	}
+	return startAppServer(ctx, path, workspace, home, processArgs(workspace), allowedRPC, false)
+}
+
+// DiscoverInstalledCodex locates a locally installed CLI without selecting a
+// workflow-planning bundle. The calling feature owns its version and policy checks.
+func DiscoverInstalledCodex() (string, error) {
+	return discoverCodexForExecutable("")
+}
+
+// LaunchAppServerRPC shares the bounded stdio transport. The calling feature
+// owns the private Codex home, fixed config, RPC allowlist, and initialization.
+func LaunchAppServerRPC(ctx context.Context, path, cwd, home string, args []string, methods ...string) (*appServer, error) {
+	return launchAppServerRPC(ctx, path, cwd, home, args, false, methods)
+}
+
+// LaunchLocalAppServerRPC owns the command tree of the execution-capable Local Agent.
+func LaunchLocalAppServerRPC(ctx context.Context, path, cwd, home string, args []string, methods ...string) (*appServer, error) {
+	return launchAppServerRPC(ctx, path, cwd, home, args, true, methods)
+}
+
+func launchAppServerRPC(ctx context.Context, path, cwd, home string, args []string, localExecution bool, methods []string) (*appServer, error) {
+	allowlist := make(map[string]bool, len(methods))
+	for _, method := range methods {
+		allowlist[method] = true
+	}
+	return startAppServer(ctx, path, cwd, home, args, allowlist, localExecution)
+}
+
+func startAppServer(ctx context.Context, path, workspace, home string, args []string, methods map[string]bool, localExecution bool) (*appServer, error) {
 	procCtx, cancel := context.WithCancel(ctx)
-	cmd := ownedCommand(procCtx, path, workspace, processArgs(workspace)...)
+	cmd := ownedCommand(procCtx, path, workspace, args...)
+	var stopTree func() error
+	if localExecution {
+		// Freeze the tree before pipe EOF or competing cancellation can
+		// kill the parent and orphan its children.
+		stopTree = sync.OnceValue(func() error { return terminateProcessTree(cmd.Process) })
+		cmd.Cancel = stopTree
+	}
 	for i := len(cmd.Env) - 1; i >= 0; i-- {
 		if strings.HasPrefix(cmd.Env[i], "CODEX_HOME=") {
 			cmd.Env = append(cmd.Env[:i], cmd.Env[i+1:]...)
@@ -445,20 +495,37 @@ func launchServer(ctx context.Context, path, workspace string) (*appServer, erro
 		cancel()
 		return nil, failure("E_PROVIDER")
 	}
-	out, err := cmd.StdoutPipe()
+	// Wait closes the reader returned by StdoutPipe, which can discard frames
+	// the child wrote just before exit. Keep the read end owned by the transport.
+	out, childOut, err := os.Pipe()
 	if err != nil {
 		in.Close()
 		cancel()
 		return nil, failure("E_PROVIDER")
 	}
-	if err = cmd.Start(); err != nil {
+	cmd.Stdout = childOut
+	err = cmd.Start()
+	_ = childOut.Close()
+	if err != nil {
 		in.Close()
+		out.Close()
 		cancel()
 		return nil, failure("E_CODEX_UNSUPPORTED")
 	}
-	p := &appServer{cmd: cmd, stdin: in, pending: map[string]chan rpcResult{}, messages: make(chan Message, 128), done: make(chan struct{}), cancel: cancel}
+	p := &appServer{cmd: cmd, stdin: in, stdout: out, methods: methods, pending: map[string]chan rpcResult{}, messages: make(chan Message, 128), done: make(chan struct{}), reaped: make(chan struct{}), cancel: cancel, stopTree: stopTree, writeSlot: make(chan struct{}, 1)}
 	go p.read(out)
-	go func() { _ = cmd.Wait(); p.Close() }()
+	go func() {
+		_ = cmd.Wait()
+		close(p.reaped)
+		// Normally the reader drains through EOF and closes the transport.
+		// A descendant can retain stdout even after the leader exits.
+		select {
+		case <-p.done:
+		case <-procCtx.Done():
+		case <-time.After(cmd.WaitDelay):
+		}
+		p.Close()
+	}()
 	return p, nil
 }
 
@@ -522,24 +589,58 @@ func verifyNoEnvironmentRegistry() error {
 }
 
 func (p *appServer) Close() {
-	p.closed.Do(func() { close(p.done); _ = p.stdin.Close(); p.cancel(); terminateProcess(p.cmd) })
+	p.closed.Do(func() {
+		if p.stopTree != nil {
+			_ = p.stopTree()
+		}
+		close(p.done)
+		_ = p.stdin.Close()
+		_ = p.stdout.Close()
+		p.cancel()
+		if p.stopTree == nil {
+			terminateProcess(p.cmd)
+		}
+	})
+}
+
+// CloseAndWait stops the transport and waits for the App Server child to exit.
+func (p *appServer) CloseAndWait() {
+	p.Close()
+	<-p.reaped
 }
 func (p *appServer) Done() <-chan struct{}    { return p.done }
 func (p *appServer) Messages() <-chan Message { return p.messages }
-func (p *appServer) write(v any) error {
+func (p *appServer) write(ctx context.Context, v any) error {
 	raw, err := json.Marshal(v)
 	if err != nil || len(raw) > 512*1024 {
 		return failure("E_LIMIT")
 	}
-	p.writeMu.Lock()
-	defer p.writeMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	select {
+	case p.writeSlot <- struct{}{}:
+		defer func() { <-p.writeSlot }()
+	case <-p.done:
+		return failure("E_DISCONNECTED")
+	case <-ctx.Done():
+		return failure("E_OUTCOME_UNKNOWN")
+	}
 	select {
 	case <-p.done:
 		return failure("E_DISCONNECTED")
+	case <-ctx.Done():
+		return failure("E_OUTCOME_UNKNOWN")
 	default:
 	}
+	// A partially written frame makes the stream unusable. Closing the pipe
+	// unblocks Write and retires the owned provider process on cancellation.
+	stop := context.AfterFunc(ctx, p.Close)
+	defer stop()
 	if _, err = p.stdin.Write(append(raw, '\n')); err != nil {
 		p.Close()
+		if ctx.Err() != nil {
+			return failure("E_OUTCOME_UNKNOWN")
+		}
 		return failure("E_DISCONNECTED")
 	}
 	return nil
@@ -582,7 +683,7 @@ func (p *appServer) read(r io.Reader) {
 }
 
 func (p *appServer) Call(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	if !allowedRPC[method] {
+	if !p.methods[method] {
 		return nil, failure("E_CAPABILITY")
 	}
 	p.mu.Lock()
@@ -594,31 +695,48 @@ func (p *appServer) Call(ctx context.Context, method string, params any) (json.R
 	p.pending[key] = ch
 	p.mu.Unlock()
 	defer func() { p.mu.Lock(); delete(p.pending, key); p.mu.Unlock() }()
-	if err := p.write(map[string]any{"id": id, "method": method, "params": params}); err != nil {
+	if err := p.write(ctx, map[string]any{"id": id, "method": method, "params": params}); err != nil {
 		return nil, err
 	}
+	var reply rpcResult
 	select {
-	case reply := <-ch:
-		if len(reply.Error) > 0 && string(reply.Error) != "null" {
-			return nil, classifyProviderError(reply.Error)
-		}
-		if len(reply.Result) == 0 {
-			return nil, failure("E_CODEX_UNSUPPORTED")
-		}
-		return reply.Result, nil
+	case reply = <-ch:
 	case <-ctx.Done():
 		p.Close()
 		return nil, failure("E_OUTCOME_UNKNOWN")
 	case <-p.done:
-		return nil, failure("E_DISCONNECTED")
+		// EOF may follow the response before this caller is scheduled again.
+		select {
+		case reply = <-ch:
+		default:
+			return nil, failure("E_DISCONNECTED")
+		}
 	}
+	if len(reply.Error) > 0 && string(reply.Error) != "null" {
+		return nil, classifyProviderError(reply.Error)
+	}
+	if len(reply.Result) == 0 {
+		return nil, failure("E_CODEX_UNSUPPORTED")
+	}
+	return reply.Result, nil
 }
 
 func (p *appServer) Answer(id json.RawMessage, result any) error {
 	if len(id) == 0 || len(id) > 128 || !json.Valid(id) {
 		return failure("E_SCHEMA")
 	}
-	return p.write(map[string]any{"id": id, "result": result})
+	return p.write(context.Background(), map[string]any{"id": id, "result": result})
+}
+
+func (p *appServer) NotifyInitialized() error {
+	return p.write(context.Background(), map[string]any{"method": "initialized"})
+}
+
+func (p *appServer) Reject(id json.RawMessage) error {
+	if len(id) == 0 || len(id) > 128 || !json.Valid(id) {
+		return failure("E_SCHEMA")
+	}
+	return p.write(context.Background(), map[string]any{"id": id, "error": map[string]any{"code": -32601, "message": "Unsupported server request"}})
 }
 
 func classifyProviderError(raw json.RawMessage) *Error {
@@ -700,7 +818,7 @@ func factoryWithDiscovery(ctx context.Context, workspace string, discover func()
 		caps.Reason = publicError(err).Code
 		return nil, caps, err
 	}
-	if err = p.write(map[string]any{"method": "initialized"}); err != nil {
+	if err = p.NotifyInitialized(); err != nil {
 		return nil, caps, err
 	}
 	caps.AppServerCompatible = true

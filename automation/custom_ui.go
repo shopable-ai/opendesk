@@ -542,6 +542,14 @@ func (u *CustomUIRuntime) startAsync(operation string, worker func(context.Conte
 	return u.startAsyncFinally(operation, worker, convert, nil)
 }
 
+func (u *CustomUIRuntime) startAcknowledged(operation string, timeout time.Duration, worker func(context.Context) (any, error), convert func(any) goja.Value) goja.Value {
+	ctx, cancel := context.WithTimeout(u.context, timeout)
+	return u.startAsyncFinally(operation, func(context.Context) (any, error) {
+		defer cancel()
+		return worker(ctx)
+	}, convert, func(error) { cancel() })
+}
+
 func (u *CustomUIRuntime) startAsyncFinally(operation string, worker func(context.Context) (any, error), convert func(any) goja.Value, finally func(error)) goja.Value {
 	return u.startAsyncFinallyWithLiveness(operation, worker, convert, finally, nil)
 }

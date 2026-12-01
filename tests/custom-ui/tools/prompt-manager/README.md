@@ -50,7 +50,7 @@ identify a build from a modified working tree.
 ## Prepare a native trial
 
 This launch pattern was used for the previous signed menu candidate; see the
-[live menu record](../../../../docs/quality/opendesk-prompt-shortcuts-menu-live-20261127.md)
+[live menu record](../../../../apps/codex-prompt-shortcuts/docs/HISTORY.zh-CN.md#跟随拖动与内置菜单)
 for the startup and native screenshots. It has to be revalidated against each
 new candidate. LaunchServices can activate another instance of the same app;
 do not proceed on the strength of open's exit status.

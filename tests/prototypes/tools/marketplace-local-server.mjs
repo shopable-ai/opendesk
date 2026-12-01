@@ -3,6 +3,7 @@ import {createHash, generateKeyPairSync, randomUUID, sign} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {appendFile, lstat, mkdir, readFile, readdir, realpath, writeFile} from 'node:fs/promises';
 import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -251,6 +252,7 @@ function contentType(file) {
   if (file.endsWith('.html')) return 'text/html; charset=utf-8';
   if (file.endsWith('.json')) return 'application/json; charset=utf-8';
   if (file.endsWith('.odflow')) return 'application/vnd.opendesk.flow';
+  if (file.endsWith('.zip')) return 'application/zip';
   return 'application/octet-stream';
 }
 
@@ -310,21 +312,18 @@ async function recordStaticRequest(logPath, event) {
   await appendFile(logPath, JSON.stringify(event) + '\n', {encoding: 'utf8', mode: 0o600});
 }
 
-export async function startLocalMarketplaceServer(options) {
-  const prepared = await prepareLocalMarketplaceSite(options.siteRoot);
-  if (await isInsideDirectory(prepared.siteRoot, options.configOutput)) throw new Error('Marketplace development config must remain outside the public site root');
-  if (await isInsideDirectory(prepared.siteRoot, options.appDataRoot)) throw new Error('Marketplace app data must remain outside the public site root');
-  if (options.opendeskLog && await isInsideDirectory(prepared.siteRoot, options.opendeskLog)) throw new Error('OpenDesk receiver log must remain outside the public site root');
-  if (options.requestLog && await isInsideDirectory(prepared.siteRoot, options.requestLog)) throw new Error('Marketplace request log must remain outside the public site root');
-  await ensureEmptyRealDirectory(options.appDataRoot);
-  const server = http.createServer(async (request, response) => {
+export async function startMarketplaceStaticServer(options) {
+  const protocol = options.tls ? 'https' : 'http';
+  const host = options.host.includes(':') ? `[${options.host}]` : options.host;
+  const server = options.tls ? https.createServer(options.tls) : http.createServer();
+  server.on('request', async (request, response) => {
     try {
-      const requestURL = new URL(request.url, `http://${options.host}`);
+      const requestURL = new URL(request.url, `${protocol}://${host}`);
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         await recordStaticRequest(options.requestLog, {at: new Date().toISOString(), method: request.method, path: requestURL.pathname, status: 405, bytes: 0});
         response.writeHead(405); response.end(); return;
       }
-      const found = await staticFile(prepared.siteRoot, requestURL.pathname);
+      const found = await staticFile(options.siteRoot, requestURL.pathname);
       if (!found) {
         await recordStaticRequest(options.requestLog, {at: new Date().toISOString(), method: request.method, path: requestURL.pathname, status: 404, bytes: 0});
         response.writeHead(404); response.end('not found'); return;
@@ -342,8 +341,17 @@ export async function startLocalMarketplaceServer(options) {
     server.listen(options.port, options.host, resolve);
   });
   const address = server.address();
-  const host = options.host.includes(':') ? `[${options.host}]` : options.host;
-  const baseURL = `http://${host}:${address.port}`;
+  return {server, baseURL: `${protocol}://${host}:${address.port}`};
+}
+
+export async function startLocalMarketplaceServer(options) {
+  const prepared = await prepareLocalMarketplaceSite(options.siteRoot);
+  if (await isInsideDirectory(prepared.siteRoot, options.configOutput)) throw new Error('Marketplace development config must remain outside the public site root');
+  if (await isInsideDirectory(prepared.siteRoot, options.appDataRoot)) throw new Error('Marketplace app data must remain outside the public site root');
+  if (options.opendeskLog && await isInsideDirectory(prepared.siteRoot, options.opendeskLog)) throw new Error('OpenDesk receiver log must remain outside the public site root');
+  if (options.requestLog && await isInsideDirectory(prepared.siteRoot, options.requestLog)) throw new Error('Marketplace request log must remain outside the public site root');
+  await ensureEmptyRealDirectory(options.appDataRoot);
+  const {server, baseURL} = await startMarketplaceStaticServer({...options, siteRoot: prepared.siteRoot});
   const config = {
     schemaVersion: 3,
     sessionId: prepared.state.sessionId,

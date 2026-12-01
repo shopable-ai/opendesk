@@ -152,6 +152,7 @@ function harness(names = ['a.js', 'b.js', 'c.js'], options = {}) {
   const app = Player.createApp({
     BaseController: BaseController(names, holder), playerUI: ui, ui, FloatingWindow: capture.Toolbar,
     file: {}, command: {async run() { return {exitCode: 0}; }}, execution: {workdir: '/tmp'},
+    showToolbarOnStart: options.showToolbarOnStart,
     system: {getPlatformInfo: () => ({os: 'darwin'})}, runnableRoot: '/recipes', AbortController,
     Screen: {getDisplays: () => [{x: -1200, y: 0, width: 1200, height: 900}, {x: 0, y: 0, width: 1440, height: 900}]},
   });
@@ -167,6 +168,21 @@ async function start(f) {
   return {completion};
 }
 async function finish(f, run) { await f.toolbar.close(); await run.completion; }
+
+test('a hidden startup keeps the Runner ready for an explicit reopen', async () => {
+  const f = harness(['a.js'], {showToolbarOnStart: false});
+  const run = await start(f);
+  assert.equal(f.app.state().player.toolbarVisible, false);
+  await f.app.showToolbar();
+  assert.equal(f.app.state().player.toolbarVisible, true);
+  await f.app.openPanel();
+  await f.app.toolbarHidden();
+  assert.equal(f.app.state().player.toolbarVisible, false);
+  assert.equal(f.app.state().player.panelDesiredVisible, false);
+  await f.app.showToolbar();
+  assert.equal(f.app.state().player.toolbarVisible, true);
+  await finish(f, run);
+});
 
 test('display name strips only trailing js extension', () => {
   assert.equal(Player.displayEntryName('daily-report.js'), 'daily-report');

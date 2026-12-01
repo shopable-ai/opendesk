@@ -27,6 +27,29 @@ const validTestManifest = `{
   "tray": {"enabled": false}
 }`
 
+func TestAutomationCallParsesOptionalPackagePin(t *testing.T) {
+	base := []string{"call", "instance", "prompts.list", "--credential-file", "credential"}
+	for _, tc := range []struct {
+		name    string
+		flags   []string
+		want    string
+		invalid bool
+	}{
+		{name: "omitted"},
+		{name: "separate argument", flags: []string{"--package", "/synthetic/source app"}, want: "/synthetic/source app"},
+		{name: "inline argument", flags: []string{"--package=/synthetic/source"}, want: "/synthetic/source"},
+		{name: "empty", flags: []string{"--package="}, invalid: true},
+		{name: "duplicate", flags: []string{"--package=/source", "--package=/installed"}, invalid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, err := parseAutomationArgs(append(base, tc.flags...))
+			if (err != nil) != tc.invalid || (!tc.invalid && parsed.packagePath != tc.want) {
+				t.Fatalf("package pin = %q, error = %v", parsed.packagePath, err)
+			}
+		})
+	}
+}
+
 type testEnvelope struct {
 	OK      bool            `json:"ok"`
 	Command string          `json:"command"`

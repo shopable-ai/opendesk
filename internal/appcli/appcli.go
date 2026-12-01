@@ -1,4 +1,4 @@
-// Package appcli implements static App Mode package developer tooling. It is
+// Package appcli implements App Mode package and automation tooling. It is
 // deliberately separate from packagecli, which owns protected .odpkg files.
 package appcli
 
@@ -7,13 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"opendesk/internal/appbuilder"
 	"opendesk/pkg/appshell"
 )
 
-const usage = "opendesk app <validate|doctor> <package-dir> [--json]\n       opendesk app build <package-dir> --target <macos|windows> --output <path> [--json]"
+const usage = "opendesk app <validate|doctor> <package-dir> [--json]\n       opendesk app build <package-dir> --target <macos|windows> --output <path> [--json]\n       opendesk app automation <list|call|grant|revoke> [options]"
 
 type errorBody struct {
 	Code     string `json:"code"`
@@ -49,15 +50,19 @@ type doctorResult struct {
 	Checks        []appshell.PackageCheck `json:"checks"`
 }
 
-// IsCommand reports whether argv selects the App Mode package CLI namespace.
+// IsCommand reports whether argv selects the App Mode CLI namespace.
 func IsCommand(args []string) bool {
 	return len(args) > 0 && args[0] == "app"
 }
 
-// Execute validates App Mode packages without executing their JavaScript.
-// Exit status 0 means valid, 1 means package validation failed, and 2 means
-// the CLI invocation was invalid.
+// Execute uses the current process stdin for App Mode automation input.
 func Execute(args []string, stdout, stderr io.Writer) int {
+	return ExecuteWithInput(args, os.Stdin, stdout, stderr)
+}
+
+// ExecuteWithInput dispatches App Mode commands. Exit status 1 reports a
+// failed operation and 2 reports an invalid invocation.
+func ExecuteWithInput(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	jsonOutput := containsJSONFlag(args)
 	if len(args) < 2 || args[0] != "app" {
 		return writeUsage(stdout, stderr, "app", "app requires validate or doctor", jsonOutput)
@@ -65,6 +70,8 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 
 	command := "app." + args[1]
 	switch args[1] {
+	case "automation":
+		return executeAutomation(args[2:], stdin, stdout, stderr)
 	case "validate", "doctor":
 		packageDir, useJSON, err := parsePackageArgs(args[2:])
 		if err != nil {

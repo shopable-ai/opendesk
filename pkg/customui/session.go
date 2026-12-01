@@ -17,14 +17,14 @@ type Session struct {
 	baseDir string
 	onEvent func(Event)
 
-	mu      sync.RWMutex
-	windows map[string]*Window
-	closed  bool
+	mu         sync.RWMutex
+	windows    map[string]*Window
+	closed     bool
 	visibility map[string]windowVisibilityWatch
 }
 
 type windowVisibilityWatch struct {
-	observe func(bool)
+	observe     func(bool)
 	hideOnClose bool
 }
 
@@ -78,17 +78,17 @@ func (s *Session) Create(ctx context.Context, declaration WindowSpec) (*Window, 
 		// marker, not an 8 MiB document after the native host has taken ownership.
 		windowSpec.Trusted = &TrustedContent{}
 	}
-	window := &Window{session: s, spec: windowSpec, status: StatusCreating, closed: make(chan struct{}), visibility: watch.observe}
-	window.operation.Lock()
+	window := &Window{session: s, spec: windowSpec, status: StatusCreating, closed: make(chan struct{}), visibility: watch.observe, operation: make(operationGate, 1)}
+	window.operation <- struct{}{}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		window.operation.Unlock()
+		window.operation.unlock()
 		return nil, &Error{Code: CodeInvalidState, Operation: "createWindow", WindowID: spec.ID, Message: "custom UI session is closed"}
 	}
 	if _, exists := s.windows[spec.ID]; exists {
 		s.mu.Unlock()
-		window.operation.Unlock()
+		window.operation.unlock()
 		return nil, &Error{Code: CodeDuplicateID, Operation: "createWindow", WindowID: spec.ID, Message: "window id already exists"}
 	}
 	if spec.Notification != nil {
@@ -100,7 +100,7 @@ func (s *Session) Create(ctx context.Context, declaration WindowSpec) (*Window, 
 		}
 		if count >= MaxNotifications {
 			s.mu.Unlock()
-			window.operation.Unlock()
+			window.operation.unlock()
 			return nil, &Error{Code: CodeBusy, Operation: "notify", Message: "at most three notifications may be open; update an existing handle"}
 		}
 	}
@@ -108,13 +108,17 @@ func (s *Session) Create(ctx context.Context, declaration WindowSpec) (*Window, 
 	s.mu.Unlock()
 
 	driverWindow, err := s.driver.Create(ctx, s.id, spec, window.handleEvent)
-	if err != nil {
-		window.markFailed()
-		s.removeFailedWindow(spec.ID, window)
-		window.operation.Unlock()
-		return nil, withUIErrorContext(wrapDriver("createWindow", spec.ID, err), "createWindow", spec.ID, "")
-	}
 	window.driver = driverWindow
+	if err != nil {
+		cause := withUIErrorContext(wrapDriver("createWindow", spec.ID, err), "createWindow", spec.ID, "")
+		if driverWindow != nil {
+			return s.cleanupCreatedWindow(window, cause)
+		}
+		window.markFailed()
+		s.removeWindow(window)
+		window.operation.unlock()
+		return nil, cause
+	}
 	state, err := driverWindow.State(ctx)
 	if err != nil {
 		return s.cleanupCreatedWindow(window, withUIErrorContext(wrapDriver("getState", spec.ID, err), "getState", spec.ID, ""))
@@ -127,14 +131,14 @@ func (s *Session) Create(ctx context.Context, declaration WindowSpec) (*Window, 
 	if closed {
 		return s.cleanupCreatedWindow(window, &Error{Code: CodeCanceled, Operation: "createWindow", WindowID: spec.ID, Message: "custom UI session closed during window creation"})
 	}
-	window.operation.Unlock()
+	window.operation.unlock()
 	return window, nil
 }
 
 // The creating worker still owns operation here. Use an independent deadline:
 // the create context may already be canceled, and teardown waits on this lock.
 func (s *Session) cleanupCreatedWindow(window *Window, cause error) (*Window, error) {
-	defer window.operation.Unlock()
+	defer window.operation.unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	state, err := window.driver.Close(ctx)
@@ -145,12 +149,16 @@ func (s *Session) cleanupCreatedWindow(window *Window, cause error) (*Window, er
 	}
 	window.setState(state)
 	window.markClosed()
-	s.removeFailedWindow(window.ID(), window)
+	s.removeWindow(window)
+	if state.CreateRejected {
+		cause = withoutCreateRegistration(cause)
+	}
 	return nil, cause
 }
 
-func (s *Session) removeFailedWindow(id string, window *Window) {
+func (s *Session) removeWindow(window *Window) {
 	s.mu.Lock()
+	id := window.ID()
 	if s.windows[id] == window {
 		delete(s.windows, id)
 	}
@@ -196,7 +204,7 @@ func (s *Session) Close(ctx context.Context) error {
 }
 
 // CloseWindows closes the current native resources without ending the session.
-// A closed window ID remains reserved for the lifetime of the session.
+// Ordinary window IDs remain reserved for the lifetime of the session.
 func (s *Session) CloseWindows(ctx context.Context) error {
 	s.mu.RLock()
 	if s.closed {
@@ -234,25 +242,46 @@ func (s *Session) WindowCount() int {
 	return count
 }
 
+// operationGate serializes dispatch without keeping expired callers in the queue.
+type operationGate chan struct{}
+
+func (gate operationGate) lock(ctx context.Context, operation, windowID string) error {
+	select {
+	case gate <- struct{}{}:
+		if ctx.Err() == nil {
+			return nil
+		}
+		gate.unlock()
+	case <-ctx.Done():
+	}
+	return &Error{Code: CodeCanceled, Operation: operation, WindowID: windowID, Message: "custom UI operation canceled before dispatch", Cause: ctx.Err()}
+}
+
+func (gate operationGate) unlock() { <-gate }
+
 type Window struct {
 	session   *Session
 	spec      WindowSpec
 	driver    DriverWindow
-	operation sync.Mutex
+	operation operationGate
 
-	mu        sync.RWMutex
-	status    WindowStatus
-	state     WindowState
-	closed    chan struct{}
-	closeOnce sync.Once
-	visibility func(bool)
-	visibilityMu sync.Mutex
+	mu                 sync.RWMutex
+	status             WindowStatus
+	state              WindowState
+	closed             chan struct{}
+	closeOnce          sync.Once
+	visibility         func(bool)
+	visibilityMu       sync.Mutex
 	visibilitySequence uint64
 }
 
 func (w *Window) ID() string { return w.spec.ID }
 
-func (w *Window) Controls() []Control { return append([]Control(nil), w.spec.Controls...) }
+func (w *Window) Controls() []Control {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return append([]Control(nil), w.spec.Controls...)
+}
 
 func (w *Window) Status() WindowStatus {
 	w.mu.RLock()
@@ -269,8 +298,10 @@ func (w *Window) Show(ctx context.Context) (WindowState, error) {
 }
 
 func (w *Window) show(ctx context.Context) (WindowState, error) {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "show", w.ID()); err != nil {
+		return WindowState{}, err
+	}
+	defer w.operation.unlock()
 	if err := w.requireOpen("show"); err != nil {
 		return WindowState{}, err
 	}
@@ -286,8 +317,10 @@ func (w *Window) show(ctx context.Context) (WindowState, error) {
 }
 
 func (w *Window) Hide(ctx context.Context) (WindowState, error) {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "hide", w.ID()); err != nil {
+		return WindowState{}, err
+	}
+	defer w.operation.unlock()
 	if err := w.requireOpen("hide"); err != nil {
 		return WindowState{}, err
 	}
@@ -305,12 +338,17 @@ func (w *Window) Close(ctx context.Context) (WindowState, error) {
 }
 
 func (w *Window) close(ctx context.Context, observe bool) (WindowState, error) {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "close", w.ID()); err != nil {
+		return WindowState{}, err
+	}
+	defer w.operation.unlock()
 	w.mu.Lock()
 	if w.status == StatusClosed {
 		state := w.state
 		w.mu.Unlock()
+		if w.spec.isHideOnCloseAppMainToolbar() {
+			w.session.removeWindow(w)
+		}
 		return state, nil
 	}
 	if w.status == StatusFailed || w.driver == nil {
@@ -336,12 +374,19 @@ func (w *Window) close(ctx context.Context, observe bool) (WindowState, error) {
 		w.observeVisibility(state.LastSequence, false, false)
 	}
 	w.markClosed()
+	// A rejected create never registered a native window. App Mode also
+	// reuses its main ID after terminal close has retired the old event sink.
+	if state.Status == StatusClosed && (state.CreateRejected || w.spec.isHideOnCloseAppMainToolbar()) {
+		w.session.removeWindow(w)
+	}
 	return w.cachedState(), nil
 }
 
 func (w *Window) SetBounds(ctx context.Context, bounds Bounds) (WindowState, error) {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "setBounds", w.ID()); err != nil {
+		return WindowState{}, err
+	}
+	defer w.operation.unlock()
 	if !validBounds(bounds) {
 		return WindowState{}, &Error{Code: CodeInvalidSpec, Operation: "setBounds", WindowID: w.ID(), Message: "bounds must contain finite coordinates and positive finite width and height"}
 	}
@@ -357,8 +402,10 @@ func (w *Window) SetBounds(ctx context.Context, bounds Bounds) (WindowState, err
 }
 
 func (w *Window) SetPlacement(ctx context.Context, placement WindowPlacement) (WindowState, error) {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "setPlacement", w.ID()); err != nil {
+		return WindowState{}, err
+	}
+	defer w.operation.unlock()
 	normalized, err := NormalizeWindowPlacement(placement)
 	if err != nil {
 		return WindowState{}, withUIErrorContext(err, "setPlacement", w.ID(), "")
@@ -375,8 +422,10 @@ func (w *Window) SetPlacement(ctx context.Context, placement WindowPlacement) (W
 }
 
 func (w *Window) SetRelativeTo(ctx context.Context, placement RelativePlacement) (WindowState, error) {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "setRelativeTo", w.ID()); err != nil {
+		return WindowState{}, err
+	}
+	defer w.operation.unlock()
 	normalized, err := NormalizeRelativePlacement(placement)
 	if err != nil {
 		return WindowState{}, withUIErrorContext(err, "setRelativeTo", w.ID(), "")
@@ -393,8 +442,10 @@ func (w *Window) SetRelativeTo(ctx context.Context, placement RelativePlacement)
 }
 
 func (w *Window) SetAlwaysOnTop(ctx context.Context, enabled bool) (WindowState, error) {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "setAlwaysOnTop", w.ID()); err != nil {
+		return WindowState{}, err
+	}
+	defer w.operation.unlock()
 	if err := w.requireOpen("setAlwaysOnTop"); err != nil {
 		return WindowState{}, err
 	}
@@ -407,8 +458,10 @@ func (w *Window) SetAlwaysOnTop(ctx context.Context, enabled bool) (WindowState,
 }
 
 func (w *Window) SetDraggable(ctx context.Context, enabled bool) (WindowState, error) {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "setDraggable", w.ID()); err != nil {
+		return WindowState{}, err
+	}
+	defer w.operation.unlock()
 	if err := w.requireOpen("setDraggable"); err != nil {
 		return WindowState{}, err
 	}
@@ -421,8 +474,10 @@ func (w *Window) SetDraggable(ctx context.Context, enabled bool) (WindowState, e
 }
 
 func (w *Window) State(ctx context.Context) (WindowState, error) {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "getState", w.ID()); err != nil {
+		return WindowState{}, err
+	}
+	defer w.operation.unlock()
 	w.mu.RLock()
 	if w.status == StatusClosed {
 		state := w.state
@@ -439,8 +494,10 @@ func (w *Window) State(ctx context.Context) (WindowState, error) {
 }
 
 func (w *Window) ControlState(ctx context.Context, id string) (ControlState, error) {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "getControlState", w.ID()); err != nil {
+		return ControlState{}, err
+	}
+	defer w.operation.unlock()
 	if !w.hasControl(id) {
 		return ControlState{}, &Error{Code: CodeNotFound, Operation: "getControlState", WindowID: w.ID(), TargetID: id, Message: "control not found"}
 	}
@@ -449,8 +506,10 @@ func (w *Window) ControlState(ctx context.Context, id string) (ControlState, err
 }
 
 func (w *Window) UpdateControl(ctx context.Context, id string, patch ControlPatch) (ControlState, error) {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "updateControl", w.ID()); err != nil {
+		return ControlState{}, err
+	}
+	defer w.operation.unlock()
 	if err := w.requireOpen("updateControl"); err != nil {
 		return ControlState{}, err
 	}
@@ -466,8 +525,10 @@ func (w *Window) UpdateControl(ctx context.Context, id string, patch ControlPatc
 }
 
 func (w *Window) ToolbarButtonState(ctx context.Context, id string) (toolbar.ButtonResult, error) {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "getToolbarButtonState", w.ID()); err != nil {
+		return toolbar.ButtonResult{}, err
+	}
+	defer w.operation.unlock()
 	if w.spec.Toolbar == nil || !w.hasToolbarItem(id, toolbar.ItemButton) {
 		return toolbar.ButtonResult{}, &Error{Code: CodeNotFound, Operation: "getToolbarButtonState", WindowID: w.ID(), TargetID: id, Capability: "button", Message: "toolbar button not found"}
 	}
@@ -476,8 +537,10 @@ func (w *Window) ToolbarButtonState(ctx context.Context, id string) (toolbar.But
 }
 
 func (w *Window) ApplyToolbarButton(ctx context.Context, button toolbar.ButtonSpec) (toolbar.ButtonResult, error) {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "applyToolbarButton", w.ID()); err != nil {
+		return toolbar.ButtonResult{}, err
+	}
+	defer w.operation.unlock()
 	if err := w.requireOpen("applyToolbarButton"); err != nil {
 		return toolbar.ButtonResult{}, err
 	}
@@ -489,8 +552,10 @@ func (w *Window) ApplyToolbarButton(ctx context.Context, button toolbar.ButtonSp
 }
 
 func (w *Window) ToolbarLabelState(ctx context.Context, id string) (toolbar.LabelResult, error) {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "getToolbarLabelState", w.ID()); err != nil {
+		return toolbar.LabelResult{}, err
+	}
+	defer w.operation.unlock()
 	if w.spec.Toolbar == nil || !w.hasToolbarItem(id, toolbar.ItemLabel) {
 		return toolbar.LabelResult{}, &Error{Code: CodeNotFound, Operation: "getToolbarLabelState", WindowID: w.ID(), TargetID: id, Capability: "label", Message: "toolbar label not found"}
 	}
@@ -499,8 +564,10 @@ func (w *Window) ToolbarLabelState(ctx context.Context, id string) (toolbar.Labe
 }
 
 func (w *Window) ApplyToolbarLabel(ctx context.Context, label toolbar.LabelSpec) (toolbar.LabelResult, error) {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "applyToolbarLabel", w.ID()); err != nil {
+		return toolbar.LabelResult{}, err
+	}
+	defer w.operation.unlock()
 	if err := w.requireOpen("applyToolbarLabel"); err != nil {
 		return toolbar.LabelResult{}, err
 	}
@@ -512,8 +579,10 @@ func (w *Window) ApplyToolbarLabel(ctx context.Context, label toolbar.LabelSpec)
 }
 
 func (w *Window) ToolbarControlState(ctx context.Context, id string) (toolbar.ControlResult, error) {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "getToolbarControlState", w.ID()); err != nil {
+		return toolbar.ControlResult{}, err
+	}
+	defer w.operation.unlock()
 	if w.spec.Toolbar == nil || !w.hasToolbarControl(id) {
 		return toolbar.ControlResult{}, &Error{Code: CodeNotFound, Operation: "getToolbarControlState", WindowID: w.ID(), TargetID: id, Capability: "control", Message: "toolbar control not found"}
 	}
@@ -522,8 +591,10 @@ func (w *Window) ToolbarControlState(ctx context.Context, id string) (toolbar.Co
 }
 
 func (w *Window) ApplyToolbarControl(ctx context.Context, control toolbar.ControlSpec) (toolbar.ControlResult, error) {
-	w.operation.Lock()
-	defer w.operation.Unlock()
+	if err := w.operation.lock(ctx, "applyToolbarControl", w.ID()); err != nil {
+		return toolbar.ControlResult{}, err
+	}
+	defer w.operation.unlock()
 	if err := w.requireOpen("applyToolbarControl"); err != nil {
 		return toolbar.ControlResult{}, err
 	}
@@ -584,6 +655,8 @@ func (w *Window) toolbarControl(id string) (toolbar.ControlSpec, bool) {
 }
 
 func (w *Window) control(id string) (Control, bool) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
 	for _, control := range w.spec.Controls {
 		if control.ID == id {
 			return control, true

@@ -105,6 +105,10 @@ type WindowSpec struct {
 	AppCloseBehavior string `json:"appCloseBehavior,omitempty"`
 }
 
+func (w WindowSpec) isHideOnCloseAppMainToolbar() bool {
+	return w.Kind == "floating" && w.AppOwned && w.AppCloseBehavior == "hide"
+}
+
 type MeasurementSurfaceSpec struct {
 	TargetID string `json:"targetId"`
 }
@@ -181,6 +185,9 @@ type WindowState struct {
 	Revision       uint64             `json:"revision"`
 	LastSequence   uint64             `json:"lastSequence"`
 	Notification   *NotificationState `json:"notification,omitempty"`
+	// CreateRejected proves a provisional native window was retired before
+	// registration. There is no native close event for this handle.
+	CreateRejected bool `json:"-"`
 }
 
 type ControlState struct {
@@ -285,6 +292,8 @@ func IsPublicEventType(eventType string) bool {
 // a Goja Runtime or JavaScript callback.
 type Driver interface {
 	Capabilities(context.Context) Capabilities
+	// A window returned with an error still owns a native resource that may
+	// have been created. The session must confirm its close before reusing ID.
 	Create(context.Context, string, WindowSpec, func(Event)) (DriverWindow, error)
 	CloseSession(context.Context, string) error
 	Close() error

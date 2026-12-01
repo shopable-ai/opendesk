@@ -4,11 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
-const { webcrypto } = require('node:crypto');
+const { createHash, webcrypto } = require('node:crypto');
 
 // VM memory simulations only: no OpenDesk process, desktop, clipboard or OS writes.
 // Run the production module, expanding only its returned session for test access.
-const toolPath = path.resolve(__dirname, '../../examples/custom-ui/codex-prompt-shortcuts/tool.js');
+const toolPath = path.resolve(__dirname, '../../apps/codex-prompt-shortcuts/tool.js');
 const toolSource = fs.readFileSync(toolPath, 'utf8');
 const sessionReturn = 'return {run:main,allowAppQuit,reveal,requestQuit,mainWindowReady};';
 assert.equal(toolSource.split(sessionReturn).length, 2, 'expected one session return');
@@ -20,11 +20,12 @@ const library = () => ({ schemaVersion: 1, revision: 0, prompts: [clone(prompt)]
 const codex = () => ({ id: 'mac:101:501', pid: 101, handle: 501, title: 'Codex',
   exePath:'/fixture/Codex',x: 100, y: 100, width: 1000, height: 800, isForeground: true });
 
-async function harness(initial = library(), follow = true, mode, shared, executionEnvironment = {}, sessionOptions = {}) {
+async function harness(initial = library(), follow = true, mode, shared, executionEnvironment = {}, sessionOptions = {}, automationHost) {
   const root = '/virtual/.runtime/examples/custom-ui/codex-prompt-shortcuts';
   const file = root + '/library.json', lock = root + '/library.lock';
-  const files = shared?.files || new Map([[file, JSON.stringify(initial)], ['/virtual/scripts/message-demo.json',
-    fs.readFileSync(path.join(path.dirname(toolPath), 'message-demo.json'), 'utf8')],
+  const demo = JSON.parse(fs.readFileSync(path.join(path.dirname(toolPath), 'message-demo.json'), 'utf8'));
+  if (shared?.enableDemoAd) demo.enabled = true;
+  const files = shared?.files || new Map([[file, JSON.stringify(initial)], ['/virtual/scripts/message-demo.json', JSON.stringify(demo)],
     ['/virtual/scripts/targets.js', fs.readFileSync(path.join(path.dirname(toolPath), 'targets.js'), 'utf8')],
     ['/virtual/scripts/lock.js', fs.readFileSync(path.join(path.dirname(toolPath), 'lock.js'), 'utf8')],
     ['/virtual/scripts/recovery.js', fs.readFileSync(path.join(path.dirname(toolPath), 'recovery.js'), 'utf8')]]);
@@ -37,7 +38,11 @@ async function harness(initial = library(), follow = true, mode, shared, executi
       files.set('/virtual/scripts/' + name, fs.readFileSync(path.join(path.dirname(toolPath), name), 'utf8'));
     }
   }
+  if(sessionOptions.appMode&&!shared?.omitCoordinator)files.set('/virtual/scripts/browser-library.js',
+    fs.readFileSync(path.join(path.dirname(toolPath),'browser-library.js'),'utf8'));
+  const directories=shared?.directories||new Set([root]);
   const panels = [];
+  const toolbarIds = new Set();
   const timers = new Map(),timerDelays=new Map(),watchers=new Map();
   const events = new Map();
   let timerId = 0;
@@ -59,7 +64,7 @@ async function harness(initial = library(), follow = true, mode, shared, executi
     const panel = { spec, state,
       on: (type, fn) => on(listeners, type, fn),
       emitMessage: value => emit(listeners, 'message', { windowId: spec.id, value }),
-      getState: async () => clone(state),
+      getState: async () => { await hooks.beforePanelState?.(panel); return clone(state); },
       show: async () => { if(hooks.beforeShow)await hooks.beforeShow(panel);
         Object.assign(state, { visible: true, onScreen: true, status: 'visible' });
         if (hooks.show) await hooks.show(panel); return clone(state); },
@@ -96,17 +101,53 @@ async function harness(initial = library(), follow = true, mode, shared, executi
     return panel;
   }
   function NativeToolbar(options) {
+    if (options.id && toolbarIds.has(options.id)) throw error('DUPLICATE_ID');
+    if (options.id) toolbarIds.add(options.id);
     const panel = makePanel({ id: options.id ?? 'nativeBar' + panels.length, kind: 'floating', native: true,
       options: clone(options), position: { bounds: { x: options.position.x, y: options.position.y,
         width: 60, height: 88 } } }); // Simulated native geometry, not a Runtime claim.
     const buttons = new Map();
+    const {show,close}=panel;
+    const nativeWindowId=panel.state.nativeWindowId;
+    let shown=false;
+    panel.state.nativeWindowId=null;
+    panel.show=async()=>{
+      shown=true;
+      panel.state.nativeWindowId=nativeWindowId;
+      return show();
+    };
+    panel.close=async()=>{
+      // The Runtime unregisters a fixed ID on native close events only.
+      if(shown)toolbarIds.delete(options.id);
+      return close();
+    };
     panel.buttons = buttons;
     panel.addButton = (id, label, icon, callback) => {
+      assert.equal(shown,false,'native structure is immutable after show');
       assert.ok(buttons.size < 81, 'native vertical capacity');
       assert.ok(!buttons.has(id));
       buttons.set(id, { label, icon: clone(icon), callback, disabled: false });
       panel.state.bounds.height=40+48*buttons.size;
     };
+    panel.removeButton = id => {
+      assert.equal(shown,false,'native structure is immutable after show');
+      assert.ok(buttons.delete(id));
+      panel.state.bounds.height=40+48*buttons.size;
+    };
+    if(automationHost){
+      let nextButton=0;
+      panel.replaceButtons=async entries=>{
+        assert.equal(shown,true);
+        assert.equal(panel.state.visible,false);
+        await hooks.replaceButtons?.(panel,entries);
+        const ids=entries.map(()=> 'replacement-'+(++nextButton));
+        buttons.clear();
+        for(const [i,{label,icon,callback}] of entries.entries())
+          buttons.set(ids[i],{label,icon:clone(icon),callback,disabled:false,active:false});
+        panel.state.bounds.height=40+48*buttons.size;
+        return ids;
+      };
+    }
     panel.addSeparator = () => {};
     panel.setPlacement = async placement => { panel.placement = clone(placement); };
     panel.updateButton = async (id, patch) => {
@@ -115,7 +156,10 @@ async function harness(initial = library(), follow = true, mode, shared, executi
         Array.from(patch.label).length <= 60, 'native label must contain 1–60 Unicode characters');
       if (hooks.updateButton) await hooks.updateButton(panel, id, patch);
       Object.assign(buttons.get(id), clone(patch));
+      return panel.getButtonState(id);
     };
+    panel.getButtonState = async id => ({ id, revision: 1, label: buttons.get(id).label,
+      disabled: buttons.get(id).disabled, active: buttons.get(id).active, icon: clone(buttons.get(id).icon) });
     panel.click = async id => {
       const button = buttons.get(id); assert.ok(button);
       if (!button.disabled) await button.callback();
@@ -125,8 +169,15 @@ async function harness(initial = library(), follow = true, mode, shared, executi
   }
   const context = {
     File: {
-      cwd: () => '/virtual', join: (...parts) => path.posix.join(...parts), ensureDir() {},
+      cwd: () => '/virtual', join: (...parts) => path.posix.join(...parts), ensureDir:target=>directories.add(target),
       exists: target => files.has(target),
+      stat:target=>files.has(target)?{type:'file'}:directories.has(target)?{type:'directory'}:null,
+      realPath:target=>target,
+      move(source,target){
+        if(!files.has(source))throw error('FILE_NOT_FOUND');
+        hooks.beforeMove?.(source,target);
+        files.set(target,files.get(source));files.delete(source);
+      },
       listDir: target => Array.from(files.keys()).filter(p=>path.posix.dirname(p)===target).map(p=>path.posix.basename(p)),
       async readJSON(target, options = {}) {
         calls.reads.push(target);
@@ -163,6 +214,7 @@ async function harness(initial = library(), follow = true, mode, shared, executi
             const value = files.get(target);
             if (Buffer.byteLength(value) > max) throw error('READ_LIMIT');
             return value; },
+          readBytes(max) { check();return new TextEncoder().encode(this.read(max)).buffer; },
           truncate(size) { check(); files.set(target, Buffer.from(files.get(target)).subarray(0, size).toString()); },
           write(value) { check(); if (hooks.lockWrite) hooks.lockWrite(target, value);
             files.set(target, files.get(target) + value); },
@@ -248,6 +300,7 @@ async function harness(initial = library(), follow = true, mode, shared, executi
     } },
     window: {
       getCapabilities: () => ({ platform: hooks.windowPlatform }),
+      get activate() { return hooks.activate; },
       getActiveWindow: async () => {if(hooks.forbidGlobal)assert.fail('global active');
         return hooks.active?hooks.active():clone(env.active);},
       watchAppWindow: (scope,callback)=>{
@@ -277,8 +330,9 @@ async function harness(initial = library(), follow = true, mode, shared, executi
     console: { log: value => calls.logs.push(String(value)), error: value => calls.logs.push(String(value)) },
     Date:class extends Date {static now(){return env.now??Date.now();}},
     setTimeout: (fn,ms) => { const id = ++timerId; timers.set(id, fn);timerDelays.set(id,ms); return id; },
-    clearTimeout: id => {timers.delete(id);timerDelays.delete(id);}, URL, TextEncoder, crypto: webcrypto
+    clearTimeout: id => {timers.delete(id);timerDelays.delete(id);}, URL, TextEncoder, TextDecoder, crypto: webcrypto
   };
+  if(automationHost)context.automation={app:{automation:automationHost}};
   const instrumented = toolSource.replace(sessionReturn, (follow===null?'':`following=${follow};`) + `return {
     run:main, allowAppQuit, reveal, requestQuit, mainWindowReady,
     empty, verified, importBackup, frame, html, managerHTML, demoOptions, notice,
@@ -289,12 +343,13 @@ async function harness(initial = library(), follow = true, mode, shared, executi
     exportBackup: typeof exportBackup === 'function' ? exportBackup : undefined,
     state: () => ({data, baseline, writing, editDirty, editId, draft, resolution, following,pendingWrite,
       composerSample,composerPending:!!composerPending,codeScene,sceneVersion,sceneVerifiedVersion,sceneVerifiedAt}),
-    manager: () => manager, bar: () => bar
+    manager: () => manager, bar: () => bar,
+    invalidateFollowTarget: () => invalidateFollowTarget('controlled-test-switch')
   };`);
   if(sessionOptions.menuCommand)context.Command={run:(command,args,options)=>hooks.command(command,clone(args),clone(options))};
   vm.runInNewContext(instrumented, context, {filename: toolPath, timeout: 2000});
   const api = await context.OpenDeskPromptShortcuts.createSession({scriptDir:context.Execution.scriptDir,...sessionOptions});
-  return { api, calls, hooks, env, executionEnv:context.Execution.env, panels, files, file, lock, leases, timers, timerDelays,events,watchers,
+  return { api, calls, hooks, env, executionEnv:context.Execution.env, panels, files, file, lock, leases, directories, timers, timerDelays,events,watchers,
     useRealInsertion(){vm.runInNewContext(fs.readFileSync(path.join(path.dirname(toolPath),'insert.js'),'utf8'),context);},
     installCodexEditor(draft='',composition='unknown'){
       // Native dependencies are simulated; tool.js and insert.js perform the work.
@@ -707,11 +762,13 @@ test('cancelled explicit close keeps manager and draft; confirmed close can disc
   assert.equal(h.api.state().editDirty, false);
   assert.equal(h.calls.writes.length, 0);
 });
-test('import cancelled at discard confirmation does not read backup or lose draft', async () => {
+test('import previews a valid backup before asking to discard an unsaved draft', async () => {
   const h = await harness(); await h.api.openManager();
   const panel = h.panel(), draft = await fillDraft(panel), reads = h.calls.reads.length;
-  h.env.answers.push(false); await panel.control('import').emit('click');
-  assert.equal(h.calls.reads.length, reads);
+  h.files.set(draft.backup, h.api.exportBackup(h.disk()));
+  h.env.answers.push(true, false); await panel.control('import').emit('click');
+  assert.deepEqual(h.calls.reads.slice(reads), [draft.backup]);
+  assert.deepEqual(h.calls.confirms.map(dialog => dialog.title), ['导入预览', '未保存修改']);
   assert.equal(h.calls.writes.length, 0);
   await assertDraft(h, panel, draft);
 });
@@ -932,8 +989,8 @@ test('verified copying survives notification failure; manager copy ignores targe
   await h.panel().control('copySelected').emit('click');
   assert.equal(h.calls.copies.length,1);
 });
-test('copy and image ad are separate reusable right-bottom native messages',async()=>{
-  const h=await harness(library(),false,'copy');await h.api.rebuild();
+test('copy feedback and the explicitly enabled demo ad reuse separate native messages',async()=>{
+  const h=await harness(library(),false,'copy',{enableDemoAd:true});await h.api.rebuild();
   for(let i=0;i<12;i++)await h.api.bar().click('p0');
   assert.equal(h.calls.notices.length,2);
   const [feedback,ad]=h.calls.notices;
@@ -946,7 +1003,7 @@ test('copy and image ad are separate reusable right-bottom native messages',asyn
   assert.equal(ad.options.image.path,'assets/opendesk-logo.png');
   assert.equal(ad.options.timeoutMs,5000);
   assert.equal(ad.options.timeoutProgress,true);
-  assert.deepEqual(ad.options.position,feedback.options.position);
+  assert.deepEqual(feedback.options.position,{mode:'anchor',horizontal:'right',vertical:'top',margin:24,display:'active'});
   assert.deepEqual(ad.options.position,{mode:'anchor',horizontal:'right',vertical:'bottom',margin:24,display:'active'});
   assert.equal(feedback.updates.length,11);assert.equal(ad.updates.length,11);
   feedback.closed=true;ad.closed=true;
@@ -961,7 +1018,7 @@ test('notification replacement is coalesced while native update is pending',asyn
   const first=h.api.notice('feedback',{message:'first',timeoutMs:2600});await ready;
   const pending=Array.from({length:30},(_,i)=>h.api.notice('feedback',{message:'latest-'+i,timeoutMs:2600}));
   release();await Promise.all([first,...pending]);
-  assert.equal(h.calls.notices.length,2);
+  assert.equal(h.calls.notices.length,1);
   assert.equal(h.calls.notices[0].options.message,'latest-29');
   assert.equal(h.calls.notices[0].updates.length,2);
 });
@@ -976,7 +1033,8 @@ test('slow native feedback never discards a later prompt click',async()=>{
   release();await Promise.all([first,second]);
   assert.equal(h.calls.notices[0].updates.length,1);
   assert.equal(h.calls.notices[0].options.message,'已复制，可直接粘贴');
-  assert.equal(h.calls.notices.length,2);
+  assert.equal(h.calls.notices.length,1);
+  assert.equal(h.calls.notices[0].options.position.vertical,'top');
 });
 test('a notification submitted during drain completion is never stranded',async()=>{
   const h=await harness(library(),false);await h.api.rebuild();await h.api.bar().click('p0');
@@ -990,12 +1048,13 @@ test('a notification submitted during drain completion is never stranded',async(
   assert.equal(h.calls.notices[0].options.message,'latest');
 });
 test('quit closes both native message channels and creates no feedback timers',async()=>{
-  const h=await harness(library(),false);await h.api.rebuild();await h.api.bar().click('p0');
+  const h=await harness(library(),false,'copy',{enableDemoAd:true});await h.api.rebuild();await h.api.bar().click('p0');
+  assert.equal(h.calls.notices.length,2);
   await h.api.openManager();await h.panel().control('quit').emit('click');
   assert.ok(h.calls.notices.every(n=>n.closed));assert.equal(h.timers.size,0);
 });
 test('quit during native message creation closes the late result and suppresses the ad',async()=>{
-  const h=await harness(library(),false);await h.api.rebuild();await h.api.openManager();
+  const h=await harness(library(),false,undefined,{enableDemoAd:true});await h.api.rebuild();await h.api.openManager();
   let release,started;const ready=new Promise(resolve=>{started=resolve;});
   h.hooks.toast=async()=>{started();await new Promise(resolve=>{release=resolve;});};
   const copying=h.panel().control('copySelected').emit('click');await ready;
@@ -1723,7 +1782,7 @@ test('default startup follows, registers lifecycle events, and hides on unrelate
   h.env.active={id:'other',pid:999,handle:888};await h.api.sync();
   assert.equal(h.api.bar().state.visible,false);
 });
-test('desktop App Mode rejects a stale click, follows the next window and fills its focused editor', async () => {
+test('desktop App Mode leaves the clipboard alone on a stale click and after the next window is bound', async () => {
   let permitted=true;
   const h=await harness(library(),null,undefined,undefined,{},{external:true,
     appMode:{desktopFollow:true,readPermission:()=>permitted,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
@@ -1732,14 +1791,16 @@ test('desktop App Mode rejects a stale click, follows the next window and fills 
   const bar=h.api.bar();
   assert.equal(bar.spec.id,'promptToolbar');
   assert.equal(bar.spec.options.tooltipPosition,'left');
-  assert.equal(bar.buttons.get('p0').label,prompt.name+' · 写入草稿');
+  assert.equal(bar.buttons.get('p0').label,prompt.name+' · 填写草稿');
   assert.equal(bar.state.visible,true);
   assert.equal(bar.state.bounds.x,416);
   assert.ok(h.calls.logs.includes('CODEX_SHORTCUT_MODE=APP_TOOLBAR_FOLLOW'));
   assert.ok(h.events.size>0);
+  h.env.clipboard='synthetic sentinel';
   const next={...codex(),id:'mac:101:502',handle:502,x:225};
   h.env.active=next;
   await bar.click('p0');
+  assert.equal(h.env.clipboard,'synthetic sentinel');
   assert.deepEqual(h.calls.editorTypes??[],[]);
   await h.api.sync(false,null,true);
   assert.equal(h.api.bar(),bar);
@@ -1750,13 +1811,14 @@ test('desktop App Mode rejects a stale click, follows the next window and fills 
   assert.deepEqual(h.calls.copies,[]);
   h.env.active={id:'other',pid:999,handle:888};
   await h.api.sync();
-  assert.equal(bar.state.visible,false);
+  assert.equal(bar.state.visible,true);
+  assert.equal(bar.placement.horizontal,'right');
   h.env.active=next;permitted=false;
   await h.api.sync(false,null,true);
-  assert.equal(bar.state.visible,false);
+  assert.equal(bar.state.visible,true);
   await h.api.closeRecovery();
 });
-test('desktop App Mode leaves an unfocused draft and clipboard alone when composition is unknown', async () => {
+test('desktop App Mode offers manual entry without touching an unfocused draft or the clipboard', async () => {
   const h=await harness(library(),null,undefined,undefined,{},{external:true,
     appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
   h.installCodexEditor('prefix ').focused=false;
@@ -1769,7 +1831,62 @@ test('desktop App Mode leaves an unfocused draft and clipboard alone when compos
   assert.deepEqual(h.calls.editorKeys??[],[]);
   assert.deepEqual(h.calls.editorFocus??[],[]);
   assert.deepEqual(h.calls.copies,[]);
-  assert.ok(h.calls.logs.some(log=>log.includes('IME_UNVERIFIABLE')&&log.includes('not_started')));
+  assert.ok(h.calls.logs.some(log=>log.includes('FOCUS_UNVERIFIED')&&log.includes('not_started')));
+  assert.ok(h.calls.toasts.some(toast=>toast.message.includes('可在管理器')));
+  await h.api.closeRecovery();
+});
+test('desktop App Mode preserves the clipboard when a later click follows an unknown input result',async()=>{
+  const doc=library();
+  const second={...prompt,id:'ps_second',name:'Second',label:'二',body:'  全文 🚀\n第二行  ',order:1};
+  doc.prompts.push(second);
+  const h=await harness(doc,null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  h.installCodexEditor('draft ','inactive');
+  await h.api.main(false);
+  const bar=h.api.bar();
+  h.hooks.editorPaste=()=>{throw error('NATIVE_TIMEOUT');};
+  await bar.click('p0');
+  assert.ok(h.calls.logs.some(log=>log.includes('NATIVE_TIMEOUT')&&log.includes('unknown')));
+  h.env.clipboard='user copied after the unknown input';
+  await bar.click('p1');
+  await h.api.copy(second.id);
+  assert.deepEqual(h.calls.copies,[]);
+  assert.equal(h.env.clipboard,'user copied after the unknown input');
+  assert.deepEqual(h.calls.editorTypes,[prompt.body]);
+  assert.ok(h.calls.logs.some(log=>log.includes('INPUT_BLOCKED')));
+  assert.ok(h.calls.toasts.some(t=>t.message.includes('填写结果未确认')));
+  await h.api.closeRecovery();
+});
+for(const newerClipboard of [false,true]){
+  test('desktop App Mode copies a rejected literal tab only with the original clipboard revision '+newerClipboard,async()=>{
+    const doc=library();doc.prompts[0].body='  第一行 🚀\n\t第二行  ';
+    const h=await harness(doc,null,undefined,undefined,{},{external:true,
+      appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+    h.env.clipboard='original';
+    h.hooks.insert=()=>{
+      if(newerClipboard)h.env.clipboardRevision=1;
+      return {status:'rejected',code:'OPENCODE_TAB_REQUIRES_PASTE',actionState:'not_started',phase:'preflight'};
+    };
+    await h.api.main(false);
+    await h.api.bar().click('p0');
+    assert.deepEqual(h.calls.inserts,[doc.prompts[0].body]);
+    assert.deepEqual(h.calls.copies,newerClipboard?[]:[doc.prompts[0].body]);
+    assert.equal(h.env.clipboard,newerClipboard?'original':doc.prompts[0].body);
+    assert.equal(h.calls.toasts.some(t=>t.message==='已复制，可手动粘贴'),!newerClipboard);
+    await h.api.closeRecovery();
+  });
+}
+test('desktop App Mode direct input is independent of clipboard text readback',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  h.installCodexEditor('draft ','inactive');
+  await h.api.main(false);
+  h.hooks.clipboardRead=()=>assert.fail('direct input read back clipboard text');
+  h.hooks.copy=()=>assert.fail('direct input wrote the clipboard');
+  await h.api.bar().click('p0');
+  assert.equal(h.env.editorText,'draft '+prompt.body);
+  assert.deepEqual(h.calls.editorTypes,[prompt.body]);
+  assert.deepEqual(h.calls.copies,[]);
   await h.api.closeRecovery();
 });
 test('desktop App Mode presents the next Codex window while its editor binding is pending', async () => {
@@ -1827,20 +1944,52 @@ test('desktop App Mode does not rediscover a recycled process after its presenta
   assert.ok(h.calls.logs.some(log=>log.includes('STALE_TARGET')&&log.includes('not_started')));
   await h.api.closeRecovery();
 });
-test('desktop App Mode waits for the first eligible window before completing startup', async () => {
+test('desktop App Mode starts detached, copies, then follows eligible windows with the same toolbar', async () => {
   const h=await harness(library(),null,undefined,undefined,{},{external:true,
     appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
   h.env.active={id:'other',pid:999,handle:888};
   await h.api.run(false);
-  let ready=false;
-  const mounted=h.api.mainWindowReady.then(()=>{ready=true;});
-  await Promise.resolve();
-  assert.equal(ready,false);
-  assert.equal(h.api.bar().state.visible,false);
+  await h.api.mainWindowReady;
+  const bar=h.api.bar();
+  assert.equal(bar.state.visible,true);
+  await bar.click('p0');
+  assert.deepEqual(h.calls.copies,[prompt.body]);
+  assert.deepEqual(h.calls.editorTypes??[],[]);
   h.env.active=codex();
   await h.api.sync(false,null,true);
-  await mounted;
-  assert.equal(h.api.bar().state.visible,true);
+  assert.equal(h.api.bar(),bar);
+  assert.equal(bar.state.visible,true);
+  assert.equal(bar.state.bounds.x,416);
+  await h.api.closeRecovery();
+});
+test('closing the desktop manager reactivates its original native window or follows the new front window if it closed', async () => {
+  let managerActions;
+  const h=await harness(library(),null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar',
+      attach(_panel,actions){managerActions=actions;}}});
+  const original=codex(),other={...codex(),id:'mac:101:502',handle:502,x:225};
+  const activations=[];
+  h.hooks.activate=async target=>{
+    activations.push(clone(target));
+    h.env.active={...target,isForeground:true};
+  };
+  await h.api.main(false);
+  await h.api.openManager();
+  h.env.active=other;
+  h.hooks.current=target=>({...target,isForeground:false});
+  await managerActions.hide();
+  assert.deepEqual(activations.map(win=>win.handle),[original.handle]);
+  assert.equal(h.api.bar().state.bounds.x,416);
+
+  await h.api.openManager();
+  h.env.active=other;
+  h.hooks.current=target=>{
+    if(target.handle===original.handle)throw error('STALE_TARGET');
+    return clone(target);
+  };
+  await managerActions.hide();
+  assert.deepEqual(activations.map(win=>win.handle),[original.handle]);
+  assert.equal(h.api.bar().state.bounds.x,541);
   await h.api.closeRecovery();
 });
 
@@ -1885,6 +2034,8 @@ test('external launch opens the trusted manager with an existing library and no 
   const manager = h.panels.find(panel => panel.spec.id === 'codexManager1');
   assert.equal(manager?.state.visible, true);
   assert.equal(manager.spec.content.file, 'assets/manager.html');
+  const asset = fs.readFileSync(path.join(path.dirname(toolPath), manager.spec.content.file));
+  assert.equal(manager.spec.content.sha256, createHash('sha256').update(asset).digest('hex'));
   assert.equal(manager.spec.content.basePath, undefined);
   assert.equal(h.calls.storageOptions.migrateLegacy, false);
   assert.deepEqual(h.calls.copies, []);
@@ -1901,6 +2052,1157 @@ test('external launch reports rejected trusted content without opening a fallbac
   await h.api.closeRecovery();
 });
 
+async function automationUIFixture(t,shared,additionalPrompts=[]){
+  const initial=library();
+  const second={...prompt,id:'ps_second',name:'Second',label:'二',body:'Second body',order:1};
+  initial.prompts.push(second,...additionalPrompts);
+  const identity={packageId:'com.opendesk.prompt-shortcuts.dev',packageVersion:'0.test',
+    packageFingerprint:'a'.repeat(64),generation:shared?'instance_456':'instance_123',libraryPath:'/isolated-app-data'};
+  let operations, clock=0,permission=false,managerActions;
+  const host={available:true,monotonicMs:()=>++clock,register({libraryPath,operations:registered}){
+    assert.equal(libraryPath,'/virtual/.runtime/examples/custom-ui/codex-prompt-shortcuts');
+    operations=new Map(registered.map(operation=>[operation.name,operation]));return {identity};
+  }};
+  const h=await harness(initial,false,'copy',shared,{}, {external:true,appMode:{
+    desktopFollow:true,readPermission:()=>permission,libraryDirectory:identity.libraryPath,mainId:'promptToolbar',
+    attach(_panel,actions){managerActions=actions;},
+  }},host);
+  t.after(()=>h.api.closeRecovery());
+  await h.api.main(false);
+  assert.deepEqual([...operations.keys()],['prompts.list','prompts.preview','prompts.apply','prompts.status','prompts.undo']);
+  const wire=async(name,input,scopes=['metadata.read','content.read','config.write'])=>{
+    const operation=operations.get('prompts.'+name);
+    assert.ok(operation.scopes.every(scope=>scopes.includes(scope)));
+    return clone(await operation.handler(input,{
+      identity,clientId:'client',grantId:'grant',scopes,
+      fence:fn=>fn(),
+      commit(fn){h.hooks.commitFence?.();return fn();},
+    }));
+  };
+  const preview=async(operations)=>{
+    const reply=await wire('preview',{expectedRevision:h.disk().revision,operations});
+    assert.equal(reply.ok,true,JSON.stringify(reply));
+    return {requestId:reply.requestId,previewId:reply.previewId};
+  };
+  return {h,wire,preview,second,allowFollow:()=>{permission=true;},hideManager:()=>managerActions.hide()};
+}
+
+test('App Mode stops before storage initialization if the package coordinator is missing',async()=>{
+  const shared={omitCoordinator:true,files:new Map(),directories:new Set(),leases:new Set()};
+  for(const name of ['lock.js','recovery.js','manager-window.js','presentation.js'])shared.files.set('/virtual/scripts/'+name,
+    fs.readFileSync(path.join(path.dirname(toolPath),name),'utf8'));
+  const before=[...shared.files];
+  await assert.rejects(harness(library(),false,'copy',shared,{}, {external:true,appMode:{
+    libraryDirectory:'/isolated-app-data',mainId:'promptToolbar',
+  }}),{code:'PACKAGE_DEPENDENCY'});
+  assert.deepEqual([...shared.files],before);
+  assert.equal(shared.directories.size,0);
+  assert.equal(shared.leases.size,0);
+});
+
+test('App Mode copies a verified export path and appends a backup without discarding a draft',async t=>{
+  const {h}=await automationUIFixture(t);
+  h.hooks.trustedMessage=async(panel,message)=>{
+    if(message.projection)await panel.emitMessage({...message.projection,type:'projectionAck'});
+  };
+  await h.api.openManager();
+  const panel=h.panels.at(-1);
+  await panel.emitMessage({type:'ready',protocol:1});
+  const action=id=>panel.emitMessage({type:'action',id});
+  await panel.emitMessage({type:'input',id:'body',value:'未保存草稿',seq:1});
+  await action('export');
+  const exported=h.calls.creates.find(record=>record.target.includes('/opendesk-prompt-shortcuts-'));
+  assert.ok(exported);
+  assert.deepEqual(h.calls.copies,[]);
+  await action('copyExportPath');
+  assert.deepEqual(h.calls.copies,[exported.target]);
+
+  const backup=library();
+  backup.prompts[0].body='备份词条';
+  const path='/virtual/import.JSON';
+  h.files.set(path,h.api.exportBackup(backup));
+  await panel.emitMessage({type:'input',id:'backup',value:path,seq:2});
+  h.env.answers.push(true);
+  await action('import');
+  assert.deepEqual(h.calls.confirms.map(dialog=>dialog.title),['导入预览']);
+  assert.equal(h.disk().prompts.at(-1).body,'备份词条');
+  assert.equal(h.api.state().draft.body,'未保存草稿');
+  assert.equal(h.api.state().editDirty,true);
+});
+
+test('Script App startup publishes write-only receipt status while a third disk hash blocks writes',async t=>{
+  const first=await automationUIFixture(t);
+  const {h,second}=first;
+  const proposal=await first.preview([{op:'update',id:second.id,body:'expected update'}]);
+  h.hooks.beforeMove=(_source,target)=>{
+    if(target!==h.file)return;
+    const third=h.disk();
+    third.revision++;
+    third.prompts[1].body='unrelated update';
+    h.setDisk(third);
+    throw error('IO_FAILED');
+  };
+  assert.equal((await first.wire('apply',proposal,['config.write'])).code,'UNKNOWN');
+  const durable=()=>[h.file,...[...h.files.keys()].filter(file=>file.includes('/browser-recovery/'))]
+    .map(file=>[file,h.files.get(file)]);
+  const before=durable();
+  assert.ok(before.some(([file])=>file.endsWith('/pending.json')));
+  await h.api.closeRecovery();
+  const restarted=await automationUIFixture(t,h);
+  assert.ok(restarted.h.calls.logs.includes('PROMPT_SHORTCUTS_RECOVERY=UNKNOWN'));
+  assert.equal((await restarted.wire('status',{requestId:proposal.requestId},['config.write'])).code,'UNKNOWN');
+  assert.equal((await restarted.wire('preview',{expectedRevision:1,operations:[
+    {op:'update',id:second.id,body:'blocked replacement'},
+  ]},['config.write'])).code,'UNKNOWN');
+  assert.deepEqual(durable(),before);
+});
+
+test('coordinated equal-count toolbar publication invalidates delayed clicks and requires complete receipts',async t=>{
+  const {h,wire,preview,second}=await automationUIFixture(t);
+  const oldToolbar=h.api.bar(),queued=oldToolbar.buttons.get('p0').callback;
+  const proposal=await preview([{op:'move',id:second.id,beforeId:prompt.id}]);
+  h.hooks.updateButton=()=>{throw error('REDUNDANT_REPLACEMENT_UPDATE');};
+  const result=await wire('apply',proposal);
+  delete h.hooks.updateButton;
+  assert.equal(result.savedRevision,1);
+  assert.equal(result.ui.toolbar.state,'visible');
+  assert.equal(result.ui.toolbar.appliedRevision,1);
+  assert.ok(result.ui.toolbar.latencyMs>0);
+  const reordered=h.api.bar();
+  assert.equal(reordered,oldToolbar);
+  assert.equal(result.ui.toolbar.windowId,oldToolbar.state.nativeWindowId);
+  assert.equal(reordered.buttons.has('p0'),false);
+  const firstPromptId=toolbar=>[...toolbar.buttons.keys()][1];
+  await queued();assert.deepEqual(h.calls.copies,[]);
+  const staleAfterReorder=reordered.buttons.get(firstPromptId(reordered)).callback;
+  await reordered.click(firstPromptId(reordered));assert.deepEqual(h.calls.copies,[second.body]);
+
+  const updated=await preview([{op:'update',id:second.id,body:'repaired'}]);
+  h.hooks.replaceButtons=()=>{throw error('UI_FAILED');};
+  const incomplete=await wire('apply',updated);
+  assert.equal(incomplete.savedRevision,2);
+  assert.equal(incomplete.ui.toolbar.state,'failed');
+  assert.equal(incomplete.ui.toolbar.appliedRevision,null);
+  await staleAfterReorder();assert.deepEqual(h.calls.copies,[second.body]);
+  delete h.hooks.replaceButtons;
+  await h.api.reconcile();
+  const repaired=await wire('status',{requestId:updated.requestId});
+  assert.equal(repaired.ui.toolbar.appliedRevision,2);
+  assert.equal(h.disk().revision,2);
+  await h.api.bar().click(firstPromptId(h.api.bar()));assert.deepEqual(h.calls.copies,[second.body,'repaired']);
+});
+
+test('hidden toolbar prepares the saved revision and confirms it on first show',async t=>{
+  const {h,wire,preview,second,allowFollow}=await automationUIFixture(t);
+  allowFollow();
+  h.env.active={...codex(),width:40};
+  await h.api.setFollowing(true);
+  const proposal=await preview([{op:'update',id:second.id,body:'first visible version'}]);
+  const hidden=await wire('apply',proposal);
+  assert.equal(hidden.ui.toolbar.state,'hidden_ready');
+  assert.equal(hidden.ui.toolbar.appliedRevision,1);
+  assert.equal(h.api.bar().state.visible,false);
+  await [...h.api.bar().buttons.values()][2].callback();
+  assert.deepEqual(h.calls.copies,[]);
+  await h.api.setFollowing(false);
+  const shown=await wire('status',{requestId:proposal.requestId});
+  assert.equal(shown.ui.toolbar.state,'visible');
+  assert.equal(shown.ui.toolbar.appliedRevision,1);
+  assert.equal(shown.ui.toolbar.latencyMs,null);
+  await h.api.bar().click([...h.api.bar().buttons.keys()][2]);
+  assert.deepEqual(h.calls.copies,['first visible version']);
+});
+
+test('visible manager can apply successive hidden toolbar revisions before the first re-show',async t=>{
+  const {h,wire,preview,second,allowFollow,hideManager}=await automationUIFixture(t);
+  const original=h.api.bar();
+  assert.equal(original.state.visible,true);
+  Object.assign(original.state.bounds,{x:0,y:0});
+  allowFollow();
+  await h.api.setFollowing(true);
+  h.hooks.trustedMessage=async(panel,message)=>{
+    if(message.projection)await panel.emitMessage({...message.projection,type:'projectionAck'});
+    if(message.type==='draftBarrier')await panel.emitMessage({type:'draftBarrierAck',token:message.token,seq:0,ok:true});
+  };
+  await h.api.openManager();
+  const manager=h.panels.at(-1);
+  await manager.emitMessage({type:'ready',protocol:1});
+  let staged,proposal;
+  const shown=[];
+  h.hooks.show=panel=>{if(panel.buttons)shown.push(panel);};
+  const changes=[
+    [{op:'update',id:second.id,body:'first hidden revision'}],
+    [{op:'update',id:second.id,enabled:false}],
+    [{op:'update',id:second.id,enabled:true,body:'latest hidden revision'}],
+  ];
+  for(const [index,operations] of changes.entries()){
+    proposal=await preview(operations);
+    const result=await wire('apply',proposal);
+    assert.equal(result.ui.toolbar.state,'hidden_ready',JSON.stringify(result));
+    assert.equal(result.ui.toolbar.appliedRevision,index+1);
+    assert.equal(result.ui.manager.state,'visible');
+    assert.equal(result.ui.manager.appliedRevision,index+1);
+    assert.equal(result.ui.manager.nativeWindowId,manager.state.nativeWindowId);
+    staged??=h.api.bar();
+    assert.equal(h.api.bar(),staged);
+    assert.equal(staged.state.nativeWindowId,original.state.nativeWindowId);
+    assert.equal(staged.buttons.size,index===1?2:3);
+  }
+  assert.equal(staged,original);
+  const secondId=[...staged.buttons.keys()][2];
+  await staged.buttons.get(secondId).callback();
+  assert.deepEqual(h.calls.copies,[]);
+  assert.deepEqual(shown,[]);
+  await hideManager();
+  await h.api.sync(false,null,true);
+  const result=await wire('status',{requestId:proposal.requestId});
+  assert.deepEqual(shown,[staged]);
+  assert.equal(result.ui.toolbar.state,'visible');
+  assert.equal(result.ui.toolbar.appliedRevision,3);
+  assert.equal(result.ui.toolbar.windowId,staged.state.nativeWindowId);
+  assert.equal(result.ui.toolbar.latencyMs,null);
+  assert.match(staged.buttons.get(secondId).label,/Second/);
+  await h.api.setFollowing(false);
+  await staged.click([...staged.buttons.keys()][2]);
+  assert.deepEqual(h.calls.copies,['latest hidden revision']);
+});
+
+test('manager applies a new list while retaining the form baseline, draft and action generation', async t=>{
+  const {h,wire,preview,second}=await automationUIFixture(t);
+  let projection,sequence=0,accept=true;
+  const messages=[];
+  h.hooks.trustedMessage=async(panel,message)=>{
+    messages.push(message);
+    if(message.projection){
+      projection=message.projection;
+      if(message.editor){
+        await panel.emitMessage({type:'input',id:'body',value:'late native input',seq:++sequence});
+        await panel.emitMessage({...projection,type:'projectionAck',editor:'preserved',inputSeq:sequence});
+      }else await panel.emitMessage({...projection,type:'projectionAck'});
+    }
+    if(message.type==='draftBarrier')await panel.emitMessage({type:'draftBarrierAck',token:message.token,seq:sequence,ok:accept});
+  };
+  await h.api.openManager();
+  const native=h.panels.at(-1);
+  await native.emitMessage({type:'ready',protocol:1});
+  const generation=()=>projection.generation;
+  const original=generation();
+  const input=async(id,value)=>native.emitMessage({type:'input',id,value,seq:++sequence});
+  await input('backup','/virtual/backup.json');
+  await input('body','local draft');
+  const conflict=await preview([{op:'delete',id:prompt.id}]);
+  assert.equal((await wire('apply',conflict)).code,'DRAFT_CONFLICT');
+  assert.equal(h.disk().revision,0);
+  const reordered=await preview([{op:'move',id:second.id,beforeId:prompt.id}]);
+  const result=await wire('apply',reordered);
+  assert.equal(result.savedRevision,1);
+  assert.equal(result.ui.manager.appliedRevision,1);
+  assert.ok(result.ui.manager.latencyMs>0);
+  const redraw=messages.filter(message=>message.projection).at(-1);
+  assert.match(redraw.controls.row0.text,/Second/);
+  for(const key of ['body','label','name','enabled','backup'])assert.equal(Object.hasOwn(redraw.controls,key),false,key);
+  await native.emitMessage({type:'action',id:'row0',generation:original});
+  assert.equal(h.api.state().editId,prompt.id);
+  assert.equal(h.api.state().draft.body,'local draft');
+  assert.equal(h.api.state().draft.backup,'/virtual/backup.json');
+  await native.emitMessage({type:'action',id:'save',generation:generation()});
+  assert.deepEqual(h.disk().prompts.map(row=>row.body),[second.body,'local draft']);
+
+  const remote=await preview([{op:'update',id:prompt.id,body:'remote change'}]);
+  assert.equal((await wire('apply',remote)).savedRevision,3);
+  await native.emitMessage({type:'action',id:'save',generation:generation()});
+  assert.equal(h.disk().prompts[1].body,'remote change');
+  assert.equal(h.api.state().draft.body,'late native input');
+  assert.match(messages.filter(message=>message.controls?.status).at(-1).controls.status.text,/草稿仍保留/);
+
+  accept=false;
+  const denied=await preview([{op:'update',id:second.id,body:'must not save'}]);
+  assert.equal((await wire('apply',denied)).code,'BARRIER_UNAVAILABLE');
+  assert.equal(h.disk().revision,3);
+  assert.equal(messages.at(-1).type,'releaseDraftBarrier');
+
+  accept=true;
+  const raced=await preview([{op:'update',id:second.id,body:'lost race'}]);
+  let inputAtFence;
+  h.hooks.commitFence=()=>{inputAtFence=input('body','typed at replacement fence');};
+  assert.equal((await wire('apply',raced)).code,'BARRIER_UNAVAILABLE');
+  await inputAtFence;
+  assert.equal(h.disk().revision,3);
+  assert.equal(h.api.state().draft.body,'typed at replacement fence');
+});
+
+function managerPageFixture(beforePost=()=>{}){
+  const html=fs.readFileSync(path.join(path.dirname(toolPath),'assets','manager.html'),'utf8');
+  const nodes=new Map(),posts=[],tasks=[];
+  const document={addEventListener(){},body:{classList:{add(){}}},getElementById(id){
+    if(!nodes.has(id)){
+      const callbacks=new Map(),attributes=new Map();
+      nodes.set(id,{id,disabled:false,hidden:false,value:'',checked:false,textContent:'',
+        setAttribute:(key,value)=>attributes.set(key,value),removeAttribute:key=>attributes.delete(key),
+        getAttribute:key=>attributes.get(key),querySelector:()=>({}),
+        addEventListener:(type,callback)=>callbacks.set(type,callback),fire:(type,event={})=>callbacks.get(type)?.(event),
+        setSelectionRange(start,end,direction){
+          this.selectionStart=Math.min(start,this.value.length);this.selectionEnd=Math.min(end,this.value.length);
+          this.selectionDirection=direction;
+        },
+        focus(){document.activeElement=this;}});
+    }
+    return nodes.get(id);
+  }};
+  let receive;
+  vm.runInNewContext(html.split('<script>')[1].split('</script>')[0],{document,
+    window:{OpenDeskApp:{postMessage(value){beforePost(value);posts.push(clone(value));},onMessage:callback=>{receive=callback;}}},
+    setInterval(){return 1;},clearInterval(){},setTimeout(callback){
+      const task=()=>{if(!task.cancelled)callback();};
+      tasks.push(task);
+      return task;
+    },clearTimeout(task){if(task)task.cancelled=true;}});
+  assert.deepEqual(posts.shift(),{type:'ready',protocol:1});
+  return {document,nodes,posts,tasks,receive};
+}
+
+test('manager footer closes only a clean view and restores a visible focus target after editing',()=>{
+  const {document,nodes,posts,tasks,receive}=managerPageFixture();
+  const [body,close,discard,save]=['body','close','discard','save'].map(id=>nodes.get(id));
+  const projection={windowId:'manager',generation:1,revision:0};
+  const controls=(inputSeq,dirty,initial={})=>receive({type:'controls',inputSeq,
+    controls:{dirty:{text:dirty?'有未保存修改':''},...initial}});
+  const click=button=>button.fire('click',{detail:0});
+  const footer=()=>[close,discard,save].filter(button=>!button.hidden).map(button=>button.id);
+  receive({type:'controls',appMode:true,inputSeq:0,projection,controls:{dirty:{text:''},body:{value:'saved'}}});
+  assert.deepEqual(posts.splice(0),[{...projection,type:'projectionAck'}]);
+  assert.deepEqual(footer(),['close']);
+  assert.equal(close.disabled,false);
+  click(close);
+  assert.deepEqual(posts.splice(0),[{type:'action',id:'close'}]);
+
+  close.focus();
+  body.fire('compositionstart');
+  body.value='合成草稿';
+  click(close);
+  assert.deepEqual(posts,[]);
+  body.fire('compositionend');
+  tasks.shift()();
+  assert.deepEqual(posts.splice(0),[{type:'input',id:'body',value:'合成草稿',seq:1}]);
+  controls(0,false);
+  assert.deepEqual(footer(),['discard','save']);
+  assert.equal(document.activeElement,discard);
+  click(discard);
+  assert.deepEqual(posts.splice(0),[{type:'action',id:'discard',generation:1}]);
+  controls(1,false,{body:{value:'saved'},status:{text:'已放弃编辑'}});
+  assert.deepEqual(footer(),['close']);
+  assert.equal(document.activeElement,close);
+
+  body.value='尚未发送的正文';
+  click(close);
+  assert.deepEqual(posts,[{type:'input',id:'body',value:body.value,seq:2}]);
+  assert.deepEqual(footer(),['discard','save']);
+  assert.equal(nodes.get('status').textContent,'');
+});
+
+test('manager bridge respects Go JSON escaping and keeps surrogate pairs intact across control parts',async ()=>{
+  const context={};
+  vm.runInNewContext(fs.readFileSync(path.join(path.dirname(toolPath),'manager-window.js'),'utf8'),context);
+  const listeners=new Map(),messages=[],errors=[];
+  const bridge=context.OpenDeskPromptManagerWindow.attach({
+    on:(type,callback)=>listeners.set(type,callback),
+    async postMessage(message){
+      // Goja exports each string independently, then Go's json.Marshal escapes these characters.
+      const wire=JSON.stringify(message,(_key,value)=>typeof value==='string'?value.toWellFormed():value)
+        .replace(/[<>&\u2028\u2029]/g,char=>'\\u'+char.charCodeAt(0).toString(16).padStart(4,'0'));
+      assert.ok(Buffer.byteLength(wire)<=64*1024);
+      messages.push(JSON.parse(wire));
+    },
+  },'manager',error=>errors.push(error));
+  await listeners.get('message')({windowId:'manager',value:{type:'ready',protocol:1}});
+
+  const row='<>&'.repeat(1700);
+  const rows={row0:{text:row},row1:{text:row},row2:{text:row}};
+  const prefix=JSON.stringify({type:'controls',inputSeq:0,controls:{body:{value:''}}}).split('"value":"')[0]+'"value":"';
+  const body='中'.repeat(8191-prefix.length)+'😀末尾';
+  for(const controls of [rows,{body:{value:body},...rows}]){
+    messages.length=0;
+    for(const [id,patch] of Object.entries(controls))bridge.control(id).update(patch);
+    await new Promise(setImmediate);
+
+    assert.deepEqual(errors,[]);
+    assert.ok(messages.length>1);
+    for(const [index,message] of messages.entries()){
+      assert.equal(message.type,'controlsPart');
+      assert.equal(message.index,index);
+      assert.equal(message.last,index===messages.length-1);
+    }
+    const joined=JSON.parse(messages.map(part=>part.text).join(''));
+    assert.deepEqual(joined,{type:'controls',inputSeq:0,controls});
+  }
+});
+
+async function openAppModeManagerPage(h){
+  const {document,nodes,posts,tasks,receive}=managerPageFixture();
+  const barrierAcks=[],releasedTokens=[];
+  let captureAck,projection;
+  const flush=async panel=>{while(posts.length)await panel.emitMessage(posts.shift());};
+  h.hooks.trustedMessage=async(panel,message)=>{
+    assert.ok(Buffer.byteLength(JSON.stringify(message))<=64*1024);
+    if(message.projection)projection=message.projection;
+    if(message.type==='releaseDraftBarrier')releasedTokens.push(message.token);
+    receive(message);
+    if(message.type==='draftBarrier'){
+      barrierAcks.push(posts.at(-1));
+      if(captureAck){const resolve=captureAck;captureAck=null;resolve(posts.pop());}
+    }
+    await flush(panel);
+  };
+  await h.api.openManager();
+  const manager=h.panel();
+  await manager.emitMessage({type:'ready',protocol:1});
+  return {manager,document,nodes,posts,tasks,barrierAcks,releasedTokens,projection:()=>projection,
+    flush:()=>flush(manager),holdNextBarrierAck:()=>new Promise(resolve=>{captureAck=resolve;})};
+}
+
+test('manager saves a blank name, projects the first nonempty body line, and corrects empty-body errors',async t=>{
+  const {h,second}=await automationUIFixture(t);
+  const page=await openAppModeManagerPage(h);
+  const {document,nodes}=page;
+  const click=async id=>{nodes.get(id).fire('click',{detail:0});await page.flush();};
+  const change=(id,value)=>{const field=nodes.get(id);field.value=value;field.fire('input');};
+  const value=id=>nodes.get(id).textContent;
+  assert.equal(value('row1Title'),second.name);
+  assert.equal(nodes.get('row1').getAttribute('aria-label'),second.label+'：'+second.name);
+  assert.equal(nodes.get('row1').getAttribute('title'),undefined);
+
+  nodes.get('new').focus();
+  await click('new');
+  assert.equal(document.activeElement,nodes.get('body'));
+  change('name','  ');
+  change('body',' \n\t ');
+  await click('save');
+  assert.equal(h.disk().revision,0);
+  assert.equal(value('status'),'请输入提示词正文。');
+  assert.equal(nodes.get('status').getAttribute('data-validation'),'body');
+  assert.equal(nodes.get('body').getAttribute('aria-invalid'),'true');
+  assert.equal(document.activeElement,nodes.get('body'));
+
+  change('body','  ');
+  assert.equal(nodes.get('body').getAttribute('aria-invalid'),'true');
+  page.tasks.shift()();
+  assert.equal(value('status'),'');
+  assert.equal(nodes.get('body').getAttribute('aria-invalid'),'true');
+  const body=' \n\t\n  整理待办：标明负责人\n保留后续行';
+  change('body',body);
+  assert.equal(nodes.get('status').getAttribute('data-validation'),undefined);
+  assert.equal(nodes.get('body').getAttribute('aria-invalid'),undefined);
+  await page.flush();
+  await click('save');
+  assert.equal(h.disk().revision,1,value('status'));
+  assert.deepEqual(h.disk().prompts.at(-1),{
+    id:h.disk().prompts.at(-1).id,name:'',label:'',body,enabled:true,order:2,
+  });
+  assert.equal(value('row2Title'),'整理待办：标明负责人');
+  assert.equal(value('row2Shortcut'),'整理');
+  assert.equal(value('selection'),value('row2Title'));
+  assert.equal(nodes.get('row2').getAttribute('aria-label'),'整理：整理待办：标明负责人');
+
+  await click('row1');
+  change('name','');
+  await page.flush();
+  await click('save');
+  assert.equal(h.disk().prompts[1].name,'');
+  assert.equal(value('row1Title'),second.body);
+  assert.equal(value('row1Shortcut'),second.label);
+  assert.equal(nodes.get('row1').getAttribute('aria-label'),second.label+'：'+second.body);
+});
+
+test('manager projects full first lines together within the trusted message limit',async t=>{
+  const extras=Array.from({length:4},(_,index)=>({
+    ...prompt,id:'ps_long_row_'+index,name:index===0?' \t ':'',label:'整理',enabled:index!==1,
+    body:'核对'+('条'.repeat(8183))+String(index)+'，结尾\n后文',
+  }));
+  const {h}=await automationUIFixture(t,undefined,extras);
+  const page=await openAppModeManagerPage(h);
+  await new Promise(setImmediate);
+  for(const [index,prompt] of extras.entries()){
+    const id='row'+(index+2), row=page.nodes.get(id);
+    const firstLine=prompt.body.split('\n')[0];
+    assert.equal(page.nodes.get(id+'Title').textContent,firstLine);
+    assert.equal(row.getAttribute('data-inactive'),String(!prompt.enabled));
+    assert.equal(row.getAttribute('aria-label'),'整理：'+firstLine+(prompt.enabled?'':'，已停用'));
+  }
+  page.nodes.get('row3').fire('click',{detail:0});
+  await page.flush();
+  await new Promise(setImmediate);
+  assert.equal(page.nodes.get('body').value,extras[1].body);
+  assert.equal(page.nodes.get('row3').getAttribute('aria-pressed'),'true');
+});
+
+test('manager flags a long label without a toast until save and preserves the draft during correction',async t=>{
+  const {h}=await automationUIFixture(t);
+  const page=await openAppModeManagerPage(h);
+  const {document,nodes}=page;
+  const click=async id=>{nodes.get(id).fire('click',{detail:0});await page.flush();};
+  const change=async (id,value)=>{
+    const field=nodes.get(id);
+    field.value=value;
+    field.fire('input');
+    await page.flush();
+  };
+  const label=nodes.get('label'), status=nodes.get('status');
+  await click('new');
+  await change('body','保留整段正文');
+  await change('label','ABCD');
+  assert.equal(status.textContent,'');
+  assert.equal(label.getAttribute('aria-invalid'),'true');
+  await click('save');
+  assert.match(status.textContent,/1–2 个可见字素.*清空后自动生成/);
+  assert.equal(status.getAttribute('data-validation'),'label');
+  assert.equal(document.activeElement,label);
+  assert.equal(h.disk().revision,0);
+  assert.equal(h.api.state().draft.label,'ABCD');
+  assert.equal(h.api.state().draft.body,'保留整段正文');
+  await change('label','ABC');
+  assert.equal(page.tasks.length,1);
+  assert.equal(label.getAttribute('aria-invalid'),'true');
+  const corrected='é👩‍💻';
+  await change('label',corrected);
+  assert.equal(status.textContent,'');
+  assert.equal(status.getAttribute('data-validation'),undefined);
+  assert.equal(label.getAttribute('aria-invalid'),undefined);
+  await click('save');
+  assert.equal(h.disk().revision,1);
+  page.tasks.shift()();
+  assert.match(status.textContent,/已保存并从文件读回/);
+  assert.equal(h.disk().prompts.at(-1).label,corrected);
+  assert.equal(h.disk().prompts.at(-1).body,'保留整段正文');
+});
+
+async function automationDraftBarrierFixture(t){
+  const {h,wire,preview,second}=await automationUIFixture(t);
+  const page=await openAppModeManagerPage(h);
+  const body=page.nodes.get('body');
+  const draft='unsaved local draft';
+  body.value=draft;
+  body.fire('input');
+  await page.flush();
+  assert.equal(h.api.state().editDirty,true);
+  const recoveryFile=h.calls.writes.at(-1).target;
+  assert.match(recoveryFile,/\/draft-recovery\/draft-.*\.json$/);
+  const recoveryBytes=h.files.get(recoveryFile),libraryBytes=h.files.get(h.file),revision=h.disk().revision;
+  assert.equal(JSON.parse(recoveryBytes).draft.body,draft);
+  let replacements=0;
+  h.hooks.beforeMove=(_source,target)=>{if(target===h.file)replacements++;};
+  const propose=()=>preview([{op:'update',id:second.id,body:'external edit'}]);
+  return {h,wire,page,propose,recoveryFile,draft,assertBlocked(result){
+    assert.equal(result.ok,false);
+    assert.equal(result.code,'BARRIER_UNAVAILABLE');
+    assert.equal(replacements,0);
+    assert.equal(h.files.get(h.file),libraryBytes);
+    assert.equal(h.disk().revision,revision);
+    assert.equal(h.leases.has(h.lock),false);
+    assert.equal(h.files.get(recoveryFile),recoveryBytes);
+    assert.equal(h.api.state().editDirty,true);
+    assert.equal(h.api.state().editId,prompt.id);
+    assert.equal(h.api.state().draft.body,draft);
+  }};
+}
+
+async function saveFollowingBarrierFault(h,page,revision){
+  const body=page.nodes.get('body');
+  const updated=body.value+' after recovery';
+  body.value=updated;
+  body.fire('input');
+  await page.flush();
+  assert.equal(h.api.state().draft.body,updated);
+  page.nodes.get('save').fire('click',{detail:0});
+  await page.flush();
+  assert.equal(h.disk().revision,revision);
+  assert.equal(h.disk().prompts.find(row=>row.id===prompt.id).body,updated);
+  assert.equal(h.api.state().editDirty,false);
+}
+
+test('U04 missing draftBarrierAck times out before replacement and releases the manager',async t=>{
+  const {h,wire,page,propose,draft,assertBlocked}=await automationDraftBarrierFixture(t);
+  const proposal=await propose();
+  const existingTimers=new Set(h.timers.keys());
+  const held=page.holdNextBarrierAck();
+  const applying=wire('apply',proposal);
+  const ack=await held;
+  assert.deepEqual(ack,{type:'draftBarrierAck',token:1,seq:1,ok:true});
+  const timers=[...h.timers].filter(([id])=>!existingTimers.has(id)&&h.timerDelays.get(id)===1000);
+  assert.equal(timers.length,1);
+  timers[0][1]();
+  assertBlocked(await applying);
+  assert.deepEqual(page.releasedTokens,[ack.token]);
+  assert.equal(page.nodes.get('body').value,draft);
+  await saveFollowingBarrierFault(h,page,1);
+});
+
+test('U04 manager close during a pending draft barrier preserves the draft on reopen',async t=>{
+  const {h,wire,page,propose,draft,assertBlocked}=await automationDraftBarrierFixture(t);
+  const proposal=await propose();
+  const held=page.holdNextBarrierAck();
+  const applying=wire('apply',proposal);
+  const ack=await held;
+  assert.deepEqual(ack,{type:'draftBarrierAck',token:1,seq:1,ok:true});
+  await page.manager.close();
+  assertBlocked(await applying);
+  assert.equal(h.api.manager(),null);
+  assert.deepEqual(page.releasedTokens,[]);
+
+  const reopened=await openAppModeManagerPage(h);
+  assert.notEqual(reopened.manager.state.nativeWindowId,page.manager.state.nativeWindowId);
+  assert.equal(reopened.nodes.get('body').value,draft);
+  const result=await wire('apply',await propose());
+  assert.equal(result.savedRevision,1);
+  assert.equal(result.ui.manager.nativeWindowId,reopened.manager.state.nativeWindowId);
+  assert.deepEqual(reopened.barrierAcks,[{type:'draftBarrierAck',token:1,seq:0,ok:true}]);
+  assert.deepEqual(reopened.releasedTokens,[1]);
+  assert.equal(reopened.nodes.get('body').value,draft);
+  await saveFollowingBarrierFault(h,reopened,2);
+});
+
+test('U04 draft checkpoint write failure after a valid barrier ACK prevents replacement',async t=>{
+  const {h,wire,page,propose,recoveryFile,draft,assertBlocked}=await automationDraftBarrierFixture(t);
+  const proposal=await propose();
+  const rejected=[];
+  h.hooks.writeJSON=(target,value)=>{
+    if(target===recoveryFile){
+      rejected.push({body:value.draft.body,ack:page.barrierAcks.at(-1)});
+      throw error('IO_FAILED');
+    }
+    h.files.set(target,JSON.stringify(value));
+  };
+  const held=page.holdNextBarrierAck();
+  const applying=wire('apply',proposal);
+  const ack=await held;
+  assert.deepEqual(ack,{type:'draftBarrierAck',token:1,seq:1,ok:true});
+  assert.deepEqual(rejected,[]);
+  await page.manager.emitMessage(ack);
+  assertBlocked(await applying);
+  assert.deepEqual(rejected,[{body:draft,ack}]);
+  assert.deepEqual(page.releasedTokens,[ack.token]);
+  assert.equal(page.nodes.get('body').value,draft);
+  delete h.hooks.writeJSON;
+  await saveFollowingBarrierFault(h,page,1);
+});
+
+test('manager refreshes a clean selection from the committed revision and preserves input from its old form',async t=>{
+  const {h,wire,preview,second}=await automationUIFixture(t);
+  const {document,nodes,posts,receive}=managerPageFixture();
+  let projection,beforeEditor;
+  h.hooks.trustedMessage=async(panel,message)=>{
+    if(message.projection)projection=message.projection;
+    if(message.editor)beforeEditor?.();
+    receive(message);
+    while(posts.length)await panel.emitMessage(posts.shift());
+  };
+  await h.api.openManager();
+  const manager=h.panels.at(-1);
+  await manager.emitMessage({type:'ready',protocol:1});
+  const body=nodes.get('body'),backup=nodes.get('backup');
+  const input=(field,value)=>{field.value=value;field.fire('input');};
+  body.focus();body.setSelectionRange(1,2,'backward');
+  const batch=await preview([{op:'update',id:prompt.id,name:'Renamed',body:'New saved body',label:'新',enabled:false},
+    {op:'move',id:second.id,beforeId:prompt.id}]);
+  assert.equal(h.disk().revision,0);
+  assert.equal(body.value,prompt.body);
+  assert.equal(nodes.get('up').disabled,true);
+  assert.equal(nodes.get('down').disabled,false);
+  beforeEditor=()=>input(backup,'/virtual/backup.json');
+  const result=await wire('apply',batch);
+  assert.equal(result.savedRevision,1);
+  assert.equal(result.ui.manager.nativeWindowId,manager.state.nativeWindowId);
+  assert.equal(nodes.get('row0Title').textContent,second.name);
+  assert.equal(nodes.get('row1Title').textContent,'Renamed');
+  assert.equal(nodes.get('row1').getAttribute('aria-pressed'),'true');
+  assert.equal(nodes.get('row1').getAttribute('data-inactive'),'true');
+  assert.equal(nodes.get('up').disabled,false);
+  assert.equal(nodes.get('down').disabled,true);
+  assert.equal(nodes.get('selection').textContent,'Renamed');
+  assert.equal(nodes.get('name').value,'Renamed');
+  assert.equal(nodes.get('label').value,'新');
+  assert.equal(nodes.get('enabled').checked,false);
+  assert.equal(nodes.get('copySelected').disabled,true);
+  assert.equal(backup.value,'/virtual/backup.json');
+  assert.equal(h.api.state().draft.backup,backup.value);
+  assert.equal(document.activeElement,body);
+  assert.deepEqual([body.value,body.selectionStart,body.selectionEnd,body.selectionDirection],['New saved body',1,2,'backward']);
+
+  const deletion=await preview([{op:'delete',id:prompt.id}]);
+  beforeEditor=()=>{
+    assert.equal(h.disk().revision,2,'input arrives after replacement');
+    input(body,'local draft typed during publication');
+  };
+  assert.equal((await wire('apply',deletion)).savedRevision,2);
+  assert.equal(document.activeElement,body);
+  assert.equal(h.api.state().editId,prompt.id);
+  assert.equal(h.api.state().draft.name,'Renamed');
+  assert.equal(body.value,h.api.state().draft.body);
+  await manager.emitMessage({type:'action',id:'save',generation:projection.generation});
+  assert.equal(h.disk().revision,2);
+  assert.deepEqual(h.disk().prompts.map(p=>p.id),[second.id]);
+  assert.match(nodes.get('status').textContent,/草稿仍保留/);
+
+  beforeEditor=null;
+  h.env.answers.push(true);
+  await manager.emitMessage({type:'action',id:'row0',generation:projection.generation});
+  assert.equal(h.api.state().editId,second.id);
+  const cleanDeletion=await preview([{op:'delete',id:second.id}]);
+  assert.equal((await wire('apply',cleanDeletion)).savedRevision,3);
+  assert.equal(h.api.state().editId,null);
+  assert.equal(nodes.get('selection').textContent,'新建提示词');
+  assert.equal(body.value,'');
+  assert.equal(nodes.get('enabled').checked,true);
+});
+
+test('manager waits for composition to settle before adopting a clean editor update',()=>{
+  for(const value of ['original','local composition']){
+    const {document,nodes,posts,tasks,receive}=managerPageFixture();
+    const first={windowId:'manager',generation:1,revision:0};
+    receive({type:'controls',appMode:true,inputSeq:0,projection:first,controls:{body:{value:'original'}}});
+    posts.shift();
+    const body=nodes.get('body');
+    body.focus();body.setSelectionRange(1,2,'forward');
+    body.fire('compositionstart');
+    body.value='marked';
+    const projection={...first,generation:2,revision:1};
+    receive({type:'controls',appMode:true,inputSeq:0,projection,controls:{row0:{text:'Updated'}},
+      editor:{inputSeq:0,controls:{body:{value:'fresh value'}}}});
+    assert.deepEqual(posts.splice(0),[]);
+    assert.equal(body.value,'marked');
+    body.fire('compositionend');body.value=value;body.fire('input');tasks.shift()();
+    const canceled=value==='original';
+    assert.deepEqual(posts,[
+      ...canceled?[]:[{type:'input',id:'body',value,seq:1}],
+      {...projection,type:'projectionAck',editor:canceled?'applied':'preserved',inputSeq:canceled?0:1},
+    ]);
+    assert.equal(body.value,canceled?'fresh value':value);
+    assert.equal(document.activeElement,body);
+    assert.deepEqual([body.selectionStart,body.selectionEnd,body.selectionDirection],[1,2,'forward']);
+  }
+});
+
+test('manager retries an editor receipt before sending input for the new form',()=>{
+  let rejectReceipt=true;
+  const {nodes,posts,receive}=managerPageFixture(message=>{
+    if(message.editor&&rejectReceipt)throw new Error('bridge temporarily unavailable');
+  });
+  const first={windowId:'manager',generation:1,revision:0};
+  receive({type:'controls',appMode:true,inputSeq:0,projection:first,controls:{body:{value:'original'}}});
+  posts.shift();
+  const second={...first,generation:2,revision:1};
+  const replacement={type:'controls',appMode:true,inputSeq:0,projection:second,controls:{},
+    editor:{inputSeq:0,controls:{body:{value:'replacement'}}}};
+  receive(replacement);
+  const body=nodes.get('body');
+  assert.equal(body.value,'replacement');
+  body.value='draft using the replacement';
+  body.fire('input');
+  assert.deepEqual(posts,[]);
+  rejectReceipt=false;
+  body.fire('input');
+  const receipt={...second,type:'projectionAck',editor:'applied',inputSeq:0};
+  assert.deepEqual(posts.splice(0),[receipt,{type:'input',id:'body',value:body.value,seq:1}]);
+  receive(replacement);
+  assert.deepEqual(posts,[receipt]);
+  assert.equal(body.value,'draft using the replacement');
+});
+
+test('manager page acknowledges the input cut after final IME input without changing focus or selection',()=>{
+  const {document,nodes,posts,tasks,receive}=managerPageFixture();
+  const first={windowId:'manager',generation:1,revision:0};
+  receive({type:'controls',appMode:true,inputSeq:0,projection:first,controls:{body:{value:'original'}}});
+  assert.deepEqual(posts.shift(),{...first,type:'projectionAck'});
+  const body=nodes.get('body');
+  body.focus();body.selectionStart=2;body.selectionEnd=3;
+  body.fire('compositionstart');body.value='正在输入';body.fire('input');
+  receive({type:'draftBarrier',token:1});
+  assert.deepEqual(posts.shift(),{type:'draftBarrierAck',token:1,seq:0,ok:false});
+  body.fire('compositionend');body.value='输入完成';body.fire('input');
+  receive({type:'draftBarrier',token:2});
+  assert.deepEqual(posts.shift(),{type:'draftBarrierAck',token:2,seq:0,ok:false});
+  tasks.shift()();
+  assert.deepEqual(posts.shift(),{type:'input',id:'body',value:'输入完成',seq:1});
+  receive({type:'draftBarrier',token:3});
+  assert.deepEqual(posts.shift(),{type:'draftBarrierAck',token:3,seq:1,ok:true});
+  body.fire('compositionstart');
+  assert.deepEqual(posts.shift(),{type:'draftBarrierInvalidated',token:3});
+  const second={...first,generation:2,revision:1};
+  receive({type:'controls',appMode:true,inputSeq:1,projection:second,controls:{row0:{text:'New row'}}});
+  assert.deepEqual(posts.shift(),{...second,type:'projectionAck'});
+  receive({type:'controls',appMode:true,inputSeq:1,projection:first,controls:{row0:{text:'Stale row'}}});
+  assert.equal(nodes.get('row0Title').textContent,'New row');
+  assert.equal(document.activeElement,body);
+  assert.deepEqual([body.value,body.selectionStart,body.selectionEnd],['输入完成',2,3]);
+});
+
+test('U01 projects atomic batch rows and whole-library counts across pages without counting drafts',async t=>{
+  const extra=Array.from({length:5},(_,index)=>({...prompt,id:'ps_counts_'+index,
+    name:'Count '+index,order:index+2}));
+  const {h,wire,preview,second}=await automationUIFixture(t,undefined,extra);
+  const {nodes,posts,receive}=managerPageFixture();
+  const publications=[];
+  h.hooks.trustedMessage=async(panel,message)=>{
+    receive(message);
+    if(message.projection)publications.push(message);
+    while(posts.length)await panel.emitMessage(posts.shift());
+  };
+  await h.api.openManager();
+  const native=h.panels.at(-1);
+  await native.emitMessage({type:'ready',protocol:1});
+  const counts=nodes.get('libraryCounts');
+  const names=()=>Array.from({length:6},(_,i)=>nodes.get('row'+i)).filter(row=>!row.hidden).map(row=>nodes.get(row.id+'Title').textContent);
+  const current=()=>publications.at(-1).projection;
+  const enabled=nodes.get('enabled');
+  enabled.checked=false;
+  enabled.fire('change');
+  while(posts.length)await native.emitMessage(posts.shift());
+  assert.equal(h.api.state().editDirty,true);
+  assert.equal(counts.textContent,'7条 · 7启用');
+  const before=await wire('list',{});
+  const beforeRows=names();
+  const beforeProjection=current();
+  const batch=await preview([
+    {op:'update',id:second.id,name:'Renamed'},
+    {op:'move',id:second.id,beforeId:prompt.id},
+    {op:'setEnabled',id:extra.at(-1).id,enabled:false},
+    {op:'create',name:'Off-page addition',label:'新增',body:'Synthetic entry',enabled:false},
+  ]);
+  assert.deepEqual(await wire('list',{}),before);
+  assert.deepEqual(names(),beforeRows);
+  assert.equal(current(),beforeProjection);
+  assert.equal(counts.textContent,'7条 · 7启用');
+  let libraryReplacements=0;
+  h.hooks.beforeMove=(_source,target)=>{if(target===h.file)libraryReplacements++;};
+  const result=await wire('apply',batch);
+  const after=await wire('list',{});
+  assert.equal(result.ok,true);
+  assert.equal(after.revision,before.revision+1);
+  assert.equal(libraryReplacements,1);
+  assert.equal(result.ui.manager.appliedRevision,after.revision);
+  assert.equal(result.ui.manager.nativeWindowId,native.state.nativeWindowId);
+  assert.equal(current().windowId,beforeProjection.windowId);
+  assert.equal(current().revision,after.revision);
+  assert.equal(current().generation,result.ui.manager.generation);
+  assert.equal(publications.at(-1).controls.libraryCounts.text,'8条 · 6启用');
+  assert.equal(counts.textContent,'8条 · 6启用');
+  assert.equal(counts.hidden,false);
+  assert.deepEqual(names(),['Renamed',prompt.name,...extra.slice(0,4).map(row=>row.name)]);
+  assert.deepEqual(names(),after.prompts.slice(0,6).map(row=>row.name));
+  assert.equal(nodes.get('row1').getAttribute('aria-pressed'),'true');
+  assert.equal(enabled.checked,false);
+  assert.equal(h.api.state().editDirty,true);
+  assert.equal(after.prompts.find(row=>row.id===prompt.id).enabled,true);
+  h.env.answers.push(true);
+  await native.emitMessage({type:'action',id:'next',generation:current().generation});
+  assert.deepEqual(names(),[extra.at(-1).name,'Off-page addition']);
+  assert.deepEqual(names(),after.prompts.slice(6).map(row=>row.name));
+  assert.equal(counts.textContent,'8条 · 6启用');
+  assert.equal(libraryReplacements,1);
+});
+
+test('manager rejects a row activation spanning deletion of its last page',async t=>{
+  const extra=Array.from({length:5},(_,index)=>({...prompt,id:'ps_boundary_'+index,
+    name:'Boundary '+index,order:index+2}));
+  const {h,wire,preview}=await automationUIFixture(t,undefined,extra);
+  const {nodes,posts,receive}=managerPageFixture();
+  let projection;
+  h.hooks.trustedMessage=async(panel,message)=>{
+    if(message.projection)projection=message.projection;
+    receive(message);
+    while(posts.length)await panel.emitMessage(posts.shift());
+  };
+  await h.api.openManager();
+  const manager=h.panels.at(-1);
+  await manager.emitMessage({type:'ready',protocol:1});
+  await manager.emitMessage({type:'action',id:'next',generation:projection.generation});
+  const row=nodes.get('row0');
+  assert.equal(nodes.get('row0Title').textContent,'Boundary 4');
+  const pointerDown=()=>row.fire('pointerdown',{isPrimary:true,button:0});
+  const pointerClick=()=>row.fire('click',{detail:1});
+  pointerDown();
+  row.fire('keydown',{key:' '});
+  const proposal=await preview([{op:'delete',id:extra.at(-1).id}]);
+  const result=await wire('apply',proposal);
+  assert.equal(result.savedRevision,1);
+  assert.equal(result.ui.manager.appliedRevision,1);
+  assert.equal(nodes.get('row0Title').textContent,prompt.name);
+  assert.equal(nodes.get('prev').disabled,true);
+  row.fire('click',{detail:0});
+  pointerClick();
+  assert.deepEqual(posts,[]);
+  assert.equal(h.api.state().editId,null);
+  pointerDown();pointerClick();
+  assert.deepEqual(posts,[{type:'action',id:'row0',generation:projection.generation}]);
+  await manager.emitMessage(posts.shift());
+  assert.equal(h.api.state().editId,prompt.id);
+});
+
+test('U02 manager rejects stale DOM activations across a same-count reorder',async t=>{
+  const {h,wire,preview,second}=await automationUIFixture(t);
+  const page=await openAppModeManagerPage(h);
+  const row=page.nodes.get('row0'),counts=page.nodes.get('libraryCounts');
+  assert.equal(page.nodes.get('row0Title').textContent,prompt.name);
+  assert.equal(counts.textContent,'2条 · 2启用');
+  assert.equal(h.api.state().editId,prompt.id);
+  const before=page.projection();
+  const pointerDown=()=>row.fire('pointerdown',{isPrimary:true,button:0});
+  const pointerClick=()=>row.fire('click',{detail:1});
+  pointerDown();
+  row.fire('keydown',{key:' '});
+  const result=await wire('apply',await preview([{op:'move',id:second.id,beforeId:prompt.id}]));
+  assert.equal(result.ui.manager.appliedRevision,1);
+  assert.equal(page.projection().windowId,before.windowId);
+  assert.notEqual(page.projection().generation,before.generation);
+  assert.equal(page.nodes.get('row0Title').textContent,second.name);
+  assert.equal(counts.textContent,'2条 · 2启用');
+  row.fire('click',{detail:0});
+  pointerClick();
+  assert.deepEqual(page.posts,[]);
+  assert.equal(h.api.state().editId,prompt.id);
+
+  pointerDown();pointerClick();
+  assert.deepEqual(page.posts,[{type:'action',id:'row0',generation:page.projection().generation}]);
+  await page.flush();
+  assert.equal(h.api.state().editId,second.id);
+});
+
+test('missing or mismatched manager ACK leaves a confirmed save visible only in the toolbar receipt',async t=>{
+  const {h,wire,preview,second}=await automationUIFixture(t);
+  let projection,enableAck=true,noticeProjection,remainingRecoveryAcks=null;
+  h.hooks.trustedMessage=async(panel,message)=>{
+    if(message.type==='draftBarrier')return panel.emitMessage({type:'draftBarrierAck',token:message.token,seq:0,ok:true});
+    if(!message.projection)return;
+    projection=message.projection;
+    if(remainingRecoveryAcks!==null&&remainingRecoveryAcks--<=0)return;
+    await panel.emitMessage({...projection,type:'projectionAck',windowId:enableAck?projection.windowId:'another-window'});
+    noticeProjection?.();
+  };
+  await h.api.openManager();
+  const native=h.panels.at(-1);
+  await native.emitMessage({type:'ready',protocol:1});
+  const proposal=await preview([{op:'update',id:second.id,name:'new title'}]);
+  enableAck=false;
+  const published=new Promise(resolve=>{noticeProjection=resolve;});
+  const apply=wire('apply',proposal);
+  await published;
+  const timer=Array.from(h.timers).find(([id])=>h.timerDelays.get(id)===1000);
+  assert.ok(timer);
+  timer[1]();
+  const result=await apply;
+  assert.equal(result.savedRevision,1);
+  assert.equal(result.code,'SAVED_PROJECTION_FAILED');
+  assert.equal(result.ui.toolbar.appliedRevision,1);
+  assert.deepEqual(result.ui.manager,{state:'failed',appliedRevision:null});
+  await native.emitMessage({...projection,type:'projectionAck'});
+  const failed=await wire('status',{requestId:proposal.requestId});
+  assert.equal(failed.ui.manager.appliedRevision,null);
+  assert.equal(failed.availability,'projection_failed');
+  enableAck=true;
+  remainingRecoveryAcks=1;
+  await h.api.reconcile();
+  assert.equal(remainingRecoveryAcks,0,'recovery must publish the confirmed revision only once');
+  const repaired=await wire('status',{requestId:proposal.requestId});
+  assert.equal(repaired.availability,undefined);
+  assert.equal(repaired.ui.manager.appliedRevision,1);
+  assert.equal(repaired.ui.manager.nativeWindowId,native.state.nativeWindowId);
+  assert.equal(h.disk().revision,1);
+});
+
+test('expired queued manager revision keeps rows, counts and selection together until explicit recovery',async t=>{
+  const {h,wire,preview,second}=await automationUIFixture(t);
+  const {nodes,posts,receive}=managerPageFixture();
+  const messages=[];
+  let notifyOldStarted,releaseOld,holdNext=false;
+  const oldStarted=new Promise(resolve=>{notifyOldStarted=resolve;});
+  t.after(()=>releaseOld?.());
+  h.hooks.trustedMessage=async(panel,message)=>{
+    messages.push(message);
+    if(message.projection&&holdNext){
+      holdNext=false;
+      await new Promise(resolve=>{releaseOld=resolve;notifyOldStarted(message.projection);});
+    }
+    receive(message);
+    while(posts.length)await panel.emitMessage(posts.shift());
+  };
+  await h.api.openManager();
+  const native=h.panels.at(-1),manager=h.api.manager();
+  await native.emitMessage({type:'ready',protocol:1});
+  const list=()=>({counts:nodes.get('libraryCounts').textContent,
+    rows:['row0','row1','row2'].map(id=>{
+      const row=nodes.get(id);
+      return row.hidden?null:[nodes.get(id+'Title').textContent,row.getAttribute('aria-pressed')];
+    }),selection:nodes.get('selection').textContent});
+  const initial=list();
+  assert.deepEqual(initial,{counts:'2条 · 2启用',rows:[[prompt.name,'true'],[second.name,'false'],null],
+    selection:prompt.name});
+  const proposal=await preview([
+    {op:'move',id:second.id,beforeId:prompt.id},
+    {op:'update',id:prompt.id,name:'Renamed selection'},
+    {op:'create',name:'New disabled row',label:'新',body:'Synthetic entry',enabled:false},
+  ]);
+  let libraryReplacements=0;
+  h.hooks.beforeMove=(_source,target)=>{if(target===h.file)libraryReplacements++;};
+  holdNext=true;
+  await h.api.openManager();
+  const oldProjection=await oldStarted;
+  assert.equal(oldProjection.revision,0);
+  const applying=wire('apply',proposal);
+  await new Promise(setImmediate);
+  assert.equal(h.disk().revision,1);
+  const queuedTimer=[...h.timers].filter(([id])=>h.timerDelays.get(id)===1000);
+  assert.equal(queuedTimer.length,1);
+  queuedTimer[0][1]();
+  const failed=await applying;
+  assert.equal(failed.code,'SAVED_PROJECTION_FAILED');
+  assert.equal(failed.ui.toolbar.appliedRevision,1);
+  assert.deepEqual(failed.ui.manager,{state:'failed',appliedRevision:null});
+  assert.deepEqual(list(),initial);
+
+  manager.control('status').update({text:'Independent status'});
+  releaseOld();
+  await new Promise(setImmediate);
+  assert.deepEqual(list(),initial,'completing the old send must not apply expired rows with the old count');
+  assert.equal(nodes.get('status').textContent,'Independent status');
+  assert.equal(messages.filter(message=>message.projection?.revision===1).length,0);
+  await native.emitMessage({type:'ready',protocol:1});
+  await new Promise(setImmediate);
+  assert.deepEqual(list(),initial,'a readiness retry must also leave the expired list queued');
+  await native.emitMessage({type:'action',id:'row1',generation:oldProjection.generation});
+  assert.equal(h.api.state().editId,prompt.id,'the late ACK must not reactivate the old generation');
+  assert.equal((await wire('status',{requestId:proposal.requestId})).ui.manager.appliedRevision,null);
+
+  await h.api.reconcile();
+  const savedPublications=messages.filter(message=>message.projection?.revision===1);
+  assert.equal(savedPublications.length,1);
+  const [recovery]=savedPublications;
+  assert.equal(recovery.projection.generation,oldProjection.generation+2);
+  assert.equal(recovery.projection.windowId,oldProjection.windowId);
+  assert.deepEqual(list(),{counts:'3条 · 2启用',rows:[[second.name,'false'],['Renamed selection','true'],
+    ['New disabled row','false']],selection:'Renamed selection'});
+  const repaired=await wire('status',{requestId:proposal.requestId});
+  assert.equal(repaired.ui.manager.appliedRevision,1);
+  assert.equal(repaired.ui.manager.generation,recovery.projection.generation);
+  assert.equal(repaired.ui.manager.nativeWindowId,native.state.nativeWindowId);
+  assert.equal(h.disk().revision,1);
+  assert.equal(libraryReplacements,1);
+});
+
+test('queued manager recovery survives rejection of an undelivered old frame without rewriting the library',async t=>{
+  const {h,wire,preview,second}=await automationUIFixture(t);
+  const {nodes,posts,receive}=managerPageFixture();
+  const publications=[];
+  let oldSendStarted,rejectOld,holdNext=false;
+  const oldSend=new Promise(resolve=>{oldSendStarted=resolve;});
+  h.hooks.trustedMessage=async(panel,message)=>{
+    if(message.projection){
+      publications.push(message);
+      if(holdNext){
+        holdNext=false;
+        return new Promise((_resolve,reject)=>{rejectOld=reject;oldSendStarted();});
+      }
+    }
+    receive(message);
+    while(posts.length)await panel.emitMessage(posts.shift());
+  };
+  await h.api.openManager();
+  const native=h.panels.at(-1);
+  await native.emitMessage({type:'ready',protocol:1});
+  const manager=h.api.manager();
+  const publish=manager.publishProjection;
+  let recoveryQueued;
+  const queued=new Promise(resolve=>{recoveryQueued=resolve;});
+  let attempts=0;
+  manager.publishProjection=(...args)=>{
+    const attempt=args[0]===1?++attempts:0;
+    if(attempt===1)manager.control('backup').update({value:'/virtual/one-off.json'});
+    const result=publish(...args);
+    if(attempt===2)recoveryQueued();
+    return result;
+  };
+  let libraryReplacements=0;
+  h.hooks.beforeMove=(_source,target)=>{if(target===h.file)libraryReplacements++;};
+  const proposal=await preview([{op:'update',id:second.id,name:'Recovered title'}]);
+  holdNext=true;
+  const applying=wire('apply',proposal);
+  await oldSend;
+  const oldTimer=[...h.timers].find(([id])=>h.timerDelays.get(id)===1000);
+  assert.ok(oldTimer);
+  oldTimer[1]();
+  const failed=await applying;
+  assert.equal(failed.code,'SAVED_PROJECTION_FAILED');
+  assert.equal(failed.ui.toolbar.appliedRevision,1);
+  assert.equal(nodes.get('row1Title').textContent,second.name);
+  assert.equal(libraryReplacements,1);
+  const recovering=h.api.reconcile();
+  await queued;
+  await new Promise(setImmediate);
+  const first=publications.at(-1);
+  assert.equal(first.projection.revision,1);
+  assert.equal(first.controls.backup.value,'/virtual/one-off.json');
+  assert.notEqual(nodes.get('backup').value,first.controls.backup.value);
+  assert.equal(publications.filter(({projection})=>projection.revision===1).length,1);
+  rejectOld(error('CANCELED'));
+  await new Promise(setImmediate);
+  const saved=publications.filter(({projection})=>projection.revision===1);
+  assert.equal(saved.length,2,'the queued generation is sent once, with no replay of the old frame');
+  assert.equal(saved[1].projection.generation,first.projection.generation+1);
+  assert.equal(saved[1].projection.windowId,first.projection.windowId);
+  assert.equal(nodes.get('backup').value,'/virtual/one-off.json');
+  assert.equal(nodes.get('row1Title').textContent,'Recovered title');
+  await recovering;
+  const repaired=await wire('status',{requestId:proposal.requestId});
+  assert.equal(repaired.ui.manager.appliedRevision,1);
+  assert.equal(repaired.ui.manager.generation,saved[1].projection.generation);
+  assert.equal(repaired.ui.manager.nativeWindowId,native.state.nativeWindowId);
+  assert.equal(h.api.manager(),manager);
+  assert.equal(h.disk().revision,1);
+  assert.equal(libraryReplacements,1);
+  assert.equal(attempts,2);
+});
+
+test('manager refresh retains the same window after a delivered controls message loses its native reply',async t=>{
+  const {h,wire,preview,second}=await automationUIFixture(t);
+  let loseNativeReply=false,expireNativeReply,pendingManagerReadback;
+  const publications=[];
+  h.hooks.beforePanelState=panel=>{
+    if(panel===pendingManagerReadback){
+      pendingManagerReadback=null;
+      throw Object.assign(new Error('native state readback timed out'),{code:'CANCELED'});
+    }
+  };
+  h.hooks.trustedMessage=async(panel,message)=>{
+    if(message.type==='draftBarrier')return panel.emitMessage({type:'draftBarrierAck',token:message.token,seq:0,ok:true});
+    if(!message.projection)return;
+    const projection=message.projection;
+    publications.push(projection);
+    if(loseNativeReply){
+      loseNativeReply=false;
+      pendingManagerReadback=panel;
+      return new Promise((_resolve,reject)=>{
+        expireNativeReply=()=>reject(Object.assign(new Error('native reply timed out'),{code:'CANCELED'}));
+        void panel.emitMessage({...projection,type:'projectionAck'});
+      });
+    }
+    await panel.emitMessage({...projection,type:'projectionAck'});
+  };
+  await h.api.openManager();
+  const native=h.panels.at(-1);
+  await native.emitMessage({type:'ready',protocol:1});
+  const proposal=await preview([{op:'update',id:second.id,name:'new title'}]);
+  loseNativeReply=true;
+  const result=await wire('apply',proposal);
+  assert.equal(result.code,'SAVED_PROJECTION_FAILED');
+  assert.equal(result.ui.toolbar.appliedRevision,1);
+  assert.equal(typeof expireNativeReply,'function');
+  expireNativeReply();
+  await h.api.reconcile();
+  const repaired=await wire('status',{requestId:proposal.requestId});
+  assert.equal(repaired.ui.manager.appliedRevision,1);
+  assert.equal(repaired.ui.manager.nativeWindowId,native.state.nativeWindowId);
+  assert.equal(publications.filter(({revision})=>revision===1).length,2,'apply and refresh each publish once');
+  assert.equal(h.disk().revision,1);
+});
+
 test('installed toolbar opens before its manager and preserves the latest draft on quit', async () => {
   let appSettings;
   const intervals = new Map();
@@ -1910,9 +3212,9 @@ test('installed toolbar opens before its manager and preserves the latest draft 
   };
   vm.runInNewContext(fs.readFileSync(path.join(path.dirname(toolPath),'app-settings.js'),'utf8'),settingsContext);
   const observed=[];
-  let permission=false,permissionReads=0,settingsOpens=0,exits=0;
+  let permissionReads=0,settingsOpens=0,exits=0;
   appSettings=settingsContext.OpenDeskPromptAppSettings.create({identity:'isolation fixture',
-    verifyPermission(){permissionReads++;return permission;},
+    verifyPermission(){permissionReads++;return true;},
     openSettings(){settingsOpens++;return {opened:['accessibility']};},
     async quit(){exits++;},
   });
@@ -1922,6 +3224,7 @@ test('installed toolbar opens before its manager and preserves the latest draft 
   let sequence=0,acceptSnapshot=true;
   h.hooks.trustedMessage=async(panel,message)=>{
     observed.push(message);
+    if(message.projection)await panel.emitMessage({...message.projection,type:'projectionAck'});
     if(message.type==='freezeDraft'){
       if(acceptSnapshot){
         await panel.emitMessage({type:'input',id:'body',value:'最后一笔合成草稿',seq:++sequence});
@@ -1951,34 +3254,20 @@ test('installed toolbar opens before its manager and preserves the latest draft 
   const native=h.panels[1];
   assert.equal(native.spec.kind,'normal');
   assert.equal(native.state.visible,true);
-  await native.emitMessage({type:'ready'});
-  const click=id=>native.emitMessage({type:'action',id});
+  await native.emitMessage({type:'ready',protocol:1});
+  const click=id=>native.emitMessage({type:'action',id,...(id==='copySelected'?
+    {generation:observed.filter(message=>message.projection).at(-1).projection.generation}:{})});
   const status=()=>observed.filter(x=>x.type==='automation').at(-1);
   await click('settingsOpen');
-  assert.equal(status().status,'自动化：关闭');
+  assert.equal(status().state,'unavailable');
+  assert.equal(status().status,'暂不可用');
+  assert.deepEqual(status().visible,[]);
   assert.equal(permissionReads,0);
-  await click('automationEnable');
-  assert.equal(status().status,'自动化：等待授权');
-  assert.equal(settingsOpens,0);
   await click('automationSettings');
-  assert.equal(settingsOpens,1);
-  await click('automationCancel');
-  permission=true;
+  await click('automationCheck');
   await [...intervals.values()][0]();
-  assert.equal(status().status,'自动化：关闭');
-  await click('automationEnable');
-  await click('targetClaude');
-  assert.match(status().target,/Claude Code 尚未验证/);
-  permission=false;
-  await [...intervals.values()][0]();
-  assert.equal(status().status,'自动化：已暂停');
-  assert.match(status().detail,/权限已撤销/);
-  permission=true;
-  await [...intervals.values()][0]();
-  assert.match(status().detail,/仍需主动重新启用/);
-  assert.equal(status().visible.includes('targetChoices'),false);
-  await click('automationEnable');
-  assert.match(status().target,/选择要核对/);
+  assert.equal(settingsOpens,0);
+  assert.equal(permissionReads,0);
   await click('copySelected');
   assert.deepEqual(h.calls.copies,[prompt.body,prompt.body]);
   assert.deepEqual(h.calls.inserts,[]);
@@ -2004,6 +3293,86 @@ test('installed toolbar opens before its manager and preserves the latest draft 
   assert.equal(recovered.value.dirty,true);
   assert.deepEqual(h.disk(),library());
   await h.api.closeRecovery();
+});
+
+test('desktop settings follow authorization by default and expose only recovery actions',async()=>{
+  const handlers=new Map(),messages=[],transitions=[];
+  let poll,closeWindow,permission=false,following=false,insertionBlocked=false,settingsOpens=0;
+  const context={console,setInterval(fn){poll=fn;return 1;},clearInterval(){poll=null;}};
+  vm.runInNewContext(fs.readFileSync(path.join(path.dirname(toolPath),'app-settings.js'),'utf8'),context);
+  const settings=context.OpenDeskPromptAppSettings.create({identity:'isolation fixture',
+    verifyPermission(){return permission;},
+    openSettings(){settingsOpens++;return {opened:['accessibility']};},
+  });
+  settings.attach({
+    control:id=>({on:(_type,fn)=>handlers.set(id,fn)}),
+    on:(_type,fn)=>{closeWindow=fn;},
+    getState:()=>({visible:true}),
+    postMessage:message=>messages.push(JSON.parse(JSON.stringify(message))),
+  },{
+    following:()=>following,
+    insertionBlocked:()=>insertionBlocked,
+    setFollowing(value){transitions.push(value);following=value;},
+  });
+  const click=id=>handlers.get(id)();
+  const status=()=>messages.at(-1);
+  const check=(open,state,visible)=>assert.deepEqual([status().open,status().state,status().visible],[open,state,visible]);
+  const permissionActions=['automationSettings','automationCheck'];
+  for(const id of ['automationEnable','automationCancel','automationDisable','targetCodex','targetClaude','targetOpenCode'])
+    assert.equal(handlers.has(id),false);
+  await click('settingsOpen');
+  check(true,'denied',permissionActions);
+  assert.equal(status().status,'待授权');
+  assert.match(status().detail,/isolation fixture/);
+  assert.match(status().detail,/「重新检查」/);
+  await click('settingsOpen');
+  check(true,'denied',permissionActions);
+  assert.equal(settingsOpens,0);
+  await click('automationSettings');
+  assert.equal(settingsOpens,1);
+  await click('settingsClose');
+  check(false,'denied',permissionActions);
+  await click('automationSettings');
+  assert.equal(settingsOpens,1);
+  await settings.cancelPending();
+
+  permission=true;
+  await poll();
+  assert.deepEqual(transitions,[true]);
+  await click('settingsOpen');
+  check(true,'enabled',[]);
+  assert.equal(status().status,'已启用');
+  assert.match(status().detail,/受支持的窗口.*已聚焦的草稿/);
+  insertionBlocked=true;
+  await poll();
+  check(true,'insertion-blocked',[]);
+  assert.equal(status().status,'插入已暂停');
+  assert.match(status().detail,/已暂停填写和快捷复制.*管理器选取正文/);
+  insertionBlocked=false;
+  await poll();
+  await click('settingsClose');
+  check(false,'enabled',[]);
+  assert.deepEqual(transitions,[true]);
+
+  permission=false;
+  await poll();
+  assert.deepEqual(transitions,[true,false]);
+  await click('settingsOpen');
+  check(true,'revoked',permissionActions);
+  assert.equal(status().status,'权限已撤销');
+  assert.match(status().detail,/权限已撤销/);
+  permission=true;
+  await click('automationCheck');
+  check(true,'enabled',[]);
+  permission=null;
+  await poll();
+  check(true,'unverified',permissionActions);
+  assert.equal(status().status,'无法检查');
+  await click('automationSettings');
+  assert.equal(settingsOpens,2);
+  assert.deepEqual(transitions,[true,false,true,false]);
+  closeWindow();
+  assert.equal(poll,null);
 });
 
 test('menu shows the same toolbar without a target, then follows and can be revealed again', async () => {
@@ -2239,7 +3608,25 @@ test('macOS menu identifies bundle targets without globally scanning windows or 
   assert.deepEqual(h.calls.appGets,[],'automatic presentation must not block on App.get');
 });
 
-test('the macOS status-menu watcher can hide on deactivation while an earlier focus read is pending',async()=>{
+test('default macOS follow ignores delayed and coalesced deactivation while Codex remains foreground',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true});
+  const first=codex();
+  h.hooks.windowPlatform='darwin';h.hooks.scoped=()=>clone(first);
+  await h.api.main();
+  const bar=h.api.bar(),before=clone(bar.state),hides=h.calls.hides.length,notify=h.watchers.get(first.pid);
+  let shows=0;h.hooks.show=()=>{shows++;};
+  for(let i=0;i<12;i++){
+    h.env.active={...first,pid:bar.state.hostPid,handle:bar.state.nativeWindowId};
+    const reasons=i%2?['app-deactivated','app-activated']:['app-deactivated'];
+    notify({reasons,active:i%2!==0});
+    await new Promise(setImmediate);
+    assert.deepEqual(bar.state,before);
+  }
+  assert.equal(h.calls.hides.length,hides);
+  assert.equal(shows,0);
+});
+
+test('default macOS follow discards an earlier focus read when a fresh read confirms deactivation',async()=>{
   const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true});
   const first=codex();
   h.hooks.windowPlatform='darwin';
@@ -2262,7 +3649,7 @@ test('the macOS status-menu watcher can hide on deactivation while an earlier fo
     assert.equal(bar.state.visible,true);
     h.env.active=null;
     assert.equal(deliver(['app-deactivated'],false),true,'native delivery does not wait for an AX read');
-    assert.equal(bar.state.visible,false,'deactivation hides without waiting for the read');
+    assert.equal(bar.state.visible,true,'a deactivation hint alone does not prove current focus');
   }finally{
     h.hooks.scoped=()=>null;
     releaseRead(first);
@@ -2270,6 +3657,251 @@ test('the macOS status-menu watcher can hide on deactivation while an earlier fo
   }
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(bar.state.visible,false,'the late previous window cannot show the toolbar again');
+});
+
+test('default macOS follow disregards the deadline of a superseded focus read',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true});
+  const first=codex();
+  h.hooks.windowPlatform='darwin';h.hooks.scoped=()=>clone(first);
+  await h.api.main();
+  const bar=h.api.bar(),hides=h.calls.hides.length,notify=h.watchers.get(first.pid);
+  let enter,release;
+  const ready=new Promise(resolve=>{enter=resolve;}),held=new Promise(resolve=>{release=resolve;});
+  h.hooks.scoped=async()=>{enter();await held;return clone(first);};
+  notify({reasons:['focused-window-changed'],active:true});await ready;
+  notify({reasons:['app-deactivated','app-activated'],active:true});
+  h.hooks.scoped=()=>clone(first);
+  const [id,expire]=Array.from(h.timers).find(([key])=>h.timerDelays.get(key)===1000);
+  h.timers.delete(id);await expire();
+  await new Promise(setImmediate);
+  release();await new Promise(setImmediate);
+  assert.equal(bar.state.visible,true);
+  assert.equal(h.calls.hides.length,hides,'a stale deadline must leave the stable frame alone');
+});
+
+test('default macOS follow ignores an owned tooltip layer without treating it as an input target',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true});
+  const first=codex();let exact=first;
+  h.hooks.windowPlatform='darwin';h.hooks.scoped=()=>exact;
+  await h.api.main();
+  const bar=h.api.bar(),before=clone(bar.state),hides=h.calls.hides.length;
+  h.env.active={...first,pid:bar.state.hostPid,handle:bar.state.nativeWindowId+1};
+  await h.api.sync();
+  assert.deepEqual(bar.state,before);
+  assert.equal(h.calls.hides.length,hides);
+  await bar.click('p0');
+  assert.deepEqual(h.calls.inserts,[]);
+  exact=null;
+  await h.api.sync();
+  assert.equal(bar.state.visible,false,'an owned surface cannot keep an unverified target visible');
+});
+
+test('default macOS follow rechecks the first frame without selecting an owned tooltip',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true});
+  const first=codex();
+  h.hooks.windowPlatform='darwin';h.hooks.scoped=()=>clone(first);
+  h.hooks.show=panel=>{
+    if(panel.buttons)h.env.active={...first,pid:panel.state.hostPid,handle:panel.state.nativeWindowId+1};
+  };
+  await h.api.main();
+  assert.equal(h.api.bar().state.visible,true);
+  assert.ok(h.calls.logs.some(line=>line.includes('PROMPT_SHORTCUT_FOLLOW=')), 'first frame must have a follow receipt');
+});
+
+test('default macOS bundle guard bypasses broad events and expires two consecutive timeouts',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true,menuCommand:true});
+  const first=codex();let commands=0;
+  h.hooks.windowPlatform='darwin';h.hooks.forbidGlobal=true;h.hooks.scoped=()=>first;
+  h.hooks.command=async(_command,args)=>{
+    commands++;
+    return {stdout:args[0]==='front'?'ASN:0x0-0x123:\n':
+      '"pid"=101\n"CFBundleIdentifier"="com.openai.codex"\n"CFBundleExecutablePath"="/fixture/Codex"\n'};
+  };
+  await h.api.main();
+  const bar=h.api.bar(),initialCommands=commands,releases=[];
+  assert.deepEqual([...h.events.keys()],['display.changed']);
+  h.hooks.scoped=()=>new Promise(resolve=>releases.push(resolve));
+  const tick=delay=>{
+    const [id,fn]=Array.from(h.timers).find(([key])=>h.timerDelays.get(key)===delay);
+    h.timers.delete(id);return fn();
+  };
+  try{
+    for(let miss=1;miss<=2;miss++){
+      const pending=tick(250);
+      await new Promise(setImmediate);
+      assert.equal(releases.length,miss);
+      await tick(1000);await pending;
+      assert.equal(bar.state.visible,miss===1);
+    }
+    assert.equal(commands,initialCommands,'steady guard uses the exact external PID and path');
+  }finally{for(const release of releases)release(first);}
+  await new Promise(setImmediate);
+  assert.equal(bar.state.visible,false,'late timed-out results never restore the toolbar');
+});
+
+for(const stage of [2,3])test('default macOS follow keeps a settled frame after a single display timeout at read '+stage,async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true,menuCommand:true});
+  const first=codex();
+  h.hooks.windowPlatform='darwin';
+  h.hooks.command=async(_command,args)=>({stdout:args[0]==='front'?'ASN:0x0-0x123:\n':
+    '"pid"=101\n"CFBundleIdentifier"="com.openai.codex"\n"CFBundleExecutablePath"="/fixture/Codex"\n'});
+  h.hooks.scoped=()=>first;
+  await h.api.main();
+  const bar=h.api.bar(),hides=h.calls.hides.length;
+  let reads=0;
+  h.hooks.scoped=()=>{if(++reads===stage)throw error('TIMEOUT');return first;};
+  await h.api.sync();
+  assert.equal(bar.state.visible,true);
+  assert.equal(h.calls.hides.length,hides);
+});
+
+test('default macOS follow does not count saturated slots as another read timeout',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true,menuCommand:true});
+  const first=codex();
+  h.hooks.windowPlatform='darwin';
+  h.hooks.command=async(_command,args)=>({stdout:args[0]==='front'?'ASN:0x0-0x123:\n':
+    '"pid"=101\n"CFBundleIdentifier"="com.openai.codex"\n"CFBundleExecutablePath"="/fixture/Codex"\n'});
+  h.hooks.scoped=()=>first;
+  await h.api.main();
+  const bar=h.api.bar(),notify=h.watchers.get(first.pid),releases=[];
+  h.hooks.scoped=()=>new Promise(resolve=>releases.push(resolve));
+  const tick=delay=>{
+    const [id,fn]=Array.from(h.timers).find(([key])=>h.timerDelays.get(key)===delay);
+    h.timers.delete(id);return fn();
+  };
+  try{
+    const earlier=tick(250);await new Promise(setImmediate);
+    notify({reasons:['app-deactivated','app-activated'],active:true});
+    await tick(1000);await new Promise(setImmediate);
+    assert.equal(releases.length,2);
+    await tick(1000);await earlier;
+    await tick(250);
+    assert.equal(releases.length,2,'both real reads are still running');
+    assert.equal(bar.state.visible,true,'only one current read timed out');
+  }finally{
+    h.hooks.scoped=()=>first;
+    for(const release of releases)release(first);
+  }
+  await new Promise(setImmediate);
+  assert.equal(bar.state.visible,true);
+});
+
+for(const reason of ['app-activated','focused-window-changed'])
+test('default macOS follow disregards pre-hint null after '+reason,async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true});
+  const first=codex();
+  h.hooks.windowPlatform='darwin';h.hooks.scoped=()=>first;
+  await h.api.main();
+  const bar=h.api.bar(),notify=h.watchers.get(first.pid),hides=h.calls.hides.length;
+  let enter,release;
+  const ready=new Promise(resolve=>{enter=resolve;});
+  h.hooks.scoped=()=>new Promise(resolve=>{release=resolve;enter();});
+  const [id,tick]=Array.from(h.timers).find(([key])=>h.timerDelays.get(key)===250);
+  h.timers.delete(id);
+  const read=tick();await ready;
+  notify({reasons:[reason],active:true});
+  h.hooks.scoped=()=>first;release(null);
+  await read;await new Promise(setImmediate);
+  assert.equal(bar.state.visible,true);
+  assert.equal(h.calls.hides.length,hides);
+});
+
+test('default macOS follow counts only guard timeouts without intervening exact display confirmation',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true,menuCommand:true});
+  const first=codex();
+  h.hooks.windowPlatform='darwin';
+  h.hooks.command=async(_command,args)=>({stdout:args[0]==='front'?'ASN:0x0-0x123:\n':
+    '"pid"=101\n"CFBundleIdentifier"="com.openai.codex"\n"CFBundleExecutablePath"="/fixture/Codex"\n'});
+  h.hooks.scoped=()=>first;
+  await h.api.main();
+  const bar=h.api.bar(),hides=h.calls.hides.length;
+  const tick=async()=>{
+    const [id,guard]=Array.from(h.timers).find(([key])=>h.timerDelays.get(key)===250);
+    h.timers.delete(id);await guard();
+  };
+  h.hooks.scoped=()=>{throw error('TIMEOUT');};
+  await tick();
+  assert.equal(bar.state.visible,true);
+  h.hooks.scoped=()=>first;
+  await h.api.sync();
+  h.hooks.scoped=()=>{throw error('TIMEOUT');};
+  await tick();
+  assert.equal(bar.state.visible,true);
+  assert.equal(h.calls.hides.length,hides);
+  await tick();
+  assert.equal(bar.state.visible,false);
+});
+
+test('default macOS follow reobserves loss from a query predating exact display confirmation',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true});
+  const first=codex();
+  h.hooks.windowPlatform='darwin';h.hooks.scoped=()=>first;
+  await h.api.main();
+  const bar=h.api.bar(),hides=h.calls.hides.length;
+  let enter,release;
+  const ready=new Promise(resolve=>{enter=resolve;});
+  h.hooks.active=()=>new Promise(resolve=>{release=resolve;enter();});
+  const event=h.events.get('display.changed')[0]();
+  await ready;
+  delete h.hooks.active;
+  await h.api.sync();
+  release(null);await event;await new Promise(setImmediate);
+  assert.equal(bar.state.visible,true);
+  assert.equal(h.calls.hides.length,hides);
+  h.env.active=null;
+  await h.events.get('display.changed')[0]();
+  assert.equal(bar.state.visible,false,'a current observation still withdraws the frame');
+});
+
+test('default macOS follow keeps the new window when an older same-process window is destroyed',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true});
+  const first=codex(),second={...first,id:'darwin:101:native:333',handle:333,x:first.x+80};
+  h.hooks.windowPlatform='darwin';h.hooks.scoped=()=>first;
+  await h.api.main();
+  const bar=h.api.bar(),notify=h.watchers.get(first.pid);
+  h.hooks.scoped=()=>second;h.env.active=second;
+  notify({reasons:['focused-window-changed'],active:true});
+  await new Promise(setImmediate);
+  assert.equal(bar.state.visible,true);
+  assert.ok(h.calls.logs.some(line=>line.includes('PROMPT_SHORTCUT_FOLLOW=')&&line.includes('"handle":333')));
+  const hides=h.calls.hides.length;
+  notify({reasons:['window-destroyed','focused-window-changed'],active:true});
+  await new Promise(setImmediate);
+  assert.equal(bar.state.visible,true);
+  assert.equal(h.calls.hides.length,hides);
+  h.hooks.scoped=()=>null;
+  notify({reasons:['window-destroyed'],active:true});
+  await new Promise(setImmediate);
+  assert.equal(bar.state.visible,false,'freshly confirmed loss withdraws the frame');
+});
+
+test('default macOS guard restores the same target after an absent display readback',async()=>{
+  const h=await harness(library(),null,undefined,undefined,{}, {hostManaged:true,menuCommand:true});
+  const first=codex();
+  h.hooks.windowPlatform='darwin';
+  h.hooks.command=async(_command,args)=>({stdout:args[0]==='front'?'ASN:0x0-0x123:\n':
+    '"pid"=101\n"CFBundleIdentifier"="com.openai.codex"\n"CFBundleExecutablePath"="/fixture/Codex"\n'});
+  h.hooks.scoped=()=>first;
+  await h.api.main();
+  const bar=h.api.bar();
+  let reads=0;
+  h.hooks.scoped=()=>{
+    if(++reads===3)return null;
+    return first;
+  };
+  await h.api.sync();
+  assert.equal(bar.state.visible,false);
+  const tick=async delay=>{
+    const [id,fn]=Array.from(h.timers).find(([key])=>h.timerDelays.get(key)===delay);
+    h.timers.delete(id);await fn();
+  };
+  // Let short retries see no window. Recovery must work from the guard alone.
+  h.hooks.scoped=()=>null;
+  await tick(40);await tick(40);
+  h.hooks.scoped=()=>first;
+  await tick(250);
+  await new Promise(setImmediate);
+  assert.equal(bar.state.visible,true,'a fresh same-window guard can restore a withdrawn frame');
 });
 
 for(const reason of ['window-destroyed','target-invalidated','app-terminated-changed'])
@@ -2293,7 +3925,7 @@ test('native '+reason+' revokes a pending click even when all window fields are 
   h.hooks.scoped=()=>clone(first);release();
   await click;
   await new Promise(setImmediate);
-  assert.equal(hidden,true,'destroyed presentation is hidden before a replacement is qualified');
+  assert.equal(hidden,reason!=='window-destroyed','only a confirmed process loss hides before a fresh window read');
   assert.deepEqual(h.calls.inserts,[]);
   assert.deepEqual(h.calls.copies,[]);
   await h.api.sync(false,null,true);
@@ -2481,14 +4113,18 @@ test('thrown input helper latches unknown, preserves clipboard and warns',async(
   assert.equal(h.calls.inserts.length,1);assert.deepEqual(h.calls.copies,[]);
   assert.ok(h.calls.toasts.some(t=>/结果未确认.*先检查草稿/.test(t.message)));
 });
-test('observed direct paste reports paste without claiming full readback or blocking the next click',async()=>{
+test('observed direct paste stays silent and records unverified text without blocking the next click',async()=>{
   const h=await editorHarness(library(),false);await h.api.rebuild();await h.api.openManager();
   await h.panel().control('calibrate').emit('click');
+  h.calls.toasts.length=0;
   h.hooks.insert=()=>({status:'inserted',code:'TEXT_OBSERVED',verified:false,actionState:'acknowledged'});
   await h.api.bar().click('p0');await h.api.bar().click('p0');
   assert.equal(h.calls.inserts.length,2);assert.deepEqual(h.calls.copies,[]);
-  assert.equal(h.calls.toasts.filter(t=>t.message.includes('已观察到输入变化，完整正文未验证')).length,2);
-  assert.equal(h.calls.toasts.some(t=>/已写入并读回|结果未确认/.test(t.message)),false);
+  assert.deepEqual(h.calls.toasts,[]);
+  const receipts=h.calls.logs.filter(line=>line.startsWith('CODEX_SHORTCUT_INSERT='))
+    .map(line=>JSON.parse(line.slice('CODEX_SHORTCUT_INSERT='.length)));
+  assert.deepEqual(receipts.map(({code,verified})=>({code,verified})),
+    Array(2).fill({code:'TEXT_OBSERVED',verified:false}));
 });
 for(const receipt of [
   {status:'inserted',code:'TEXT_OBSERVED',verified:false,actionState:'unknown'},
@@ -3781,10 +5417,9 @@ test('foreground watchdog does not build a queue of native reads during an exten
   }
   assert.equal(releases.length,2,'bound uncancellable native reads across watchdog timeouts');
   assert.equal(bar.state.visible,false);
-  releases[0](old);await new Promise(resolve=>setImmediate(resolve));
   h.env.active={...old,id:'mac:101:502',handle:502,x:old.x+180};
   delete h.hooks.active;
-  await tick(250);await new Promise(resolve=>setImmediate(resolve));
+  releases[0](old);await new Promise(resolve=>setImmediate(resolve));
   assert.equal(bar.state.bounds.x,h.env.active.x+316);
   assert.equal(bar.state.visible,true);
   releases[1](old);await Promise.all(held);
@@ -4261,5 +5896,149 @@ test('fallback copy exception never claims copied and a later click remains usab
   delete h.hooks.copy;await h.api.bar().click('p0');
   assert.equal(h.calls.inserts.length,2);assert.equal(h.env.clipboard,prompt.body);
   const toast=h.calls.toasts.find(t=>t.level==='success'&&t.message==='已复制，可直接粘贴');
-  assert.deepEqual(toast.position,{mode:'anchor',horizontal:'right',vertical:'bottom',margin:24,display:'active'});
+  assert.deepEqual(toast.position,{mode:'anchor',horizontal:'right',vertical:'top',margin:24,display:'active'});
+});
+
+async function followTransitionFixture() {
+  const appMode = {
+    desktopFollow: true,
+    readPermission: () => true,
+    libraryDirectory: '/isolated-app-data',
+    mainId: 'promptToolbar',
+    attach() {},
+  };
+  const h = await harness(library(), null, undefined, undefined, {}, { external: true, appMode }, {});
+  h.env.active = codex();
+  await h.api.main(false);
+  await h.api.mainWindowReady;
+  return h;
+}
+
+test('menu follow: same-window recheck and saving a drag keep the toolbar and its button usable', async t => {
+  const h = await followTransitionFixture();
+  t.after(() => h.api.closeRecovery());
+  const bar = h.api.bar();
+  const [id, button] = Array.from(bar.buttons.entries())[1];
+  const before = clone(bar.state.bounds);
+  const revision = h.disk().revision;
+  const hides = h.calls.hides.length;
+
+  await h.api.reveal();
+  await h.api.sync(false, null, true);
+  await settlePositionDrag(h, before.x + 62, before.y + 22);
+
+  assert.equal(h.api.bar(), bar);
+  assert.equal(bar.state.visible, true);
+  assert.equal(bar.state.bounds.x, before.x + 62);
+  assert.equal(bar.state.bounds.y, before.y + 22);
+  assert.equal(h.calls.hides.length, hides);
+  assert.equal(h.disk().revision, revision + 1);
+  assert.equal(bar.buttons.get(id), button);
+  await bar.click(id);
+  assert.ok(h.calls.logs.some(line => line.startsWith('PROMPT_SHORTCUT_INPUT_TIMING=') && line.includes('"phase":"click"')));
+
+  await h.api.persist(next => { next.prompts[0].body = '新正文'; });
+  assert.equal(h.disk().prompts[0].body, '新正文');
+  assert.ok(h.calls.hides.length > hides, 'edited content must retire the old toolbar projection');
+  const logCount = h.calls.logs.length;
+  await button.callback();
+  assert.equal(h.calls.logs.length, logCount);
+});
+
+test('menu follow: a position save with mismatched readback withdraws the old buttons', async t => {
+  const h = await followTransitionFixture();
+  t.after(() => h.api.closeRecovery());
+  const bar = h.api.bar();
+  const { x, y } = bar.state.bounds;
+  const oldButton = Array.from(bar.buttons.values())[1];
+  h.hooks.beforeMove = (from, to) => {
+    if (to !== h.file) return;
+    const staged = JSON.parse(h.files.get(from));
+    staged.prompts[0].body = '读回不匹配';
+    h.files.set(from, JSON.stringify(staged));
+  };
+  await settlePositionDrag(h, x + 48, y + 20);
+
+  assert.equal(h.disk().prompts[0].body, '读回不匹配');
+  assert.equal(bar.state.visible, false);
+  const logCount = h.calls.logs.length;
+  await oldButton.callback();
+  assert.equal(h.calls.logs.length, logCount);
+  assert.deepEqual(h.calls.copies, []);
+});
+
+test('menu follow: only current buttons act after switching windows, detaching and reattaching', async t => {
+  const h = await followTransitionFixture();
+  t.after(() => h.api.closeRecovery());
+  const bar = h.api.bar();
+  const button = () => Array.from(bar.buttons.values())[1];
+  const clicks = () => h.calls.logs.filter(line => line.startsWith('PROMPT_SHORTCUT_INPUT_TIMING=') &&
+    line.includes('"phase":"click"')).length;
+  const first = button();
+  assert.match(first.label, /填写草稿/);
+
+  h.env.active = { ...codex(), id: 'mac:101:502', handle: 502, x: 310 };
+  await h.api.sync(false, null, true);
+  assert.equal(h.api.bar(), bar);
+  assert.equal(bar.state.visible, true);
+  assert.equal(bar.state.bounds.x, 626);
+  await first.callback();
+  assert.equal(clicks(), 0);
+  const second = button();
+  await second.callback();
+  assert.equal(clicks(), 1);
+
+  h.env.active = { id: 'other', pid: 999, handle: 888 };
+  await h.api.sync(false, null, true);
+  const detached = button();
+  assert.match(detached.label, /复制全文/);
+  assert.equal(bar.placement.horizontal, 'right');
+  const copiesBeforeDetached = h.calls.copies.length;
+  await second.callback();
+  assert.equal(h.calls.copies.length, copiesBeforeDetached);
+  await detached.callback();
+  assert.deepEqual(h.calls.copies.slice(copiesBeforeDetached), [prompt.body]);
+
+  h.env.active = codex();
+  await h.api.sync(false, null, true);
+  await detached.callback();
+  assert.equal(clicks(), 1);
+  assert.equal(h.calls.copies.length, copiesBeforeDetached + 1);
+  assert.match(button().label, /填写草稿/);
+});
+
+test('menu follow: a target change during native button replacement keeps the final toolbar usable', async t => {
+  const h = await followTransitionFixture();
+  t.after(() => h.api.closeRecovery());
+  const bar = h.api.bar();
+  const first = Array.from(bar.buttons.values())[1];
+  let release;
+  let markReplacing;
+  const replacing = new Promise(resolve => { markReplacing = resolve; });
+  h.hooks.replaceButtons = async () => {
+    delete h.hooks.replaceButtons;
+    markReplacing();
+    await new Promise(resolve => { release = resolve; });
+  };
+
+  h.env.active = { id: 'other', pid: 999, handle: 888 };
+  const interrupted = h.api.sync(false, null, true);
+  await replacing;
+  h.env.active = { ...codex(), id: 'mac:101:502', handle: 502, x: 310 };
+  h.api.invalidateFollowTarget();
+  const settled = h.api.sync(false, null, true);
+  release();
+  await Promise.all([interrupted, settled]);
+
+  assert.equal(h.api.bar(), bar);
+  assert.equal(bar.state.visible, true);
+  assert.equal(bar.state.bounds.x, 626);
+  const logCount = h.calls.logs.length;
+  await first.callback();
+  assert.equal(h.calls.logs.length, logCount);
+  const current = Array.from(bar.buttons.values())[1];
+  assert.match(current.label, /填写草稿/);
+  await current.callback();
+  assert.ok(h.calls.logs.slice(logCount).some(line => line.startsWith('PROMPT_SHORTCUT_INPUT_TIMING=') &&
+    line.includes('"phase":"click"')));
 });

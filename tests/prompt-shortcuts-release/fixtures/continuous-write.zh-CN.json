@@ -1,0 +1,52 @@
+{
+  "initialDraft": "",
+  "prompts": {
+    "总结": "【A】总结",
+    "润色": "【B】润色\n保留原意",
+    "下一步": "【C】下一步"
+  },
+  "clicks": [
+    {
+      "button": "总结",
+      "before": "",
+      "selectionUTF16": [0, 0],
+      "after": "【A】总结",
+      "caretUTF16": 5
+    },
+    {
+      "button": "润色",
+      "before": "【A】总结",
+      "selectionUTF16": [5, 0],
+      "after": "【A】总结【B】润色\n保留原意",
+      "caretUTF16": 15
+    },
+    {
+      "button": "下一步",
+      "before": "【A】总结【B】润色\n保留原意",
+      "selectionUTF16": [15, 0],
+      "after": "【A】总结【B】润色\n保留原意【C】下一步",
+      "caretUTF16": 21
+    },
+    {
+      "button": "总结",
+      "before": "【A】总结【B】润色\n保留原意【C】下一步",
+      "selectionUTF16": [5, 10],
+      "after": "【A】总结【A】总结【C】下一步",
+      "caretUTF16": 10
+    }
+  ],
+  "otherWindow": {
+    "button": "下一步",
+    "before": "【B窗】保留\n独立草稿",
+    "selectionUTF16": [11, 0],
+    "after": "【B窗】保留\n独立草稿【C】下一步",
+    "caretUTF16": 17
+  },
+  "fourthPrompt": {
+    "label": "核验",
+    "name": "复跑核验",
+    "body": "【D】管理器保存\n第四条已启用",
+    "position": 4,
+    "enabled": true
+  }
+}

@@ -540,3 +540,15 @@ OPENDESK_LIVE_CLIPBOARD_TEST=1 go test ./automation -run '^TestDarwinRichClipboa
 | 文件 | 分类 | 私有访问 | 业务边界 | 依赖 | 断言价值 | 保留理由 |
 |---|---|---|---|---|---|---|
 | `internal/voiceinputingress/ingress_test.go` | `KEEP_PACKAGE` | 是：未注册 native TLS listener、路由和身份 seam | TLS 1.3、严格 JSON、拒绝未授权、epoch、路由与资源关闭 | 临时 loopback TLS socket、内存 securestore fake/owner | 防止任意动作路由、重复 key、旧 epoch、未验证证书和不释放端口 | 私有 transport seam，未暴露公开 Runtime API；不替代正式真实 LAN、OS securestore 或桌面测试。 |
+
+### 本机 Script App 自动化（2026-12-01）
+
+| 文件 | 分类 | 私有访问 | 业务边界 | 依赖 | 断言价值 | 保留理由 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `automation/app_shell_automation_darwin_test.go` | `KEEP_PACKAGE` | 是：私有 Goja 所有者循环及提交 fence | 先验证来源与同步提交回调，再允许一次替换 | 隔离目录、本机 socket 和 Goja 事件循环 | 验证异步回调被拒绝、成功回调只写一次 | JS 公开入口无法单独调用私有所有者循环。 |
+| `internal/appautomation/host_darwin_test.go` | `KEEP_PACKAGE` | 是：实例发现、授权和提交 fence | 实例发现、授权和提交 fence | 真实本机 socket 与隔离目录 | 验证实例、权限、撤权顺序、断连和请求预算 | 保留本机 host 的生命周期和并发白盒测试。 |
+| `internal/appautomation/identity_test.go` | `KEEP_PACKAGE` | 是：包资源指纹与注册身份 | 包资源指纹与注册身份 | 隔离文件树与合成资源 | 验证无效或超限资源拒绝注册 | 保留私有包资源指纹测试。 |
+| `internal/appautomation/protocol_test.go` | `KEEP_PACKAGE` | 是：类型化信封解码与派发 | 类型化信封解码与派发 | 内存帧与隔离本机 socket | 拒绝重复、大小写别名字段并保留 raw operation payload | 保留 native 消息解码白盒测试。 |
+| `internal/appautomation/storage_darwin_test.go` | `KEEP_PACKAGE` | 是：授权凭据轮换及发布顺序 | 授权凭据轮换及发布顺序 | 隔离文件和写入、同步与关闭故障注入 | 失败后原授权仍可用 | 保留私有凭据持久化白盒测试。 |
+| `pkg/mcpserver/app_automation_test.go` | `KEEP_PACKAGE` | 是：stdio 注册工具和结果编码 | stdio 注册工具和结果编码 | 内存 stdio 与合成应用回执 | 验证结果边界、信封及无 ID 请求零派发 | 保留 stdio adapter 白盒，实际二进制另验。 |
+| `cmd/opendesk/app_mini_marketplace_test.go` | `KEEP_PACKAGE` | 是：私有 URL 分发、目录解码和核对候选 | 验证安装意图、来源约束、ZIP 快照、身份、同版本和并发替换 | 测试 HTTPS 服务器、临时 ZIP 与本地安装记录 | 拒绝越界请求和错误包，确认时不重取 ZIP，过期核对不能覆盖记录 | Go 白盒验证，浏览器与原生窗口另行验收。 |

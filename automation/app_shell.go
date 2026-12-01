@@ -13,6 +13,7 @@ import (
 
 	"github.com/dop251/goja"
 	"github.com/dop251/goja_nodejs/eventloop"
+	"opendesk/internal/appautomation"
 	"opendesk/pkg/appshell"
 )
 
@@ -214,6 +215,9 @@ type AppShellRuntime struct {
 	beginCloseOnce  sync.Once
 	finishCloseOnce sync.Once
 	promptManager   productPromptManager
+
+	automationHost                   *appautomation.Host
+	automationRegistrationInProgress bool
 }
 
 func registerAppShell(runtime *goja.Runtime, opts InitJSOptions, ui *CustomUIRuntime) (*AppShellRuntime, error) {
@@ -556,6 +560,7 @@ func disabledAutomationApp(runtime *goja.Runtime) map[string]any {
 
 func (a *AppShellRuntime) jsObject() map[string]any {
 	return map[string]any{
+		"automation": a.automationAPI(),
 		"getCapabilities": func() any {
 			manifest := a.shell.Manifest()
 			return map[string]any{
@@ -985,6 +990,7 @@ func (a *AppShellRuntime) BeginCancel() {
 	}
 	a.beginCloseOnce.Do(func() {
 		a.closing.Store(true)
+		a.automationHost.Close()
 		a.promptManager.close()
 		a.shell.UnbindActionSink()
 		for id, pending := range a.pending {
@@ -1014,6 +1020,7 @@ func (a *AppShellRuntime) Wait() {
 		return
 	}
 	a.workers.wg.Wait()
+	a.automationHost.Wait()
 	a.shell.Wait()
 }
 
@@ -1027,6 +1034,9 @@ func (a *AppShellRuntime) AsyncCounts() (workers int64, callbacks int) {
 	a.queueMu.Unlock()
 	running, shellQueued := a.shell.ResourceCounts()
 	callbacks = int(a.asyncPending.Load()) + queued + shellQueued + len(a.listeners) + running
+	if a.automationHost != nil && !a.closing.Load() {
+		callbacks++
+	}
 	return workers, callbacks
 }
 
@@ -1049,7 +1059,7 @@ func (a *AppShellRuntime) KeepsAlive() bool {
 		return false
 	}
 	running, _ := a.shell.ResourceCounts()
-	return running > 0
+	return running > 0 || a.automationHost != nil
 }
 
 func appShellJSError(runtime *goja.Runtime, code, operation, message string) *goja.Object {

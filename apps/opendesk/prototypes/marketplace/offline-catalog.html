@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' file:; base-uri 'none'; form-action 'none'">
+  <title>应用市场 · OpenDesk</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
+      --page: #f3f6fb;
+      --surface: #fff;
+      --text: #17263d;
+      --muted: #4e6077;
+      --line: #d8e1ed;
+      --accent: #234fc2;
+      --accent-surface: #e8efff;
+      --preview: #79521b;
+      --preview-surface: #fff2d8;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --page: #101824;
+        --surface: #192535;
+        --text: #eff4ff;
+        --muted: #b0bfd4;
+        --line: #304158;
+        --accent: #b4c8ff;
+        --accent-surface: #273e70;
+        --preview: #f6d495;
+        --preview-surface: #47361e;
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--page); color: var(--text); line-height: 1.65; }
+    .container { width: min(calc(100% - 3rem), 62rem); margin-inline: auto; }
+    header { border-bottom: 1px solid var(--line); }
+    .bar { min-height: 4.5rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+    .brand { display: flex; align-items: center; gap: .65rem; font-size: 1.125rem; font-weight: 700; }
+    .brand img { display: block; border-radius: .45rem; }
+    a { color: var(--accent); text-underline-offset: .2em; }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: .3rem; border-radius: .15rem; }
+    main { padding-block: clamp(2.5rem, 7vw, 5rem) 3rem; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(2.25rem, 6vw, 3.5rem); line-height: 1.2; letter-spacing: -.035em; }
+    h2 { font-size: 1.25rem; }
+    h3 { font-size: 1.25rem; line-height: 1.35; }
+    p { color: var(--muted); }
+    .intro { margin-top: .75rem; }
+    .catalog { margin-top: clamp(2rem, 5vw, 3rem); }
+    .apps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; list-style: none; margin: .9rem 0 0; padding: 0; }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: 1rem; padding: clamp(1.15rem, 4vw, 1.65rem); }
+    .card p { margin-top: .7rem; }
+    .status { display: inline-block; margin-bottom: .8rem; padding: .15rem .55rem; border-radius: .4rem; background: var(--accent-surface); color: var(--accent); font-size: .82rem; font-weight: 650; }
+    .status.preview { background: var(--preview-surface); color: var(--preview); }
+    dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .3rem .75rem; margin: 1rem 0 0; padding-top: .85rem; border-top: 1px solid var(--line); font-size: .9rem; }
+    dt { color: var(--muted); }
+    dd { margin: 0; overflow-wrap: anywhere; }
+    #install { scroll-margin-top: 1.25rem; margin-top: 2rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+    #install p { margin-top: .45rem; }
+    #install strong { color: var(--text); }
+    @media (max-width: 40rem) {
+      .container { width: calc(100% - 2rem); }
+      .apps { grid-template-columns: minmax(0, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container bar">
+      <div class="brand"><img src="../../assets/opendesk-logo.png" alt="" width="28" height="28">OpenDesk</div>
+      <a href="#install">安装说明</a>
+    </div>
+  </header>
+  <main class="container">
+    <h1>应用市场</h1>
+    <p class="intro">OpenDesk 小应用目录原型。</p>
+
+    <section class="catalog" aria-labelledby="catalog-heading">
+      <h2 id="catalog-heading">小应用目录</h2>
+      <ul class="apps" role="list">
+        <li class="card" data-app-id="com.opendesk.ai-assistant">
+          <span class="status">单独分发</span>
+          <h3>AI 助手</h3>
+          <p>在独立窗口维护 AI 会话、草稿和任务，并访问已安装的 Flow。</p>
+          <dl>
+            <dt>安装包</dt><dd>OpenDesk-AI-Assistant.zip</dd>
+          </dl>
+        </li>
+        <li class="card" data-app-id="com.opendesk.prompt-shortcuts.dev">
+          <span class="status preview">开发预览</span>
+          <h3>提示词快捷栏</h3>
+          <p>保存和管理常用提示词，通过桌面快捷栏随时取用。</p>
+          <dl>
+            <dt>平台</dt><dd>macOS</dd>
+            <dt>运行时</dt><dd>OpenDesk 2.3.0 或更高版本</dd>
+          </dl>
+        </li>
+      </ul>
+    </section>
+
+    <section id="install" aria-labelledby="install-heading" tabindex="-1">
+      <h2 id="install-heading">安装说明</h2>
+      <p>取得独立 ZIP 安装包后，在 OpenDesk 菜单中选择<strong>小应用 → 安装小应用</strong>，选择 ZIP 并核对应用信息。</p>
+    </section>
+  </main>
+</body>
+</html>

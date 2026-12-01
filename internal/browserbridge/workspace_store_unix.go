@@ -32,11 +32,12 @@ type workspaceGrant struct {
 }
 
 type workspaceStore struct {
-	Format           string                   `json:"format"`
-	ExtensionID      string                   `json:"extensionId"`
-	CredentialDigest string                   `json:"credentialDigest"`
-	Workspaces       []workspaceGrant         `json:"workspaces"`
-	DevLeaseFences   []workspaceDevLeaseFence `json:"devLeaseFences,omitempty"`
+	Format             string                   `json:"format"`
+	ExtensionID        string                   `json:"extensionId"`
+	CredentialDigest   string                   `json:"credentialDigest"`
+	Workspaces         []workspaceGrant         `json:"workspaces"`
+	DevLeaseFences     []workspaceDevLeaseFence `json:"devLeaseFences,omitempty"`
+	LocalAgentGrants   []localAgentApproval     `json:"localAgentGrants,omitempty"`
 }
 
 // These bounded records only invalidate an in-memory CLI epoch. They contain
@@ -123,6 +124,9 @@ func readWorkspaceStore(cfg Installation) (workspaceStore, error) {
 	if err != nil || len(data) > 65536 || decodeFilesObject(data, &state) != nil ||
 		state.Format != workspaceStoreFormat || state.ExtensionID != cfg.ExtensionID ||
 		state.CredentialDigest != digestCredential(cfg.ClientCredential) || len(state.Workspaces) > maxWorkspaceGrants {
+		return emptyWorkspaceStore(cfg), filesFailure("E_FILES_ACCESS")
+	}
+	if !validLocalAgentApprovals(state) {
 		return emptyWorkspaceStore(cfg), filesFailure("E_FILES_ACCESS")
 	}
 	seen := map[string]bool{}
@@ -263,6 +267,7 @@ func WorkspaceAdd(p, access string) (map[string]any, error) {
 		grant.WorkspaceID = old.WorkspaceID
 		if old != grant {
 			retireWorkspaceDevLeases(&state, directorySourceID(cfg, grant))
+			state.revokeLocalAgentApprovals(grant.WorkspaceID, "")
 		}
 		state.Workspaces[i] = grant
 		if err := writeWorkspaceStore(cfg, state); err != nil {
@@ -347,6 +352,7 @@ func revokeWorkspaceGrant(cfg Installation, id string) error {
 			continue
 		}
 		retireWorkspaceDevLeases(&state, directorySourceID(cfg, grant))
+		state.revokeLocalAgentApprovals(id, "")
 		state.Workspaces = append(state.Workspaces[:i], state.Workspaces[i+1:]...)
 		return writeWorkspaceStore(cfg, state)
 	}

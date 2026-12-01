@@ -1,0 +1,127 @@
+# 提示词快捷栏维护指南
+
+macOS 和 Windows 使用共同的产品判据，分别按平台和用例编号记录结果。 [需求](docs/requirements.zh-CN.md) · [技术方案](docs/continuous-write-design.zh-CN.md) · [测试矩阵](docs/continuous-write-tests.zh-CN.md) · [发布验收](docs/continuous-write-release.zh-CN.md)
+
+用户入口、候选恢复、以往的运行结论及发行方案可从各文档查阅。 [模块 README](README.zh-CN.md) · [版本记录](VERSIONS.zh-CN.md) · [历史证据](docs/HISTORY.zh-CN.md)
+
+## 入口与代码地图
+
+| 入口 | 实际调用与维护边界 |
+| --- | --- |
+| 已安装 App Mode | 「小应用 → 安装小应用…」安装版本化 ZIP，一级菜单由[产品链接应用控制器](../../cmd/opendesk/app_link_apps.go)以配套 helper 执行 `-app <安装目录>`。应用标识、版本、`singleInstance`、主窗口 `promptToolbar`、关闭行为 `hide` 和独立托盘默认关闭由[清单](opendesk.app.json)声明。 |
+| 仓库 App Mode | 用[固定开发命令](INSTALL.zh-CN.md#在仓库中开发)加载源码目录。[app-mode.js](app-mode.js)与[app-settings.js](app-settings.js)管理退出保护、权限和唤回。macOS 获授权时启动跟随，未授权时显示复制栏并提示检查权限。两种 App Mode 都使用开发标识的数据目录，隔离测试各用自己的 HOME。可配置独立托盘，参照通用 [Script App 清单](../../docs/api/script-app-packaging.md)里的 `tray` 字段及本包图标 `assets/prompt-shortcuts-template.png`、`assets/tray.ico`。 |
+| 兼容 CLI / 解压 ZIP | [main.js](main.js)直接创建会话。从仓库根可执行下方命令。[launch.sh](launch.sh)先取得同库启动器锁，再用兼容 Runtime 执行 [external.js](external.js)，ZIP 先开管理器。环境变量和数据目录见[安装与数据说明](INSTALL.zh-CN.md)。 |
+| 历史内置菜单、Browser 管理器 | 旧状态菜单曾在主产品 Execution 中使用 `createSession({hostManaged:true})` 与 `MENU_FOLLOW`。旧菜单 ID 仅读兼容，产品现在可通过主动安装登记入口。Browser 管理器使用[独立签名宿主入口](../../cmd/opendesk/app_prompt_manager_darwin.go)、受信桥接与固定数据目录。栏顶图标可请求在默认浏览器打开回环页面，读写配对须经原生界面确认，可在原生控制面撤销或返回原生管理器。两条历史线见[候选记录](docs/HISTORY.zh-CN.md)。 |
+
+兼容 CLI 从仓库根目录运行。根启动器转到 `dist/opendesk`，复现时要核对该构建及配套 UI host。`OPENDESK_CODEX_SHORTCUTS_MODE=copy` 启用只管理与复制的对照模式。
+
+~~~sh
+./opendesk -ui -script apps/codex-prompt-shortcuts/main.js -console-mode script -log-dir .runtime/apps/codex-prompt-shortcuts
+~~~
+
+### 当前 macOS 的选窗、显示与输入
+
+1. [tool.js](tool.js)通过 `targetWindow` 核对前台应用、PID 和路径，再由 Runtime 的 [AX 精确窗口查询](../../automation/window_app_scoped_darwin.go)读取实际焦点窗并复核 PID。默认跟随中，延迟或合并的失活提示使在途观察过期，并唤醒新的前台核对。进程终止、身份失效或窗体销毁仍撤销旧绑定。浮栏宿主的层叠窗口可触发对已呈现外部目标的独立前台核对。输入需要独立复核外部目标，宽查询若返回宿主浮层，只允许屏上当前浮栏的宿主 PID 和原生窗 ID 精确吻合时复查输入目标。
+2. [targets.js](targets.js)定义应用身份、编辑器策略和 Claude Code 场景。Claude 需要同一文档中的唯一 Prompt 及 Code 结构，支持主 pane 模式和现有的 Code 专用控件组。`tool.js` 用确认的窗口身份和几何管理绑定。点同窗及单纯平移保持栏可见；确认换窗、失焦、尺寸变化或打开管理器时撤下旧位置并作废旧输入绑定。迟到的查询不可恢复旧绑定。窗口查验和位置写入经过 [UI bridge](../../automation/custom_ui.go) 与 [进程驱动](../../pkg/customui/process_driver.go)，非激活浮栏及层级由 [AppKit UI host](../../pkg/customui/machost/native_darwin.m)负责。
+3. 桌面 App Mode 快捷按钮先复制全文并读回系统剪贴板。随后 `currentInserter` 重新查验浮栏原来绑定的前台、窗口、场景、编辑器、草稿及 UTF-16 选区。[insert.js](insert.js) 在 `auto` 模式下为 OpenCode 和多行正文优先粘贴，其他情况键入可用时优先直接键入。粘贴前复核本次复制的剪贴板版本，保留外部较新的复制。旧 CLI 仍按[临时剪贴板接口](../../docs/api/clipboard.md#clipboardstagetexttext)暂存正文及恢复，维护时可通过 `OPENDESK_SHORTCUTS_INPUT_METHOD=type` 或 `paste` 选择输入方式。
+4. `VERIFIED_TEXT` 表示通过正文读回条件，`TEXT_OBSERVED` 表示观察到变化。读回或派发结果未知时，本 Execution 置 `insertionBlocked`，后续回调仍可复制正文，输入返回 `INPUT_BLOCKED`。旧 CLI 保留仅同窗、同剪贴板版本下的复制回退。常规输入使用键鼠和结果读回，严格的编辑器事务、可证明的 IME inactive、跨重启未知结果日志均待实现或资格验证。[输入接口](../../docs/api/accessibility.md)
+
+### 目标配置
+
+默认发现按前台原生窗口在三款内置适配应用中选择。库内已保存的非空 Bundle ID 限制目标；显式 `scope` / `scopes` 优先级更高。测试或维护时可在仓库根目录创建 `.runtime/apps/codex-prompt-shortcuts/targets.json`，使用已核对的路径和 PID 替换示例值。
+
+~~~json
+{
+  "schemaVersion": 1,
+  "scope": {
+    "pid": 12345,
+    "exePath": "/Applications/OpenCode.app/Contents/MacOS/OpenCode",
+    "profile": "opencode"
+  }
+}
+~~~
+
+从仓库根目录运行：
+
+~~~sh
+OPENDESK_SHORTCUTS_TARGET_CONFIG=.runtime/apps/codex-prompt-shortcuts/targets.json ./opendesk -ui -script apps/codex-prompt-shortcuts/main.js -console-mode script -log-dir .runtime/apps/codex-prompt-shortcuts
+~~~
+
+- `scope` 与 `scopes` 互斥，多范围最多 16 个。路径必须指向运行的可执行文件。同一进程的多个窗口只写一项。重启目标应用后更新 PID，重载跟随。显式范围只观察指定进程，失去资格就隐藏。内置 profile ID 为 `codex`、`claude-code`、`opencode`。
+- `profiles` 可提供 1–16 个完整 descriptor；显式范围内缺省时按内置 profile 补齐。无效配置直接拒绝。自定义 profile 需有唯一 ID、名称、唯一稳定标识（Bundle ID 或绝对 executable 路径）及完整布局 `sidebarWidth/gap/top/bottom/right`。`editorSelector` 只能填写实测的 `identifier` 或 `name`，角色为 `textField`。`inputMode:'paste'` 是脚本中允许常规输入的历史配置名，传输仍由 `inputMethod` 选择。自定义默认 `strict`，只读取前置条件，严格事务不可用时拒绝写入。文件键、限额和更改行为以 `targets.js` 与 `tool.js` 的解析和用例为准。
+
+### 拖动后的相对位置需求
+
+- 布局以内容区左端和垂直居中为基准。Codex 默认左边缘 +316 pt（300 pt 侧栏 + 16 pt 间距），上下各 16 pt。这是一套相对布局常量。有效的 composer 测量可将区域下缘限制到编辑器上方 12 pt，过期测量不得借给新窗口。原生几何统一使用屏幕逻辑点。
+- 用户拖动结束后，以核实过的原生栏位置减去未裁切且偏移为零的基准，保存差值。目标平移、缩放和栏高变化后重新求基准并叠加旧偏移。同应用的不同窗口共用偏移，不同应用以 profile 与稳定身份隔离，重启后仍可恢复。既有单 Bundle ID 的兼容模式保留旧 `offsetX/offsetY`，其他场景可用 `settings.positions`。
+- 选择能容纳整栏且可用面积最大的单屏区域，保留负坐标，所有屏都放不下就隐藏。裁切、显隐及程序移动不会落盘成用户拖动。移动结束约 160 ms 后复核实际帧、目标及拖动版本。换窗、打开管理器、关闭跟随、退出或重置时清理迟到回调；重置只影响当前应用。回归覆盖两次真实拖动、拖回原点、换窗回切、裁切恢复、缩放及跨进程恢复。
+
+### 管理器、数据与本地预览
+
+- [manager-window.js](manager-window.js)与[本地 HTML](assets/manager.html)提供管理器和事件桥接。[storage.js](storage.js)、[lock.js](lock.js)、[recovery.js](recovery.js)管理库、会话锁、恢复记录及核对流程。`library.json` 使用 `schemaVersion:1`、revision、prompts 与 settings，最多 80 条。持久内核锁不可用时应明确失败；保存检查原版本、原子替换后读回，冲突先核对磁盘。未知旧锁保留并核对其 owner，稳定锁文件禁止删除或替换。
+- 异常退出恢复最近读回确认的 checkpoint。核对提交意图后保留历史备份；确认磁盘仍为原版或预期版才解锁下一次保存。其他写者已更新时，以恢复条目保留草稿。未确认的最后一次编辑可能丢失。用户数据目录和迁移操作见[安装说明](INSTALL.zh-CN.md#已有提示词和草稿)。
+- [正式备份格式](../../tests/custom-ui/codex-prompt-browser-compat.test.cjs)接受 v1/v2，导入上限 256 KiB，预览后追加，采用 NFC、CRLF 归一及 trim 构造去重键，保留存储正文原文。图片项降级为文字须确认。导出 v2，Browser 导入仍受其 8 KiB 库限额。用 `OPENDESK_BROWSER_MODEL` 指向 Browser 仓库 `projects/prompt-shortcuts/trusted/model.js` 可启用独立格式对照。
+- 从仓库根运行 `node tests/custom-ui/tools/prompt-manager/serve.mjs 57869`，用[合成预览](http://127.0.0.1:57869/manager.html)检查界面（`?preview=empty` 为无数据）。非 App Mode 的 [presentation.js](presentation.js)可通过 `OPENDESK_PROMPT_MANAGER_CONFIG_URL=http://127.0.0.1:57869/presentation.json` 联调展示配置，使用隔离库运行 CLI。fixture 状态文件 `.runtime/tests/prompt-manager/fixture-mode` 可写入 `v2`、`invalid`、`timeout`、`untrusted` 或 `v1`，打开「预览选项 → 展示配置 → 检查更新」观察成功、缓存与拒绝回退。配置仅限允许的回环路径、带版本的展示数据；`notice:null` 可撤下公告。HTML 固定随包，更新需重打并核查资源摘要。测试工具与历史验收入口见[工具手册](../../tests/custom-ui/tools/prompt-manager/README.md)。
+- [preview.js](preview.js)保留空操作组件演示。旧 CLI 的本地广告演示在 [message-demo.json](message-demo.json) 中默认关闭，手动开启时使用右下角和同包图片。普通操作提示使用右上角，退出时清理通知。
+
+## 回归与取证
+
+下表命令从仓库根目录执行。依据实际改动追加相应原生验证。文档改动可核对命令、链接、源码与 `git diff --check`。
+
+| 改动 | 定向离线命令与现场验证 |
+| --- | --- |
+| 窗口识别、布局、拖动 | `node --test tests/custom-ui/codex-prompt-shortcuts.test.cjs tests/custom-ui/codex-prompt-targets.test.cjs`；变化涉及真实焦点、缩放或层级时补原生 runner。 |
+| AX 查询、UI bridge 或 AppKit 层级 | `node --test tests/custom-ui/codex-prompt-shortcuts.test.cjs tests/custom-ui/opendesk-window-layering.test.js`；真实焦点、层级和首击投递须有独立原生证据。 |
+| 输入、编辑器引用、回读 | `node --test tests/custom-ui/codex-prompt-shortcuts.test.cjs tests/custom-ui/codex-prompt-insert.test.cjs`；真实输入及应用专属适配按基线复跑受影响的编号。 |
+| 管理器、库、权限或生命周期 | `node --test tests/custom-ui/codex-prompt-shortcuts.test.cjs tests/custom-ui/codex-prompt-storage.test.cjs tests/custom-ui/prompt-manager-presentation.test.cjs`；再用对应入口查看实际窗口、退出保护与显式复制。 |
+| 菜单兼容与包内容 | `node --test tests/app-lifecycle/product-app-controller.test.js tests/app-lifecycle/examples-menu-action.test.js`；Go 菜单兼容另跑 `go test ./pkg/appshell`，旧 ZIP 白名单/启动器另跑 `node --test tests/custom-ui/codex-prompt-external-package.test.cjs`。安装和更新使用实际菜单，再单列不同入口的加载身份。 |
+
+原生焦点 runner 的 `--prepare` 与 `--live` 用法见[原生 runner 手册](../../tests/app-lifecycle/tools/configurable-tool-menu/README.md#prompt-toolbar-focus-and-window-order)。它在签名开发 Runtime 内直接创建 `hostManaged:true` 会话，由独立探针采集合成 AppKit 目标的原生 ID、位置、层级、焦点和全文。实际菜单安装、真实应用和连续写入用当前基线单独取证。使用合成草稿和独占桌面，先核对实际身份及权限；动作可能已发而结果未知时保留证据并停止。
+
+跟随性能用同一单调时钟域的 App/JS 与独立窗口证据关联，参照[性能取证手册](../../tests/prompt-shortcuts-release/tools/window-follow/README.md)。候选、原始回执、实窗截图和脱敏结果归档到 `.runtime/`。报告分别登记代码、实际加载、功能及视觉。
+
+### macOS 置顶闪烁验收
+
+目标来自用户反馈：启动或激活 ChatGPT（Codex）桌面应用时，快捷栏稳定跟随实际前台窗口。复用当前栏的样式、位置规则和点击用途。实窗使用隔离词库和合成草稿，按原生窗口 ID、宿主 PID、屏上状态、层级、坐标和动作时间记录。截图检查图标、按钮和边界，连续采样核对显隐及层级。
+
+| 独立评审项 | 分值 | 通过条件 |
+| --- | ---: | --- |
+| 窗口身份与焦点 | 30 | 自身 Runtime、当前浮栏及同宿主管理窗、通知均无法成为跟随或输入目标。前台证据来自目标 PID、可执行路径和 AX focused window。延迟或合并的提示须触发新读回。 |
+| 启动、激活和连续可见性 | 30 | 真实 Codex 冷启动或首次打开窗口，以及至少 10 次离开后回到 Codex。每次确认显示后观察至少 2 秒，覆盖至少 10 秒的稳定前台和同窗点击。采样按目标窗口与浮栏的原生 ID 判断，最大间隔 50 ms。每次返回只显示一次，保持应有位置、透明度和层级。 |
+| 切换及交互 | 20 | 离开目标、换同应用窗口或打开管理器时撤下旧帧。未重查的窗口不能收到输入。合成编辑器试次确认单击快捷词只写一次完整草稿，并保持浮栏可见；另有明确复制行为的实窗检查。 |
+| 并发及回归 | 15 | 修前用确定性的时序用例复现显隐，修后通过。覆盖迟到查询、重复或合并提示、真实失活、窗口销毁和快捷栏遮挡。 |
+| 可复现与可维护性 | 5 | 记录源码版本与哈希、已加载路径、Runtime 与 UI host 身份及签名；代码和维护说明明确哪些证据可以改变窗口绑定。 |
+
+各项按可核验证据独立计分，公开扣分依据。错误窗口收到输入、稳定目标期间发生显隐循环、真实失焦后留下旧栏，或关键实窗用例缺证时均不能验收。最终评分须高于 95/100。
+
+默认 macOS 跟随的原生失活或窗口销毁通知只要求重新读取焦点。窗口销毁通知没有原生窗口 ID，因此立即作废在途输入授权，保留当前帧直到精确读回判断它是否仍属于前台。进程失效、已确认失焦或换窗时撤下旧帧。对已经确认且未移动的帧，展示复核暂时超时交由前台守卫继续确认。只有实际发出的守卫查询可以计入超时，等待查询槽位释放不计入。
+
+### 管理器浏览器预览验收
+
+从仓库根运行 `node tests/custom-ui/tools/prompt-manager/serve.mjs 57869`，打开[有样例预览](http://127.0.0.1:57869/manager.html)或[空库预览](http://127.0.0.1:57869/manager.html?preview=empty)。展示配置位于「预览选项 → 展示配置」。用 `.runtime/tests/prompt-manager/fixture-mode` 的 `v1`、`v2`、`invalid`、`timeout` 和 `untrusted` 状态检验更新与失败回退。预览只使用合成数据。原生窗口单独验收。
+
+验收目标为独立 UI 评审至少 **95/100**，并通过以下关键检查。
+
+| 评分项 | 分值 | 关键检查 |
+| --- | ---: | --- |
+| 信息架构 | 25 | 首屏能创建和编辑词条。浏览器只展示预览相关设置，原生 App Mode 的自动化、备份与窗口动作从「设置」可达。 |
+| 视觉与布局 | 25 | 检查 820×660、600×540、390×740、320×500 和短窗。常规尺寸分栏，窄窗上下排列。同组图标横排，底栏不挡操作。 |
+| 操作与反馈 | 25 | 底栏只有「取消」和「保存」。新建、翻页、排序与删除后状态更新，切换带草稿的词条先确认，保存失败保留当前内容。 |
+| 可访问性 | 15 | 图标有明确名称，关键控件至少 36px。检查键盘焦点、Tab、Shift+Tab、Escape 和浅色、深色下的文本对比度。 |
+| 状态表达 | 10 | 覆盖有数据、空库、停用、未保存、保存错误、有多页和预览选项。 |
+
+草稿静默丢失、原有设置入口缺失、键盘无法脱离弹窗，以及窄窗无法完成编辑均判为未通过。使用桥接替身验证原生界面状态时单独记录结果。
+
+
+## 打包与发行
+
+以下是 macOS 的打包入口。从仓库根目录运行脚本，产物落在 `.runtime/packages/prompt-shortcuts-macos.*/`。 [打包脚本](../../scripts/package_prompt_shortcuts_macos.sh)
+
+| 用途 | 命令和包内容 |
+| --- | --- |
+| App Mode 菜单安装 | `/bin/bash scripts/package_prompt_shortcuts_macos.sh --linked-app`，得到版本化 ZIP，清单、脚本和资源按打包脚本白名单纳入并逐项核对。说明在仓库或交付消息提供。 |
+| 共享 Runtime 的旧试用 | `/bin/bash scripts/package_prompt_shortcuts_macos.sh`，得到无版本后缀 ZIP，含 `launch.sh`。其唯一文档 `INSTALL.zh-CN.md` 须能随旧 ZIP 自行阅读。 |
+
+升级或发包前，记录源码与实际安装载荷的 SHA-256、Runtime/helper/UI host 路径和签名，核对匹配的安装入口。签名并公证的独立 Finder 方案另有冻结双候选、离线准入及前版回退要求，见[历史发行方案与状态](docs/HISTORY.zh-CN.md#外置试用与独立发行方案)。
+
+需要复用本机 Finder 候选或评估独立发行时，见 [macOS Finder 独立包的启动、归档和验证](docs/FINDER-PACKAGE.zh-CN.md)。

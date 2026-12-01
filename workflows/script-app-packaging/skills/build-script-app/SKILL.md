@@ -1,13 +1,13 @@
 ---
 name: build-script-app
-description: 将已经写好并验证过的 OpenDesk JavaScript 组织为 App Mode package，建立或检查 opendesk.app.json，并按需生成 macOS .app 或 Windows portable distribution。用于“做成可双击桌面应用”“App Mode packaging”“opendesk.app.json”“APP_MODE_PACKAGE”等请求；不负责 Recorder 精炼、.odpkg 源码保护、License 或未实现的 installer 功能。
+description: 将 OpenDesk JavaScript 组织为 App Mode package，建立或检查 opendesk.app.json，使用 -app 和按场景的权限预检迭代已有桌面小应用，并按需生成 macOS .app 或 Windows portable distribution。用于“小应用开发态”“做成可双击桌面应用”“App Mode packaging”“opendesk.app.json”“APP_MODE_PACKAGE”等请求；不负责 Recorder 精炼、.odpkg 源码保护、License 或未实现的 installer 功能。
 ---
 
 # 构建 Script App
 
 通过 `$build-script-app` 调用本 Skill。
 
-本 Skill 面向已经有可运行 OpenDesk JavaScript 的开发者。目标不是重新编写业务自动化，而是把现有脚本交付成一个有稳定 identity、App Shell、主窗口、Tray/Menu Bar 和桌面启动入口的 App Mode package，并在用户要求时继续装入 macOS / Windows 发布产物。
+本 Skill 面向已有 OpenDesk JavaScript 或 App Mode package 的开发者。它涵盖 App Shell、主窗口、Tray/Menu Bar 和桌面启动入口的接入，以及用源码包直接启动的小应用开发循环。按交付要求继续准备 macOS / Windows 发布产物。
 
 标准链路：
 
@@ -39,6 +39,7 @@ ready JavaScript
 - “把这个 OpenDesk 脚本做成可以双击运行的应用”；
 - “给这个项目增加 `opendesk.app.json`”；
 - “把脚本做成 App Mode package”；
+- “直接运行、调试或验证一个已有的桌面小应用”；
 - “把 package 放进 macOS `.app` / Windows portable distribution”；
 - “检查 App Mode package 为什么不能正常从桌面启动”；
 - “给已有自动化增加 Tray/Menu Bar、Single Instance 和主窗口关闭策略”。
@@ -143,22 +144,35 @@ Manifest 只写公开字段。每次发现“希望通过加一个字段解决�
 
 不要为了让应用驻留添加无意义的 `while(true)`、sleep loop 或 `setInterval` keep-alive；当前 App Shell lifecycle 本身是正式 resource。
 
-### 5. 开发态验证
+### 5. 开发态直跑与权限检查
 
-以下命令从仓库根目录运行。构建物必须与当前源码匹配：
+日常修复优先从源码包目录直接启动。复用固定入口的兼容 Runtime 及配套 UI host，例如已安装 Runtime 的 CLI，或仓库已有的签名开发构建。脚本和资源改动后，用应用的退出入口关闭已有实例，再重跑同一命令。启动后核对加载目录和实际 PID，避免把单实例唤回误判为加载了新源码。原生依赖变更或宿主不兼容时，刷新配套开发构建。
 
-```bash
-make build
-./dist/opendesk -app /absolute/path/to/my-app -console-mode script
-```
-
-仓库示例可用于确认框架能力：
+涉及受系统保护的能力时，从同一桌面会话用**将运行应用的那个可执行文件**做只读检查。从包含 `my-app/` 的目录执行，示例假设兼容 Runtime 已在 `PATH` 中：
 
 ```bash
-./dist/opendesk -app examples/app-mode/basic -console-mode script
+opendesk permissions status --json --feature ui-automation
+opendesk -app ./my-app -console-mode script
 ```
 
-验证至少区分：
+根据本轮改动读取 JSON 的 `identity` 和 `permissions`。macOS 上窗口跟随通常需要辅助功能，截图/OCR 还要核对屏幕录制，监听全局输入时再核对输入监控。`ui-automation` 以辅助功能为必需项，`desktop-automation` 同时要求辅助功能和屏幕录制。命令退出码为零表示已生成报告，所需权限项应为 `granted` 或 `not_required`。界面、库管理或显式复制按实际调用检查权限。
+
+若受保护动作由另一宿主或 helper 执行，以实际执行者的权限为准。可以在相关 Execution 中用 [`Accessibility.getCapabilities()`](../../../../docs/api/accessibility.md#accessibilitygetcapabilities) 确认宿主授权、后端及辅助功能状态。
+
+- **权限足够**：直接从源码运行本轮场景。权限通过后，仍需按改动检查实际加载、窗口及行为。
+- **所需权限缺失**：若原有已授权的启动路径能覆盖本轮场景，切回该入口，核对它加载的是本轮脚本。有需要时才更新已安装的候选。权限未知时先查实际执行身份；仍无法确认则记录受阻场景。探测只读取状态，授权由用户通过系统流程处理。
+- **验收安装或桌面集成**：验证 ZIP 安装、升级、Finder 启动或 OpenDesk 菜单入口时，按对应安装路径验收。菜单安装使用独立副本，核对该副本的版本或文件哈希。直跑结果另行记录。
+
+提示词快捷栏使用现有的签名开发构建时，从仓库根目录执行：
+
+```bash
+./dist/development/opendesk permissions status --json --feature ui-automation
+./dist/development/opendesk -app ./apps/codex-prompt-shortcuts -console-mode script
+```
+
+快捷栏需要支持 `guardQuit` 的 Runtime。切换入口前，先从受控的现有快捷栏正常退出，避免复用旧实例或与已打开的同一提示词库争锁。菜单安装、更新或菜单启动用例走[安装说明](../../../../apps/codex-prompt-shortcuts/INSTALL.zh-CN.md)。
+
+按本轮改动验证对应项：
 
 - Manifest / package path 是否有效；
 - 主窗口是否创建且 `window.mainId` 对得上；
@@ -245,6 +259,7 @@ App Mode packaging 与 protected package 是两个不同问题：
 - package root 与 Manifest 已建立或审查；
 - Manifest 只使用当前公开字段；
 - entry、main window id、tray resources 一致；
+- 涉及受保护能力时，记录启动入口及所需权限的检查结果；如回退，注明具体权限或安装验收项；
 - 若实际执行了 `-app`，报告真实运行结果；若没有运行，明确写 `not run`。
 
 ### release artifact
@@ -271,6 +286,7 @@ App ID: <id>
 Entry: <entry>
 Mode: development | macOS release | Windows release | multi-platform
 Manifest: pass | blocked
+Permission check: <entry and required permission status, when applicable>
 Development -app: pass | fail | not run
 macOS staging: pass | fail | not run
 Windows staging: pass | fail | not run

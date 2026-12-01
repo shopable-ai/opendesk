@@ -316,6 +316,17 @@ static NSDictionary *CDWindowServerEvidence(NSWindow *window) {
 	return CDWindowServerSnapshot((CGWindowID)window.windowNumber);
 }
 
+static BOOL CDWindowServerConfirmsOffscreen(CGWindowID windowID) {
+	if (windowID == kCGNullWindowID) return NO;
+	CFArrayRef onScreen = CGWindowListCreate(kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
+	if (!onScreen) return NO;
+	// CGWindowListCreate stores window IDs as pointer-sized integers.
+	BOOL found = CFArrayContainsValue(onScreen, CFRangeMake(0, CFArrayGetCount(onScreen)),
+		(const void *)(uintptr_t)windowID);
+	CFRelease(onScreen);
+	return !found;
+}
+
 static NSDictionary *CDBoundsForWindow(NSWindow *window) {
 	NSDictionary *bounds = CDWindowServerEvidence(window)[@"bounds"];
 	return bounds.count ? bounds : CDBoundsFromNativeRect(window.frame);
@@ -961,6 +972,7 @@ static NSArray *CDVisibleAccessibilityChildren(NSArray<NSView *> *children) {
 @property(nonatomic, copy) NSString *kind;
 @property(nonatomic, copy) NSString *basePath;
 @property(nonatomic, copy) NSString *createRequestID;
+@property(nonatomic, copy) NSString *createFailureMessage;
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) WKWebView *webView;
 @property(nonatomic, strong) CDAssetSchemeHandler *assetSchemeHandler;
@@ -969,6 +981,10 @@ static NSArray *CDVisibleAccessibilityChildren(NSArray<NSView *> *children) {
 @property(nonatomic, strong) CDDragOverlayView *dragOverlay;
 @property(nonatomic, strong) CDWebIconOverlayView *webIconOverlay;
 @property(nonatomic, strong) CDToolbarView *floatingToolbarView;
+@property(nonatomic) BOOL buttonOnlyToolbar;
+@property(nonatomic) BOOL replacingToolbar;
+@property(nonatomic, copy) NSDictionary *toolbarPlacement;
+@property(nonatomic) NSPoint toolbarPlacementOrigin;
 @property(nonatomic, strong) CDNotificationView *notificationView;
 @property(nonatomic, copy) NSDictionary *notificationPosition;
 @property(nonatomic, strong) NSScreen *notificationScreen;
@@ -989,6 +1005,7 @@ static NSArray *CDVisibleAccessibilityChildren(NSArray<NSView *> *children) {
 @property(nonatomic) BOOL managedClose;
 @property(nonatomic) BOOL miniaturizing;
 @property(nonatomic) BOOL hiddenByOwner;
+@property(nonatomic, readonly) uint64_t ownerVisibilityGeneration;
 @property(nonatomic) uint64_t presentationOrder;
 @property(nonatomic, copy) NSString *appCloseBehavior;
 @property(nonatomic) BOOL appOwned;
@@ -1014,7 +1031,6 @@ static NSArray *CDVisibleAccessibilityChildren(NSArray<NSView *> *children) {
 - (void)stopMeasurementKeyboardMonitor;
 - (BOOL)fitHostDialogToContentLayout:(NSDictionary *)layout;
 - (void)failInitialNavigation:(NSError *)error;
-- (void)enableManagedClose;
 	- (void)refreshDragRegionsWithCompletion:(void (^)(NSError *error))completion;
 - (void)fileDropDidReceiveURLs:(NSArray<NSURL *> *)urls;
 @end
@@ -1030,6 +1046,11 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 }
 
 @implementation CDWindowController
+
+- (void)setHiddenByOwner:(BOOL)hiddenByOwner {
+	_hiddenByOwner = hiddenByOwner;
+	_ownerVisibilityGeneration += 1;
+}
 
 - (void)startMeasurementKeyboardMonitor {
 	if (self.measurementKeyboardMonitor || self.closed || !self.measurementTarget.length) return;
@@ -1367,7 +1388,7 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 }
 
 - (NSDictionary *)state {
-    NSString *status = self.closed ? @"closed" : (self.window.visible ? @"visible" : @"hidden");
+    NSString *status = self.closed ? (self.closeEventEmitted ? @"closed" : @"closing") : (self.window.visible ? @"visible" : @"hidden");
 	NSDictionary *evidence = CDWindowServerSnapshot(self.nativeWindowID);
 	NSDictionary *bounds = evidence[@"bounds"];
 	if (!bounds.count) bounds = CDBoundsFromNativeRect(self.window.frame);
@@ -1503,7 +1524,7 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 
 - (void)windowDidMove:(NSNotification *)notification {
     [self.floatingToolbarView invalidateTooltips];
-    if (!self.dragActive && !self.closed) {
+    if (!self.dragActive && !self.closed && !self.replacingToolbar) {
         self.revision += 1;
         [self emitType:@"move" target:nil body:@{} reason:nil];
     }
@@ -1511,7 +1532,7 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 
 - (void)windowDidResize:(NSNotification *)notification {
     [self.floatingToolbarView invalidateTooltips];
-    if (!self.closed && !self.dialogLayoutFitting) {
+    if (!self.closed && !self.dialogLayoutFitting && !self.replacingToolbar) {
         self.revision += 1;
         [self emitType:@"resize" target:nil body:@{} reason:nil];
 		if (self.webView) [self refreshDragRegionsWithCompletion:nil];
@@ -1620,15 +1641,14 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 }
 
 - (void)completeCreateIfReady {
-	if (!self.createRequestID.length || !self.navigationFinished || !self.bridgeReady) return;
+	if (self.closed || !self.createRequestID.length || !self.navigationFinished || !self.bridgeReady) return;
 	CDRespond(self.createRequestID, self.state);
 	self.createRequestID = nil;
 }
 
 - (void)failInitialNavigation:(NSError *)error {
-	if (!self.createRequestID.length) return;
-	CDFail(self.createRequestID, @"UI_DRIVER_FAILURE", @"create", self.windowID, nil, error.localizedDescription ?: @"custom UI document failed to load");
-	self.createRequestID = nil;
+	if (self.closed || !self.createRequestID.length) return;
+	self.createFailureMessage = error.localizedDescription ?: @"custom UI document failed to load";
 	self.programmaticClose = YES;
 	[self.window close];
 }
@@ -1671,37 +1691,53 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 
 #import "window_presentation_darwin.h"
 
-static void CDFinalizeClosedWindow(CDWindowController *controller, NSUInteger attempt) {
-	if (!controller || controller.closeEventEmitted) return;
-	NSDictionary *evidence = CDWindowServerSnapshot(controller.nativeWindowID);
-	if (!evidence.count || ![evidence[@"onScreen"] boolValue]) {
-		controller.closeEventEmitted = YES;
-		[controller emitType:@"close" target:nil body:@{} reason:(controller.notificationView.closeReason ?: (controller.programmaticClose ? @"script" : @"user"))];
-		if (controller.notificationView) {
-            if (!CDClosedNotifications) CDClosedNotifications=[NSMutableDictionary dictionary];
-            CDClosedNotifications[CDWindowKey(controller.sessionID,controller.windowID)]=controller.state;
-            while (CDClosedNotifications.count > 64) [CDClosedNotifications removeObjectForKey:CDClosedNotifications.allKeys.firstObject];
-        }
-        [CDWindows removeObjectForKey:CDWindowKey(controller.sessionID, controller.windowID)];
-		CDSyncDockPresentation();
-		return;
+static BOOL CDTryFinalizeClosedWindow(CDWindowController *controller) {
+	if (controller.closeEventEmitted) return YES;
+	if (!controller.closed) return NO;
+	NSString *key = CDWindowKey(controller.sessionID, controller.windowID);
+	if (CDWindows[key] != controller) return NO;
+	if (controller.floatingToolbarView) {
+		// A closed AppKit window remains owned until a readable WindowServer
+		// enumeration excludes the original native ID.
+		if (controller.window.visible || !CDWindowServerConfirmsOffscreen(controller.nativeWindowID)) return NO;
+	} else {
+		NSDictionary *evidence = CDWindowServerSnapshot(controller.nativeWindowID);
+		if ([evidence[@"onScreen"] boolValue]) return NO;
 	}
-	if (attempt >= 500) return;
+	controller.closeEventEmitted = YES;
+	[controller emitType:@"close" target:nil body:@{} reason:(controller.notificationView.closeReason ?: (controller.programmaticClose ? @"script" : @"user"))];
+	if (controller.notificationView) {
+		if (!CDClosedNotifications) CDClosedNotifications = [NSMutableDictionary dictionary];
+		CDClosedNotifications[key] = controller.state;
+		while (CDClosedNotifications.count > 64) [CDClosedNotifications removeObjectForKey:CDClosedNotifications.allKeys.firstObject];
+	}
+	[CDWindows removeObjectForKey:key];
+	CDSyncDockPresentation();
+	// Explicit rejection of a registered create is terminal. The driver must
+	// consume the close event before it sees the rejection and retires its sink.
+	if (controller.createRequestID.length) {
+		CDFail(controller.createRequestID, @"UI_DRIVER_FAILURE", @"create", controller.windowID, nil,
+			controller.createFailureMessage ?: @"custom UI window closed before its document became ready");
+		controller.createRequestID = nil;
+	}
+	return YES;
+}
+
+static void CDFinalizeClosedWindow(CDWindowController *controller, NSUInteger attempt) {
+	if (CDTryFinalizeClosedWindow(controller) || attempt >= 500) return;
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
 		CDFinalizeClosedWindow(controller, attempt + 1);
 	});
 }
 
 static void CDFailCreateIfNotReady(CDWindowController *controller, NSUInteger attempt) {
-	if (!controller.createRequestID.length) return;
+	if (controller.closed || !controller.createRequestID.length) return;
 	if (controller.navigationFinished && controller.bridgeReady) {
 		[controller completeCreateIfReady];
 		return;
 	}
 	if (attempt >= 500) {
-		NSString *requestID = controller.createRequestID;
-		controller.createRequestID = nil;
-		CDFail(requestID, @"UI_DRIVER_FAILURE", @"create", controller.windowID, nil, @"custom UI document and isolated bridge did not become ready");
+		controller.createFailureMessage = @"custom UI document and isolated bridge did not become ready";
 		controller.programmaticClose = YES;
 		[controller.window close];
 		return;
@@ -1732,6 +1768,28 @@ static void CDRespondWhenVisible(CDWindowController *controller, NSString *reque
 	}
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
 		CDRespondWhenVisible(controller, requestID, attempt + 1);
+	});
+}
+
+static void CDRespondWhenToolbarHidden(CDWindowController *controller, NSString *requestID,
+									  CGWindowID windowID, uint64_t generation, NSTimeInterval deadline) {
+	if (controller.closed || !controller.hiddenByOwner || controller.nativeWindowID != windowID ||
+		controller.ownerVisibilityGeneration != generation) {
+		CDFail(requestID, @"UI_DRIVER_FAILURE", @"hide", controller.windowID, nil, @"toolbar hide was superseded");
+		return;
+	}
+	if (NSProcessInfo.processInfo.systemUptime < deadline && !controller.window.visible &&
+		CDWindowServerConfirmsOffscreen(windowID) && NSProcessInfo.processInfo.systemUptime < deadline) {
+		CDRespond(requestID, controller.state);
+		return;
+	}
+	if (NSProcessInfo.processInfo.systemUptime >= deadline) {
+		CDFail(requestID, @"UI_DRIVER_FAILURE", @"hide", controller.windowID, nil,
+			@"AppKit and WindowServer did not confirm that the toolbar was hidden");
+		return;
+	}
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+		CDRespondWhenToolbarHidden(controller, requestID, windowID, generation, deadline);
 	});
 }
 
@@ -1767,14 +1825,12 @@ static void CDRespondWhenBoundsMatch(CDWindowController *controller, NSString *r
 }
 
 static void CDRespondWhenClosed(CDWindowController *controller, NSString *requestID, NSUInteger attempt) {
-	NSDictionary *evidence = CDWindowServerSnapshot(controller.nativeWindowID);
-	if (!evidence.count || ![evidence[@"onScreen"] boolValue]) {
-		CDFinalizeClosedWindow(controller, 0);
+	if (CDTryFinalizeClosedWindow(controller)) {
 		CDRespond(requestID, controller.state);
 		return;
 	}
 	if (attempt >= 100) {
-		CDFail(requestID, @"UI_DRIVER_FAILURE", @"close", controller.windowID, nil, @"WindowServer still reports the custom UI window on screen after close");
+		CDFail(requestID, @"UI_DRIVER_FAILURE", @"close", controller.windowID, nil, @"WindowServer did not confirm the custom UI window was offscreen after close");
 		return;
 	}
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
@@ -1800,23 +1856,18 @@ static void CDRespondWhenLayerMatches(CDWindowController *controller, NSString *
 static void CDRespondWhenSessionClosed(NSArray<CDWindowController *> *controllers, NSString *requestID, NSUInteger attempt) {
 	BOOL allClosed = YES;
 	for (CDWindowController *controller in controllers) {
-		NSDictionary *evidence = CDWindowServerSnapshot(controller.nativeWindowID);
-		if (evidence.count && [evidence[@"onScreen"] boolValue]) {
-			allClosed = NO;
-			break;
-		}
+		if (!CDTryFinalizeClosedWindow(controller)) allClosed = NO;
 	}
 	if (allClosed) {
 		NSMutableArray *states = [NSMutableArray arrayWithCapacity:controllers.count];
 		for (CDWindowController *controller in controllers) {
-			CDFinalizeClosedWindow(controller, 0);
 			[states addObject:controller.state];
 		}
 		CDRespond(requestID, states);
 		return;
 	}
 	if (attempt >= 100) {
-		CDFail(requestID, @"UI_DRIVER_FAILURE", @"closeSession", nil, nil, @"WindowServer still reports custom UI windows on screen after closing the session");
+		CDFail(requestID, @"UI_DRIVER_FAILURE", @"closeSession", nil, nil, @"WindowServer did not confirm the custom UI windows were offscreen after closing the session");
 		return;
 	}
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
@@ -2164,7 +2215,7 @@ static void CDHandleCreate(NSDictionary *request, NSString *requestID) {
 		CDToolbarView *toolbarView = [[CDToolbarView alloc] initWithFrame:window.contentView.bounds spec:toolbarSpec error:&toolbarError];
 		if (!toolbarView || toolbarError) {
 			CDFail(requestID, @"INVALID_SPEC", @"create", windowID, nil, toolbarError.localizedDescription ?: @"native toolbar declaration is invalid");
-			controller.programmaticClose = YES;
+			window.delegate = nil;
 			[window close];
 			return;
 		}
@@ -2172,6 +2223,12 @@ static void CDHandleCreate(NSDictionary *request, NSString *requestID) {
 		toolbarView.eventDelegate = controller;
 		toolbarView.fileDropDelegate = controller;
 		controller.floatingToolbarView = toolbarView;
+		controller.buttonOnlyToolbar = YES;
+		for (NSDictionary *item in toolbarSpec[@"items"]) {
+			if (![item[@"type"] isEqual:@"button"]) controller.buttonOnlyToolbar = NO;
+		}
+		controller.toolbarPlacement = placement;
+		controller.toolbarPlacementOrigin = window.frame.origin;
 		window.contentView = toolbarView;
 		window.movableByWindowBackground = controller.draggable;
 		CDWindows[key] = controller;
@@ -2205,7 +2262,7 @@ static void CDHandleCreate(NSDictionary *request, NSString *requestID) {
 	controller.createRequestID = requestID;
 	WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
  BOOL trusted=[spec[@"trustedContent"] isKindOfClass:NSDictionary.class];
- if (trusted) { if (@available(macOS 11.0, *)) {} else { CDFail(requestID,@"UNSUPPORTED_CAPABILITY",@"createTrustedWindow",windowID,nil,@"trusted windows require macOS 11 or later"); [window close]; return; } }
+ if (trusted) { if (@available(macOS 11.0, *)) {} else { CDFail(requestID,@"UNSUPPORTED_CAPABILITY",@"createTrustedWindow",windowID,nil,@"trusted windows require macOS 11 or later"); window.delegate = nil; [window close]; return; } }
  if (trusted) {
   // Window following and AX calibration use the actual outer frame. AppKit's
   // opening animation otherwise briefly publishes scaled WindowServer bounds.
@@ -2338,6 +2395,72 @@ static void CDEvaluateControl(CDWindowController *controller, NSDictionary *requ
 	    }];
 }
 
+static void CDReplaceToolbarButtons(CDWindowController *controller, NSDictionary *request, NSString *requestID) {
+	NSString *operation = @"replaceToolbarButtons";
+	if (!controller.floatingToolbarView || !controller.buttonOnlyToolbar || controller.closed ||
+		![controller.window isKindOfClass:NSPanel.class]) {
+		CDFail(requestID, @"INVALID_STATE", operation, controller.windowID, nil, @"replacement requires a live button-only panel");
+		return;
+	}
+	NSDictionary *spec = [request[@"payload"] isKindOfClass:NSDictionary.class] ? request[@"payload"] : nil;
+	NSArray *items = [spec[@"items"] isKindOfClass:NSArray.class] ? spec[@"items"] : nil;
+	NSMutableSet<NSString *> *ids = [NSMutableSet set];
+	for (id rawItem in items) {
+		NSDictionary *item = [rawItem isKindOfClass:NSDictionary.class] ? rawItem : nil;
+		NSString *target = [item[@"id"] isKindOfClass:NSString.class] ? item[@"id"] : nil;
+		if (![item[@"type"] isEqual:@"button"] || !target.length || [controller.controlIDs containsObject:target]) {
+			CDFail(requestID, @"INVALID_SPEC", operation, controller.windowID, nil, @"replacement must contain only fresh buttons");
+			return;
+		}
+		[ids addObject:target];
+	}
+	NSError *error = nil;
+	NSWindow *window = controller.window;
+	CDToolbarView *view = [[CDToolbarView alloc] initWithFrame:window.contentView.bounds spec:spec error:&error];
+	if (!view || error) {
+		CDFail(requestID, @"INVALID_SPEC", operation, controller.windowID, nil, error.localizedDescription ?: @"invalid toolbar declaration");
+		return;
+	}
+	NSDictionary *content = [CDToolbarView contentBoundsForSpec:spec position:@{}];
+	NSRect frame = window.frame;
+	NSSize size = [window frameRectForContentRect:NSMakeRect(0, 0, [content[@"width"] doubleValue], [content[@"height"] doubleValue])].size;
+	// Keep the last explicit screen anchor on the same display. A manual
+	// move supersedes the anchor and fixed coordinates keep the top-left.
+	NSDictionary *placement = controller.toolbarPlacement;
+	if (fabs(frame.origin.x - controller.toolbarPlacementOrigin.x) >= 1 ||
+		fabs(frame.origin.y - controller.toolbarPlacementOrigin.y) >= 1) placement = nil;
+	NSString *horizontal = placement[@"horizontal"];
+	NSString *vertical = placement[@"vertical"];
+	CGFloat horizontalAnchor = [horizontal isEqual:@"right"] ? 1 : ([horizontal isEqual:@"center"] ? 0.5 : 0);
+	CGFloat verticalAnchor = [vertical isEqual:@"bottom"] ? 0 : ([vertical isEqual:@"center"] ? 0.5 : 1);
+	frame.origin.x += (NSWidth(frame) - size.width) * horizontalAnchor;
+	frame.origin.y += (NSHeight(frame) - size.height) * verticalAnchor;
+	frame.size = size;
+
+	// Build everything before committing. All AppKit changes run in this one
+	// main-thread operation, without any order/front, close, or activation call.
+	controller.replacingToolbar = YES;
+	[controller.floatingToolbarView releaseResources];
+	view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+	view.eventDelegate = controller;
+	view.fileDropDelegate = controller;
+	controller.floatingToolbarView = view;
+	controller.controlIDs = ids.copy;
+	window.contentView = view;
+	window.minSize = NSZeroSize;
+	window.maxSize = size;
+	[window setFrame:frame display:NO];
+	window.minSize = size;
+	[view layoutSubtreeIfNeeded];
+	[[window standardWindowButton:NSWindowMiniaturizeButton] setHidden:size.width < 90];
+	controller.toolbarPlacement = placement;
+	controller.toolbarPlacementOrigin = window.frame.origin;
+	controller.replacingToolbar = NO;
+	controller.revision += 1;
+	if (window.visible) [window displayIfNeeded];
+	CDRespond(requestID, controller.state);
+}
+
 static void CDEvaluateToolbarButton(CDWindowController *controller, NSDictionary *request,
 								 NSString *requestID, NSString *operation) {
 	NSDictionary *payload = [request[@"payload"] isKindOfClass:NSDictionary.class] ? request[@"payload"] : @{};
@@ -2456,6 +2579,10 @@ static void CDHandleRequest(NSDictionary *request) {
     }
     CDWindowController *controller = CDFindWindow(request, requestID, operation);
     if (!controller) return;
+	if (controller.closed && ![operation isEqualToString:@"close"] && ![operation isEqualToString:@"getState"]) {
+		CDFail(requestID, @"INVALID_STATE", operation, controller.windowID, nil, @"custom UI window is closing");
+		return;
+	}
 	if ([operation isEqualToString:@"enableManagedClose"]) {
 		if (!controller.trustedSchemeHandler || ![controller.kind isEqualToString:@"normal"] ||
 			![controller.window isKindOfClass:CDHostWindow.class] ||
@@ -2529,20 +2656,31 @@ static void CDHandleRequest(NSDictionary *request) {
 		CDRespondWhenVisible(controller, requestID, 0);
 	} else if ([operation isEqualToString:@"hide"]) {
 		controller.hiddenByOwner = YES;
+		uint64_t generation = controller.ownerVisibilityGeneration;
+		CGWindowID windowID = controller.nativeWindowID;
+		// Leave time for the confirmation response to reach the caller before its 2 s deadline.
+		NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 1.0;
 		[controller.floatingToolbarView invalidateTooltips];
 		[controller.floatingToolbarView setAnimationsActive:NO];
 		if (controller.window.isMiniaturized) [controller.window deminiaturize:nil];
         [controller.window orderOut:nil];
         controller.revision += 1;
 		CDSyncDockPresentation();
-        CDRespond(requestID, controller.state);
+		if (controller.floatingToolbarView) {
+			CDRespondWhenToolbarHidden(controller, requestID, windowID, generation, deadline);
+		} else {
+			CDRespond(requestID, controller.state);
+		}
     } else if ([operation isEqualToString:@"close"]) {
-        controller.programmaticClose = YES;
-        [controller.window close];
+        if (!controller.closed) {
+			controller.programmaticClose = YES;
+			[controller.window close];
+		}
 		CDRespondWhenClosed(controller, requestID, 0);
 	} else if ([operation isEqualToString:@"setBounds"]) {
 		NSDictionary *expected = request[@"payload"];
 		if (controller.floatingToolbarView) {
+			controller.toolbarPlacement = nil;
 			// The toolbar layout fixes its outer size. WindowServer can report a
 			// scaled presentation frame during show/hide; setPosition must not
 			// turn that observed animation size into a permanent resize.
@@ -2565,6 +2703,10 @@ static void CDHandleRequest(NSDictionary *request) {
 		}
 		[controller.floatingToolbarView invalidateTooltips];
 		[controller.window setFrame:placedFrame display:YES];
+		if (controller.floatingToolbarView) {
+			controller.toolbarPlacement = request[@"payload"];
+			controller.toolbarPlacementOrigin = controller.window.frame.origin;
+		}
 		controller.revision += 1;
 		NSDictionary *expected = CDBoundsFromNativeRect(placedFrame);
 		CDRespondWhenBoundsMatch(controller, requestID, @"setPlacement", expected, 0);
@@ -2576,6 +2718,7 @@ static void CDHandleRequest(NSDictionary *request) {
 			return;
 		}
 		[controller.floatingToolbarView invalidateTooltips];
+		controller.toolbarPlacement = nil;
 		[controller.window setFrame:placedFrame display:YES];
 		controller.revision += 1;
 		NSDictionary *expected = CDBoundsFromNativeRect(placedFrame);
@@ -2640,6 +2783,8 @@ static void CDHandleRequest(NSDictionary *request) {
         CDRespondWhenBoundsMatch(controller,requestID,operation,expected,0);
     } else if ([operation isEqualToString:@"getState"]) {
         CDRespond(requestID, controller.state);
+	} else if ([operation isEqualToString:@"replaceToolbarButtons"]) {
+		CDReplaceToolbarButtons(controller, request, requestID);
 	} else if ([operation isEqualToString:@"getToolbarButtonState"] || [operation isEqualToString:@"applyToolbarButton"]) {
 		if (!controller.floatingToolbarView) {
 			CDFail(requestID, @"UNSUPPORTED_CAPABILITY", operation, controller.windowID, nil, @"window is not a native toolbar");

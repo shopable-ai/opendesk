@@ -404,6 +404,12 @@ declare global {
 
   type ClawdeskFloatingButtonCallback = (event: ClawdeskUIEvent) => unknown | Promise<unknown>;
 
+  interface ClawdeskFloatingButtonReplacement {
+    label: string;
+    icon: ClawdeskFloatingIconSource;
+    callback?: ClawdeskFloatingButtonCallback;
+  }
+
   interface ClawdeskFloatingWindow {
     /** Execution-local toolbar id, allocated before show; not an OS window id. Do not assign: JS assignment cannot rename the native toolbar. */
     readonly id: string;
@@ -429,6 +435,8 @@ declare global {
     addSpacer(id: string): void;
     /** Removes a pre-show button, its adjacent structural boundaries, and recomputes automatic bounds. */
     removeButton(id: string): void;
+    /** macOS only. Atomically replaces the ordered buttons on a live button-only panel. Resolves to fresh target IDs in display order. */
+    replaceButtons(buttons: readonly ClawdeskFloatingButtonReplacement[]): Promise<string[]>;
     /** Removes a pre-show label and its adjacent structural boundaries. */
     removeLabel(id: string): void;
     /** Removes any pre-show Switch/Checkbox/Input/Select/Slider/SegmentedControl/Progress item and adjacent structural boundaries. */

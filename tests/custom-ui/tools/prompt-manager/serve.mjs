@@ -8,7 +8,7 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('用法
 const state = resolve(process.argv[3] ?? '.runtime/tests/prompt-manager/fixture-mode');
 await mkdir(dirname(state), { recursive: true });
 const relative = path => fileURLToPath(new URL(path, import.meta.url));
-const manager = relative('../../../../examples/custom-ui/codex-prompt-shortcuts/assets/manager.html');
+const manager = relative('../../../../apps/codex-prompt-shortcuts/assets/manager.html');
 const fixtures = new Map(await Promise.all(['v1', 'v2'].map(async key => [key,
   await readFile(relative('../../fixtures/prompt-manager/' + key + '.json'))])));
 const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";

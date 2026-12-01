@@ -70,11 +70,11 @@
 
 ## 相对位置与拖动回归
 
-**最新实窗复测：** [OpenCode 2.4.2 窗口跟随与拖动](opendesk-prompt-shortcuts-macos-window-followup.md)。同窗口、同坐标、同合成库下，默认菜单、显式菜单和 CLI 均未重现拖动回跳，默认菜单与 CLI 均恢复了重启前的偏移。双窗口切换仍观察到间歇旧位置；Codex、Claude Code 及跨应用偏移互不覆盖尚无完整实窗证据。下文保留 OpenCode 2.2.7 的历史失败。
+**2026-11-26–27 内置菜单实窗复测。** [OpenCode 2.4.2 窗口跟随与拖动](../../apps/codex-prompt-shortcuts/docs/HISTORY.zh-CN.md#跟随拖动与内置菜单)。同窗口、同坐标、同合成库下，默认菜单、显式菜单和 CLI 均未重现拖动回跳，默认菜单与 CLI 均恢复了重启前的偏移。双窗口切换仍观察到间歇旧位置；Codex、Claude Code 及跨应用偏移互不覆盖尚无完整实窗证据。下文保留 OpenCode 2.2.7 的历史失败。
 
 用户反馈启动后，浮栏相对多个 AI 应用的位置不正确，且拖不动。按 M1（原浮栏及目标）和 M4（按应用保存偏移）硬阻断处理，M6 补验几何、布局与焦点。隔离 OpenCode 已在系统菜单入口复现拖动时跳回、松手后隐藏及偏移未写入。用户还反馈两套运行中的浮栏左侧间距不同；旧版约 8 px 是用户估计，现场尚无两栏对同一有效内容边缘的成对测量。
 
-- 开发实窗记录使用一个强制绑定为 Codex profile 的合成目标。它证明浮栏曾出现，未证明真实三应用的默认布局、顶部拖动或位置恢复。[旧相对位置记录](codex-prompt-shortcuts-relative-position.md)也明确区分离线回归与未完成的拖动实窗验收。
+- 开发实窗记录使用一个强制绑定为 Codex profile 的合成目标。它证明浮栏曾出现，未证明真实三应用的默认布局、顶部拖动或位置恢复。[旧相对位置记录](../../apps/codex-prompt-shortcuts/docs/HISTORY.zh-CN.md#跟随拖动与内置菜单)也明确区分离线回归与未完成的拖动实窗验收。
 - 只读复核看到签名开发包的副本在运行（主进程 62434，配套 UI host 62445；仅为当时身份，不能用于后续操作）。打包目录和副本的内置 `tool.js`、`targets.js`、`storage.js` 分别同哈希。副本运行不能证明用户遇到的就是这一实例。未接触真实会话、用户设置、库或浮栏。
 - [打包资源和旧入口的静态对照](../../.runtime/tests/configurable-tool-menu/placement-regression.aVUZlymG/static-comparison.json)显示，候选仍保留定位计算、按身份读写偏移、原生 `draggable: true` 及 `move` 回调；打包的 `targets.js` 与旧版字节相同。候选菜单入口不取 CLI 的 `Execution.input.scope/scopes`，仍可读取显式目标配置；宿主模式不从仓库迁移旧库，并允许宿主数据目录参与选库。若某部署依赖旧入口的范围或仓库库路径，需要用合成配置对照这两个差异；它们不能单独解释拖动失灵。复盘时优先核对实际目标身份、合成旧偏移的选库与恢复，再依次区分原生拖动未移动、已移动但被刷新复位、已稳定但未保存。
 
@@ -90,7 +90,7 @@
 
 2026-11-26 隔离桌面补测停在预检。真实 OpenCode 2.2.7 在独立测试根目录已建立桌面与会话目录，但[启动日志](../../.runtime/tests/configurable-tool-menu/opencode-native.zxlTdqV6/opencode.log)记录 Chromium 单实例 socket 目录及应用自身沙盒初始化失败；此前未启动 OpenDesk 候选，也未点击快捷栏。随后以合成 AppKit 窗口代跑；[已加载身份](../../.runtime/tests/configurable-tool-menu/fixture-native.0GM6EapM/loaded-processes.txt)与[系统菜单](../../.runtime/tests/configurable-tool-menu/fixture-native.0GM6EapM/menu-root.json)可核查。合成窗口[在打开菜单前处于前台](../../.runtime/tests/configurable-tool-menu/fixture-native.0GM6EapM/target-before-click.json)，但[打开菜单后前台 PID 已变](../../.runtime/tests/configurable-tool-menu/fixture-native.0GM6EapM/target-menu-open.json)，因此停在选择菜单叶节点之前，无首击、无拖动样本。退出后复验候选指纹未变，只清理本轮启动进程，没有再向共享桌面发出动作。两次尝试均不能判定产品定位或拖动的结果。
 
-重验以[原相对位置需求](../../examples/custom-ui/codex-prompt-shortcuts/README.zh-CN.md#拖动后的相对位置需求)为准。由唯一桌面操作者在隔离 HOME、合成库及不含真实会话的一次性工作区进行；每款记录真实应用版本、精确 PID/可执行路径、候选签名和资源指纹、两侧窗口 ID、逻辑点坐标与截图。先跑默认发现（无强制 scope），再单列明确配置的路径范围及旧 CLI 偏移兼容。若隔离真实应用不可用，记未运行。模拟 profile 可辅助诊断，不代替原生通过。
+重验以[原相对位置需求](../../apps/codex-prompt-shortcuts/MAINTAINERS.zh-CN.md#拖动后的相对位置需求)为准。由唯一桌面操作者在隔离 HOME、合成库及不含真实会话的一次性工作区进行；每款记录真实应用版本、精确 PID/可执行路径、候选签名和资源指纹、两侧窗口 ID、逻辑点坐标与截图。先跑默认发现（无强制 scope），再单列明确配置的路径范围及旧 CLI 偏移兼容。若隔离真实应用不可用，记未运行。模拟 profile 可辅助诊断，不代替原生通过。
 
 | 关键 UI 场景 | 通过条件 |
 | --- | --- |
@@ -125,7 +125,7 @@
 | --- | --- | --- |
 | 现场浮栏归属及当前目标 | 已确认 | Codex 前台 PID 1785、窗口 1175，安装版本 `26.1120.50957`；浮栏 1187 属于 `/Applications/OpenDesk Personal Menu.app` 的 UI host PID 62445，主程序 PID 62434。见[首个只读窗口样本](../../.runtime/tests/configurable-tool-menu/codex-insertion.4eYJobxj/window-owners-codex-front.json)（摘自探针输出，非点击时刻）及[可执行路径](../../.runtime/tests/configurable-tool-menu/codex-insertion.4eYJobxj/executable-paths.txt)。稍后前台已切走，探针无匹配窗口。 |
 | 当前入口与候选指纹 | 已确认 | 现场是已安装的菜单副本。磁盘上主程序、UI host 的 CDHash 和 SHA-256、产品入口及工具 JS 资源与冻结候选相同；冻结包指纹与 handoff 完全一致。另一个 `/Applications/OpenDesk.app` 签名不同，未观察到它拥有这条浮栏。见[指纹](../../.runtime/tests/configurable-tool-menu/codex-insertion.4eYJobxj/bundle-fingerprints.txt)。这确认进程路径和包内资源；本轮未读取现场进程的实际配置或内存中的 JS。 |
-| 旧版填入依据 | 历史通过四项 | [10 月 29 日的真实按钮记录](codex-prompt-shortcuts-codex-desktop.md)使用独立 CLI、显式配置和合成库，在 Codex `26.1023.50603` 上逐字读回四项；当时主程序指纹不同。该记录不证明用户当时运行的完整包身份，也不证明旧入口在当前 Codex 仍通过。 |
+| 旧版填入依据 | 历史通过四项 | [10 月 29 日的真实按钮记录](../../apps/codex-prompt-shortcuts/docs/HISTORY.zh-CN.md#旧输入候选与窗口隔离)使用独立 CLI、显式配置和合成库，在 Codex `26.1023.50603` 上逐字读回四项；当时主程序指纹不同。该记录不证明用户当时运行的完整包身份，也不证明旧入口在当前 Codex 仍通过。 |
 | 当前按钮逻辑与差异 | 离线 8 项符合预期 | 冻结 `insert.js`、`targets.js` 与 HEAD 及 10 月 29 日最终快照的对应指纹相同；HEAD 单文件和打包 `tool.js` 的按钮填入主体未改，默认 Codex profile 仍为 `paste`。使用冻结包 JS 和合成窗口、编辑器通过同一按钮回调：稳定前台时，默认与显式身份均能填入。模拟默认 `window.current` 无法确认前台、而显式 PID/路径查询正常时，默认菜单回执为 `NO_CURRENT_TARGET / not_started` 并复制，显式菜单与 CLI 仍填入；若浮栏实际夺前台，模拟回执为 `NOT_FOREGROUND / not_started` 并复制。[离线回执](../../.runtime/tests/configurable-tool-menu/codex-insertion.4eYJobxj/offline.json)不证明现场发生任一分支。 |
 | 新版 Codex 实窗按钮、库及结果读回 | 未运行 | 未取得与日常 Codex 隔离的空白工作区；没有读取现场提示词、会话、事件日志或库，没有合成鼠标或键盘输入。此次不把拖动的回跳证据归为按钮插入证据。 |
 
@@ -147,9 +147,9 @@
 
 ### 2026-11-26：旧粘贴路径与当前 Unicode 键入对照
 
-能确认的最早输入实现差异早于菜单抽取：10 月 29 日的无剪贴板改动把「写入剪贴板并模拟 `Cmd+V`」改成「重读草稿、焦点和选区，再调用 `keyboard.type(suffix)`」。旧实现见 [OpenCode 2.2.0 实际加载的 helper 快照](../../.runtime/tests/prompt-shortcuts-input-20261028/latency-r2/toolbar-02/insert.js)第 289–299 行；冻结候选见 [当前 helper](../../examples/custom-ui/codex-prompt-shortcuts/insert.js)第 299–307 行。macOS 这一路通过 [Unicode CGEvent](../../automation/keyboard_type_darwin.go) 发往 HID 事件流；`type-dispatched` 只表示调用返回，不能证明目标编辑器收到了事件。该版 helper SHA-256 前缀为 `a5703b49a1d7`，[10 月 29 日记录](codex-prompt-shortcuts-no-clipboard.md)和[当时运行指纹](../../.runtime/tests/prompt-shortcuts-no-clipboard-20261029/final-provenance.json)已经注明真实输入未通过（`nativeInputPassed:false`）。之后抽取共享菜单模块时，按钮的 `insertPrompt` / `currentInserter` 主体、`insert.js` 和 `targets.js` 没有随之改变；库和锁的变更不解释同库、同目标的显式菜单/CLI 差异。
+能确认的最早输入实现差异早于菜单抽取：10 月 29 日的无剪贴板改动把「写入剪贴板并模拟 `Cmd+V`」改成「重读草稿、焦点和选区，再调用 `keyboard.type(suffix)`」。旧实现见 [OpenCode 2.2.0 实际加载的 helper 快照](../../.runtime/tests/prompt-shortcuts-input-20261028/latency-r2/toolbar-02/insert.js)第 289–299 行；冻结候选见 [当前 helper](../../apps/codex-prompt-shortcuts/insert.js)第 299–307 行。macOS 这一路通过 [Unicode CGEvent](../../automation/keyboard_type_darwin.go) 发往 HID 事件流；`type-dispatched` 只表示调用返回，不能证明目标编辑器收到了事件。该版 helper SHA-256 前缀为 `a5703b49a1d7`，[10 月 29 日记录](../../apps/codex-prompt-shortcuts/docs/HISTORY.zh-CN.md#旧输入候选与窗口隔离)和[当时运行指纹](../../.runtime/tests/prompt-shortcuts-no-clipboard-20261029/final-provenance.json)已经注明真实输入未通过（`nativeInputPassed:false`）。之后抽取共享菜单模块时，按钮的 `insertPrompt` / `currentInserter` 主体、`insert.js` 和 `targets.js` 没有随之改变；库和锁的变更不解释同库、同目标的显式菜单/CLI 差异。
 
-旧版来源可以核对到通过试次，尚不能复现其完整运行环境：[OpenCode 2.2.0 历史记录](codex-prompt-shortcuts-input.md)有空稿、连续插入和选区追加三项实点及独立逐字读回，[加载快照](../../.runtime/tests/prompt-shortcuts-input-20261028/latency-r2/toolbar-02/loaded-provenance.json)中的 main/helper/targets SHA-256 前缀分别为 `e34e6a37d8d3` / `11701b6716fe` / `a83b421f6d46`，记录的主程序/UI host SHA-256 前缀为 `e7ccda541b94` / `44e68f6db6ca`。[Codex 10 月 29 日的历史记录](codex-prompt-shortcuts-codex-desktop.md#四项真实按钮结果局部通过不是整轮-succeeded)有四项实点、独立 AX 和 Copy 全文相等，main 前缀 `1b36e53c7763`，主程序/UI host 前缀 `1f0bf0ea09cd` / `556cb5385510`；当时的懒加载 helper 没有同一时点独立哈希。所查旧构建和安装副本未找到与通过试次同时匹配的签名主程序和 UI host，未运行旧入口。历史记录不是用户当时完整包的来源证明。
+旧版来源可以核对到通过试次，尚不能复现其完整运行环境：[OpenCode 2.2.0 历史记录](../../apps/codex-prompt-shortcuts/docs/HISTORY.zh-CN.md#旧输入候选与窗口隔离)有空稿、连续插入和选区追加三项实点及独立逐字读回，[加载快照](../../.runtime/tests/prompt-shortcuts-input-20261028/latency-r2/toolbar-02/loaded-provenance.json)中的 main/helper/targets SHA-256 前缀分别为 `e34e6a37d8d3` / `11701b6716fe` / `a83b421f6d46`，记录的主程序/UI host SHA-256 前缀为 `e7ccda541b94` / `44e68f6db6ca`。[Codex 10 月 29 日的历史记录](../../apps/codex-prompt-shortcuts/docs/HISTORY.zh-CN.md#旧输入候选与窗口隔离)有四项实点、独立 AX 和 Copy 全文相等，main 前缀 `1b36e53c7763`，主程序/UI host 前缀 `1f0bf0ea09cd` / `556cb5385510`；当时的懒加载 helper 没有同一时点独立哈希。所查旧构建和安装副本未找到与通过试次同时匹配的签名主程序和 UI host，未运行旧入口。历史记录不是用户当时完整包的来源证明。
 
 **本轮运行身份。** 冻结包仍是 `dist/OpenDesk.app`；[试前](../../.runtime/tests/configurable-tool-menu/insertion-followup.reg6MPm1/candidate-before.json)、[试后](../../.runtime/tests/configurable-tool-menu/insertion-followup.reg6MPm1/candidate-after.json)、[交接](../../.runtime/tests/configurable-tool-menu/handoff/js-candidate-bundle-fingerprint.json)与 2.2.7 试次的指纹完全一致。主程序 / UI host CDHash 为 `800cc4da0f302c84d0a7051a15f15b6fc6573ece` / `6238a999863472413cfbdf2f731b580e7ad8f89d`，深签名验证通过。`master` 的 `ada827ed7ad538968f6971570ce7f2c1a571d477` 仅是参考基线，候选含未提交菜单代码。当前实机 OpenCode 已是 **2.4.2**，[签名与路径](../../.runtime/tests/configurable-tool-menu/insertion-followup.reg6MPm1/opencode-signing.txt)；实际隔离目标从 `/Applications/OpenCode.app` 启动，CDHash 为 `422fabdd7c145b91694506dc14de69f2a7ab5e45`。第一个隔离实例遇到 SecurityAgent，没有处理授权提示；第二个用测试 keychain 参数、隔离 HOME/工作区、独立服务端口与 Electron AX 开关启动。未修改系统权限或已装应用。
 

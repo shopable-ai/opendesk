@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo=$(cd -P -- "$(/usr/bin/dirname -- "$0")/.." && pwd)
-source_dir="$repo/examples/custom-ui/codex-prompt-shortcuts"
+source_dir="$repo/apps/codex-prompt-shortcuts"
 output_dir="$repo/.runtime/packages"
 /bin/mkdir -p -- "$output_dir"
 out=$(/usr/bin/mktemp -d "$output_dir/prompt-shortcuts-macos.XXXXXXXX")
@@ -10,7 +10,7 @@ name=OpenDesk-Prompt-Shortcuts
 payload="$out/$name"
 /bin/mkdir -p -- "$payload/assets"
 
-# Explicit runtime files. The checkout example, demos and tests stay in the repository.
+# Explicit runtime files. Development fixtures and tests stay in the repository.
 files=( INSTALL.zh-CN.md assets/manager.html assets/opendesk-logo.png external.js insert.js
         launch.sh lock.js manager-window.js presentation.js recovery.js storage.js targets.js tool.js )
 archive_name="$name.zip"
@@ -20,7 +20,7 @@ case "${1:-}" in
     version=$(/usr/bin/plutil -extract version raw -o - "$source_dir/opendesk.app.json")
     [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || exit 1
     archive_name="$name-$version.zip"
-    files=( opendesk.app.json app-mode.js app-settings.js external.js insert.js lock.js main.js
+    files=( opendesk.app.json app-mode.js app-settings.js browser-library.js external.js insert.js lock.js main.js
             manager-window.js presentation.js preview.js recovery.js storage.js targets.js tool.js
             assets/manager.html assets/opendesk-logo.png assets/tray.ico assets/prompt-shortcuts-template.png )
     ;;

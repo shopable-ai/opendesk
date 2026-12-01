@@ -377,12 +377,13 @@ test('a bundled homepage that disagrees with System.product.website fails closed
   }
 });
 
-test('every visible bundled action opens its configured HTTPS target', async () => {
+test('every visible bundled action opens its configured HTTPS URL', async () => {
   const fixture = createFixture(asset);
   try {
     const visible = Object.entries(sourceConfig.actions).filter(([, action]) => action.visible);
+    assert.equal(sourceConfig.actions.marketplace.visible, true);
     for (const [name, action] of visible) {
-      assert.match(action.url, /^https:\/\//);
+      assert.equal(new URL(action.url).protocol, 'https:');
       const actionId = officialActionID(name);
       const result = await fixture.shell.activate(actionId);
       assert.equal(result.status, 'opened');
@@ -396,6 +397,22 @@ test('every visible bundled action opens its configured HTTPS target', async () 
   }
 });
 
+test('marketplace opens only a configured HTTPS URL', async () => {
+  const target = 'https://example.com/mini-apps';
+  const replacement = createFixture(encodeConfig(config({marketplace: {visible: true, url: target}})));
+  const missing = createFixture(encodeConfig(config({marketplace: {visible: true, url: ''}})));
+  try {
+    assert.equal((await replacement.shell.activate('opendesk.marketplace')).status, 'opened');
+    assert.deepEqual(replacement.calls[0].slice(0, 2), ['/usr/bin/open', [target]]);
+    assert.equal((await missing.shell.activate('opendesk.marketplace')).status, 'unavailable');
+    assert.equal(missing.calls.length, 0);
+    assert.throws(() => Shell.validateConfig(config({marketplace: {visible: true, url: 'file:///tmp/other.html'}})), /only accepts https/);
+  } finally {
+    fs.rmSync(replacement.root, {recursive: true, force: true});
+    fs.rmSync(missing.root, {recursive: true, force: true});
+  }
+});
+
 test('unknown action activation rejects without invoking an external handler', async () => {
   const fixture = createFixture(asset);
   try {
@@ -406,12 +423,12 @@ test('unknown action activation rejects without invoking an external handler', a
   }
 });
 
-test('future actions remain hidden and hidden activation is unavailable', async () => {
+test('hidden marketplace and upgrade actions are unavailable', async () => {
   const fixture = createFixture(encodeConfig(config()));
   try {
     assert.equal(fixture.shell.state().configSource, 'bundle');
     assert.deepEqual(await fixture.shell.activate('opendesk.marketplace'), {
-      status: 'unavailable', actionId: 'opendesk.marketplace', message: '自动化市场暂未开放。',
+      status: 'unavailable', actionId: 'opendesk.marketplace', message: '应用市场暂未开放。',
     });
     assert.deepEqual(await fixture.shell.activate('opendesk.upgrade'), {
       status: 'unavailable', actionId: 'opendesk.upgrade', message: '升级专业版暂未开放。',

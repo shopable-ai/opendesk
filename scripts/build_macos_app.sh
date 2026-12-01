@@ -15,8 +15,9 @@ source "${ROOT_DIR}/scripts/macos_app_name.sh"
 # the Runtime template; a third-party package keeps its existing contract.
 APP_MODE_PACKAGE="${APP_MODE_PACKAGE-${ROOT_DIR}/apps/opendesk}"
 APP_FILENAME="${OPENDESK_PRODUCT_APP_NAME}"
-PROMPT_SHORTCUTS_PACKAGE="${ROOT_DIR}/examples/custom-ui/codex-prompt-shortcuts"
+PROMPT_SHORTCUTS_PACKAGE="${ROOT_DIR}/apps/codex-prompt-shortcuts"
 PROMPT_SHORTCUTS_ID='com.opendesk.prompt-shortcuts.dev'
+MINI_APP_DEMO="${OPENDESK_MINI_APP_DEMO:-}"
 if [[ "${APP_MODE_PACKAGE}" == "${PROMPT_SHORTCUTS_PACKAGE}" ]]; then
   if [[ "${DIST_DIR}" == "${ROOT_DIR}/dist" ]]; then
     echo 'Use a separate DIST_DIR for the standalone Prompt Shortcuts app.' >&2
@@ -29,6 +30,19 @@ fi
 LEGACY_APP_ROOT=''
 if [[ "${APP_MODE_PACKAGE}" == "${ROOT_DIR}/apps/opendesk" ]]; then
   LEGACY_APP_ROOT="${DIST_DIR}/${OPENDESK_TRANSITION_APP_NAME}"
+fi
+if [[ "${MINI_APP_DEMO}" == 1 ]]; then
+  case "${DIST_DIR}" in
+    "${ROOT_DIR}"/.runtime/tests/marketplace/mini-app-*/dist) ;;
+    *) echo 'Use an isolated Marketplace demo run directory.' >&2; exit 1 ;;
+  esac
+  if [[ -z "${LEGACY_APP_ROOT}" ]]; then
+    echo 'The Marketplace demo requires the official App Mode package.' >&2
+    exit 1
+  fi
+  APP_FILENAME='OpenDesk Mini App Demo.app'
+  APP_NAME='OpenDesk Mini App Demo'
+  BUNDLE_ID='com.opendesk.cli.mini-app-demo'
 fi
 FINAL_APP_ROOT="${DIST_DIR}/${APP_FILENAME}"
 # Build/sign away from the last good bundle; publish only after verification.
@@ -82,6 +96,9 @@ if [[ ! "${VERSION}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9
   exit 1
 fi
 RUNTIME_VERSION_LDFLAGS="-X opendesk/pkg/runtimeversion.Current=${VERSION}"
+if [[ "${MINI_APP_DEMO}" == 1 ]]; then
+  RUNTIME_VERSION_LDFLAGS+=' -X main.bundledMiniMarketplaceDemo=1'
+fi
 source "${ROOT_DIR}/scripts/macos_signing.sh"
 # Fail before compilation or replacement when the pinned identity is missing.
 macos_signing_load
@@ -424,6 +441,12 @@ cat > "${PLIST_PATH}" <<EOF
 </dict>
 </plist>
 EOF
+
+if [[ "${MINI_APP_DEMO}" == 1 ]]; then
+  plutil -replace CFBundleURLTypes -json '[{"CFBundleURLName":"com.opendesk.cli.mini-app-demo","CFBundleURLSchemes":["opendesk-mini-app-demo"]}]' "${PLIST_PATH}"
+  plutil -remove CFBundleDocumentTypes "${PLIST_PATH}"
+  plutil -remove UTExportedTypeDeclarations "${PLIST_PATH}"
+fi
 
 if [[ "${APP_MODE_PACKAGE}" == "${PROMPT_SHORTCUTS_PACKAGE}" ]]; then
   # The external app must not register as the generic OpenDesk protocol or

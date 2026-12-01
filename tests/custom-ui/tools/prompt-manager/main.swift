@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import Darwin
 import Foundation
@@ -6,11 +7,12 @@ struct Failure: Error, CustomStringConvertible { let description: String; init(_
 
 let usage = """
 Usage:
-  prompt-manager-ax identify ABS_BUNDLE MAIN_PID
+  prompt-manager-ax identify ABS_BUNDLE MAIN_PID [linked]
   prompt-manager-ax inventory IDENTITY
   prompt-manager-ax snapshot IDENTITY TITLE [WINDOW_ID]
   prompt-manager-ax match-text IDENTITY TITLE WINDOW_ID ROLE SELECTOR FIXTURE
   prompt-manager-ax press IDENTITY TITLE WINDOW_ID ROLE SELECTOR
+  prompt-manager-ax toolbar-logo IDENTITY TITLE WINDOW_ID TARGET_PID TARGET_BIRTH_US TARGET_EXECUTABLE
   prompt-manager-ax set-text IDENTITY TITLE WINDOW_ID ROLE SELECTOR FIXTURE
   prompt-manager-ax resize IDENTITY TITLE WINDOW_ID WIDTH HEIGHT
 SELECTOR is identifier:VALUE, title:VALUE, description:VALUE, or close (native close button).
@@ -94,14 +96,15 @@ struct ProcessIdentity: Codable, Equatable {
 struct Identity: Codable {
     let bundle: String, main: ProcessIdentity, host: ProcessIdentity
     static let mainSuffix = "/Contents/MacOS/opendesk"
+    static let linkedSuffix = "/Contents/Helpers/opendesk-linked-app"
     static let hostSuffix = "/Contents/Helpers/OpenDesk UI.app/Contents/MacOS/opendesk-ui-host"
 
-    init(bundle raw: String, mainPID: pid_t) throws {
+    init(bundle raw: String, mainPID: pid_t, linked: Bool) throws {
         guard raw.hasPrefix("/"), raw.hasSuffix(".app") else { throw Failure("Supply absolute candidate .app path") }
         let path = URL(fileURLWithPath: raw).resolvingSymlinksInPath().path
         bundle = path
         main = try ProcessIdentity(mainPID)
-        guard main.executable == path + Self.mainSuffix else { throw Failure("Main PID does not belong to candidate") }
+        guard main.executable == path + (linked ? Self.linkedSuffix : Self.mainSuffix) else { throw Failure("Main PID does not belong to candidate") }
         var pids = [pid_t](repeating: 0, count: 128)
         let count = pids.withUnsafeMutableBytes { proc_listchildpids(mainPID, $0.baseAddress, Int32($0.count)) }
         guard count > 0, count < pids.count else { throw Failure("Cannot enumerate candidate children unambiguously") }
@@ -113,7 +116,8 @@ struct Identity: Codable {
     }
 
     func verify() throws {
-        guard main.executable == bundle + Self.mainSuffix, host.executable == bundle + Self.hostSuffix, host.parent == main.pid,
+        guard [bundle + Self.mainSuffix, bundle + Self.linkedSuffix].contains(main.executable),
+              host.executable == bundle + Self.hostSuffix, host.parent == main.pid,
               try ProcessIdentity(main.pid) == main, try ProcessIdentity(host.pid) == host else {
             throw Failure("Candidate PID, executable, parent or launch time changed")
         }
@@ -228,20 +232,27 @@ func set(_ target: AXUIElement, _ key: String, _ value: CFTypeRef) throws {
 
 func run(_ args: [String]) throws {
     if args == ["--help"] { print(usage); return }
-    if args.count == 3, args[0] == "identify", let pid = pid_t(args[2]) {
-        try emit(Identity(bundle: args[1], mainPID: pid)); return
+    if args.count == 3 || (args.count == 4 && args[3] == "linked"), args[0] == "identify", let pid = pid_t(args[2]) {
+        try emit(Identity(bundle: args[1], mainPID: pid, linked: args.count == 4)); return
     }
     guard let command = args.first else { throw Failure(usage) }
     switch (command, args.count) {
-    case ("inventory", 2), ("snapshot", 3), ("snapshot", 4), ("resize", 6), ("press", 6), ("set-text", 7), ("match-text", 7): break
+    case ("inventory", 2), ("snapshot", 3), ("snapshot", 4), ("resize", 6), ("press", 6),
+         ("toolbar-logo", 7), ("set-text", 7), ("match-text", 7): break
     default: throw Failure(usage)
     }
     let id = args.count > 3 ? UInt32(args[3]) : nil
     if args.count > 3, id == nil || id == 0 { throw Failure("Supply a positive CG window ID") }
     let receipt = URL(fileURLWithPath: args[1]).resolvingSymlinksInPath()
     let run = receipt.deletingLastPathComponent().path
-    let evidenceRoot = URL(fileURLWithPath: ".runtime/tests/prompt-manager").resolvingSymlinksInPath().path
-    guard run.hasPrefix(evidenceRoot + "/") else { throw Failure("Use an identity receipt in a prompt-manager run directory") }
+    let evidenceRoots = [".runtime/tests/prompt-manager", ".runtime/tests/prompt-shortcuts-automation"].map {
+        URL(fileURLWithPath: $0).resolvingSymlinksInPath().path
+    }
+    guard let evidenceRoot = evidenceRoots.first(where: { run.hasPrefix($0 + "/") }) else {
+        throw Failure("Use an identity receipt in a prompt-manager or prompt-shortcuts-automation run directory")
+    }
+    let runName = run.dropFirst(evidenceRoot.count + 1).split(separator: "/", maxSplits: 1).first
+    let runRoot = evidenceRoot + "/" + String(runName ?? "")
     let identity = try JSONDecoder().decode(Identity.self, from: Data(contentsOf: receipt))
     try identity.verify()
     guard AXIsProcessTrusted() else { throw Failure("Existing Accessibility permission is required") }
@@ -270,14 +281,36 @@ func run(_ args: [String]) throws {
                           focusedWindow: after.focused, host: identity.host, controls: controls))
         return
     }
-    func checkAction() throws {
+    func checkAction(requireFocus: Bool = true) throws {
         let owner = ".runtime/tests/configurable-tool-menu/.desktop-input-active/owner.txt"
-        guard let lease = try? String(contentsOfFile: owner, encoding: .utf8), lease.trimmingCharacters(in: .newlines) == run else {
+        guard let lease = try? String(contentsOfFile: owner, encoding: .utf8),
+              [run, runRoot].contains(lease.trimmingCharacters(in: .newlines)) else {
             throw Failure("Run does not hold the shared desktop input lease")
         }
         try identity.verify()
         let current = try window()
-        guard CFEqual(current.node, before.node), current.focused else { throw Failure("Expected same focused AX window before action") }
+        guard CFEqual(current.node, before.node), !requireFocus || current.focused else {
+            throw Failure("Expected same AX window and required focus before action")
+        }
+    }
+    if command == "toolbar-logo" {
+        guard title == "OpenDesk · 提示词快捷栏", let targetPID = pid_t(args[4]), let birth = UInt64(args[5]) else {
+            throw Failure("Supply the prompt toolbar and the exact isolated target identity")
+        }
+        let target = try ProcessIdentity(targetPID)
+        let control = try before.control(pid: pid, role: kAXButtonRole, selector: "title:OpenDesk · 管理提示词与导入")
+        guard target.birthUs == birth, target.executable == args[6],
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID,
+              ax(control, kAXEnabledAttribute) as? Bool == true, let box = frame(control) else {
+            throw Failure("The leased target or enabled toolbar logo changed")
+        }
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(box.x + box.width / 2),
+                                              Float(box.y + box.height / 2), &hit) == .success,
+              let hit, owned(hit, pid), CFEqual(hit, control) else { throw Failure("Toolbar logo did not pass AX hit-test") }
+        try checkAction(requireFocus: false)
+        try check(AXUIElementPerformAction(control, kAXPressAction as CFString))
+        try emit(["axReturnedSuccess": true]); return
     }
     if command == "resize" {
         guard let w = Double(args[4]), let h = Double(args[5]), (320...2000).contains(w), (240...1600).contains(h) else {

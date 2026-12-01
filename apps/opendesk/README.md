@@ -71,6 +71,12 @@ The generic learning/API compatibility entry remains separate from this product
 package. It can reuse shared Runner behavior without receiving every OpenDesk
 official/commercial action.
 
+### 窗口恢复
+
+首次启动显示 Flow 运行工具栏。之后启动 OpenDesk 时，流程管理窗口、Flow 运行工具栏和脚本录制器分别恢复上次的打开状态。先关闭 Flow 运行工具栏再退出，下次启动会保持隐藏。需要时可从托盘或菜单栏选择「显示主窗口」。
+
+已安装小应用在其当前版本的主窗口成功显示后才加入恢复名单。手动关闭或隐藏主窗口会取消恢复。OpenDesk 启动时跳过仍在运行的小应用。安装或更新后的版本在用户首次打开前保持关闭。
+
 ## Ownership
 
 Source ownership, distribution payload and runtime materialization are separate
@@ -163,10 +169,9 @@ The target toolbar is conceptually:
 [OpenDesk] | [Run] [Stop] [current automation] [List] [Logs] | [Customize] [Help]
 ```
 
-`opendesk.marketplace` and `opendesk.upgrade` are reserved for future product
-stages and remain hidden until there is a real marketplace or Premium feature
-set. The macOS Apps submenu shows a disabled App Store entry below the install command.
-The store address is reserved in `configs/product.json` under `actions.marketplace.url`.
+App Marketplace appears first in the macOS Apps submenu when enabled with an
+HTTPS address in `actions.marketplace.url`. It opens that address in the
+default browser. The upgrade action is configured separately.
 Official actions remain independent of recipe execution state.
 
 Configuration is loaded from:
@@ -217,8 +222,9 @@ The macOS menu groups commands as follows.
 ----------------
 安装 Flow…
 小应用 >
-    安装小应用…
-    管理小应用…
+    应用市场
+    安装小应用
+    管理小应用
 ----------------
 系统权限
 设置 >
@@ -242,7 +248,7 @@ The macOS menu groups commands as follows.
 ```
 
 On macOS, the first four registered apps are pinned when the new menu is first
-loaded. New installs fill free slots. Apps › Manage Apps… is the only menu
+loaded. New installs fill free slots. Apps › Manage Apps is the only menu
 entry for the full list and opens even when the list is empty. Use the row
 icons to open, pin, unpin, or remove apps. You can open any app in the list
 when all four pin slots are full. The install result shows the direct menu

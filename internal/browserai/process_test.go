@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -492,6 +494,110 @@ func TestRealStdioAdapterCorrelatesRepliesStreamsAndToolAnswers(t *testing.T) {
 	}
 }
 
+func TestAppServerExitHelperProcess(t *testing.T) {
+	switch os.Args[len(os.Args)-1] {
+	case "final-reply":
+		scanner := bufio.NewScanner(os.Stdin)
+		var request struct{ ID json.RawMessage }
+		if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &request) != nil || len(request.ID) == 0 {
+			os.Exit(1)
+		}
+		fmt.Printf("{\"id\":%s,\"result\":{\"final\":true}}\n", request.ID)
+		fmt.Println("{\"method\":\"turn/completed\",\"params\":{\"final\":true}}")
+	case "inherited-stdout":
+		descendant := exec.Command(os.Args[0], "-test.run=^TestAppServerExitHelperProcess$", "--", "hold-stdout")
+		descendant.Stdout = os.Stdout
+		if err := descendant.Start(); err != nil {
+			os.Exit(1)
+		}
+	case "hold-stdout":
+		fmt.Println("{\"method\":\"ready\"}")
+		time.Sleep(15 * time.Second)
+	default:
+		return
+	}
+	os.Exit(0)
+}
+
+func launchExitHelper(t *testing.T, ctx context.Context, mode string) *appServer {
+	t.Helper()
+	file, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	workspace := t.TempDir()
+	agent, err := LaunchAppServerRPC(ctx, file, workspace, workspace, []string{"-test.run=^TestAppServerExitHelperProcess$", "--", mode}, "test/final")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(agent.Close)
+	return agent
+}
+
+func TestAppServerDrainsFinalFramesOnExit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	agent := launchExitHelper(t, ctx, "final-reply")
+	result, err := agent.Call(ctx, "test/final", nil)
+	if err != nil || string(result) != `{"final":true}` {
+		t.Fatalf("final RPC reply = %s, %v", result, err)
+	}
+	select {
+	case <-agent.Done():
+	case <-ctx.Done():
+		t.Fatal("transport stayed open after the child exited")
+	}
+	select {
+	case msg := <-agent.Messages():
+		if msg.Method != "turn/completed" || string(msg.Params) != `{"final":true}` {
+			t.Fatalf("unexpected final notification: %+v", msg)
+		}
+	default:
+		t.Fatal("transport closed before queuing the final notification")
+	}
+}
+
+func TestAppServerShutdownWithOpenStdout(t *testing.T) {
+	for _, mode := range []string{"hold-stdout", "inherited-stdout"} {
+		t.Run(mode, func(t *testing.T) {
+			if mode == "inherited-stdout" && runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+				t.Skip("owned process groups are supported on Darwin and Linux")
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			agent := launchExitHelper(t, ctx, mode)
+			select {
+			case msg := <-agent.Messages():
+				if msg.Method != "ready" {
+					t.Fatalf("unexpected readiness message: %+v", msg)
+				}
+			case <-time.After(4 * time.Second):
+				t.Fatal("child did not open stdout")
+			}
+			if mode == "hold-stdout" {
+				stopped := make(chan struct{})
+				go func() {
+					agent.CloseAndWait()
+					close(stopped)
+				}()
+				select {
+				case <-stopped:
+					if agent.cmd.ProcessState == nil || agent.cmd.ProcessState.Pid() != agent.cmd.Process.Pid {
+						t.Fatal("shutdown returned before the App Server child was reaped")
+					}
+				case <-time.After(4 * time.Second):
+					t.Fatal("App Server child was not reaped on shutdown")
+				}
+			}
+			select {
+			case <-agent.Done():
+			case <-time.After(4 * time.Second):
+				t.Fatal("transport remained open while a child held stdout")
+			}
+		})
+	}
+}
+
 func TestInstalledCodexProbe(t *testing.T) {
 	if os.Getenv("OPENDESK_TEST_REAL_CODEX") != "1" {
 		t.Skip("opt-in actual installed CLI probe; no model turn or login is performed")
@@ -671,7 +777,7 @@ func TestInstalledCodexAmbientMCPIsNotStarted(t *testing.T) {
 	if _, err = agent.Call(ctx, "initialize", map[string]any{"clientInfo": map[string]any{"name": "opendesk_browser_workflow_canary", "version": "16.0.0"}, "capabilities": map[string]any{"experimentalApi": true}}); err != nil {
 		t.Fatal(err)
 	}
-	if err = agent.write(map[string]any{"method": "initialized"}); err != nil {
+	if err = agent.NotifyInitialized(); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := agent.Call(ctx, "config/read", map[string]any{"includeLayers": false, "cwd": workspace})

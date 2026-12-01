@@ -22,8 +22,8 @@
       "url": "https://github.com/shopable-ai/opendesk#customize"
     },
     "marketplace": {
-      "visible": false,
-      "url": "https://github.com/shopable-ai/opendesk#marketplace"
+      "visible": true,
+      "url": "https://github.com/shopable-ai/opendesk/blob/master/docs/maintenance/opendesk-mini-apps.zh-CN.md"
     },
     "upgrade": {
       "visible": false,

@@ -185,6 +185,7 @@ func ReadFrame(r io.Reader) ([]byte,error) {
 	if n==0 || n>MaxBytes{return nil,ErrLimit}
 	body:=make([]byte,n)
 	_,err:=io.ReadFull(r,body)
+	if err==io.EOF{return nil,io.ErrUnexpectedEOF}
 	if err!=nil{return nil,err}
 	if _,err:=Decode(body);err!=nil{return nil,err}
 	return body,nil

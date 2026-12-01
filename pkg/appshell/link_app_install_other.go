@@ -7,6 +7,6 @@ import (
 	"errors"
 )
 
-func RunLinkAppInstaller(context.Context, map[string]string, string, func(context.Context, LinkAppInstallAction) LinkAppInstallState) error {
+func RunLinkAppInstaller(context.Context, map[string]string, string, <-chan LinkAppInstallAction, func(context.Context, LinkAppInstallAction) LinkAppInstallState) error {
 	return errors.New("linked app installer is unavailable on this platform")
 }

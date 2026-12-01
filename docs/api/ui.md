@@ -107,6 +107,10 @@ HTTP UI 还要求 server 已启用 UI、单次请求声明 `"capabilities":["ui"
 | --- | --- |
 | `FloatingWindow.id` | 当前实例的 execution 内窗口标识；不是操作系统窗口 ID。 |
 
+| 方法 | 用途 |
+| --- | --- |
+| `FloatingWindow.replaceButtons(buttons)` | macOS 原地替换已创建工具栏的整组按键。 |
+
 ## 公共状态与事件
 
 `WindowState` 主要包含：
@@ -1599,6 +1603,47 @@ show 后返回 `INVALID_STATE`；不存在返回 `NOT_FOUND`。
 
 ```js
 toolbar.removeButton('temporary');
+```
+
+## FloatingWindow.replaceButtons(buttons)
+
+在同一个 macOS 原生面板中按输入顺序原子替换整组 Button，可增加或减少数量。
+
+**签名**
+
+```ts
+replaceButtons(buttons: readonly { label: string; icon: IconSource; callback?: ButtonCallback }[]): Promise<string[]>
+```
+
+**参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| buttons | readonly ButtonReplacement[] | 是 | 有序、非空数组，遵循当前工具栏的数量、换行和图片体积限制。 |
+| label | string | 是 | 按钮的 tooltip 及 Accessibility name。 |
+| icon | IconSource | 是 | 使用 [addButton](#floatingwindowaddbuttonid-label-icon-callback) 的内置图标、图片或短文本。 |
+| callback | ButtonCallback | 否 | 由当前 execution 执行，遵循普通 Button 的 single-flight 规则。 |
+
+**返回值**
+
+原生替换完成后，Promise 返回按显示顺序排列的新按钮 ID。每次替换生成新 ID，可用于 `getButtonState`、`updateButton` 或 `onButtonClick`。
+
+**行为与错误**
+
+- 首次 show 成功后可对仍打开且只含 Button 的工具栏调用，包括已隐藏的工具栏。操作保留同一个原生面板、可见状态和层级，不激活窗口。调整尺寸时保持显式屏幕锚点，固定位置或手动移动后保持左上角。
+- 继承当前 execution 的 Custom UI 授权。API 接受类型化声明及本地回调，调用方不能指定原生事件目标 ID 或传入 HTML、CSS。
+- 已移除的按钮 ID 失效。替换进行中暂停按钮回调派发，已开始的回调仍可完成。
+- 非 macOS 或缺少实现的 driver 返回 `NOT_SUPPORTED`。首次显示之前、关闭后或含其他元素时返回 `INVALID_STATE`。重叠替换返回 `UI_BUSY`。非法声明返回 `INVALID_SPEC`，保留原按钮。
+
+**示例**
+
+在 macOS 已获 Custom UI 授权的 execution 内，对已经 show 的 toolbar 调用：
+
+```js
+const [help] = await toolbar.replaceButtons([
+  { label: '帮助', icon: { text: '帮助' }, callback: () => console.log('帮助') }
+]);
+console.log((await toolbar.getButtonState(help)).label);
 ```
 
 ## FloatingWindow.removeLabel(id)

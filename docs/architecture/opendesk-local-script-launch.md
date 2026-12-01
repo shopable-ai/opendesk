@@ -12,7 +12,7 @@
 | [Flow Runner](../../apps/opendesk/flow-runner/README.md) | 扫描一个 [Runnable Root](../../apps/opendesk/flow-runner.js) 和安装目录。产品菜单「安装 Flow…」和文件拖放走 [Flow 安装服务](../api/app-shell.md#opendesk-flow-文件入口)；[裸 JS 导入](../../pkg/flowinstall/local.go)按内容摘要安装副本，随后从 Runner 运行。归档的 `script-runner-v1` 没有接入产品。 | 适合 Runner 自有目录或已安装 Flow。没有任意原路径菜单收藏，且不支持以 App Mode 打开一个相邻资源完整的目录。 |
 | [Runtime 命令](../api/app-shell.md) | [CLI 分派](../../cmd/opendesk/main.go)支持 `-script <文件>`；[App Mode](../../cmd/opendesk/app_mode.go)通过 `-app <目录>` 校验 Manifest，然后按应用身份处理单实例并执行入口。显式参数不触发默认产品包的无参数启动。 | 两种执行都已具备，缺少保存引用和菜单派发。 |
 
-[快捷栏用法](../../examples/custom-ui/codex-prompt-shortcuts/INSTALL.zh-CN.md)描述的是整个外置目录。当前源码的 [Manifest](../../examples/custom-ui/codex-prompt-shortcuts/opendesk.app.json)与[入口](../../examples/custom-ui/codex-prompt-shortcuts/app-mode.js)明确声明开发身份、单实例和 `guardQuit` 要求；其他 JS 与界面资源由目录携带。macOS 既有 arm64 候选有构建、包结构及静态检查记录；旧内置菜单的实窗记录不覆盖外置目录。Windows 最小 App Mode 启动只有前次观察，未找到原始回执；可追溯的 Windows CI 窗口运行记录走的是普通脚本。当前快捷栏依赖的可信窗口仍限 macOS，详见验收表。
+[快捷栏用法](../../apps/codex-prompt-shortcuts/INSTALL.zh-CN.md)描述的是整个外置目录。当前源码的 [Manifest](../../apps/codex-prompt-shortcuts/opendesk.app.json)与[入口](../../apps/codex-prompt-shortcuts/app-mode.js)明确声明开发身份、单实例和 `guardQuit` 要求；其他 JS 与界面资源由目录携带。macOS 既有 arm64 候选有构建、包结构及静态检查记录；旧内置菜单的实窗记录不覆盖外置目录。Windows 最小 App Mode 启动只有前次观察，未找到原始回执；可追溯的 Windows CI 窗口运行记录走的是普通脚本。当前快捷栏依赖的可信窗口仍限 macOS，详见验收表。
 
 ## 要改的只有本地引用和菜单派发
 

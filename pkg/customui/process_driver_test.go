@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"opendesk/pkg/customui/toolbar"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -177,8 +178,8 @@ func TestValidateFileDropEventIsBoundedAndExtensionScoped(t *testing.T) {
 
 func TestProcessDriverResourceCountsAreScopedToSession(t *testing.T) {
 	driver := NewProcessDriver(ProcessDriverOptions{Platform: "darwin"})
-	driver.sinks["app-session/main"] = nil
-	driver.sinks["recorder-session/recording-console"] = nil
+	driver.sinks["app-session/main"] = &processWindow{}
+	driver.sinks["recorder-session/recording-console"] = &processWindow{}
 
 	if counts := driver.ResourceCountsForSession("app-session"); counts.Sinks != 1 {
 		t.Fatalf("app session counts = %#v", counts)
@@ -389,10 +390,439 @@ func newHelperProcessDriver() *ProcessDriver {
 	})
 }
 
+func TestProcessDriverConcealsAfterMissingShowResponse(t *testing.T) {
+	driver := newFailureProcessDriver("drop-show-response")
+	t.Cleanup(func() { _ = driver.Close() })
+	session, err := NewSession("show-recovery", t.TempDir(), driver, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	window, err := session.Create(context.Background(), testWindowSpec("panel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := window.Show(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Show() = %v, want a missing native acknowledgment", err)
+	}
+	ctx, cancelHide := context.WithTimeout(context.Background(), time.Second)
+	defer cancelHide()
+	state, err := window.Hide(ctx)
+	if err != nil || state.Visible || state.OnScreen || state.Revision != 3 {
+		t.Fatalf("Hide after delivered show = %#v, %v", state, err)
+	}
+	expired, expire := context.WithCancel(context.Background())
+	expire()
+	if _, err := window.Show(expired); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expired Show() = %v, want cancellation before dispatch", err)
+	}
+	state, err = window.State(ctx)
+	if err != nil || state.Visible || state.OnScreen || state.Revision != 3 {
+		t.Fatalf("expired show altered hidden native state: %#v, %v", state, err)
+	}
+}
+
+func TestProcessDriverClosesDeliveredCreateWithMissingResponse(t *testing.T) {
+	driver := newFailureProcessDriver("drop-create-response")
+	t.Cleanup(func() { _ = driver.Close() })
+	ctx := context.Background()
+	session, err := NewSession("create-recovery", t.TempDir(), driver, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Create(ctx, testWindowSpec("warmup")); err != nil {
+		t.Fatal(err)
+	}
+	spec := testWindowSpec("panel")
+	createCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	if window, err := session.Create(createCtx, spec); window != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Create() = %v, %v, want timed-out create with confirmed cleanup", window, err)
+	}
+	if _, exists := session.Window(spec.ID); exists || driver.ResourceCounts().Sinks != 1 {
+		t.Fatalf("create cleanup retained registry or sink: %#v", driver.ResourceCounts())
+	}
+	if _, err := session.Create(ctx, spec); err != nil {
+		t.Fatalf("recreate after confirmed native close: %v", err)
+	}
+}
+
+func TestProcessDriverTrustedSendTimeoutReleasesWindow(t *testing.T) {
+	driver := NewProcessDriver(ProcessDriverOptions{
+		Platform: "darwin", StartupTimeout: 2 * time.Second,
+		Command: func(string) *exec.Cmd {
+			command := exec.Command(os.Args[0], "-test.run=TestProcessDriverHelper")
+			command.Env = append(os.Environ(), "GO_WANT_CUSTOM_UI_HELPER=1", "CUSTOM_UI_HELPER_MODE=drop-post-message-response")
+			return command
+		},
+	})
+	t.Cleanup(func() { _ = driver.Close() })
+	ctx := context.Background()
+	session, err := NewSession("manager-recovery", t.TempDir(), driver, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := testWindowSpec("manager")
+	spec.Content = ContentSpec{}
+	spec.Controls = nil
+	spec.Trusted = &TrustedContent{HTML: "<!doctype html><title>Fixture</title>"}
+	window, err := session.Create(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sendCtx, cancelSend := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancelSend()
+	if err := window.PostMessage(sendCtx, json.RawMessage("{}")); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("PostMessage() = %v, want a missing native acknowledgment", err)
+	}
+	refreshCtx, cancelRefresh := context.WithTimeout(ctx, time.Second)
+	defer cancelRefresh()
+	if err := window.PostMessage(refreshCtx, json.RawMessage("{}")); err != nil {
+		t.Fatalf("same-window refresh: %v", err)
+	}
+	state, err := window.State(refreshCtx)
+	if err != nil || state.NativeWindowID != 99 || state.Revision != 3 {
+		t.Fatalf("original window after two delivered messages = %#v, %v", state, err)
+	}
+}
+
+func TestProcessDriverOrderedCreateRejectionPreservesOtherWindows(t *testing.T) {
+	driver := newFailureProcessDriver("reject-registered-create")
+	t.Cleanup(func() { _ = driver.Close() })
+	events := make(chan Event, 1)
+	session, _ := NewSession("create-rejection", t.TempDir(), driver, func(event Event) { events <- event })
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	other, err := session.Create(ctx, testWindowSpec("other"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := testWindowSpec("panel")
+	if window, err := session.Create(ctx, spec); window != nil || err == nil || !strings.Contains(err.Error(), "document rejected") {
+		t.Fatalf("Create() = %v, %v", window, err)
+	}
+	select {
+	case event := <-events:
+		if event.Type != "close" || event.WindowID != spec.ID {
+			t.Fatalf("unexpected terminal event: %#v", event)
+		}
+	default:
+		t.Fatal("registered create failed before terminal close")
+	}
+	if _, exists := session.Window(spec.ID); exists || driver.ResourceCounts().Sinks != 1 {
+		t.Fatalf("create rejection retained registry or sink: %#v", driver.ResourceCounts())
+	}
+	if _, err := session.Create(ctx, spec); err != nil {
+		t.Fatalf("same-ID retry: %v", err)
+	}
+	if state, err := other.State(ctx); err != nil || state.NativeWindowID == 0 {
+		t.Fatalf("other window after rejection: %#v, %v", state, err)
+	}
+}
+
+func TestProcessDriverQueuedDeadlineAndSameWindowRecovery(t *testing.T) {
+	driver := newFailureProcessDriver("drop-set-bounds-response")
+	t.Cleanup(func() { _ = driver.Close() })
+	events := make(chan Event, 1)
+	session, _ := NewSession("bounds-recovery", t.TempDir(), driver, func(event Event) { events <- event })
+	window, err := session.Create(context.Background(), testWindowSpec("panel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	moveCtx, cancelMove := context.WithCancel(context.Background())
+	defer cancelMove()
+	moveDone := make(chan error, 1)
+	go func() {
+		_, err := window.SetBounds(moveCtx, Bounds{X: 12, Y: 24, Width: 60, Height: 160})
+		moveDone <- err
+	}()
+	select {
+	case <-events:
+	case <-time.After(2 * time.Second):
+		t.Fatal("host did not apply the original move")
+	}
+	queuedClose := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+		defer cancel()
+		_, err := window.Close(ctx)
+		queuedClose <- err
+	}()
+	select {
+	case err := <-queuedClose:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("queued close returned %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("queued close remained blocked on the missing move response")
+	}
+	cancelMove()
+	if err := <-moveDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("move returned %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	state, err := window.State(ctx)
+	if err != nil || state.NativeWindowID != 99 || state.Bounds.X != 12 || state.Revision != 2 {
+		t.Fatalf("same window state following the expired close: %#v, %v", state, err)
+	}
+	if state, err := window.Hide(ctx); err != nil || state.Revision != 3 {
+		t.Fatalf("same window hide: %#v, %v", state, err)
+	}
+	if state, err := window.Close(ctx); err != nil || state.Status != StatusClosed {
+		t.Fatalf("same window close: %#v, %v", state, err)
+	}
+}
+
+func TestProcessDriverStuckPipeWaitsForHostExit(t *testing.T) {
+	driver := newFailureProcessDriver("stop-reading-after-state")
+	t.Cleanup(func() { _ = driver.Close() })
+	session, _ := NewSession("stuck-pipe", t.TempDir(), driver, nil)
+	window, err := session.Create(context.Background(), testWindowSpec("panel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCtx, cancelWrite := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancelWrite()
+	writeDone := make(chan error, 1)
+	go func() {
+		writeDone <- driver.call(writeCtx, session.ID(), window.ID(), "writeFixture", strings.Repeat("x", 2<<20), nil)
+	}()
+	waitForBlockedPipeRequest(t, driver, writeCtx)
+	queuedCtx, cancelQueued := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancelQueued()
+	if _, err := window.State(queuedCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("transport-queued state returned %v", err)
+	}
+	select {
+	case err := <-writeDone:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("stuck write returned %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("stuck write did not finish")
+	}
+	select {
+	case <-driver.HostExit():
+	default:
+		t.Fatal("write returned without observed host exit")
+	}
+	if state, err := window.Close(context.Background()); err != nil || state.Status != StatusClosed {
+		t.Fatalf("retirement after exit: %#v, %v", state, err)
+	}
+	if counts := driver.ResourceCounts(); counts != (DriverResourceCounts{}) {
+		t.Fatalf("host resources after retirement: %#v", counts)
+	}
+}
+
+func waitForBlockedPipeRequest(t *testing.T, driver *ProcessDriver, ctx context.Context) {
+	t.Helper()
+	// A pending call has taken the pipe gate and published its request. The
+	// helper has stopped reading and the frame exceeds the pipe's capacity.
+	for {
+		driver.mu.RLock()
+		pending := len(driver.pending)
+		driver.mu.RUnlock()
+		if pending == 1 {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("large frame never entered the pipe write")
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
+func TestProcessDriverShutdownBypassesStuckPipe(t *testing.T) {
+	driver := newFailureProcessDriver("stop-reading-after-state")
+	driver.opts.ShutdownTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { _ = driver.Close() })
+	session, _ := NewSession("shutdown-stuck-pipe", t.TempDir(), driver, nil)
+	window, err := session.Create(context.Background(), testWindowSpec("panel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	writeDone := make(chan error, 1)
+	go func() {
+		writeDone <- driver.call(writeCtx, session.ID(), window.ID(), "writeFixture", strings.Repeat("x", 2<<20), nil)
+	}()
+	waitForBlockedPipeRequest(t, driver, writeCtx)
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- driver.Close() }()
+	select {
+	case err := <-shutdownDone:
+		if err != nil || !driver.hostExited() {
+			t.Fatalf("shutdown did not prove exit: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("shutdown waited on the blocked writer")
+	}
+	select {
+	case err := <-writeDone:
+		if err == nil || writeCtx.Err() != nil {
+			t.Fatalf("write did not fail because of host termination: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("terminated host did not unblock the pipe write")
+	}
+}
+
+func TestProcessDriverToolbarIDRequiresTerminalCloseEvidence(t *testing.T) {
+	driver := newFailureProcessDriver("toolbar-close-evidence")
+	driver.opts.Platform = "darwin"
+	t.Cleanup(func() { _ = driver.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	session, _ := NewSession("toolbar-retirement", t.TempDir(), driver, nil)
+	spec := WindowSpec{ID: "main", Kind: "floating", AppOwned: true, AppCloseBehavior: "hide", Bounds: Bounds{Width: 60, Height: 160},
+		Toolbar: &toolbar.ToolbarSpec{SchemaVersion: toolbar.SchemaVersion, Revision: 1, Orientation: toolbar.OrientationVertical,
+			Items: []toolbar.ToolbarItemSpec{toolbar.ButtonItem(toolbar.ButtonSpec{ID: "button", Label: "Button", Text: "1", State: toolbar.ButtonState{Revision: 1}})}},
+	}
+	window, err := session.Create(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, observation := range []string{"WindowServer unavailable", "bare NOT_FOUND", "ACK without terminal event"} {
+		if _, err := window.Close(ctx); err == nil {
+			t.Fatalf("%s acknowledged close", observation)
+		}
+		if _, err := session.Create(ctx, spec); err == nil || driver.ResourceCounts().Sinks != 1 {
+			t.Fatalf("%s released the toolbar ID or event sink", observation)
+		}
+		select {
+		case <-window.WaitClosed():
+			t.Fatalf("%s published terminal close", observation)
+		default:
+		}
+	}
+	if _, err := window.Close(ctx); err != nil {
+		t.Fatalf("close with readable enumeration: %v", err)
+	}
+	if _, err := session.Create(ctx, spec); err != nil {
+		t.Fatalf("recreate after terminal evidence: %v", err)
+	}
+}
+
+func TestProcessDriverDelayedToolbarCreateRejectionReleasesID(t *testing.T) {
+	driver := newFailureProcessDriver("delay-toolbar-create-rejection")
+	driver.opts.Platform = "darwin"
+	t.Cleanup(func() { _ = driver.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	session, err := NewSession("toolbar-rejection", t.TempDir(), driver, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := session.Create(ctx, testWindowSpec("other"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := WindowSpec{ID: "main", Kind: "floating", AppOwned: true, AppCloseBehavior: "hide", Bounds: Bounds{Width: 60, Height: 160},
+		Toolbar: &toolbar.ToolbarSpec{SchemaVersion: toolbar.SchemaVersion, Revision: 1, Orientation: toolbar.OrientationVertical,
+			Items: []toolbar.ToolbarItemSpec{toolbar.ButtonItem(toolbar.ButtonSpec{ID: "button", Label: "Button", Text: "1", State: toolbar.ButtonState{Revision: 1}})}},
+	}
+	createCtx, cancelCreate := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancelCreate()
+	window, err := session.Create(createCtx, spec)
+	if window == nil || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "creation cleanup failed") {
+		t.Fatalf("Create() = %v, %v, want timed-out create still owned after bare NOT_FOUND", window, err)
+	}
+	var uiErr *Error
+	if _, err := session.Create(ctx, spec); !errors.As(err, &uiErr) || uiErr.Code != CodeDuplicateID {
+		t.Fatalf("Create() before explicit rejection = %v, want duplicate ID", err)
+	}
+	// The helper sends the outstanding create rejection before answering this
+	// state request, so the driver has consumed it when State returns.
+	otherState, err := other.State(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, err := window.Close(ctx); err != nil || state.Status != StatusClosed || !state.CreateRejected {
+		t.Fatalf("Close after explicit create rejection = %#v, %v", state, err)
+	}
+	if _, exists := session.Window(spec.ID); exists || driver.ResourceCounts().Sinks != 1 {
+		t.Fatalf("rejected create retained registry or sink: %#v", driver.ResourceCounts())
+	}
+	replacement, err := session.Create(ctx, spec)
+	if err != nil {
+		t.Fatalf("same-ID retry: %v", err)
+	}
+	if state, err := replacement.State(ctx); err != nil || state.HostPID == 0 || state.HostPID != otherState.HostPID || driver.hostExited() {
+		t.Fatalf("replacement did not use the original live host: %#v, %v", state, err)
+	}
+	if _, err := replacement.Close(ctx); !errors.As(err, &uiErr) || uiErr.Code != CodeNotFound || driver.ResourceCounts().Sinks != 2 {
+		t.Fatalf("earlier rejection released the registered replacement: %v, %#v", err, driver.ResourceCounts())
+	}
+}
+
+func TestProcessDriverToolbarCreateCanceledBeforeDispatch(t *testing.T) {
+	driver := newFailureProcessDriver("toolbar-close-evidence")
+	driver.opts.Platform = "darwin"
+	t.Cleanup(func() { _ = driver.Close() })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	session, err := NewSession("toolbar-cancel-before-dispatch", t.TempDir(), driver, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.ensureStarted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	spec := WindowSpec{ID: "main", Kind: "floating", AppOwned: true, AppCloseBehavior: "hide", Bounds: Bounds{Width: 60, Height: 160},
+		Toolbar: &toolbar.ToolbarSpec{SchemaVersion: toolbar.SchemaVersion, Revision: 1, Orientation: toolbar.OrientationVertical,
+			Items: []toolbar.ToolbarItemSpec{toolbar.ButtonItem(toolbar.ButtonSpec{ID: "button", Label: "Button", Text: "1", State: toolbar.ButtonState{Revision: 1}})}},
+	}
+	createCtx, cancelCreate := context.WithCancel(ctx)
+	cancelCreate()
+	window, err := session.Create(createCtx, spec)
+	var uiErr *Error
+	if window != nil || !errors.As(err, &uiErr) || uiErr.Code != CodeCanceled || !uiErr.CreateNotRegistered {
+		t.Fatalf("Create with canceled context = %v, %#v, want canceled before registration", window, err)
+	}
+	if _, exists := session.Window(spec.ID); exists || driver.ResourceCounts().Sinks != 0 {
+		t.Fatalf("canceled create retained registry or sink: %#v", driver.ResourceCounts())
+	}
+	if _, err := session.Create(ctx, spec); err != nil {
+		t.Fatalf("same-ID retry in the running host: %v", err)
+	}
+}
+
+func TestMacHostToolbarCloseAndCreateRejectionShareTerminalOrdering(t *testing.T) {
+	data, err := os.ReadFile("machost/native_darwin.m")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(data)
+	_, finalizer, _ := strings.Cut(source, "static BOOL CDTryFinalizeClosedWindow(")
+	finalizer, _, _ = strings.Cut(finalizer, "static void CDFinalizeClosedWindow(")
+	proof := strings.Index(finalizer, "!CDWindowServerConfirmsOffscreen(controller.nativeWindowID)) return NO;")
+	event := strings.Index(finalizer, "[controller emitType:@\"close\"")
+	registry := strings.Index(finalizer, "[CDWindows removeObjectForKey:key];")
+	rejection := strings.Index(finalizer, "CDFail(controller.createRequestID,")
+	if proof < 0 || event <= proof || registry <= event || rejection <= registry {
+		t.Fatal("toolbar retirement must prove absence before emitting close, removing its ID, or rejecting an owned create")
+	}
+	for _, name := range []string{"CDRespondWhenClosed", "CDRespondWhenSessionClosed"} {
+		_, reply, _ := strings.Cut(source, "static void "+name+"(")
+		reply, _, _ = strings.Cut(reply, "static void ")
+		if !strings.Contains(reply, "CDTryFinalizeClosedWindow(controller)") || !strings.Contains(reply, "CDRespond(requestID,") {
+			t.Fatalf("%s does not use terminal close confirmation", name)
+		}
+	}
+}
+
 func helperUIHost() {
 	encoder := json.NewEncoder(os.Stdout)
 	_ = encoder.Encode(protocolFrame{Version: ProtocolVersion, Kind: protocolKindHello})
 	states := map[string]WindowState{}
+	mode := os.Getenv("CUSTOM_UI_HELPER_MODE")
+	droppedCreate, droppedPostMessage := false, false
+	var delayedCreateRejection *protocolFrame
+	closeAttempts := 0
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		var request protocolFrame
@@ -404,16 +834,61 @@ func helperUIHost() {
 		state := states[key]
 		switch request.Operation {
 		case "create":
+			if _, exists := states[key]; exists {
+				response.OK = false
+				response.Error = &protocolError{Code: CodeDuplicateID, Operation: "create", Message: "helper window already exists"}
+				break
+			}
 			var spec WindowSpec
 			_ = json.Unmarshal(request.Payload, &spec)
+			if mode == "delay-toolbar-create-rejection" && spec.Toolbar != nil && !droppedCreate {
+				droppedCreate = true
+				response.OK = false
+				response.Error = &protocolError{Code: CodeInvalidSpec, Operation: "create", WindowID: request.WindowID, Message: "native toolbar declaration is invalid"}
+				delayedCreateRejection = &response
+				continue
+			}
 			state = WindowState{ID: request.WindowID, SessionID: request.SessionID, Status: StatusHidden, Bounds: spec.Bounds, HostPID: os.Getpid(), NativeWindowID: 99, Revision: 1}
 			states[key] = state
+			if mode == "reject-registered-create" && request.WindowID == "panel" && !droppedCreate {
+				droppedCreate = true
+				delete(states, key)
+				_ = encoder.Encode(protocolFrame{Version: ProtocolVersion, Kind: protocolKindEvent, Event: &Event{
+					SessionID: request.SessionID, WindowID: request.WindowID, Type: "close", Sequence: 1,
+				}})
+				response.OK = false
+				response.Error = &protocolError{Code: CodeDriverFailure, Operation: "create", Message: "document rejected"}
+				break
+			}
+			if mode == "drop-create-response" && request.WindowID == "panel" && !droppedCreate {
+				droppedCreate = true
+				continue
+			}
 			response.Result, _ = json.Marshal(state)
 		case "getState":
+			if delayedCreateRejection != nil && request.WindowID == "other" {
+				_ = encoder.Encode(delayedCreateRejection)
+				delayedCreateRejection = nil
+			}
 			response.Result, _ = json.Marshal(state)
+			if mode == "stop-reading-after-state" {
+				_ = encoder.Encode(response)
+				time.Sleep(time.Minute)
+				return
+			}
+		case "postMessage":
+			state.Revision++
+			states[key] = state
+			if mode == "drop-post-message-response" && !droppedPostMessage {
+				droppedPostMessage = true
+				continue
+			}
 		case "show":
 			state.Status, state.Visible, state.Revision = StatusVisible, true, state.Revision+1
 			states[key] = state
+			if mode == "drop-show-response" {
+				continue
+			}
 			response.Result, _ = json.Marshal(state)
 			_ = encoder.Encode(response)
 			_ = encoder.Encode(protocolFrame{Version: ProtocolVersion, Kind: protocolKindEvent, Event: &Event{
@@ -428,6 +903,12 @@ func helperUIHost() {
 			_ = json.Unmarshal(request.Payload, &state.Bounds)
 			state.Revision++
 			states[key] = state
+			if mode == "drop-set-bounds-response" {
+				_ = encoder.Encode(protocolFrame{Version: ProtocolVersion, Kind: protocolKindEvent, Event: &Event{
+					SessionID: request.SessionID, WindowID: request.WindowID, Type: "move", Sequence: 1, Bounds: &state.Bounds,
+				}})
+				continue
+			}
 			response.Result, _ = json.Marshal(state)
 		case "setAlwaysOnTop":
 			var payload map[string]bool
@@ -455,8 +936,34 @@ func helperUIHost() {
 			}
 			response.Result, _ = json.Marshal(control)
 		case "close":
+			if mode == "delay-toolbar-create-rejection" {
+				response.OK = false
+				response.Error = &protocolError{Code: CodeNotFound, Operation: "close", WindowID: request.WindowID, Message: "window was not found"}
+				break
+			}
 			state.Status, state.Visible, state.Revision = StatusClosed, false, state.Revision+1
-			states[key] = state
+			if mode == "toolbar-close-evidence" {
+				closeAttempts++
+				switch closeAttempts {
+				case 1:
+					response.OK = false
+					response.Error = &protocolError{Code: CodeDriverFailure, Message: "WindowServer unavailable"}
+					break
+				case 2:
+					response.OK = false
+					response.Error = &protocolError{Code: CodeNotFound, Message: "window was not found"}
+				case 3:
+					response.Result, _ = json.Marshal(state)
+				default:
+					delete(states, key)
+					_ = encoder.Encode(protocolFrame{Version: ProtocolVersion, Kind: protocolKindEvent, Event: &Event{
+						SessionID: request.SessionID, WindowID: request.WindowID, Type: "close", Sequence: 1,
+					}})
+					response.Result, _ = json.Marshal(state)
+				}
+				break
+			}
+			delete(states, key)
 			response.Result, _ = json.Marshal(state)
 		case "closeSession":
 			response.Result = []byte(`[]`)

@@ -122,6 +122,10 @@
           await beforeProductSurface('about-window');
           await about.open(source);
           return true;
+        case 'opendesk.marketplace':
+          if (source !== 'tray-menu' || !officialShell || typeof officialShell.activate !== 'function') return false;
+          await officialShell.activate(event.id);
+          return true;
         default: {
           if (developerTools
             && typeof developerTools.activate === 'function'

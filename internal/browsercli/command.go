@@ -2,6 +2,8 @@ package browsercli
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,9 +18,38 @@ import (
 
 	"opendesk/internal/browserai"
 	"opendesk/internal/browserbridge"
+	"opendesk/internal/localagent"
 )
 
 func IsCommand(args []string) bool {return len(args)>0 && args[0]=="browser"}
+
+func readLocalAgentCommandFile(filename, reviewedSHA256 string) ([]byte, error) {
+	if digest, err := hex.DecodeString(reviewedSHA256); err != nil || len(digest) != sha256.Size {
+		return nil, errors.New("E_LOCAL_AGENT_COMMAND_SHA256: provide the SHA-256 of the reviewed command bytes")
+	}
+	info, err := os.Stat(filename)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > localagent.MaxRequestBytes {
+		return nil, errors.New("E_LOCAL_AGENT_COMMAND_FILE")
+	}
+	file, err := os.Open(filename)
+	if err != nil {
+		return nil, errors.New("E_LOCAL_AGENT_COMMAND_FILE")
+	}
+	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return nil, errors.New("E_LOCAL_AGENT_COMMAND_FILE")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, localagent.MaxRequestBytes+1))
+	if err != nil || len(data) == 0 || len(data) > localagent.MaxRequestBytes {
+		return nil, errors.New("E_LOCAL_AGENT_COMMAND_FILE")
+	}
+	digest := sha256.Sum256(data)
+	if !strings.EqualFold(hex.EncodeToString(digest[:]), reviewedSHA256) {
+		return nil, errors.New("E_LOCAL_AGENT_COMMAND_SHA256: command bytes differ from the reviewed file")
+	}
+	return data, nil
+}
 func writeJSON(w io.Writer,v any) {
 	encoder:=json.NewEncoder(w)
 	encoder.SetIndent("","  ")
@@ -125,6 +156,7 @@ func doCall(method string, opts map[string]string, timeout time.Duration) (json.
 func Execute(args []string,stdout,stderr io.Writer) int {
 	if len(args)>2 && args[0]=="browser" && args[1]=="--connection" {
 		if len(args)<4{return exitError(stderr,browserbridge.ErrSchema)}
+		if len(args)>4 && args[3]=="workspace" && args[4]=="local-agent-status" {return exitError(stderr,browserbridge.ErrSchema)}
 		previous,set:=os.LookupEnv(browserbridge.ConnectionEnvironment)
 		if err:=os.Setenv(browserbridge.ConnectionEnvironment,args[2]);err!=nil{return exitError(stderr,err)}
 		defer func(){if set{_ = os.Setenv(browserbridge.ConnectionEnvironment,previous)}else{_ = os.Unsetenv(browserbridge.ConnectionEnvironment)}}()
@@ -163,13 +195,18 @@ func Execute(args []string,stdout,stderr io.Writer) int {
 				"opendesk browser workspace add --path /absolute/existing/directory --access read-only",
 				"opendesk browser workspace list",
 				"opendesk browser workspace revoke --workspace-id <workspace-id>",
-			},"note":"Grant an explicit existing directory from this trusted local CLI. Native requests cannot add grants. The extension receives opaque IDs, not local paths."})
+				"opendesk browser --connection <id> workspace local-agent-authorize --workspace-id <id> --conversation-id <uuid> --return-mode <none|summary|full> [--command-file /reviewed/task.json --command-sha256 <reviewed-file-sha256> [--auto-repair one]]",
+				"opendesk browser --connection <id> workspace local-agent-revoke --workspace-id <id> --conversation-id <uuid>",
+				localAgentStatusUsage,
+			},"note":"Grant an existing directory with workspace add. Review the exact ChatGPT command JSON and pass the file with the SHA-256 of those reviewed bytes. Add --auto-repair one to authorize one new prompt after the original conversation confirms the result. The repair uses the same thread and workspace with the same disclosure ceiling. Other turns require fresh command review. The extension receives only opaque workspace IDs."})
 			return 0
 		}
 		action,fields:=rest[0],rest[1:]
 		var result map[string]any
 		var err error
 		switch action {
+		case "local-agent-status":
+			return runLocalAgentStatus(fields, stdout, stderr)
 		case "list":
 			if len(fields)!=0{return exitError(stderr,browserbridge.ErrSchema)}
 			result,err=browserbridge.WorkspaceList()
@@ -181,8 +218,32 @@ func Execute(args []string,stdout,stderr io.Writer) int {
 			opts,parseErr:=parseOptions(fields,map[string]bool{"--workspace-id":true})
 			if parseErr!=nil{return exitError(stderr,parseErr)}
 			result,err=browserbridge.WorkspaceRevoke(opts["--workspace-id"])
+		case "local-agent-authorize", "local-agent-revoke":
+			allowed:=map[string]bool{"--workspace-id":true,"--conversation-id":true}
+			if action=="local-agent-authorize" {allowed["--return-mode"]=true;allowed["--command-file"]=true;allowed["--command-sha256"]=true;allowed["--auto-repair"]=true}
+			opts,parseErr:=parseOptions(fields,allowed)
+			if parseErr!=nil{return exitError(stderr,parseErr)}
+			if action=="local-agent-authorize" {
+				var command []byte
+				filename, hasFile := opts["--command-file"]
+				reviewedSHA256, hasDigest := opts["--command-sha256"]
+				repair, allowOneRepair := opts["--auto-repair"]
+				if allowOneRepair && (repair != "one" || !hasFile || !hasDigest) {
+					return exitError(stderr, errors.New("E_LOCAL_AGENT_AUTO_REPAIR: --auto-repair one requires an exact reviewed command"))
+				}
+				if hasFile != hasDigest {
+					return exitError(stderr, errors.New("E_LOCAL_AGENT_COMMAND_SHA256: command file and reviewed SHA-256 are required together"))
+				}
+				if hasFile {
+					command, err = readLocalAgentCommandFile(filename, reviewedSHA256)
+					if err != nil { return exitError(stderr, err) }
+				}
+				result,err=browserbridge.LocalAgentAuthorize("",opts["--workspace-id"],opts["--conversation-id"],opts["--return-mode"],command,allowOneRepair)
+			} else {
+				result,err=browserbridge.LocalAgentRevoke("",opts["--workspace-id"],opts["--conversation-id"])
+			}
 		default:
-			return exitError(stderr,errors.New("E_CAPABILITY: workspace [add|list|revoke|help]"))
+			return exitError(stderr,errors.New("E_CAPABILITY: workspace [add|list|revoke|local-agent-authorize|local-agent-revoke|local-agent-status|help]"))
 		}
 		if err!=nil{return exitError(stderr,err)}
 		writeJSON(stdout,result);return 0
@@ -275,7 +336,9 @@ func Execute(args []string,stdout,stderr io.Writer) int {
 		if len(rest)!=0{return exitError(stderr,browserbridge.ErrSchema)}
 		local:=browserbridge.Doctor()
 		result:=map[string]any{"local":local,"connected":false}
-		if local["installed"]==true && local["socketExists"]==true{
+		// A scoped Chrome process owns its own socket. The installation's
+		// legacy socket can be absent while the scoped connection is ready.
+		if local["installed"]==true{
 			reply,err:=doCall("bridge.status",map[string]string{},3*time.Second)
 			if err==nil{
 				var resp map[string]json.RawMessage

@@ -3,6 +3,7 @@ package linkapp
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -100,6 +101,10 @@ func downloadSource(ctx context.Context, client *http.Client, u *url.URL, dst io
 // stageArchive snapshots either kind of source before extracting it. Confirming
 // never reads from the source again, and no package files are executed here.
 func stageArchive(ctx context.Context, client *http.Client, source, staging string) (finalSource, packageRoot string, err error) {
+	return stageArchiveWithRelease(ctx, client, source, staging, nil)
+}
+
+func stageArchiveWithRelease(ctx context.Context, client *http.Client, source, staging string, release *MarketplaceRelease) (finalSource, packageRoot string, err error) {
 	final, u, err := parseAppSource(source)
 	if err != nil {
 		return "", "", err
@@ -114,7 +119,18 @@ func stageArchive(ctx context.Context, client *http.Client, source, staging stri
 	defer spool.Close()
 
 	var size int64
-	if u == nil {
+	if release != nil {
+		if u == nil {
+			return "", "", ErrInvalidSource
+		}
+		fetch := *client
+		fetch.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		digest := sha256.New()
+		size, err = fetchArchive(ctx, &fetch, u, io.MultiWriter(spool, digest))
+		if err == nil && (size != release.Size || [sha256.Size]byte(digest.Sum(nil)) != release.SHA256) {
+			return "", "", ErrMarketplaceMismatch
+		}
+	} else if u == nil {
 		size, err = copyLocalArchive(ctx, final, spool)
 	} else {
 		final, size, err = downloadSource(ctx, client, u, spool)
