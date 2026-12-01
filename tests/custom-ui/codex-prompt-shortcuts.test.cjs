@@ -159,7 +159,7 @@ async function harness(initial = library(), follow = true, mode, shared, executi
       return panel.getButtonState(id);
     };
     panel.getButtonState = async id => ({ id, revision: 1, label: buttons.get(id).label,
-      disabled: buttons.get(id).disabled, active: buttons.get(id).active, icon: clone(buttons.get(id).icon) });
+      disabled: buttons.get(id).disabled, active: buttons.get(id).active, badge: buttons.get(id).badge??'', icon: clone(buttons.get(id).icon) });
     panel.click = async id => {
       const button = buttons.get(id); assert.ok(button);
       if (!button.disabled) await button.callback();
@@ -347,6 +347,15 @@ async function harness(initial = library(), follow = true, mode, shared, executi
     invalidateFollowTarget: () => invalidateFollowTarget('controlled-test-switch')
   };`);
   if(sessionOptions.menuCommand)context.Command={run:(command,args,options)=>hooks.command(command,clone(args),clone(options))};
+  if(sessionOptions.voiceTransport){
+    files.set('/virtual/scripts/voice-buffer-client.js',fs.readFileSync(path.join(path.dirname(toolPath),'voice-buffer-client.js'),'utf8'));
+    files.set(root+'/.voice-buffer-credential.json','synthetic fixture only');
+    context.System.getEnv=()=>'/virtual/home';
+    context.System.getExecutablePath=()=>'/virtual/opendesk';
+    context.AbortController=AbortController;
+    context.Command={getCapabilities:()=>({enabled:true,supported:true}),
+      run:(command,args,options)=>sessionOptions.voiceTransport(command,Array.from(args),options)};
+  }
   vm.runInNewContext(instrumented, context, {filename: toolPath, timeout: 2000});
   const api = await context.OpenDeskPromptShortcuts.createSession({scriptDir:context.Execution.scriptDir,...sessionOptions});
   return { api, calls, hooks, env, executionEnv:context.Execution.env, panels, files, file, lock, leases, directories, timers, timerDelays,events,watchers,
@@ -6041,4 +6050,78 @@ test('menu follow: a target change during native button replacement keeps the fi
   await current.callback();
   assert.ok(h.calls.logs.slice(logCount).some(line => line.startsWith('PROMPT_SHORTCUT_INPUT_TIMING=') &&
     line.includes('"phase":"click"')));
+});
+
+test('R2 native App Mode projects one independent voice action without consuming prompt slots',async t=>{
+  let state={sessionId:'11111111-1111-4111-8111-111111111111',revision:1,count:0,enabled:true,warning:null};
+  const ref='a'.repeat(32),requests=[];
+  const instance={packageId:'com.opendesk.voice-input-receiver',generation:ref,ref,
+    libraryPath:'/virtual/home/Library/Application Support/com.opendesk.voice-input-receiver',
+    packagePath:'/virtual/receiver',operations:[
+      {name:'voiceBuffer.status',version:1,scopes:['metadata.read']},
+      {name:'voiceBuffer.copy',version:1,scopes:['content.read']}]};
+  const transport=async(executable,args,options)=>{
+    assert.equal(executable,'/virtual/opendesk');
+    assert.equal(options.timeout,2000);assert.equal(options.emitOutput,false);
+    requests.push(args);
+    const op=args[4];
+    if(args[2]==='call'){
+      assert.equal(args[3],ref);
+      assert.ok(args.includes('/virtual/receiver'));
+      assert.ok(args.some(x=>x.endsWith('/.voice-buffer-credential.json')));
+    }
+    const result=args[2]==='list'?[instance]:op==='voiceBuffer.status'?state:
+      {sessionId:state.sessionId,revision:state.revision,count:state.count};
+    if(op==='voiceBuffer.copy')assert.deepEqual(JSON.parse(options.input),
+      {sessionId:state.sessionId,revision:state.revision});
+    return {exitCode:0,stdout:JSON.stringify({ok:true,result}),stderr:''};
+  };
+  const h=await harness(library(),false,'copy',undefined,{}, {external:true,voiceTransport:transport,
+    appMode:{desktopFollow:true,voiceBuffer:true,readPermission:()=>false,
+      libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  t.after(()=>h.api.closeRecovery());
+  await h.api.main(false);
+  const bar=h.api.bar();
+  assert.deepEqual([...bar.buttons.keys()],['settings','voice-buffer','p0']);
+  const runTick=async delay=>{
+    const timer=[...h.timers].find(([id])=>h.timerDelays.get(id)===delay);
+    assert.ok(timer,'expected voice poll '+delay);
+    h.timers.delete(timer[0]);timer[1]();
+    await new Promise(resolve=>setImmediate(resolve));
+  };
+  await runTick(0);
+  assert.equal(bar.buttons.get('voice-buffer').badge,'0');
+  assert.equal(bar.buttons.get('voice-buffer').disabled,true);
+  await bar.click('voice-buffer');
+  assert.equal(requests.filter(a=>a[4]==='voiceBuffer.copy').length,0);
+  for(const count of [1,9,99,100]){
+    state={...state,count,revision:state.revision+1};
+    await runTick(2000);
+    assert.equal(bar.buttons.get('voice-buffer').badge,String(count));
+    assert.equal(bar.buttons.get('voice-buffer').disabled,false);
+  }
+  await bar.click('voice-buffer');
+  assert.equal(requests.filter(a=>a[4]==='voiceBuffer.copy').length,1);
+  assert.equal(bar.buttons.get('voice-buffer').badge,'100');
+  assert.deepEqual(h.calls.copies,[]);
+  assert.deepEqual(h.calls.inserts,[]);
+  await bar.click('p0');
+  assert.deepEqual(h.calls.copies,[prompt.body]);
+  assert.equal(await h.api.allowAppQuit(),true);
+  assert.equal([...h.timers.keys()].some(id=>[2000,4000].includes(h.timerDelays.get(id))),false);
+});
+test('R2 full enabled prompt library preserves all eighty actions plus the two utility buttons',async t=>{
+  const doc=library();
+  doc.prompts=Array.from({length:80},(_,i)=>({...prompt,id:'ps_voice_full_'+i,name:'提示词 '+i,body:'正文'+i,order:i}));
+  const h=await harness(doc,false,'copy',undefined,{}, {external:true,
+    appMode:{desktopFollow:true,voiceBuffer:true,readPermission:()=>false,
+      libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  t.after(()=>h.api.closeRecovery());
+  await h.api.main(false);
+  const bar=h.api.bar();
+  assert.equal(bar.buttons.size,82);
+  assert.equal(bar.buttons.has('voice-buffer'),true);
+  assert.equal(bar.buttons.has('p79'),true);
+  assert.equal(h.api.state().data.prompts.length,80);
+  await h.api.allowAppQuit();
 });

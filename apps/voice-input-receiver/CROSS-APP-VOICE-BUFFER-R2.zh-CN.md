@@ -48,11 +48,17 @@ credential_file="$HOME/Library/Application Support/com.opendesk.prompt-shortcuts
 | T2 生产端恢复与接口 | PARTIAL | service.js、voice-buffer.js、buffer-automation.js、main.js；纯逻辑已执行，native fence/Clipboard 尚未运行 |
 | T3 通信 | PARTIAL | voice-buffer-client.js、CLI adapter；纯 V8 客户端状态测试，真实 Unix socket/Command App Mode NOT_RUN |
 | T4 快捷栏 | PARTIAL | tool.js 各替换分支和单按钮、ZIP 白名单；实际加载、视觉和鼠标点击 NOT_RUN |
-| T5 A/B | PARTIAL | 15 个既有及新增纯逻辑测试在网页 V8 执行（Node API 测试适配器，不是 Node CLI 或 OpenDesk），JS 解析、JSON 解析通过；真实 Node/Runtime/ZIP 待跑 |
-| T5 C/D | NOT_RUN | 本机验收合同 LOCAL-CODEX-CROSS-APP-R2.md |
+| T5 A/B | PARTIAL | 18 个既有及新增纯逻辑测试在网页 V8 执行（Node API 测试适配器，不是 Node CLI 或 OpenDesk），JS 解析、JSON 解析通过；真实 Node/Runtime/ZIP 待跑 |
+| T5 C/D | NOT_RUN | 已增加定向 App Mode harness 与满库 82 项回归用例，但完整 Node UI harness、真实桌面未执行；本机合同 LOCAL-CODEX-CROSS-APP-R2.md |
 
 测试入口从仓库根：node --test tests/voice-input-receiver/*.test.js；另运行 linked ZIP 依赖测试。历史 TextEdit 实机通过只属于 R1.2，不外推。本轮无真实桌面、真机 clipboard、手机、LAN 或 Windows 结果。设计与源码为候选，不宣称 95 分或产品验收完成。提交 SHA 由 Git 历史/远端核验定位；本文件不自引用提交。
 
 ## 容量及状态回读补充
 
 二次源码审计确认原生竖栏原上限 81（80 条提示词 + 管理按钮），新增按钮需要 82。仅同步调整 Go toolbar 模型、macOS host、Windows host 的既有竖向容量为 82 / 163，类型、文档与边界测试保持一致；没有新增 IPC 或核心服务，不改变横向容量、布局机制或提示词上限。需重建配套 Runtime/native host；旧二进制即使满足 manifest 最低版本，也可能不支持满库 82 项。真实屏幕放不下时仍按既有空间策略处理，不引入滚动或分页。仅独立 macOS App Mode 入口显式开启语音功能，Browser/legacy 默认不变。状态投影等待 native id/label/disabled/active/badge 回执，更新期间和失效按钮不触发复制；退出取消在途 CLI 并停止计时器。
+
+## 网页实际测试证据（63dbec077666f16c14017321099941fab3597e04）
+
+直接读取该远端 SHA 的生产源码和四个 tests/voice-input-receiver/*.test.js，使用网页 V8 的 CommonJS/Node test/assert/randomUUID 轻量适配器逐条执行原测试函数。core 1（22 条断言）、service 3、voice-buffer 6、cross-app-r2 8，合计 18/18 PASS。首次批次 core 因网页执行器未注入 console 而在输出断言数量时失败；只补充 console.log 适配后原文件独立重跑 PASS，未修改业务代码。9 个应用 JS 解析和 2 个 manifest JSON 解析 PASS。此证据不能替代 Node CLI、Go 构建、完整快捷栏 UI harness 或 macOS 双应用。后续证据提交仅增加完整 harness 用例与文档，不改变已执行的 18 个测试及其生产源码。
+
+六角色内部复核（单次模型按角色审计，不是外部独立专家认证）：产品/UX/架构/安全/性能/测试，设计 96/97/95/94/92/97，平均 95.17；源码候选 94/90/92/93/89/88，平均 91.00；实际运行 NOT_RUN，不给虚拟分数。扣分主要为首次手工授权、CLI 子进程成本、旧 Runtime 容量兼容、真实窗口和 Clipboard、授权生命周期及完整回归缺少实测。设计可进入本机验收，不能以设计分数替代源码或运行放行。
