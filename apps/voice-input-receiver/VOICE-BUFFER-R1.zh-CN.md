@@ -1,4 +1,6 @@
 # Voice Buffer R1 — 临时语音恢复缓存
+此文记录 Voice Buffer R1 的历史交付。当前无需数据库的接收器及缓存行为见 [R1.2 实运行验收](R1.2-DELIVERY.zh-CN.md)。
+
 任务：OD-VOICE-BUFFER-R1；接续基线 5f44c233898153b96b816a588e007fa83f41e869。独立应用版本 0.2.0；不修改 Runtime、主产品版本、手机 ASR、LAN、提示词快捷栏或 SQLite schema。
 
 ## 产品与边界

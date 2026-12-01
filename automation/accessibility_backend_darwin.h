@@ -120,6 +120,10 @@ int32_t opendesk_ax_prepare_text_append(
     uintptr_t element, double timeout_seconds, const char *expected,
     int64_t expected_length, int32_t *attempted, int32_t *already_satisfied);
 
+int32_t opendesk_ax_insert_textedit_text(
+    uintptr_t element, double timeout_seconds, const char *value,
+    int64_t value_length, int32_t *attempted);
+
 int32_t opendesk_ax_set_string_value(
     uintptr_t element,
     double timeout_seconds,

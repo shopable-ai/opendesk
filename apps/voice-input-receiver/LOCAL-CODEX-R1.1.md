@@ -1,4 +1,6 @@
 # GOAL：OpenDesk · Voice Input Receiver R1.2 — 本地启动、修复与真实联调
+
+这是 R1.1 时编写的历史交接。当前完成情况见 [R1.2 交付](R1.2-DELIVERY.zh-CN.md)，下一阶段使用 [R1.3 提示词](NEXT-R1.3.zh-CN.md)。
 仓库 shopable-ai/opendesk，唯一分支 master，正式目录 apps/voice-input-receiver/。原始需求冻结 voice-input 7c4aae2db89ad7006c7c9d1a55ee80882d33990d。以调用本任务时明确给出的 R1.1 Git SHA 为接续提交；若 master 已前进，核对祖先关系、并发修改及真实变更，不回退用户修改。
 
 原始目标：将手机的定稿 Markdown 可靠发送到明确授权的电脑与目标编辑器，实现连续文字、全文、条件修订/撤销、设备管理、后台常驻与可靠回执，并用真实小应用验证 OpenDesk 外部事件、HTTP 入站及后台能力。不重做手机 UI/ASR，不建设中央 Gateway，不维护双生产接收器。

@@ -54,7 +54,7 @@ func (b *windowsAccessibilityBackend) Capabilities() AccessibilityBackendCapabil
 		Status:      "experimental",
 		Menus:       true,
 		Actions: map[string]bool{
-			"invoke": true, "setValue": true, "prepareTextAppend": false, "expand": true,
+			"invoke": true, "setValue": true, "prepareTextAppend": false, "insertText": false, "expand": true,
 			"collapse": true, "select": true, "setChecked": true,
 		},
 		Permission: AccessibilityPermissionStatus{
@@ -1482,8 +1482,8 @@ func (b *windowsAccessibilityBackend) Perform(ctx context.Context, handle uint64
 	if err != nil {
 		return AccessibilityActionData{}, err
 	}
-	if action.Action == "prepareTextAppend" {
-		return AccessibilityActionData{}, accessibilityError(AccessibilityActionUnsupported, "action", "prepareTextAppend is unavailable on this backend", nil)
+	if action.Action == "prepareTextAppend" || action.Action == "insertText" {
+		return AccessibilityActionData{}, accessibilityError(AccessibilityActionUnsupported, "action", action.Action+" is unavailable on this backend", nil)
 	}
 	enabled, err := b.propertyBool(entry.element, uiaIsEnabledProperty)
 	if err != nil {

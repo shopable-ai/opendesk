@@ -8,6 +8,7 @@
 #include <string.h>
 #include <time.h>
 #include <math.h>
+#include <libproc.h>
 
 // AX geometry is encoded as AXValue, not a CFData byte buffer or an
 // Objective-C NSValue whose objCType can be assumed to match CGPoint/CGSize.
@@ -901,6 +902,73 @@ int32_t opendesk_ax_prepare_text_append(
         }
     }
     CFRelease(desired);
+    return status;
+}
+
+int32_t opendesk_ax_insert_textedit_text(
+    uintptr_t token, double timeout_seconds, const char *value,
+    int64_t value_length, int32_t *attempted) {
+    AXUIElementRef element = opendesk_ax_element(token);
+    if (element == NULL || value == NULL || value_length <= 0 || attempted == NULL)
+        return kAXErrorIllegalArgument;
+    *attempted = 0;
+    pid_t pid = 0;
+    char executable[PROC_PIDPATHINFO_MAXSIZE];
+    if (AXUIElementGetPid(element, &pid) != kAXErrorSuccess ||
+        proc_pidpath(pid, executable, sizeof(executable)) <= 0 ||
+        strcmp(executable, "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit") != 0)
+        return OPENDESK_AX_STATUS_ACTION_UNSUPPORTED;
+    int32_t status = opendesk_ax_set_timeout(element, timeout_seconds);
+    if (status != kAXErrorSuccess) return status;
+
+    CFStringRef before = NULL, after = NULL, text = NULL;
+    CFMutableStringRef expected = NULL;
+    int32_t present = 0, writable = 0;
+    status = opendesk_ax_check_not_disabled(element);
+    if (status != kAXErrorSuccess) goto done;
+    status = opendesk_ax_is_settable(element, kAXSelectedTextAttribute, &writable);
+    if (status != kAXErrorSuccess) goto done;
+    if (!writable) { status = OPENDESK_AX_STATUS_ACTION_UNSUPPORTED; goto done; }
+    text = CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8 *)value,
+        (CFIndex)value_length, kCFStringEncodingUTF8, false);
+    if (text == NULL) { status = kAXErrorIllegalArgument; goto done; }
+
+    status = opendesk_ax_copy_optional_string(element, kAXValueAttribute, &before, &present);
+    if (status != kAXErrorSuccess) goto done;
+    if (!present || CFStringGetLength(before) > 1024 * 1024) {
+        status = OPENDESK_AX_STATUS_STATE_UNKNOWN;
+        goto done;
+    }
+    opendesk_ax_text_input_state state;
+    status = opendesk_ax_text_input_state_impl(element, &state);
+    if (status != kAXErrorSuccess) goto done;
+    // Stock TextEdit exposes a zero-length marked range when idle. This rule
+    // applies only to this bridge, after Go verifies the provider executable.
+    if (!state.available || !state.selection_present || state.length != 0 ||
+        state.location > CFStringGetLength(before) || !state.marked_present ||
+        state.marked_length != 0 || state.marked_location < 0 ||
+        state.marked_location > CFStringGetLength(before) + 1) {
+        status = OPENDESK_AX_STATUS_STATE_UNKNOWN;
+        goto done;
+    }
+    expected = CFStringCreateMutableCopy(kCFAllocatorDefault, 0, before);
+    if (expected == NULL) { status = kAXErrorFailure; goto done; }
+    CFStringInsert(expected, (CFIndex)state.location, text);
+    status = opendesk_ax_refresh_timeout(element);
+    if (status != kAXErrorSuccess) goto done;
+    *attempted = 1;
+    status = (int32_t)AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute, text);
+    if (status != kAXErrorSuccess) goto done;
+    status = opendesk_ax_copy_optional_string(element, kAXValueAttribute, &after, &present);
+    if (status == kAXErrorSuccess &&
+        (!present || CFStringCompare(after, expected, 0) != kCFCompareEqualTo))
+        status = OPENDESK_AX_STATUS_STATE_UNKNOWN;
+
+done:
+    if (expected != NULL) CFRelease(expected);
+    if (text != NULL) CFRelease(text);
+    if (after != NULL) CFRelease(after);
+    if (before != NULL) CFRelease(before);
     return status;
 }
 

@@ -306,8 +306,8 @@ func (a *AccessibilityRuntime) perform(call goja.FunctionCall) goja.Value {
 	if err != nil {
 		return a.rejected(operation, err)
 	}
-	if action.Action == "prepareTextAppend" && a.policy.DenyValue {
-		return a.rejected(operation, accessibilityError(AccessibilityCapabilityDisabled, "authorization", "prepareTextAppend requires value access", nil))
+	if (action.Action == "prepareTextAppend" || action.Action == "insertText") && a.policy.DenyValue {
+		return a.rejected(operation, accessibilityError(AccessibilityCapabilityDisabled, "authorization", "text action requires value access", nil))
 	}
 	timeout, err := parseAccessibilityTimeoutOnly(call.Argument(2), operation)
 	if err != nil {
@@ -335,7 +335,7 @@ func (a *AccessibilityRuntime) perform(call goja.FunctionCall) goja.Value {
 			return nil, accessibilityError(AccessibilityBackendFailed, "action", "native backend returned an invalid action state", nil)
 		}
 		progress.update(func(p *accessibilityProgress) { p.actionState = data.State })
-		if action.Action == "prepareTextAppend" {
+		if action.Action == "prepareTextAppend" || action.Action == "insertText" {
 			// Revalidate full execution-owned process/window identity after the
 			// fused native check, preserving uncertainty after a caret mutation.
 			if _, err := a.resolveScope(ctx, spec, false); err != nil {
@@ -628,7 +628,7 @@ func parseAccessibilityAction(value goja.Value, operation string, menuFinal bool
 		if menuFinal && name != "invoke" && name != "select" {
 			return action, accessibilityError(AccessibilityInvalidArgument, "action", "menu finalAction supports only invoke, select, or setChecked", nil)
 		}
-	case "setValue", "prepareTextAppend":
+	case "setValue", "prepareTextAppend", "insertText":
 		if menuFinal {
 			return action, accessibilityError(AccessibilityInvalidArgument, "action", "menu finalAction does not support text actions", nil)
 		}
@@ -642,6 +642,9 @@ func parseAccessibilityAction(value goja.Value, operation string, menuFinal bool
 		}
 		if len([]byte(text)) > accessibilityMaximumValueBytes {
 			return action, accessibilityError(AccessibilityInvalidArgument, "action", "action.value exceeds the size limit", nil)
+		}
+		if name == "insertText" && (len(text) == 0 || len(text) > 65536 || strings.ContainsRune(text, 0)) {
+			return action, accessibilityError(AccessibilityInvalidArgument, "action", "insertText requires non-empty NUL-free UTF-8 text up to 64 KiB", nil)
 		}
 		action.Value = text
 	case "setChecked":

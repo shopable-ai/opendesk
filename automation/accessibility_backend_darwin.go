@@ -114,7 +114,7 @@ func (b *darwinAccessibilityBackend) Capabilities() AccessibilityBackendCapabili
 		Status:      status,
 		Menus:       true,
 		Actions: map[string]bool{
-			"invoke": true, "setValue": true, "prepareTextAppend": false, "expand": true,
+			"invoke": true, "setValue": true, "prepareTextAppend": false, "insertText": true, "expand": true,
 			"collapse": true, "select": true, "setChecked": true,
 		},
 		Permission: AccessibilityPermissionStatus{
@@ -1069,7 +1069,16 @@ func (t *darwinAXTraversal) find(
 		t.markIncomplete("maxNodes", true)
 		return nil
 	}
-	inspection, err := t.backend.inspect(t.ctx, element, false)
+	// A role-only search should not depend on optional title or description
+	// metadata from unrelated controls in the same native window.
+	var properties uint32
+	if selector.Name != nil {
+		properties |= uint32(C.OPENDESK_AX_SNAPSHOT_NAME)
+	}
+	if selector.Identifier != nil {
+		properties |= uint32(C.OPENDESK_AX_SNAPSHOT_IDENTIFIER)
+	}
+	inspection, err := t.backend.inspectProperties(t.ctx, element, false, &properties)
 	if err != nil {
 		return err
 	}
@@ -1535,11 +1544,33 @@ func (b *darwinAccessibilityBackend) Perform(ctx context.Context, handle uint64,
 	if err != nil {
 		return AccessibilityActionData{}, err
 	}
-	inspection, err := b.inspect(ctx, entry.element, false)
+	var inspection darwinAXInspection
+	if action.Action == "insertText" {
+		var roleOnly uint32
+		inspection, err = b.inspectProperties(ctx, entry.element, false, &roleOnly)
+	} else {
+		inspection, err = b.inspect(ctx, entry.element, false)
+	}
 	if err != nil {
 		return AccessibilityActionData{}, err
 	}
 	switch action.Action {
+	case "insertText":
+		if entry.mapping == nil || darwinAXString(inspection.NativeRole) != "AXTextArea" {
+			return AccessibilityActionData{}, darwinAXTypedError(AccessibilityActionUnsupported, "action_check", "insertText requires an exact stock TextEdit window and a non-secure text area", nil, AccessibilityActionNotStarted)
+		}
+		if err := b.verifyMappedElement(ctx, entry, "AXTextArea"); err != nil {
+			return AccessibilityActionData{}, err
+		}
+		timeout, err := darwinAXRemainingTimeout(ctx)
+		if err != nil {
+			return AccessibilityActionData{}, err
+		}
+		value := C.CString(action.Value)
+		defer C.free(unsafe.Pointer(value))
+		var attempted C.int32_t
+		status := C.opendesk_ax_insert_textedit_text(entry.element, timeout, value, C.int64_t(len(action.Value)), &attempted)
+		return b.finishMutation(ctx, status, attempted, 0, "insert_text")
 	case "prepareTextAppend":
 		return b.prepareTextAppend(ctx, entry, action.Value)
 	case "invoke":

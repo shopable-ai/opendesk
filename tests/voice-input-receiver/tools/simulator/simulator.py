@@ -6,8 +6,7 @@ import http.client
 import json
 import os
 import pathlib
-import socket
-import sqlite3
+import select
 import ssl
 import stat
 import sys
@@ -15,12 +14,17 @@ import time
 import urllib.parse
 import uuid
 
+SEGMENTS = "/v1/voice-input/segments"
+
 def digest(s):
     return hashlib.sha256(s.encode("utf-8")).hexdigest()
 
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
+
+def require_error(result, code):
+    require(result.get("error", {}).get("code") == code, "expected error " + code)
 
 def private_json(path):
     p = pathlib.Path(path)
@@ -82,11 +86,11 @@ class Client:
         else:
             raise RuntimeError("unknown transport")
 
-    def wire(self, method, path, body, unauthorized=False, wrong_epoch=False):
-        epoch = str(uuid.uuid4()) if wrong_epoch else self.peer["pairingEpoch"]
+    def wire(self, method, path, body, unauthorized=False, wrong_epoch=False, pairing_epoch=None):
+        epoch = str(uuid.uuid4()) if wrong_epoch else (pairing_epoch or self.peer["pairingEpoch"])
         if self.transport == "loopback-webhook":
             headers = dict(self.c["headers"])
-            # Application-level durable dedupe is the oracle; never request the
+            # Receiver-session dedupe is the oracle; never request the
             # transient transport cache for these calls.
             headers = {k:v for k,v in headers.items() if k.lower() != "x-opendesk-delivery-id"}
             if unauthorized:
@@ -113,14 +117,16 @@ class Client:
             conn.close()
             raise
 
-    def request(self,method,path,body=None,unauthorized=False,wrong_epoch=False,discard=False):
-        args = self.wire(method,path,body,unauthorized,wrong_epoch)
+    def request(self,method,path,body=None,unauthorized=False,wrong_epoch=False,discard=False,pairing_epoch=None):
+        args = self.wire(method,path,body,unauthorized,wrong_epoch,pairing_epoch)
         conn = self.connection()
         try:
             conn.request(*args)
             if discard:
-                # Deliberately close after full request write, before reading ACK.
-                # Sender cannot infer whether the receiver committed.
+                # Drop the unread response after the server starts to reply.
+                # Disconnecting while it is still working can cancel the action.
+                readable, _, _ = select.select([conn.sock], [], [], 12)
+                require(readable, "No response to discard")
                 return None,None
             res = conn.getresponse()
             raw = res.read(262145)
@@ -142,168 +148,109 @@ class Client:
         h=self.check("GET","/v1/health")
         require(h["deviceId"]==self.peer["targetDeviceId"] and h["senderId"]==self.peer["senderId"] and h["pairingEpoch"]==self.peer["pairingEpoch"],"health identity mismatch")
         if apply:
-            require(h["receiveReady"] and h["applyReady"],"locally enable and bind the controlled editor first")
+            require(h["receiveReady"] and h["applyReady"],"locally enable and bind the TextEdit window first")
         return h
 
     def delivery(self,sequence,payload,kind="segment"):
         return {"version":1,"deliveryId":str(uuid.uuid4()),"segmentId":str(uuid.uuid4()),**self.peer,
                 "sequence":sequence,"kind":kind,"formatVersion":1,"payload":payload,"payloadHash":digest(payload)}
 
-    def verify_receipt(self,d,r):
+    def verify_receipt(self,d,r,state="APPLIED",status="PROVED",revision=None):
         for k in ("version","deliveryId","segmentId","senderId","targetDeviceId","pairingEpoch","sequence","payloadHash"):
             require(d[k]==r[k],"receipt identity/hash mismatch: "+k)
-        require(r["state"]=="APPLIED" and r["applyStatus"]=="PROVED" and r["revision"]>=2,"controlled editor not proven applied")
+        require(r["state"]==state and r["applyStatus"]==status,"unexpected receipt state or apply status")
+        require(r["revision"]>=2 if revision is None else r["revision"]==revision,"unexpected receipt revision")
 
-def oracle(dbpath):
-    p=pathlib.Path(dbpath).resolve()
-    db=sqlite3.connect(p.as_uri()+"?mode=ro",uri=True)
-    try:
-        db.execute("PRAGMA query_only=ON")
-        row=db.execute("SELECT content,revision FROM editor WHERE id=1").fetchone()
-        require(row is not None,"editor row absent")
-        return row[0],row[1]
-    finally:
-        db.close()
-
-def oracle_report(dbpath,report):
-    text,rev=oracle(dbpath)
-    require(digest(text)==report["expectedDocumentSha256"],"actual persisted editor text mismatch")
-    require(rev==report["expectedDocumentRevision"],"actual editor revision mismatch")
-    p=pathlib.Path(dbpath).resolve()
-    db=sqlite3.connect(p.as_uri()+"?mode=ro",uri=True)
-    try:
-        for r in report["receipts"]:
-            row=db.execute("SELECT receipt FROM deliveries WHERE sender=? AND epoch=? AND delivery_id=?",
-                (r["senderId"],r["pairingEpoch"],r["deliveryId"])).fetchone()
-            require(row is not None and json.loads(row[0])==r,"persisted receipt mismatch")
-    finally:
-        db.close()
-    return {"oracle":"PASS","documentSha256":digest(text),"revision":rev,"verifiedReceipts":len(report["receipts"])}
-
-def basic(client,args):
+def run_basic(client, sequence):
     client.health()
-    base,rev=oracle(client.c["dbPath"]) if client.transport=="loopback-webhook" else ("",0)
-    require(client.transport=="loopback-webhook" or args.empty_remote,"remote basic requires an empty, revision-zero test document and --empty-remote")
-    seq=args.sequence or client.c["nextSequence"]
-    root="/v1/voice-input/segments"
-    receipts=[]
-    sent=[]
-    payloads=["# 标题\n你好🕊\r\n","- [ ] 项目\n> 引用\n**加粗**\n","- [ ] 项目\n> 引用\n**加粗**\n","全文快照（显式作为文本追加）\n"]
-    expected=base
-    for i,payload in enumerate(payloads):
-        d=client.delivery(seq+i,payload,"draft" if i==3 else "segment")
-        r=client.check("POST",root,d,expected=(202,))
-        client.verify_receipt(d,r)
-        require(client.check("GET",root+"/"+d["deliveryId"])==r,"query receipt mismatch")
-        expected+=payload
-        if client.transport=="loopback-webhook":
-            require(oracle(client.c["dbPath"])==(expected,rev+i+1),"actual editor append mismatch")
-        sent.append(d);receipts.append(r)
-    d=sent[-1];r=receipts[-1]
-    require(client.check("POST",root,d)==r,"duplicate receipt changed")
-    conflict=dict(d,payload="different",payloadHash=digest("different"))
-    client.check("POST",root,conflict,expected=(409,))
-    client.check("POST",root,client.delivery(seq,"late"),expected=(409,))
-    client.check("POST",root,client.delivery(seq+4,"bad auth"),expected=(401,403),unauthorized=True)
-    client.check("POST",root,client.delivery(seq+4,"bad epoch"),expected=(401,403),wrong_epoch=True)
-    client.check("POST","/v1/execute",{"command":"not allowed"},expected=(404,405))
-    def undo(d,r):
-        return dict(version=1,operationId=str(uuid.uuid4()),deliveryId=d["deliveryId"],targetDeviceId=d["targetDeviceId"],pairingEpoch=d["pairingEpoch"],expectedReceiptRevision=r["revision"],payloadHash=d["payloadHash"],appliedAnchor=r["appliedAnchor"])
-    client.check("POST",root+"/"+sent[0]["deliveryId"]+"/undo",undo(sent[0],receipts[0]),expected=(409,))
-    u=undo(d,r)
-    path=root+"/"+d["deliveryId"]+"/undo"
-    op=client.check("POST",path,u)
-    require(op["receipt"]["state"]=="UNDONE","undo not proved")
-    require(client.check("POST",path,u)==op,"undo duplicate changed")
-    require(client.check("GET","/v1/voice-input/operations/"+u["operationId"])==op,"operation query mismatch")
-    receipts[-1]=op["receipt"]
-    expected=expected[:-len(d["payload"])]
-    # Use a fresh id to simulate a lost reply. Query first; when no receipt
-    # appears, resend the SAME request, never a new effect.
-    lost=client.delivery(seq+4,"丢回执测试\n")
-    client.request("POST",root,lost,discard=True)
-    found=None
-    for _ in range(10):
-        time.sleep(.15)
-        code,rr=client.request("GET",root+"/"+lost["deliveryId"])
-        if code==200:
-            found=rr;break
-        require(code==404,"unexpected lost-response query")
-    # If the receiver committed but caller left before apply, receipt can be
-    # RECEIVED; do not silently reapply. Exercise replay, preserve exact outcome.
-    replay=client.check("POST",root,lost,expected=(200,202))
-    if found is not None:
-        require(replay==found,"lost-response replay changed receipt")
-    require(replay["state"] in ("RECEIVED","APPLIED"),"unexpected lost-response state")
-    if replay["state"]=="APPLIED":
-        client.verify_receipt(lost,replay);expected+=lost["payload"]
-    receipts.append(replay)
-    report={"scenario":"basic","transport":client.transport,"protocol":"PASS",
-            "expectedDocumentSha256":digest(expected),"expectedDocumentRevision":rev+5+(replay["state"]=="APPLIED"),
-            "receipts":receipts,"replayDelivery":lost,"replayReceipt":replay,"nextSequence":seq+5}
-    if client.transport=="loopback-webhook":
-        report.update(oracle_report(client.c["dbPath"],report))
-    else:
-        report["oracle"]="PENDING_RECEIVER_SIDE"
-    return report
+    payloads = ["# Heading 标题\nHello, 你好🕊\n\n",
+                "- 列表 item\n- [ ] 待办\n- [x] Done ✅\n> 引用\n**加粗**\n",
+                "- 列表 item\n- [ ] 待办\n- [x] Done ✅\n> 引用\n**加粗**\n",
+                "尾段 after lost response 🔚\n"]
+    receipts = []
+    for offset, payload in enumerate(payloads):
+        delivery = client.delivery(sequence + offset + 1, payload)
+        path = f"{SEGMENTS}/{delivery['deliveryId']}"
+        if offset == len(payloads) - 1:
+            client.request("POST", SEGMENTS, delivery, discard=True)
+            for _ in range(30):
+                status, receipt = client.request("GET", path)
+                if status == 200:
+                    break
+                require(status == 404, f"Unexpected lookup status {status}")
+                time.sleep(0.1)
+            else:
+                raise RuntimeError("No receipt after discarded response")
+        else:
+            receipt = client.check("POST", SEGMENTS, delivery, expected=(202,))
+        client.verify_receipt(delivery, receipt, revision=2)
+        require(client.check("POST", SEGMENTS, delivery) == receipt, "Retry changed receipt")
+        require(client.check("GET", path) == receipt, "Lookup changed receipt")
+        receipts.append(receipt)
+        if offset == 0:
+            changed = dict(delivery, payload="different payload", payloadHash=digest("different payload"))
+            require_error(client.check("POST", SEGMENTS, changed, expected=(409,)), "ID_CONFLICT")
+            stale = client.delivery(sequence, "STALE MUST NOT APPEAR\n")
+            require_error(client.check("POST", SEGMENTS, stale, expected=(409,)), "STALE_SEQUENCE")
+            unauthorized = client.delivery(sequence + 100, "UNAUTHORIZED MUST NOT APPEAR\n")
+            client.check("POST", SEGMENTS, unauthorized, expected=(401, 403), unauthorized=True)
+            require_error(client.check("POST", SEGMENTS, unauthorized, expected=(403,), wrong_epoch=True), "EPOCH_REVOKED")
+    return {"protocol": "PASS", "expectedInsertion": "".join(payloads), "receipts": receipts}
+
 
 def main():
-    p=argparse.ArgumentParser()
-    p.add_argument("scenario",choices=["basic","health","held","paused","revoked","replay","oracle"])
-    p.add_argument("--config");p.add_argument("--db");p.add_argument("--sequence",type=int);p.add_argument("--report");p.add_argument("--prior");p.add_argument("--empty-remote",action="store_true")
-    args=p.parse_args()
-    if args.scenario=="oracle":
-        require(args.db and args.prior,"--db and --prior required")
-        result=oracle_report(args.db,json.loads(pathlib.Path(args.prior).read_text(encoding="utf-8")))
-    else:
-        require(args.config,"--config required")
-        client=Client(private_json(args.config))
-        if args.scenario=="basic":
-            require(args.report,"--report required")
-            result=basic(client,args)
-        elif args.scenario=="health":
-            h=client.health(apply=False);result={"receiveReady":h["receiveReady"],"applyReady":h["applyReady"]}
-        elif args.scenario=="held":
-            h=client.health(apply=False);require(h["receiveReady"] and not h["applyReady"],"enable without binding first")
-            seq=args.sequence or client.c["nextSequence"];d=client.delivery(seq,"未绑定取消测试\n");root="/v1/voice-input/segments"
-            before=oracle(client.c["dbPath"]) if client.transport=="loopback-webhook" else None
-            r=client.check("POST",root,d,expected=(202,));require(r["state"]=="RECEIVED","held receipt wrong")
-            u=dict(version=1,operationId=str(uuid.uuid4()),deliveryId=d["deliveryId"],targetDeviceId=d["targetDeviceId"],pairingEpoch=d["pairingEpoch"],expectedReceiptRevision=r["revision"],payloadHash=r["payloadHash"])
-            op=client.check("POST",root+"/"+d["deliveryId"]+"/undo",u);require(op["receipt"]["state"]=="CANCELLED","held cancellation wrong")
-            if before is not None:require(oracle(client.c["dbPath"])==before,"held request modified editor")
-            result={"protocol":"PASS","oracle":"PASS" if before is not None else "PENDING_RECEIVER_SIDE"}
-        elif args.scenario=="paused":
-            h=client.health(apply=False);require(not h["receiveReady"] and not h["applyReady"],"pause locally first")
-            before=oracle(client.c["dbPath"]) if client.transport=="loopback-webhook" else None
-            d=client.delivery(args.sequence or client.c["nextSequence"],"must not appear")
-            client.check("POST","/v1/voice-input/segments",d,expected=(503,))
-            if before is not None:require(oracle(client.c["dbPath"])==before,"paused request modified editor")
-            result={"protocol":"PASS","oracle":"PASS" if before is not None else "PENDING_RECEIVER_SIDE"}
-        elif args.scenario=="revoked":
-            # An old listener may be closed, or an authenticated request refused.
-            # Connection refusal alone cannot prove revocation; verify fresh
-            # config independently and old epoch rejection.
-            try:code,_=client.request("GET","/v1/health")
-            except (ConnectionRefusedError,ConnectionResetError):result={"oldEndpoint":"CLOSED","revocation":"REQUIRES_FRESH_EPOCH_VERIFICATION"}
-            else:
-                require(code in (401,403),"old authorization unexpectedly accepted")
-                result={"oldEndpoint":"REJECTED","revocation":"REQUIRES_FRESH_EPOCH_VERIFICATION"}
-        else:
-            require(args.prior,"--prior required")
-            report=json.loads(pathlib.Path(args.prior).read_text(encoding="utf-8"))
-            client.health(apply=False)
-            d=report["replayDelivery"]
-            r=client.check("POST","/v1/voice-input/segments",d)
-            require(r==report["replayReceipt"],"restart replay changed result")
-            result={"protocol":"PASS"}
-            if client.transport=="loopback-webhook":result.update(oracle_report(client.c["dbPath"],report))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("scenario", choices=["health", "basic", "send", "held", "reject", "closed"])
+    parser.add_argument("--config", required=True)
+    parser.add_argument("--sequence", type=int)
+    parser.add_argument("--text", default="Single delivery 单次输入 😀\n")
+    parser.add_argument("--status", type=int)
+    parser.add_argument("--code")
+    parser.add_argument("--report")
+    args = parser.parse_args()
     if args.report:
-        safe_write(args.report,result)
-    # Reports contain synthetic fixtures/IDs only. Console never prints auth or real text.
-    print(json.dumps({k:v for k,v in result.items() if k not in ("receipts","replayDelivery","replayReceipt")},ensure_ascii=False))
-if __name__=="__main__":
-    try:main()
+        require(not pathlib.Path(args.report).exists(), "--report path already exists")
+    client = Client(private_json(args.config))
+    sequence = args.sequence if args.sequence is not None else client.c["nextSequence"]
+    if args.scenario == "health":
+        health = client.health(apply=False)
+        result = {"receiveReady": health["receiveReady"], "applyReady": health["applyReady"],
+                  "capabilities": health["capabilities"]}
+    elif args.scenario == "basic":
+        result = run_basic(client, sequence)
+    elif args.scenario == "closed":
+        try:
+            status, _ = client.request("GET", "/v1/health")
+        except ConnectionRefusedError:
+            result = {"closed": True, "evidence": "connection refused"}
+        else:
+            require(status in (401, 403, 404, 410), f"Endpoint unexpectedly returned {status}")
+            result = {"closed": True, "status": status}
+    else:
+        delivery = client.delivery(sequence, args.text)
+        if args.scenario in ("send", "held"):
+            receipt = client.check("POST", SEGMENTS, delivery, expected=(202,))
+            if args.scenario == "held":
+                client.verify_receipt(delivery, receipt, state="RECEIVED", status="NOT_REQUESTED", revision=1)
+                require(client.check("POST", SEGMENTS, delivery) == receipt, "Held retry changed receipt")
+                result = {"protocol": "PASS", "held": True, "receipts": [receipt]}
+            else:
+                client.verify_receipt(delivery, receipt, revision=2)
+                result = {"protocol": "PASS", "expectedInsertion": args.text, "receipts": [receipt]}
+        else:
+            require(args.status and args.code, "reject requires --status and --code")
+            rejected = client.check("POST", SEGMENTS, delivery, expected=(args.status,))
+            require_error(rejected, args.code)
+            client.check("GET", f"{SEGMENTS}/{delivery['deliveryId']}", expected=(404,))
+            result = {"protocol": "PASS", "status": args.status, "rejected": args.code}
+    if args.report:
+        safe_write(args.report, result)
+    print(json.dumps({key: value for key, value in result.items() if key != "receipts"}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    try:
+        main()
     except Exception as exc:
-        # Avoid exception text that may contain token, headers, or private paths.
-        print("FAIL: "+(str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__),file=sys.stderr)
+        print("FAIL: " + (str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__), file=sys.stderr)
         sys.exit(1)

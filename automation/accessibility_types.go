@@ -329,7 +329,7 @@ func defaultAccessibilityBackendCapabilities(name string) AccessibilityBackendCa
 	return AccessibilityBackendCapabilities{
 		Platform: runtime.GOOS, Backend: name, Status: "unsupported",
 		Actions: map[string]bool{
-			"invoke": false, "setValue": false, "prepareTextAppend": false, "expand": false,
+			"invoke": false, "setValue": false, "prepareTextAppend": false, "insertText": false, "expand": false,
 			"collapse": false, "select": false, "setChecked": false,
 		},
 		Permission: AccessibilityPermissionStatus{State: "unsupported"},

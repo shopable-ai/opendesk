@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "id": "com.opendesk.voice-input-receiver",
   "name": "Voice Input Receiver",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "runtime": {
-    "minVersion": "2.2.0"
+    "minVersion": "2.4.0"
   },
   "entry": "main.js",
   "singleInstance": true,
@@ -22,11 +22,7 @@
     "primaryAction": "opendesk.open",
     "menuMode": "merge",
     "menu": [
-      {
-        "id": "voice-buffer.clear.menu",
-        "label": "清空语音缓存",
-        "action": "voice-buffer.clear"
-      }
+      {"id": "voice-buffer.clear.menu", "label": "清空语音缓存", "action": "voice-buffer.clear"}
     ]
   }
 }

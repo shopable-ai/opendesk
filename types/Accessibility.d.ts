@@ -131,6 +131,7 @@ declare global {
     | { action: "setValue"; value: string }
     /** Expected full draft, never inserted; macOS only, currently unavailable (unqualified composition provider). Maximum 1 MiB UTF-8. Does not grant directed insertion. */
     | { action: "prepareTextAppend"; value: string }
+    | { action: "insertText"; value: string }
     | { action: "expand" }
     | { action: "collapse" }
     | { action: "select" }

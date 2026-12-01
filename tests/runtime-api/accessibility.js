@@ -74,9 +74,11 @@ if (accessibilityStandalone) {
     assert(typeof capabilities.implementation.menus === 'boolean', 'menu implementation summary');
     assert(typeof capabilities.implementation.coordinateMapping === 'boolean', 'coordinate mapping summary');
     assert(typeof capabilities.implementation.notes === 'string', 'capability notes');
-    for (const action of ['invoke', 'setValue', 'prepareTextAppend', 'expand', 'collapse', 'select', 'setChecked']) {
+    for (const action of ['invoke', 'setValue', 'prepareTextAppend', 'insertText', 'expand', 'collapse', 'select', 'setChecked']) {
       assert(typeof capabilities.implementation.actions[action] === 'boolean', `action capability ${action}`);
     }
+    equal(capabilities.implementation.actions.insertText, capabilities.platform === 'darwin',
+      'TextEdit insertion implementation availability');
     equal(capabilities.implementation.actions.prepareTextAppend, false,
       'unqualified composition providers must not advertise append preparation');
     assert(typeof capabilities.permission.required === 'boolean', 'permission required');

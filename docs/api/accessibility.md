@@ -95,7 +95,7 @@ interface OpenDeskAccessibilityElementRef {
 
 省略 `properties` 时使用不含 `value` 和 `textInputState` 的基本属性集合。`nativeSubrole` 是平台原生、可空的诊断属性：macOS 来自 AXSubrole，Windows UIA 当前返回 `null`；它不是新的 selector 字段。macOS 的规范化 `name` 优先来自非空 AXTitle，AXTitle 缺失或为空时使用 AXDescription；二者均无名称时保留实际空 AXTitle 或 `null`。V1 不另行复制一个 `title` 字段。任何原生字段不可用时保留 `null`，不能根据常见界面补值。
 
-受保护或密码字段拒绝读取 `value` 和 `textInputState`。受限 execution 的 `DenyValue` 同时禁止这两个属性以及 `prepareTextAppend`，以防泄露草稿长度；`ReadOnly` 禁止所有 perform 动作。无法可靠转换坐标时 `bounds` 为 `null`，不得把 `nativeBounds` 直接交给 `mouse`。
+受保护或密码字段拒绝读取 `value` 和 `textInputState`。受限 execution 的 `DenyValue` 同时禁止这两个属性以及 `prepareTextAppend` 和 `insertText`，以防泄露草稿长度；`ReadOnly` 禁止所有 perform 动作。无法可靠转换坐标时 `bounds` 为 `null`，不得把 `nativeBounds` 直接交给 `mouse`。
 
 macOS 的 `coordinateMapping: true` 表示**条件支持**：仅明确 `WindowInfo` scope，在同一 native window ID 的 AX root 与当前精确 CG 窗口的 x、y、width、height 逐项相差不超过 1 point 时，按该窗口 anchor 转换子节点，返回 `coordinateSpace: 'screen'` 的 bounds。未通过校准则保留 `nativeBounds`，`bounds` 为 `null`；application/menu scope 不校准。由成功校准的窗口搜索取得的 ref（及其后续子 ref）保留校准，read 前后重验窗口 identity、元素所属窗口与 anchor 几何；窗口移动、resize、重建或 anchor 改变会拒绝为 `STALE_TARGET`，需以新 `WindowInfo` 重新 find，不沿用旧坐标。这些逐次检查不是原子事务，也不锁定后续鼠标动作。
 
@@ -106,6 +106,7 @@ type OpenDeskAccessibilityAction =
   | { action: 'invoke' }
   | { action: 'setValue'; value: string }
   | { action: 'prepareTextAppend'; value: string }
+  | { action: 'insertText'; value: string }
   | { action: 'expand' }
   | { action: 'collapse' }
   | { action: 'select' }
@@ -344,9 +345,7 @@ Accessibility.perform(
 
 这是非事务操作：AX 逐次观测与 setter 不形成原子事务，也不锁定后续输入。即使将来准备动作通过，也只证明该次 caret 准备，不能据此授权全局粘贴或声称定向插入可用。没有目标 live 证据不得宣称业务可用；unknown/unsupported 不可降级为盲目重试。
 
-**定向追加的限制**：当前没有公开的 directed append 动作。macOS SDK 的 `AXSelectedText` 合同标明只读，`AXSelectedTextRange` / `AXSelectedTextRanges` 可写仅代表选区可改，不代表可以插入文本；`AXInsertionPointLineNumber` 是 caret 所在行号，不是 insertion action。标准 AX actions 未定义携带文本的插入动作。AppKit 的 `NSTextInputClient.insertText:replacementRange:` 和 `markedRange` 属于应用内部输入协议，不能当作外部 AX 元素的可调用方法或组合态证明。若特定 provider 另行暴露可写 selected-text 或插入扩展，仍须独立证明其替换语义、组合态和目标 identity；属性存在或 settable 为 true 本身不足以资格化。
-
-因此，仅有唯一、空名的 WebKit `AXTextArea`、可写 `AXValue` 与可写选区，不能证明可以安全完成“非空草稿 D 后追加 `\n\n` 和正文，空稿写入正文”。当前应报告定向追加不可用；不得通过全框 `setValue`、全选重填、全局粘贴、Return/Enter 或把 `unknown` 改成 `inactive` 绕过。此限制不代表已经在特定应用实测出 selected-text 不可写，而是当前公开合同及 provider 证据尚不能支持安全插入。
+**定向输入**。`insertText` 在 macOS 系统自带 TextEdit 的非安全文本区内使用当前插入光标。引用须来自精确的 `WindowInfo`。`value` 为非空、无 NUL 的 UTF-8 文本，上限 64 KiB。动作验证原生编辑区仍属于绑定窗口，检查当前唯一零长度选区、TextEdit 暴露的零长度输入法标记范围以及可写的 `AXSelectedText`，向同一个元素提交一次并回读全文。目标可以处于后台，动作无剪贴板和键盘事件。其他编辑器、其他平台、非空选区和未经确认的输入状态均拒绝。AX 查询、插入和回读各自独立。用户同时编辑可能导致失配，提交后无法核验时返回 `actionState: 'unknown'`，调用方须停止自动重试。此资格仅适用于 TextEdit，通用 `textInputState.composition` 仍为 `unknown`。
 
 **示例**
 
