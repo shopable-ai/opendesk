@@ -7,12 +7,15 @@ function createService(core, randomUUID, buffer) {
   let paused = true;
   let busy = false;
   let generation = 0;
+  // A conservative scope per explicit binding; the unbound inbox is separate.
+  let targetScope = 'unbound';
   let lastSequence = 0;
   const results = new Map();
   const capacity = 4096;
   const response = (status, body) => ({status, body});
 
   function enable() {
+    if (peer) return configuration();
     peer = {senderId: randomUUID(), targetDeviceId: randomUUID(), pairingEpoch: randomUUID()};
     return configuration();
   }
@@ -24,6 +27,7 @@ function createService(core, randomUUID, buffer) {
   function bind(next) {
     generation++;
     target = next;
+    targetScope = next ? randomUUID() : 'unbound';
     paused = !next;
   }
 
@@ -83,12 +87,17 @@ function createService(core, randomUUID, buffer) {
       if (request.signal && request.signal.aborted) core.fail(503, 'REQUEST_STOPPED');
 
       let receipt = core.receipt(delivery, randomUUID());
-      if (!target) {
-        if (!buffer.append(delivery.deliveryId, delivery.payload, bytes, session.pairingEpoch)) core.fail(507, 'BUFFER_FULL');
+      const recoveryScope = JSON.stringify([session.senderId, session.targetDeviceId, session.pairingEpoch, targetScope]);
+      function hold() {
+        if (!buffer.append(delivery.deliveryId, delivery.payload, bytes, recoveryScope)) {
+          const warning = buffer.summary().warning;
+          core.fail(warning === 'SCOPE_MISMATCH' ? 409 : 507, warning === 'SCOPE_MISMATCH' ? warning : 'BUFFER_FULL');
+        }
         results.set(delivery.deliveryId, {fingerprint, receipt});
         lastSequence = delivery.sequence;
         return response(202, receipt);
       }
+      if (!target) return hold();
 
       const bound = target;
       const startedGeneration = generation;
@@ -101,11 +110,13 @@ function createService(core, randomUUID, buffer) {
         } catch (error) {
           if (error.status) throw error;
           if (error.actionState === 'not_started') {
-            if (error.code === 'STATE_UNKNOWN' || error.code === 'ELEMENT_DISABLED' || error.code === 'ACTION_NOT_SUPPORTED') {
-              core.fail(409, 'EDITOR_NOT_READY');
+            // Never accept after pause/rebind/revoke/cancel, even with a native
+            // not-started result. Only the still-authorized delivery may be held.
+            if (peer !== session || !allowed()) core.fail(503, 'REQUEST_STOPPED');
+            if (!['STATE_UNKNOWN', 'ELEMENT_DISABLED', 'ACTION_NOT_SUPPORTED'].includes(error.code) && target === bound) {
+              bind(null);
             }
-            if (target === bound) bind(null);
-            core.fail(409, 'TARGET_UNAVAILABLE');
+            return hold();
           }
           if (target === bound) bind(null);
           receipt = core.changed(receipt, 'UNKNOWN', 'UNCONFIRMED');

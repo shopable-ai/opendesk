@@ -5,7 +5,7 @@ const caps = app.getCapabilities();
 if (!caps.available || caps.packageId !== 'com.opendesk.voice-input-receiver') {
   throw Error('Use OpenDesk -app with this package');
 }
-for (const name of ['core.js', 'voice-buffer.js', 'service.js', 'external-target.js']) {
+for (const name of ['core.js', 'voice-buffer.js', 'service.js', 'external-target.js', 'buffer-automation.js']) {
   (0, eval)(File.read(File.join(Execution.scriptDir, name)) + '\n//# sourceURL=' + name);
 }
 const buffer = VoiceReceiverBuffer();
@@ -15,6 +15,19 @@ let bound = null;
 let quitting = false;
 let binding = false;
 let bindingGeneration = 0;
+
+// Stable authorization identity only; no body, receipt or buffer is saved.
+// Registration failure must not disable the independent receiver.
+try {
+  if (app.automation?.available) {
+    const home = System.getEnv('HOME');
+    if (typeof home !== 'string' || !path.isAbsolute(home)) throw Error('HOME_UNAVAILABLE');
+    const libraryPath = File.join(home, 'Library', 'Application Support', caps.packageId);
+    File.ensureDir(libraryPath);
+    app.automation.register({libraryPath, operations: VoiceBufferOperations({receiver, buffer,
+      sessionId: crypto.randomUUID(), writeText: text => clipboard.copy(text)})});
+  }
+} catch (_) { console.log('VOICE_BUFFER_AUTOMATION_UNAVAILABLE'); }
 
 const html = '<main><p class="title" role="heading" aria-level="2">语音输入接收器</p><p id="status">初始化</p>' +
   '<label for="target">TextEdit 窗口标题</label><input id="target" type="text" placeholder="例如 草稿.txt">' +
@@ -101,7 +114,8 @@ click('enable', () => {
       releaseBound().catch(() => {});
       render().catch(() => {});
     }
-    if (result.body.state === 'RECEIVED' && result.status === 202) render().catch(() => {});
+    // Also project capacity/scope rejection warnings and not-started holds.
+    render().catch(() => {});
     return result;
   }, {maxRequestBytes: 262144, maxResponseBytes: 4096, maxQueuedRequests: 32, maxQueuedBytes: 2097152, handlerTimeoutMs: 10000});
   receiver.enable();

@@ -30,4 +30,4 @@ python3 tests/voice-input-receiver/tools/simulator/simulator.py held --config .r
 python3 tests/voice-input-receiver/tools/simulator/simulator.py basic --sequence 2 --config .runtime/tests/voice-input-receiver/session.private.json --report .runtime/tests/voice-input-receiver/basic.json
 ~~~
 
-在 TextEdit 实窗逐字核对 `expectedInsertion` 已准确插在初始光标处，且原文及另一份文稿保留。HTTP 校验覆盖原 ID 重传、冲突、乱序、错误授权、丢回执后的查询和重传。暂停后使用 `reject --sequence 20 --status 503 --code PAUSED`，恢复并关闭接收器面板后使用 `send --sequence 20`，对比实际文稿。设置非空选区后验证 `reject --sequence 21 --status 409 --code EDITOR_NOT_READY`。用托盘退出后运行 `closed`；每条命令均带私有 `--config` 路径。原生截图、窗口回读和 HTTP 报告统一放在 `.runtime/tests/voice-input-receiver/`。
+在 TextEdit 实窗逐字核对 `expectedInsertion` 已准确插在初始光标处，且原文及另一份文稿保留。HTTP 校验覆盖原 ID 重传、冲突、乱序、错误授权、丢回执后的查询和重传。暂停后使用 `reject --sequence 20 --status 503 --code PAUSED`，恢复并关闭接收器面板后使用 `send --sequence 20`，对比实际文稿。R2 在设置非空选区前先用托盘清空已有未绑定缓存；此时 `send --sequence 21` 应返回 RECEIVED，目标文字不变。若保留不同范围的旧缓存，应验证 `reject --sequence 21 --status 409 --code SCOPE_MISMATCH`，旧缓存不变。用托盘退出后运行 `closed`；每条命令均带私有 `--config` 路径。原生截图、窗口回读和 HTTP 报告统一放在 `.runtime/tests/voice-input-receiver/`。

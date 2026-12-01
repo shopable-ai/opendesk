@@ -21,7 +21,7 @@ case "${1:-}" in
     [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]] || exit 1
     archive_name="$name-$version.zip"
     files=( opendesk.app.json app-mode.js app-settings.js browser-library.js external.js insert.js lock.js main.js
-            manager-window.js presentation.js preview.js recovery.js storage.js targets.js tool.js
+            manager-window.js presentation.js preview.js recovery.js storage.js targets.js tool.js voice-buffer-client.js
             assets/manager.html assets/opendesk-logo.png assets/tray.ico assets/prompt-shortcuts-template.png )
     ;;
   *) echo "Usage: $0 [--linked-app]" >&2; exit 2 ;;

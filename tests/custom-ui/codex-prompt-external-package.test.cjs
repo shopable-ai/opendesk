@@ -18,7 +18,7 @@ test('linked macOS ZIP preserves the App Mode runtime dependency closure', {
   const members = execFileSync('/usr/bin/unzip', ['-Z1', zip], { encoding: 'utf8' }).trim().split('\n');
   const expected = ['opendesk.app.json', 'app-mode.js', 'app-settings.js', 'browser-library.js', 'external.js',
     'insert.js', 'lock.js', 'main.js', 'manager-window.js', 'presentation.js', 'preview.js', 'recovery.js',
-    'storage.js', 'targets.js', 'tool.js', 'assets/manager.html', 'assets/opendesk-logo.png',
+    'storage.js', 'targets.js', 'tool.js', 'voice-buffer-client.js', 'assets/manager.html', 'assets/opendesk-logo.png',
     'assets/tray.ico', 'assets/prompt-shortcuts-template.png'];
   assert.deepEqual(members, expected.map(file => root + '/' + file));
   for (const file of expected) {

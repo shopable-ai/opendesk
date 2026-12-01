@@ -345,6 +345,17 @@ const latencySince=start=>{
 let barItems=[],barUpdating=false,barReady=false,barRefresh=Promise.resolve();
 let barItemCount=0,barDeclaration=null;
 let barBinding=null,publishedButtonBinding=null,toolbarGeneration=0;
+// This action is not a prompt row and never participates in prompt insertion.
+const voiceEnabled=desktopFollow&&!browserBridge&&!hostManaged;
+let voiceClient=null,voiceButton=null,voiceTimer=null;
+if(voiceEnabled){
+  try{
+    loadModule('voice-buffer-client.js','OpenDeskVoiceBufferClient');
+    voiceClient=global.OpenDeskVoiceBufferClient.fromRuntime({home:File.realPath(System.getEnv('HOME')),
+      credentialFile:File.join(DIR,'.voice-buffer-credential.json'),executable:System.getExecutablePath(),
+      command:Command,file:File});
+  }catch(_){console.log('VOICE_BUFFER_CLIENT_UNAVAILABLE');}
+}
 let barVersion=0,dragVersion=0;
 const dragReads=new Map();
 let dragReadId=0,dragAcceptedRead=0;
@@ -1878,6 +1889,49 @@ async function activateToolbarItem(item,current){
   if(copiesFromToolbar())await copy(item.id,dispatch,true);
   else await insertPrompt(item.id,dispatch);
 }
+function voiceAction(valid){
+  return {label:'语音缓存',icon:'mic.fill',callback:safe(async()=>{
+    if(!valid()||stopping||barUpdating||!barReady||toolbarProjection?.state!=='visible'||openingManager||!voiceClient)return;
+    if(copying||writing||activeInputBarrier||insertionBlocked){await toast('当前输入尚未结束，请先核对草稿。','warning');return;}
+    const expected=voiceClient.current();
+    if(!expected?.enabled||!expected.count)return;
+    copying=true;
+    try{
+      const result=await voiceClient.copy(expected);
+      await toast(result.ok?'已复制 '+result.count+' 段语音缓存，可手动粘贴':'语音缓存复制未确认，请重新点击。',result.ok?'info':'warning');
+    }finally{copying=false;await updateVoiceButton();await sync();}
+  })};
+}
+async function updateVoiceButton(){
+  const entry=voiceButton;
+  if(!entry||stopping||entry.panel!==bar)return;
+  const patch=global.OpenDeskVoiceBufferClient?.buttonPatch(voiceClient?.current())??
+    {label:'语音缓存 · 未连接',disabled:true,badge:null,active:false};
+  const key=JSON.stringify(patch);
+  if(key===entry.key)return;
+  try{
+    const receipt=await entry.panel.updateButton(entry.id,patch);
+    if(voiceButton===entry&&receipt?.disabled===patch.disabled&&receipt?.label===patch.label)entry.key=key;
+  }catch(_){/* A replacement or close may retire the native ID; next tick reprojects. */}
+}
+async function attachVoiceButton(panel,id){
+  if(!voiceEnabled)return;
+  voiceButton={panel,id,key:null};
+  await updateVoiceButton();
+}
+function startVoicePolling(){
+  if(!voiceClient||stopping||voiceTimer!==null)return;
+  const tick=async()=>{
+    if(stopping)return;
+    try{await voiceClient.refresh();if(!barUpdating)await updateVoiceButton();}
+    finally{if(!stopping)voiceTimer=setTimeout(()=>{void tick().catch(logError);},voiceClient.current()?.enabled?2000:4000);}
+  };
+  voiceTimer=setTimeout(()=>{void tick().catch(logError);},0);
+}
+function stopVoicePolling(){
+  if(voiceTimer!==null)clearTimeout(voiceTimer);
+  voiceTimer=null;voiceClient?.stop();voiceButton=null;
+}
 function toolbarLogo(valid){
   return {label:'OpenDesk · 管理提示词与导入',
     icon:{path:File.join(scriptDir,'assets','opendesk-logo.png'),renderingMode:'original'},
@@ -1902,11 +1956,14 @@ async function prepareDesktopToolbar(panel,current,rotate){
     const valid=()=>current()&&barBinding===binding;
     const replacements=buttons.map(({label,icon},i)=>({label,icon,
       callback:safe(()=>activateToolbarItem(barItems[i],valid))}));
-    const ids=await panel.replaceButtons([toolbarLogo(valid),...replacements]);
+    const ids=await panel.replaceButtons([toolbarLogo(valid),...(voiceEnabled?[voiceAction(valid)]:[]),...replacements]);
     if(!sameRender())return;
-    if(!Array.isArray(ids)||ids.length!==buttons.length+1)
+    const offset=voiceEnabled?2:1;
+    if(!Array.isArray(ids)||ids.length!==buttons.length+offset)
       throw failure('STALE_PROJECTION','竖栏按钮替换未确认');
-    buttons=buttons.map((button,i)=>({...button,id:ids[i+1],revision:undefined}));
+    if(voiceEnabled)await attachVoiceButton(panel,ids[1]);
+    if(!sameRender())return;
+    buttons=buttons.map((button,i)=>({...button,id:ids[i+offset],revision:undefined}));
     for(const button of buttons){
       if(!button.disabled)continue;
       const receipt=await panel.updateButton(button.id,{disabled:true});
@@ -1965,6 +2022,11 @@ async function refreshBar(staging=false,started=null){
       bar.onError(logError);
       const settings=toolbarLogo(()=>epoch===barId&&barBinding===initialBinding);
       bar.addButton('settings',settings.label,settings.icon,settings.callback);
+      if(voiceEnabled){
+        const voice=voiceAction(()=>epoch===barId&&barBinding===initialBinding);
+        bar.addButton('voice-buffer',voice.label,voice.icon,voice.callback);
+        await attachVoiceButton(bar,'voice-buffer');
+      }
       bar.on('move',e=>{void drag(e,epoch).catch(logError);});
       bar.on('close',safe(async()=>{
         ownedWindows.delete(ownedBar);
@@ -2003,11 +2065,14 @@ async function refreshBar(staging=false,started=null){
       const valid=()=>current()&&barBinding===binding;
       const replacements=buttons.map(({label,icon},i)=>({label,icon,
         callback:safe(()=>activateToolbarItem(items[i],valid))}));
-      const replacementsIds=await panel.replaceButtons([toolbarLogo(valid),...replacements]);
+      const replacementsIds=await panel.replaceButtons([toolbarLogo(valid),...(voiceEnabled?[voiceAction(valid)]:[]),...replacements]);
       if(!current())return;
-      if(!Array.isArray(replacementsIds)||replacementsIds.length!==count+1)
+      const offset=voiceEnabled?2:1;
+      if(!Array.isArray(replacementsIds)||replacementsIds.length!==count+offset)
         throw failure('STALE_PROJECTION','竖栏按钮替换未确认');
-      ids=replacementsIds.slice(1);
+      if(voiceEnabled)await attachVoiceButton(panel,replacementsIds[1]);
+      if(!current())return;
+      ids=replacementsIds.slice(offset);
       barBinding=binding;
       barItemCount=count;
     }else{
@@ -2089,6 +2154,7 @@ async function confirmDiscard(){
   return accepted&&version===editVersion&&id===editId;
 }
 async function closeToolWindows(){
+  stopVoicePolling();
   invalidateOpenCodeMenuBinding();
   if(!hostManaged){if(bar)await bar.close();await ui.closeAll();return;}
   const results=await Promise.allSettled([...ownedWindows].map(async panel=>{
@@ -2982,6 +3048,7 @@ async function prepareDisplay(){
     if(!appMode)await setFollowing(following);
     if(!bar||!coordinator?.allowsProjection())await rebuild();
     if(bar&&!browserBridge)console.log('CODEX_SHORTCUT_READY='+JSON.stringify(await bar.getState()));
+    startVoicePolling();
     if(desktopFollow&&!following)
       await toast('窗口跟随需要辅助功能授权。','warning',
         '点快捷栏顶部图标打开管理器，在「设置」中查看授权步骤。');
