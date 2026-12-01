@@ -1,5 +1,8 @@
 # GOAL：OpenDesk · Voice Input Receiver R1 — 现有 App Mode/Webhook 验证及最小 LAN 入站能力
-任务 ID OD-VOICE-INPUT-RECEIVER-R1。仓库 https://github.com/shopable-ai/opendesk ，master；目标目录 examples/voice-input-receiver/；本地 /Users/shopme/Documents/workspace/opendesk。voice-input/main 业务基线 `7c4aae2db89ad7006c7c9d1a55ee80882d33990d`。原目标：手机已识别最终 Markdown 快速、可靠进入明确授权电脑目标编辑器；保持原功能，复用 OpenDesk，不重写手机/ASR，不维护两套 receiver。
+任务 ID OD-VOICE-INPUT-RECEIVER-R1。仓库 https://github.com/shopable-ai/opendesk ，master；目标目录 apps/voice-input-receiver/；本地 /Users/shopme/Documents/workspace/opendesk。voice-input/main 业务基线 `7c4aae2db89ad7006c7c9d1a55ee80882d33990d`。原目标：手机已识别最终 Markdown 快速、可靠进入明确授权电脑目标编辑器；保持原功能，复用 OpenDesk，不重写手机/ASR，不维护两套 receiver。
+## 应用归属
+在 `apps/voice-input-receiver/` 直接实现正式独立 App Mode 小应用；参考 `apps/ai-assistant/` 和 `docs/maintenance/opendesk-mini-apps.zh-CN.md`，按现有应用安装与打包机制演进，不在 `examples/` 再维护第二套产品源码。G1 仍是零宿主改动的技术验证，不代表生产发布或默认随主程序安装。
+
 ## 当前真相
 已完成：四份旧附件源码/哈希核对；voice-input 已有 LF01–18/LB01–10、R2、API v1、DR 测试基线，勿重复历史搜索；核对 OpenDesk 当前 App Mode/Webhook/输入/存储/API/native 路由，Webhook 明确 loopback-only。
 未完成：真实 demo、LAN 安全 ingress、跨重启持久收件与可证明输入、手机实机联调及资源测试；不得把设计分/静态审计当已运行。

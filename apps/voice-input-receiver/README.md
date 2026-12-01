@@ -1,6 +1,9 @@
 # Voice Input Receiver · OpenDesk 小应用迁移 R1
 状态：DESIGN_ONLY；2026-12-01。框架审计基线 `5f6eb884931a58d488caa60f5cdf5ae8d81c837f`（master），手机及桌面需求基线 `7c4aae2db89ad7006c7c9d1a55ee80882d33990d`（voice-input/main）。本目录尚无可运行 App package，不声称已移植、打包或完成真机联调。
 
+## 正式产品目录与发布定位
+本目录是独立小应用的 canonical source（`apps/voice-input-receiver/`），参照 `apps/ai-assistant/` 的 App Mode 产品组织。G1 技术验证直接在此目录演进，避免再建一套示例实现；可复用公共示例继续放 `examples/`。测试归顶层 `tests/`，公共宿主 API 归对应 Runtime/native owner。未来按 [OpenDesk 小应用安装指南](../../docs/maintenance/opendesk-mini-apps.zh-CN.md) 单独打包、安装与登记菜单；建议独立托盘常驻，关闭窗口隐藏，退出才停止服务。目录归属不等于已打包、已安装、内置启用或生产验收；本轮仅迁移设计文件。
+
 ## 目标与唯一需求来源
 将手机作为独立语音输入设备，将已定稿 Markdown 可靠投递给授权电脑并自动输入明确绑定的编辑目标；用 OpenDesk App Mode 复用常驻/托盘/输入/存储/事件能力，避免第二套通用桌面自动化框架。保留手机 R1.22 交互与 R1.24 ASR，不重新设计手机 UI。
 - [历史功能恢复与 MD 需求基线](https://github.com/shopable-ai/voice-input/blob/7c4aae2db89ad7006c7c9d1a55ee80882d33990d/apps/prototype-preview/LEGACY-DESKTOP-RECEIVER-FUNCTIONS.zh-CN.md)：LF01–LF18、LB01–LB10 已存在；原始三个文件 SHA-256 与本轮附件完全一致，不重复提取整份 PRD。
