@@ -60,7 +60,7 @@ internal sealed class ToolbarSurface : Surface
         var items=J.A(toolbar,"items").OfType<JsonObject>().ToArray();
         bool vertical=J.S(toolbar,"orientation")=="vertical";
         int contentCount=items.Count(i=>J.S(i,"type") is not ("separator" or "spacer"));
-        if(items.Length==0||items.Length>(vertical?161:63)||contentCount<1||contentCount>(vertical?81:32))throw new HostError("INVALID_SPEC","toolbar item count invalid");
+        if(items.Length==0||items.Length>(vertical?163:63)||contentCount<1||contentCount>(vertical?82:32))throw new HostError("INVALID_SPEC","toolbar item count invalid");
         float Width(JsonObject i)=>J.S(i,"type") switch{"button"=>40,"separator"=>vertical?40:1,"spacer"=>vertical?40:0,"label"=>(float)J.N(J.O(i,"label"),"width"),_=>(float)J.N(J.O(i,"control"),"width")};
         if(vertical){
             float y=8,max=40;string previous="";

@@ -92,3 +92,25 @@ test('badge 0,1,9,99,100,4096 and unique instance selection',()=>{
   assert.throws(()=>clientAPI.selectReceiver([i,i],i.libraryPath));
   assert.throws(()=>clientAPI.selectReceiver([i],'/wrong'));
 });
+
+test('native projection fences pending, mismatched and replaced button readbacks',async()=>{
+  let state={enabled:true,count:1,revision:1},finish,valid=true,writes=0;
+  const projection=clientAPI.createProjection({id:'voice',read:()=>state,valid:()=>valid,
+    update:patch=>{writes++;return new Promise(resolve=>finish=()=>resolve({id:'voice',...patch,badge:patch.badge??''}));}});
+  const pending=projection.update();await Promise.resolve();assert.equal(projection.current(),null);
+  assert.equal(projection.update(),pending);finish();await pending;assert.equal(projection.current(),state);
+  state={...state,revision:2,count:100};
+  const newer=projection.update();await Promise.resolve();assert.equal(projection.current(),null);
+  valid=false;finish();await newer;assert.equal(projection.current(),null);assert.equal(writes,2);
+  projection.close();
+  const wrong=clientAPI.createProjection({id:'voice',read:()=>state,valid:()=>true,
+    update:async patch=>({id:'voice',...patch,badge:'1'})});
+  await wrong.update();assert.equal(wrong.current(),null);
+});
+test('stopping during discovery cancels transport and never sends a status or copy',async()=>{
+  let finish,calls=0,cancels=0;
+  const c=clientAPI.create({canConnect:()=>true,discover:()=>new Promise(resolve=>finish=resolve),
+    call:async()=>{calls++;return {};},cancel:()=>cancels++});
+  const pending=c.refresh();c.stop();finish({});assert.equal(await pending,null);
+  assert.equal(calls,0);assert.equal(cancels,1);assert.equal((await c.copy()).ok,false);
+});

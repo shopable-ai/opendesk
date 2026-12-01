@@ -25,7 +25,7 @@ function buttonPatch(state){
     (state.warning?' · 缓存受限，请在接收器处理':''):'语音缓存 · 接收器未连接或未授权',
     disabled:!count,badge:state?.enabled?String(count):null,active:false};
 }
-function create({discover,call,canConnect}){
+function create({discover,call,canConnect,cancel=()=>{}}){
   let target=null,state=null,inFlight=null,copying=false,stopped=false;
   const invalidate=()=>{target=null;state=null;};
   function refresh(){
@@ -35,6 +35,7 @@ function create({discover,call,canConnect}){
       try{
         if(!canConnect())throw Error('NOT_AUTHORIZED');
         if(!target)target=await discover();
+        if(stopped)throw Error('STOPPED');
         const next=await call(target,'voiceBuffer.status',{});
         if(stopped||!validState(next))throw Error('INVALID_STATUS');
         if(state&&state.sessionId===next.sessionId&&
@@ -61,27 +62,53 @@ function create({discover,call,canConnect}){
     }catch(_){invalidate();return {ok:false,code:'COPY_UNCONFIRMED'};}
     finally{copying=false;}
   }
-  return {refresh,copy,current:()=>state,stop(){stopped=true;invalidate();}};
+  return {refresh,copy,current:()=>state,stop(){stopped=true;invalidate();cancel();}};
 }
 function fromRuntime({home,credentialFile,executable,command,file}){
   if(typeof home!=='string'||!home.startsWith('/')||typeof executable!=='string'||!executable.startsWith('/'))
     throw Error('RUNTIME_UNAVAILABLE');
   const libraryPath=home+'/Library/Application Support/'+packageId;
   const canConnect=()=>file.exists(credentialFile)&&command.getCapabilities().enabled&&command.getCapabilities().supported;
+  let controller=null;
   async function cli(args,input){
-    const result=await command.run(executable,['app','automation',...args,'--json'],
-      {timeout:2000,maxOutputBytes:262144,emitOutput:false,hideWindow:true,
-        ...(input===undefined?{}:{input:JSON.stringify(input)})});
-    if(result.exitCode!==0)throw Error('CALL_FAILED');
-    const envelope=JSON.parse(result.stdout);
-    if(envelope.ok!==true)throw Error('CALL_FAILED');
-    return envelope.result;
+    const active=new AbortController();controller=active;
+    try{
+      const result=await command.run(executable,['app','automation',...args,'--json'],
+        {timeout:2000,maxOutputBytes:262144,emitOutput:false,hideWindow:true,signal:active.signal,
+          ...(input===undefined?{}:{input:JSON.stringify(input)})});
+      if(result.exitCode!==0)throw Error('CALL_FAILED');
+      const envelope=JSON.parse(result.stdout);
+      if(envelope.ok!==true)throw Error('CALL_FAILED');
+      return envelope.result;
+    }finally{if(controller===active)controller=null;}
   }
-  return create({canConnect,discover:async()=>selectReceiver(await cli(['list']),libraryPath),
+  return create({canConnect,cancel:()=>controller?.abort(),discover:async()=>selectReceiver(await cli(['list']),libraryPath),
     call:(target,op,input)=>cli(['call',target.ref,op,'--package',target.packagePath,
       '--credential-file',credentialFile,'--input','-'],input)});
 }
-const api={create,selectReceiver,buttonPatch,fromRuntime,clientId};
+// Only a native-confirmed projection is actionable. A stale or failed update
+// never authorizes a click, and a replacement/close invalidates old callbacks.
+function createProjection({id,read,update,valid}){
+  let snapshot=null,key=null,pending=null,closed=false;
+  function project(){
+    if(closed||!valid())return Promise.resolve();
+    if(pending)return pending;
+    const state=read(),patch=buttonPatch(state),next=JSON.stringify(patch);
+    if(next===key){snapshot=state;return Promise.resolve();}
+    snapshot=null;
+    pending=Promise.resolve().then(()=>update(patch)).then(receipt=>{
+      if(closed||!valid())return;
+      if(receipt?.id===id&&receipt.label===patch.label&&receipt.disabled===patch.disabled&&
+        receipt.active===patch.active&&receipt.badge===(patch.badge??'')){
+        key=next;snapshot=state;
+      }else{key=null;snapshot=null;}
+    }).catch(()=>{key=null;snapshot=null;}).finally(()=>{pending=null;});
+    return pending;
+  }
+  return {update:project,current:()=>!closed&&valid()&&!pending?snapshot:null,
+    close(){closed=true;snapshot=null;key=null;}};
+}
+const api={create,selectReceiver,buttonPatch,fromRuntime,createProjection,clientId};
 if(typeof module==='object'&&module.exports)module.exports=api;
 else root.OpenDeskVoiceBufferClient=api;
 })(globalThis);

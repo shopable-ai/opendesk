@@ -65,8 +65,8 @@
     const overflow = await helper.expectUIError(() => maximum.addButton('max32', 'Max 32', 'timer'), 'INVALID_SPEC', 'FloatingWindow.addButton');
     equal(overflow.targetId, 'max32');
     const verticalMaximum = new FloatingWindow({ orientation: 'vertical' });
-    for (let index = 0; index < 81; index += 1) verticalMaximum.addButton('vertical' + index, 'Vertical ' + index, 'timer');
-    const verticalOverflow = await helper.expectUIError(() => verticalMaximum.addButton('vertical81', 'Vertical 81', 'timer'), 'INVALID_SPEC', 'FloatingWindow.addButton');
+    for (let index = 0; index < 82; index += 1) verticalMaximum.addButton('vertical' + index, 'Vertical ' + index, 'timer');
+    const verticalOverflow = await helper.expectUIError(() => verticalMaximum.addButton('vertical82', 'Vertical 82', 'timer'), 'INVALID_SPEC', 'FloatingWindow.addButton');
     equal(verticalOverflow.targetId, 'vertical81');
     const constrained = new FloatingWindow({ toolbar: { maxColumns: 2, maxRows: 2 } });
     for (let index = 0; index < 4; index += 1) constrained.addButton('constrained' + index, 'Constrained ' + index, 'timer');

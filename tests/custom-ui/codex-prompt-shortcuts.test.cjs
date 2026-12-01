@@ -124,7 +124,7 @@ async function harness(initial = library(), follow = true, mode, shared, executi
     panel.buttons = buttons;
     panel.addButton = (id, label, icon, callback) => {
       assert.equal(shown,false,'native structure is immutable after show');
-      assert.ok(buttons.size < 81, 'native vertical capacity');
+      assert.ok(buttons.size < 82, 'native vertical capacity');
       assert.ok(!buttons.has(id));
       buttons.set(id, { label, icon: clone(icon), callback, disabled: false });
       panel.state.bounds.height=40+48*buttons.size;

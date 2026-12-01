@@ -42,7 +42,7 @@ const settings=OpenDeskPromptAppSettings.create({
   quit,
 });
 const session=OpenDeskPromptShortcuts.createSession({scriptDir:Execution.scriptDir,external:true,browserBridge,readPinnedSource:browserBridge?loadPinnedSource:null,
-  appMode:{...settings,desktopFollow,mainId:caps.mainWindowId,libraryDirectory,quit}});
+  appMode:{...settings,desktopFollow,voiceBuffer:desktopFollow&&!browserBridge,mainId:caps.mainWindowId,libraryDirectory,quit}});
 app.onAction(async event=>{
   if(event.id==='app.quit-requested')await (await session).requestQuit();
   else if(event.id==='opendesk.open'){

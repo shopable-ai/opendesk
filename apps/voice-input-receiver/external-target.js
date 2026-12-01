@@ -24,10 +24,11 @@ async function bindTextEditWindow(title) {
       } catch (error) {
         throw {actionState: 'not_started', code: 'STALE_TARGET'};
       }
-      if (current.title !== title) throw {actionState: 'not_started', code: 'STALE_TARGET'};
+      if (!current || current.title !== title) throw {actionState: 'not_started', code: 'STALE_TARGET'};
       if (!allowed()) VoiceReceiverCore.fail(503, 'REQUEST_STOPPED');
       const result = await Accessibility.perform(editor, {action: 'insertText', value}, {timeout: 3000});
-      if (result.actionState !== 'acknowledged') throw Error('Input result is unknown');
+      if (result?.actionState === 'not_started') throw {actionState: 'not_started', code: result.code || 'NOT_READY'};
+      if (result?.actionState !== 'acknowledged') throw Error('Input result is unknown');
     },
   };
 }

@@ -1190,7 +1190,7 @@ new FloatingWindow(options?: FloatingWindowOptions): FloatingWindow
 | `title` | `Toolbar` | native title。 |
 | `alwaysOnTop` | `true` | native 置顶。 |
 | `draggable` | `true` | 是否允许 native dragging。 |
-| `orientation` | `horizontal` | horizontal 最多 32 个 content item；vertical 最多 81 个。 |
+| `orientation` | `horizontal` | horizontal 最多 32 个 content item；vertical 最多 82 个。 |
 | `tooltipPosition` | `auto`（省略） | 不可变窗口选项：`'auto' \| 'right' \| 'left' \| 'top' \| 'bottom'`；macOS tooltip 首选方向。Windows 不接受显式字段，包括 `'auto'`。 |
 | `toolbar.maxWidth` | `960` | horizontal 最大 outer width，60–960。 |
 | `toolbar.maxColumns` | `19` | 仅 horizontal：每行最大 content item 数。 |
@@ -1204,7 +1204,7 @@ new FloatingWindow(options?: FloatingWindowOptions): FloatingWindow
 
 Button/Label/control 固定 40pt 高，结构项不占 content quota；布局超限或冲突 position 返回 `INVALID_SPEC`。显示前声明结构，显示后只允许非结构状态更新。
 
-vertical 保持单列，最多 81 个 content item、161 个总 item；按完整内容自然增加高度，保持 40pt 目标、8pt 间距和原生标题栏，不滚动、不截断、不分页。vertical 不能设置 `maxWidth/maxColumns/maxRows`。需要锚点定位时仍受现有屏幕可用空间约束。
+vertical 保持单列，最多 82 个 content item、163 个总 item；按完整内容自然增加高度，保持 40pt 目标、8pt 间距和原生标题栏，不滚动、不截断、不分页。vertical 不能设置 `maxWidth/maxColumns/maxRows`。需要锚点定位时仍受现有屏幕可用空间约束。
 
 `tooltipPosition` 只在构造时指定，没有运行时 setter。空字符串、`null`、显式 `undefined`、未知枚举或非字符串均返回 `INVALID_SPEC`。Windows 对五个合法显式值（包括 `'auto'`）返回 `UNSUPPORTED_CAPABILITY`；省略字段保留原生 WinForms tooltip 行为。
 

@@ -292,18 +292,18 @@ func TestToolbarNativeControlValidationAndGeometry(t *testing.T) {
 }
 
 func TestVerticalToolbarNaturallyGrowsWithoutViewport(t *testing.T) {
-	items := make([]ToolbarItemSpec, 81)
+	items := make([]ToolbarItemSpec, 82)
 	for i := range items {
 		items[i] = ButtonItem(ButtonSpec{ID: fmt.Sprintf("item%d", i), Label: "Prompt", Icon: "timer", State: ButtonState{Revision: 1}})
 	}
-	for _, count := range []int{1, 5, 8, 9, 81} {
+	for _, count := range []int{1, 5, 8, 9, 81, 82} {
 		plan, err := Plan(ToolbarSpec{Orientation: OrientationVertical, MaxColumns: 1, Items: items[:count]})
 		wantHeight := float64(ChromeHeight + 2*VerticalPadding + count*40 + (count-1)*8)
 		if err != nil || plan.OuterWidth != 60 || plan.OuterHeight != wantHeight || len(plan.Rows) != 1 || len(plan.Rows[0]) != count || plan.Rows[0][count-1].ID != fmt.Sprintf("item%d", count-1) {
 			t.Fatalf("natural height for %d: %#v, %v", count, plan, err)
 		}
 	}
-	if MaxContentItemsForOrientation(OrientationVertical) != 81 || MaxItemsForOrientation(OrientationVertical) != 161 {
+	if MaxContentItemsForOrientation(OrientationVertical) != 82 || MaxItemsForOrientation(OrientationVertical) != 163 {
 		t.Fatal("vertical capacity changed")
 	}
 }

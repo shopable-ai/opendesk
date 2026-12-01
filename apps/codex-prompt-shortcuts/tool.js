@@ -346,8 +346,8 @@ let barItems=[],barUpdating=false,barReady=false,barRefresh=Promise.resolve();
 let barItemCount=0,barDeclaration=null;
 let barBinding=null,publishedButtonBinding=null,toolbarGeneration=0;
 // This action is not a prompt row and never participates in prompt insertion.
-const voiceEnabled=desktopFollow&&!browserBridge&&!hostManaged;
-let voiceClient=null,voiceButton=null,voiceTimer=null;
+const voiceEnabled=appMode?.voiceBuffer===true&&desktopFollow&&!browserBridge&&!hostManaged;
+let voiceClient=null,voiceButton=null,voiceTimer=null,voicePolling=false;
 if(voiceEnabled){
   try{
     loadModule('voice-buffer-client.js','OpenDeskVoiceBufferClient');
@@ -1893,7 +1893,9 @@ function voiceAction(valid){
   return {label:'语音缓存',icon:'mic.fill',callback:safe(async()=>{
     if(!valid()||stopping||barUpdating||!barReady||toolbarProjection?.state!=='visible'||openingManager||!voiceClient)return;
     if(copying||writing||activeInputBarrier||insertionBlocked){await toast('当前输入尚未结束，请先核对草稿。','warning');return;}
-    const expected=voiceClient.current();
+    if(followHides.has(bar)||following&&!presentedTarget&&detachedPanel!==bar)return;
+    if(coordinator&&(!projectionGuard||!coordinator.allowsProjection()))return;
+    const expected=voiceButton?.projection?.current();
     if(!expected?.enabled||!expected.count)return;
     copying=true;
     try{
@@ -1905,32 +1907,38 @@ function voiceAction(valid){
 async function updateVoiceButton(){
   const entry=voiceButton;
   if(!entry||stopping||entry.panel!==bar)return;
-  const patch=global.OpenDeskVoiceBufferClient?.buttonPatch(voiceClient?.current())??
-    {label:'语音缓存 · 未连接',disabled:true,badge:null,active:false};
-  const key=JSON.stringify(patch);
-  if(key===entry.key)return;
-  try{
-    const receipt=await entry.panel.updateButton(entry.id,patch);
-    if(voiceButton===entry&&receipt?.disabled===patch.disabled&&receipt?.label===patch.label)entry.key=key;
-  }catch(_){/* A replacement or close may retire the native ID; next tick reprojects. */}
+  if(entry.projection)await entry.projection.update();
 }
 async function attachVoiceButton(panel,id){
   if(!voiceEnabled)return;
-  voiceButton={panel,id,key:null};
+  voiceButton?.projection?.close();
+  const entry={panel,id,projection:null};
+  voiceButton=entry;
+  if(!global.OpenDeskVoiceBufferClient){
+    await panel.updateButton(id,{label:'语音缓存 · 未连接',disabled:true,badge:null,active:false});
+    return;
+  }
+  entry.projection=global.OpenDeskVoiceBufferClient.createProjection({
+    id,read:()=>voiceClient?.current()??null,
+    update:patch=>panel.updateButton(id,patch),
+    valid:()=>!stopping&&bar===panel&&voiceButton===entry});
   await updateVoiceButton();
 }
 function startVoicePolling(){
-  if(!voiceClient||stopping||voiceTimer!==null)return;
+  if(!voiceClient||stopping||voicePolling)return;
+  voicePolling=true;
   const tick=async()=>{
-    if(stopping)return;
-    try{await voiceClient.refresh();if(!barUpdating)await updateVoiceButton();}
-    finally{if(!stopping)voiceTimer=setTimeout(()=>{void tick().catch(logError);},voiceClient.current()?.enabled?2000:4000);}
+    voiceTimer=null;
+    if(stopping||!voicePolling)return;
+    try{await voiceClient.refresh();if(voicePolling&&!barUpdating)await updateVoiceButton();}
+    finally{if(!stopping&&voicePolling)voiceTimer=setTimeout(()=>{void tick().catch(logError);},voiceClient.current()?.enabled?2000:4000);}
   };
   voiceTimer=setTimeout(()=>{void tick().catch(logError);},0);
 }
 function stopVoicePolling(){
+  voicePolling=false;
   if(voiceTimer!==null)clearTimeout(voiceTimer);
-  voiceTimer=null;voiceClient?.stop();voiceButton=null;
+  voiceTimer=null;voiceClient?.stop();voiceButton?.projection?.close();voiceButton=null;
 }
 function toolbarLogo(valid){
   return {label:'OpenDesk · 管理提示词与导入',

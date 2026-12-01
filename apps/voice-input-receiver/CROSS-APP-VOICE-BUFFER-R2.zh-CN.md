@@ -52,3 +52,7 @@ credential_file="$HOME/Library/Application Support/com.opendesk.prompt-shortcuts
 | T5 C/D | NOT_RUN | 本机验收合同 LOCAL-CODEX-CROSS-APP-R2.md |
 
 测试入口从仓库根：node --test tests/voice-input-receiver/*.test.js；另运行 linked ZIP 依赖测试。历史 TextEdit 实机通过只属于 R1.2，不外推。本轮无真实桌面、真机 clipboard、手机、LAN 或 Windows 结果。设计与源码为候选，不宣称 95 分或产品验收完成。提交 SHA 由 Git 历史/远端核验定位；本文件不自引用提交。
+
+## 容量及状态回读补充
+
+二次源码审计确认原生竖栏原上限 81（80 条提示词 + 管理按钮），新增按钮需要 82。仅同步调整 Go toolbar 模型、macOS host、Windows host 的既有竖向容量为 82 / 163，类型、文档与边界测试保持一致；没有新增 IPC 或核心服务，不改变横向容量、布局机制或提示词上限。需重建配套 Runtime/native host；旧二进制即使满足 manifest 最低版本，也可能不支持满库 82 项。真实屏幕放不下时仍按既有空间策略处理，不引入滚动或分页。仅独立 macOS App Mode 入口显式开启语音功能，Browser/legacy 默认不变。状态投影等待 native id/label/disabled/active/badge 回执，更新期间和失效按钮不触发复制；退出取消在途 CLI 并停止计时器。

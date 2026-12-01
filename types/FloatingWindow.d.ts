@@ -60,7 +60,7 @@ declare global {
     draggable?: boolean;
 	/** Execution-scoped group used by related HTML panels to suppress outside interaction events. */
 	interactionGroup?: string;
-    /** Defaults to horizontal. Vertical toolbars accept at most 81 native content items. */
+    /** Defaults to horizontal. Vertical toolbars accept at most 82 native content items. */
     orientation?: ClawdeskFloatingWindowOrientation;
     /**
      * Immutable tooltip side preference. Omission defaults to auto: right for
@@ -413,7 +413,7 @@ declare global {
   interface ClawdeskFloatingWindow {
     /** Execution-local toolbar id, allocated before show; not an OS window id. Do not assign: JS assignment cannot rename the native toolbar. */
     readonly id: string;
-    /** Adds ordered 40×40 buttons with a built-in icon, image, or explicit {text} before first show. label supplies both the native tooltip and Accessibility name. Horizontal accepts 1-32 unless toolbar.maxRows imposes a smaller capacity; vertical accepts 1-81. */
+    /** Adds ordered 40×40 buttons with a built-in icon, image, or explicit {text} before first show. label supplies both the native tooltip and Accessibility name. Horizontal accepts 1-32 unless toolbar.maxRows imposes a smaller capacity; vertical accepts 1-82. */
     addButton(id: string, label: string, icon: ClawdeskFloatingIconSource, callback?: ClawdeskFloatingButtonCallback): void;
     /** Adds bounded visible native status text before first show. Width stays fixed across updates. */
     addLabel(id: string, text: string, options?: ClawdeskFloatingLabelOptions): void;
@@ -450,7 +450,7 @@ declare global {
     getButtonState(id: string): Promise<ClawdeskFloatingButtonState>;
     getLabelState(id: string): Promise<ClawdeskFloatingLabelState>;
     getControlState(id: string): Promise<ClawdeskFloatingControlState>;
-    /** Shows 40pt-high native content. Horizontal rows use toolbar.maxWidth/maxColumns/maxRows; vertical naturally grows as a single column of at most 81 content items, without scrolling or pagination. */
+    /** Shows 40pt-high native content. Horizontal rows use toolbar.maxWidth/maxColumns/maxRows; vertical naturally grows as a single column of at most 82 content items, without scrolling or pagination. */
     show(): Promise<ClawdeskUIWindowState>;
     hide(): Promise<ClawdeskUIWindowState | null>;
     close(): Promise<ClawdeskUIWindowState | null>;
