@@ -92,3 +92,32 @@
 ## 搜索记录与缺口
 
 按关键词多轮搜索：个人微信AI自动客服/微响/有客/微客/微信Mac登出；WorkBuddy微信助理、客服号、企微深度集成；ClawBot/iLink direct、群聊、第三方商用；微信安全中心公告/协议/10月24企微；智齿美洽七鱼Udesk尘锋微伴；微信客服sync_msg、授权、会话存档；英文WeChat MCP/ClawBot/GUI/Android及GitHub REST。S51/S73/S74/S75/S77正文直开失败。S14为旧搜索索引，实际打开跳转S13；S29第三方转录不是正式条款。没有独立使用报告的商业产品不得被写成已运行。下一轮只补与首个获准渠道的实际接入直接相关的缺证，不重做全网榜单。
+
+## 2026-12-02 增量证据审计（基线 57e4f588b3276c3eb2dba2d03deb235b38e62998）
+
+本轮新增20个证据入口（S83–S102），核验日均为2026-12-02；原始日期不明时保留UNKNOWN。GitHub源码/issue通过连接器读取；日期为仓库推送时刻或文件声明，不冒充release。原82条包含未取得正文的入口。新增入口与原来源可能交叉，不是102个独立证人。
+
+| ID | 来源 | 发布/更新时间 | 证据性质 | 原始URL |
+|---|---|---|---|---|
+| S83 | 腾讯托管微信软件许可及服务协议全文，8.2.1.6/8.2.2/8.5 | 页面未标版本生效日期 | 腾讯域名正文；原 weixin.qq.com 入口仍未取得 | [链接](https://oper.my-qcloud.com/cgi-bin/readtemplate?lang=zh_CN&s=default&t=weixin_agreement) |
+| S84 | ClawBot 3.0.0-beta-1 发布记录 | 2026-11-20 | 官方发布；稳定标签2.4.10、768测试为维护者报告 | [链接](https://github.com/Tencent/openclaw-weixin/releases/tag/v3.0.0-beta-1) |
+| S85 | ClawBot #370 完整正文 | 2026-10-31；更新11-07 | GitHub API取得原始用户报告，未独立复现 | [链接](https://github.com/Tencent/openclaw-weixin/issues/370) |
+| S86 | wxAgent 产品页 | UNKNOWN；页脚2026 | 厂商主页；Beta；基础网址直开失败、此搜索落地页成功 | [链接](https://wxagent.net/?auth=login&auth_message=%E8%AF%B7%E5%85%88%E7%99%BB%E5%BD%95%E5%90%8E%E8%AE%BF%E9%97%AE%E8%B4%A6%E6%88%B7%E4%B8%AD%E5%BF%83%E3%80%82&next=%2Faccount.html%3Fpanel%3Dsupport) |
+| S87 | wxAgent 价格和部署服务 | UNKNOWN | 厂商标价；月费未渲染，999元一次部署非成交 | [链接](https://wxagent.net/pricing.html) |
+| S88 | wxAgent 隐私声明 | 2026-05-01（生效） | 厂商正式声明，非数据流审计 | [链接](https://wxagent.net/privacy.html) |
+| S89 | wxAgent 软件许可及服务协议 | 2026-05-01（生效） | 厂商条款；风险及免责主张非腾讯许可/非法律裁判 | [链接](https://wxagent.net/agreement.html) |
+| S90 | WecomTeam 官方企微 OpenClaw 插件 | 2026-10-19（pushed） | 官方源码/README及API元数据 | [链接](https://github.com/WecomTeam/wecom-openclaw-plugin) |
+| S91 | 企微插件 package.json | 2026-10-19（package 2026.10.19） | 官方源码；MIT字段，独立LICENSE未核 | [链接](https://github.com/WecomTeam/wecom-openclaw-plugin/blob/main/package.json) |
+| S92 | WecomTeam wecom-cli README/仓库 | 2026-11-18（pushed） | 官方源码；MIT LICENSE已读取；不等同KF授权 | [链接](https://github.com/WecomTeam/wecom-cli) |
+| S93 | WecomTeam aibot-node-sdk | 2026-04-07（pushed；package 1.0.6） | 官方源码；package MIT字段，独立LICENSE未核 | [链接](https://github.com/WecomTeam/aibot-node-sdk/blob/main/package.json) |
+| S94 | WxJava 微信客服接口 | 接口注释创建2022-01-19；仓库2026-12-02 pushed | 社区Apache-2.0 SDK源码，非官方规则 | [链接](https://github.com/binarywang/WxJava/blob/develop/weixin-java-cp/src/main/java/me/chanjar/weixin/cp/api/WxCpKfService.java) |
+| S95 | 腾讯云 OpenClaw 企业微信接入指引 | UNKNOWN | 腾讯官方产品接入页；QClaw/WorkBuddy/Lighthouse/ClawPro | [链接](https://cloud.tencent.com/act/pro/wecom) |
+| S96 | 京报10月24日企业微信事件调查 | 2026-10-24 | 媒体采访/报道，未取得涉事供应商身份 | [链接](https://news.bjd.com.cn/2026/10/24/12006061.shtml) |
+| S97 | OpenClaw 微信渠道文档 | UNKNOWN | 宿主官方文档，非腾讯服务许可 | [链接](https://docs.openclaw.ai/zh-CN/channels/wechat) |
+| S98 | 有客全自动接待、人工接管教程 | 2026-09-21 | 厂商操作说明，非独立实测 | [链接](https://www.wymi.net/help/docs/youke-rpa-sop-genzong-kehu/) |
+| S99 | 企业微信生态团队 OpenClaw 官方社群接入指引 | 2026-03-20 | 腾讯云社区的官方团队文章；历史范围 | [链接](https://cloud.tencent.com/developer/article/2643218) |
+| S100 | 微信客服发送消息镜像 | UNKNOWN | API镜像；官方直开失败，待现场确认现行规则 | [链接](https://s.apifox.cn/apidoc/docs-site/406014/api-10061328) |
+| S101 | 微信客服读取消息镜像 | UNKNOWN | API镜像；指定客服号及出站账本边界 | [链接](https://s.apifox.cn/apidoc/docs-site/406014/api-10061677/) |
+| S102 | WorkBuddy Enterprise 助理设置 | UNKNOWN | 腾讯官方；内置渠道分列，开关关闭解除绑定 | [链接](https://cloud.tencent.com.cn/document/product/1831/140225) |
+
+源码快照（2026-12-02 GitHub API）：WecomTeam/wecom-openclaw-plugin 479 stars/83 forks；wecom-cli 3394/231；aibot-node-sdk 123/19；WxJava 33225/9037，均非归档。package blob：企微插件 4236b19fa40ff5ac642f6813e06b7d865e896311；SDK 1c7cf315ba87e33ef6d306d414c2bb00db514847；CLI LICENSE 5130a67cfaa75a0e7e96046948cd677774570793；WxJava接口 850ffaae5a206300362b38cb0a68d7504b7bceb7。未运行源码。

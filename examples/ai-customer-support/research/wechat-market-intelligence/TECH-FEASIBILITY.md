@@ -26,3 +26,8 @@
 ## 建议接口（非现行合同）
 
 ChannelCapabilities: kind/accountScope, inbound, stableConversationId, stableMessageId, historyScope, media, sendMode, humanHandoff, authorization, health；InboundEnvelope: tenantId/channelId/accountId/conversationId/messageId/receivedAt/sourceVersion/consentScope/contentRef；OutboundIntent: idempotencyKey/target/sourceMessageIds/reply/evidence/policyVersion；Receipt: PREPARED/SENT/FAILED/UNKNOWN/BLOCKED，未知发送先核对不盲重试。与已有合同字段冲突时适配现有owner，不新建另一套状态管理。禁止从屏幕昵称或模糊识别推导可信客户ID。
+
+## 2026-12-02 增量证据审计（基线 57e4f588b3276c3eb2dba2d03deb235b38e62998）
+新增优先参考 S94：WxJava WxCpKfService 声明 getAccountLink、getServiceState、transServiceState、syncMsg、sendMsg 等；新旧syncMsg重载并存，说明历史示例可能遗漏指定客服号。下一阶段以官方现行文档核对字段，不直接照搬注释中的旧配额。采用OpenDesk原有Node/TS合同+最小获准KF HTTP adapter；Java SDK为交叉验证的契约参考而非硬依赖。官方企微Bot/Agent SDK用于另一个企业内部助理通道；不把Bot长连接替代KF回调/同步或将办公权限当作外部客户授权。若合规KF无法直连，评估Desk/获准服务商方案，不转向个人微信自动托管。
+
+建议工程验收重点新增：同一客户在不同客服号、不同企业下的身份隔离；接待状态变更与出站竞态；已有第三方托管冲突；客服号解绑/撤权；出站失败事件与独立账本对账；图片/文件/语音按允许类型、大小与隐私策略处理。现阶段只设计，不改变业务代码。
