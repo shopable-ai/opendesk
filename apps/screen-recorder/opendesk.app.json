@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "id": "com.opendesk.screen-recorder",
-  "version": "0.1.0-dev",
+  "version": "0.2.0-dev",
   "name": "OpenDesk Screen Recorder",
   "runtime": {
     "minVersion": "2.6.0"
   },
-  "entry": "app-mode.mjs",
+  "entry": "native-app.mjs",
   "singleInstance": true,
   "window": {
     "mainId": "screenRecorder",

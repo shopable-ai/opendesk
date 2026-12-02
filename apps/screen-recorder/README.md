@@ -1,29 +1,36 @@
-# OpenDesk Screen Recorder R1 · 开源录屏引擎 Demo
+# OpenDesk Screen Recorder R1.2 · 原生轻量录屏
 
-状态：开发源码，未做真实 OpenDesk/macOS/Windows 运行验收。应用版本 0.1.0-dev，独立小应用；不修改宿主 Runtime 或正式产品版本。
+状态：原生开发源码与纯 JS 会话测试；本轮未进行 macOS/Windows 真实桌面验收。小应用版本 0.2.0-dev，宿主版本不变。
 
-**最新执行决策：** [NEXT.md](NEXT.md) R1.2 原生轻量优先，现有 R1 源码仍依赖 OpenScreen，下面命令是历史 Demo 的试跑说明，不是新原生版已实现的使用说明。不要先安装完整 Electron 软件再进行基础录屏验证。
+## 使用（开发态命令，真机待验收）
 
-## 原始目标
-基于 OpenDesk App Mode 自定义人机 UI，复用外部成熟录屏引擎；通过同一业务模块提供显式授权的本地脚本录制，并为后续 MCP 业务操作扩展保留路径。优先 Mac/Windows。
+从仓库根目录、使用同一个实际运行的兼容 Runtime：
+```bash
+./dist/opendesk app validate apps/screen-recorder --json
+./dist/opendesk app doctor apps/screen-recorder --json
+./dist/opendesk permissions status --json --feature desktop-automation
+./dist/opendesk -app apps/screen-recorder -console-mode script
+```
+实际入口可能是已授权的 ./dist/development/opendesk；需核实其版本、UI host 和加载源码。检查 screenCapture 权限；辅助功能仅在所用验收控制路径需要时授权。
 
-## 使用方法（目标系统实测前为待验收命令）
-1. 安装官方 OpenScreen 桌面发行版：https://github.com/getopenscreen/openscreen/releases 。Windows 使用独立安装程序而不是 Store 路径。macOS 13+、Windows 10 19041+ 优先；核对当前版本与架构。
-2. 使用兼容 OpenDesk Runtime 2.6.0 或以上，从仓库根目录运行：
-   - `./dist/opendesk app validate apps/screen-recorder --json`
-   - `./dist/opendesk app doctor apps/screen-recorder --json`
-   - `./dist/opendesk permissions status --json --feature desktop-automation` （分别检查实际录制执行者 OpenScreen 权限）
-   - `./dist/opendesk -app apps/screen-recorder -console-mode script`
-   Windows 使用实际 opendesk.exe 路径，参数相同。若默认安装路径未命中，可在启动进程环境中设置本应用专用的 OD_SCREEN_RECORDER_OPENSCREEN 为受信的 OpenScreen 绝对可执行路径；不是 Runtime 配置字段。不从远端安装或下载可执行文件。
-3. 点击检查录屏源，填写屏幕编号，选择 5–60 秒，默认 10 秒，按需勾选麦克风和系统声音；点击开始定时录制。完成后显示 MP4 路径与字节数。输出到 .runtime/screen-recorder/ 下每次独立目录。原始录制可能位于 OpenScreen 自有数据目录；不会自动删除。
-4. 本地脚本入口（目标 Runtime 的 mjs + ai run 组合仍须验收）：
-   `./dist/opendesk ai run apps/screen-recorder/record.mjs --input '{"confirmed":true,"displayIndex":0,"durationSeconds":10,"microphone":false,"systemAudio":false}' --timeout 8m`
-   confirmed 必须为 true；只在用户明确同意目标屏幕、音源和时长后调用。脚本和 UI 共用 core.mjs。不得并行运行 UI 与独立脚本；R1 无跨进程租约。
-5. 当前 App Automation 可在 host 支持时注册只读 screenRecorder.status；使用既有 list/grant/call/MCP 发现机制，参照 apps/codex-prompt-shortcuts/AUTOMATION.zh-CN.md。远程录制 start/stop 未开放，不将 metadata.read 扩权为采集授权。
+界面是紧凑置顶横向 Custom UI，参考既有 Recorder dark toolbar；保留 App Mode 正式主窗口 id。全屏按钮在显示器间切换，区域按钮调用原生可移动/缩放选区；确认选择后，再点击开始（本次所选来源、无音频的明确授权）。录制期间显示状态、计时和停止按钮。保存到 ~/Movies/OpenDesk Screen Recorder/ 下唯一 MOV 文件；播放、文件夹按钮仅在实际 finalize receipt 后启用。⚙ 检查/请求系统权限，鼠标按钮切换光标。Windows 当前禁止开始录制；不静默启动 OpenScreen。
 
-## R1 边界
-OpenScreen CLI 是 Electron 有桌面会话的无窗口命令，不是服务器无显示器录制；主机 Command.run 不提供流式 stdin/进程 handle，因此 R1 只做定时录制，禁止把 abort/kill 伪装成安全停止。没有暂停、手动停止、区域录制、摄像头、自动剪辑。状态 capture_requested 只表示请求已发，不代表实际开始。结果需同时满足 CLI 成功回执与非空文件；不等于音画/播放/时长正确，后续 ffprobe 和真实播放。正常退出守卫仅在 Runtime 声明支持时注册；强退或关闭入口未验收，任务中保持窗口打开。
+本地脚本入口（先通过 UI/权限检查；选择区域、确认后录制最多 10 秒，允许手动停止）：
+```bash
+./dist/opendesk -ui -script apps/screen-recorder/native-record.mjs -console-mode script
+```
+有结构化输入的可信本机调用可使用 native-record.mjs 的 confirmed、target、durationSeconds（1..1800）、showCursor 参数；target 必须提供当前 displayIndex、displayId；region 还需逻辑坐标 x/y/width/height。即便 confirmed 为 true 仍须可见指示和本地确认；ai run + UI 的具体组合未验收，不提供猜测的命令。
+
+## 同核业务与边界
+
+- native-core.mjs 负责同一 execution 的 start/status/stop/result、重复停止、正常停止回执验证、异常隔离。native-runtime.mjs 将其接到已有 Screen API；native-app.mjs 与 native-record.mjs 共享该模块。
+- 原生文件锁在同一用户 Movies 目录的 .capture.lock 上；只协调遵守此协议的 R1.2 实例，不删除锁文件。停止结果不明时保留锁直到 Runtime teardown，不使用 kill 作为成功停止。
+- App Automation 有可用宿主时，screenRecorder.status（metadata.read）和 screenRecorder.result（content.read）只读当前 App Mode 实例。现有权限协议无 capture scope，不注册远程 start/stop。独立脚本拥有独立 execution/session，不能操纵 UI 进程内 handle；共享的是业务实现和本机排他租约，不伪造跨 execution 同一 session。
+- H.264/MOV、固定 30fps 以已有 Runtime 合同为准；返回 metadata 不等于实际媒体探测/首尾播放。暂停、系统声音、麦克风、窗口录制、Windows 仍不支持。工具栏可能被全屏捕获；无窗口排除能力时不隐瞒状态。
+- 不引入额外 Electron/Chromium、录屏 helper 或 FFmpeg 运行依赖。现有 OpenDesk Custom UI 使用系统 WebView，独立发布包仍须另计宿主体积。R1 OpenScreen 源码 app-mode.mjs/core.mjs/runtime.mjs/record.mjs 保留，历史文档见 R1-OPENSCREEN.md；旧 UI 不再是默认入口。
 
 ## 测试
-仓库根目录 `node --test tests/screen-recorder/core.test.mjs`（纯逻辑/mock）。
-真实桌面验收看 NEXT.md。研究与许可看 RESEARCH.md；通用方法见 ../../docs/research/engine-first-app-factory-r1.md。
+```bash
+node --test tests/screen-recorder/core.test.mjs tests/screen-recorder/native-core.test.mjs
+```
+纯逻辑不能代替 Runtime UI、权限、视频或性能。当前唯一执行入口：[NEXT.md](NEXT.md)。本轮证据与缺口：[R1.2-VERIFICATION.md](R1.2-VERIFICATION.md)。

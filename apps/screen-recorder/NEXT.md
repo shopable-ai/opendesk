@@ -1,36 +1,22 @@
-# 唯一接续入口 · Screen Recorder R1.2 — 原生轻量录屏、既有 UI 复用及双平台选型验证
+# 唯一接续入口 · Screen Recorder R1.2-A — 真机最小闭环、修复与验收
 
-更新日期：2026-12-02。替代此前 R1.1 将完整 OpenScreen 作为默认依赖的执行顺序。历史 R1 Demo 已提交于 a36c4fa4de219a2d360097ada0335ddcf25806aa；源码仍为未实测的 OpenScreen 定时录制适配器，本轮只更新执行合同和研究，不声称已经改造运行代码。
+更新：2026-12-02。本轮原生源码已接入正式目录，纯 JS 会话测试 14/14（独立 JS 执行环境）；真实桌面、目标 Runtime、Windows、资源占用尚未验收。详细证据 [R1.2-VERIFICATION.md](R1.2-VERIFICATION.md)。原始 R1.2 执行合同保留 [R1.2-PLAN.md](R1.2-PLAN.md)。
 
 ## 原始目标（不得漂移）
-在 apps/screen-recorder/ 内实现独立的轻量录屏小应用，利用已有 OpenDesk UI、原生 Screen API 和可复用平台捕获引擎，普通用户、AI Agent、脚本共享同一录屏业务能力。优先 macOS 与 Windows，默认不新增完整 Electron/Chromium，不重做已有区域选择、自动化 Recorder 或公共框架。
+在 apps/screen-recorder/ 中使用 OpenDesk 现有小应用 UI、原生 Screen API，做轻量独立录屏软件。人/AI/脚本共用业务语义，优先 macOS/Windows，不默认引入 Electron/Chromium，不修改自动化操作 Recorder。先让用户真实录制、停止、播放；未验收前不开发深层功能。
 
-## 1. 固定真实基线与 UI 参考
-- 读取最新 master、AGENTS.md、build-script-app Skill、当前 app 源码、docs/api/screen.md、automation/screen_capture_darwin.go、automation/screen_capture_other.go、types/Screen.d.ts。
-- 读取 examples/desktop/screen-record-region.js 和 docs/plans/desktop-automation/platform-primitives/TASK-006-screen-recording-stream.md。前者只有原生选区和录屏流程，不含完整录屏工具栏。TASK-006 有 2026-09-02 历史原生测试记录；不得冒充当前实测。
-- 读取 examples/custom-ui/recording-console-simple.js 及其真正 owner apps/opendesk/recorder/controller.js、controller-core.js；查看 docs/assets/readme/recording-console-toolbar.png、examples/custom-ui/floating-toolbar-controls.js。优先运行已有示例查看横向紧凑工具栏和选区 overlay；如果本地有用户指的不同示例，先按实际路径与 UI 证据核实。
-- 只复用视觉、布局、控件、事件和必要公共能力；Recorder 的 click/type/replay/flow.js 不是视频录制，不把其业务逻辑搬进新应用，不改原示例与主产品。
+## 已完成（避免重复）
+默认 manifest entry native-app.mjs、版本 0.2.0-dev；native-core.mjs/native-runtime.mjs 与 native-record.mjs，App Mode 横向工具条、区域/全屏、权限、计时、手动停止、输出路径、打开成片/目录；同核 controller、租约、只读 App Automation 代码与 tests/screen-recorder/native-core.test.mjs。以上均是代码状态，不是目标 Runtime 已运行。旧 OpenScreen 适配器保留且不作为默认入口。固定 v2.4.0 helper 构建定义/Windows stdin 协议已经源码核查，不重新做相同市场研究。
 
-## 2. 最小功能闭环：先原生 macOS
-- 使用 Screen.getCaptureCapabilities()、Screen.getDisplays()、Screen.selectRegion()、Screen.startRecording()、handle.stop() 的正式合同；验证全屏/区域录制、立即开始、手动正常停止、计时、输出文件、退出 finalize。
-- 基础录屏不依赖 OpenScreen、FFmpeg 或其他新二进制；接受 H.264/MOV，MP4 转封装和音频作为后续有证据的缺口。不假装当前 Screen API 支持麦克风、系统音频、暂停、窗口录制或 Windows。
-- R1 已有 OpenScreen 路径保留为显式高级/比较适配器，而不是静默启动或默认安装。先跑通原生链路再重构共享业务合同，避免全量推倒重来。
-- 以现有 FloatingWindow 紧凑横向布局或确有必要的 ui.createWindow 实现，目标操作顺序：录制范围 | 录制/停止 | 计时 | 文件夹/设置；系统不支持的功能禁用并说明。选区复用原生 overlay，状态明确可见，评估工具栏避开录制区域；不为了隐藏状态提示而取消可见录制告知。App Mode 的 window.mainId 和实际宿主类型必须遵守真实合同，不猜测 FloatingWindow 可以直接作为主窗口。
-- 先交互/实窗确认，再扩展功能；不做时间线、复杂编辑器、云同步或新 React/Electron 宿主。
+## P0：本地 Codex macOS 真机（未完成）
+1. 最新 master + AGENTS.md + build-script-app Skill；核对本机分支、HEAD、未提交改动，安全同步本轮源码，不覆盖并行成果。按 README 命令 validate/doctor；确认实际 executable/host provenance、同一 execution 权限检查，记录身份。运行已有 screen-record-region 与 recording-console-simple、floating-toolbar-controls 示例并截图，已有 UI 不改。与历史 screenshot 对照。
+2. 运行 node --test tests/screen-recorder/core.test.mjs tests/screen-recorder/native-core.test.mjs，检查 manifest/ESM、WindowSpec、ControlPatch 和实际 UI 加载。用 ./dist/opendesk -app apps/screen-recorder -console-mode script 或已有已授权兼容入口，先确认真实窗口，修复紧凑布局、主窗口关闭与 guardQuit、按钮事件、无裁切及原生 selector；不是重新设计。使用专用无敏感内容测试屏幕/窗口，用户明确授权，选区创建/拖动/8向调整/Esc/Retina；全屏明确授权后再测试。
+3. 区域 10 秒、全屏 60 秒分别实际手动停止；再测退出时正常 finalize、连续第二次、取消、权限拒绝、同用户并发租约、输出错误、重复停止。成片 QuickTime 实际首尾可播放，ffprobe 轨道、时长、尺寸、帧率、SHA-256、ffmpeg 全程解码；实际工具栏是否入画。区分 Runtime metadata 与实测。
+4. 仅 P0 通过后进行 30 分钟（持续记录进程树 RSS/CPU/GPU）及包体/磁盘/启动停止耗时；ZIP 只含 app 源码，不包含宿主/用户数据，目标 <=1 MB，helper 增量 <=20 MB 仅目标。记录命令、机器、时间、进程树、样本、文件 hash、截图。证据放 .runtime/，不将含敏感内容截图/视频提交 Git；只提交源码、脱敏证据索引与测试数据。
+5. 启动 native-record.mjs 的可见本地脚本，核实 UI 和脚本在同一业务契约下、租约生效；实测 App Automation list/grant/call 与 MCP 只读 status/result，metadata.read 不得读结果路径，content.read 可读本次 receipt。当前无 capture scope，不实现远程 start/stop，不伪造同一跨 execution session；记录必要的最小后续授权设计。
 
-## 3. Windows 与原生组件复用（下一道技术 gate）
-- OpenScreen v2.4.0 (2026-11-23) 源码有独立 Swift ScreenCaptureKit 和 C++ WGC helper（electron/native/screencapturekit、electron/native/wgc-capture、scripts/build-macos-screencapturekit-helper.mjs、scripts/build-windows-wgc-helper.mjs）。先读固定 tag 的实际 helper、协议、依赖、许可证、构建脚本，确认能否在不启动 Electron 的条件下单独编译和执行，不能凭目录存在宣称可用。
-- Windows 优先验证 WGC helper / Windows 原生 API 的真实录制和正常停止，比较其他轻量 SDK 仅用于明确缺口；macOS 仅在原生 Screen 能力不足（例如音频/窗口/60fps）时考虑独立 helper 或 Aperture。若 Windows 设备不具备，记录 not run。
-- 核对平台最小系统、Intel/ARM/x64、权限主体、稳定 ID、状态、进程 stdin/IPC/stop/finalize、签名和再分发许可；当前 Command.run 无交互式 stdin/流式 handle，不用强杀模拟正常停止。先判断是否有现有能力，不为单个 app 新建通用进程框架。
-- 方案评估分开给出开发效率、增量磁盘、运行内存、CPU、功能质量、可维护性和 AI 接入；暂定轻量方案新增 app ZIP 目标 <=1 MB（不含宿主/媒体/外部引擎）；若原生 helper 必须新增依赖，目标每平台增量压缩包 <=20 MB，仅为研究目标，不承诺；记录实测与例外决策。
-- 分开量化安装包 bytes、安装后实际磁盘、开发依赖、输出/缓存、模型、空闲/录制/导出进程树 RSS 峰值、CPU/GPU、启动及停止耗时。以相同 1080p30、10s/60s/30min 测试场景对比原生、独立 helper 和完整 OpenScreen（后者可选），不将本机单进程 RSS 当全进程树，不把安装包当解压后大小。记录测量命令、OS/架构、版本和文件校验结果。
+## P1：Windows 独立 helper（P0 后）
+使用固定 OpenScreen v2.4.0 source：Windows x64/ARM64 原生 WGC helper 独立编译/依赖审计，验证 stdin JSON argv、NDJSON、显式 stop/EOF、正常退出、真实 MP4、音频、系统版本、硬件编码、体积、签名与许可。不要通过一次性 Command.run 直接接入，也不要 kill 冒充 stop。macOS 13+ Swift helper 只在原生不足时做独立对照。没有 Windows 真机则明确 NOT RUN，不用 cross-build 冒充。不要先开发通用 Runtime。
 
-## 4. Human + AI + Automation 同核
-- 人工 UI 与脚本复用同一个 session/controller、start/status/stop/result 契约；先核对现有 App Automation 版本和 scopes，跨 execution 不得假装同一 handle 可访问。
-- AI 开始采集必须有明确的来源、时长和音源授权、可见录制状态以及正常停止/超时清理；只读 metadata 权限不能变成屏幕录制权限。先验证本地脚本，之后再开放经授权的 MCP 开始/停止。
-- 原生输出需 finalized、文件存在、可解码、时长/尺寸正确、首尾可播放。权限拒绝、取消选区、重复停止、多屏/Retina、退出/异常清理、磁盘错误和进程残留纳入测试。
-- 本地运行 README 中现有 App Mode validate/doctor/-app 入口并核对实际 Runtime/UI host；只在明确选定非敏感目标、用户已授权录制时执行。保留截图及真实输出证据至 .runtime/；源码、测试、正式文档才进 Git。
-- 不重做仓库级市场研究，见 docs/research/engine-first-app-factory-r1.md。交付实际运行状态、已完成/未完成、代码提交、分项100分和平均分、阻塞及唯一 NEXT。没有 Windows/live 证据不得计为通过；95 分是验收目标而非预先保证。
-
-## 历史 R1.1 合同
-旧内容可通过 Git 历史 a36c4fa4de219a2d360097ada0335ddcf25806aa 查阅。仅当显式验证 OpenScreen 高级功能时再执行其中安装与定时导出对照测试。
+## 退出条件
+在实际可运行源代码上修复 P0 缺陷，验证当前 macOS 真实 UI 与视频；补完性能、跨平台和授权后才可整体 95+。独立维度100分、综合算术平均；未验证不得计通过。记录实际 PASS/FAIL/BLOCKED/NOT RUN、交付物路径、提交 SHA；更新本 NEXT.md，不再创建平行执行入口。
