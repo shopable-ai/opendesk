@@ -34,15 +34,19 @@ dialog{color:inherit;width:min(470px,calc(100% - 24px));max-height:calc(100% - 2
 .source-tabs{grid-template-columns:repeat(4,minmax(0,1fr))}.source-tabs button,.presets button,.dialog-actions button:not(.primary){background:#363a41}.source-tabs button[aria-pressed=true]{background:#29423d;border-color:#78b5a5}.dialog-actions .primary{background:#b92738;color:white;font-weight:650}
 .source-list button{display:flex;align-items:center;gap:8px;padding-inline:8px;background:#202226}.source-list button[aria-pressed=true]{background:#29423d;border-color:#83d7c4;box-shadow:inset 0 0 0 1px #83d7c4}.source-choice{display:grid;gap:2px}.source-choice strong{font-size:13px}.source-choice small{color:var(--secondary);font-size:11px}
 .source-list button[aria-pressed=false] .check{visibility:hidden}
-.short-form{padding:16px 18px 20px}.short-form .field{min-height:45px;border-bottom:1px solid var(--line);font-size:13px}.short-form .field input[type=number]{width:74px}.short-form input[type=checkbox],#sound-dialog input{accent-color:#83d7c4}
-#sound-dialog{width:min(590px,calc(100% - 24px));padding:16px}.sound-sources{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.sound-sources section{min-width:0;border:1px solid var(--line);border-radius:8px;padding:10px}.sound-sources h3{font-size:13px;margin:0 0 8px}.sound-sources .field{font-size:12px}.sound-sources select{max-width:76%;background:#202226;border:1px solid #51535c;border-radius:6px;padding:4px}.sound-sources input[type=range]{width:63%}
+.short-form{padding:16px 18px 20px}.short-form .dialog-body{margin:12px 0 17px}.short-form .field{min-height:45px;border-bottom:1px solid var(--line);font-size:13px}.short-form .field input[type=number]{width:74px}.short-form input[type=checkbox],#sound-dialog input{accent-color:#83d7c4}
+#source-dialog,#sound-dialog,#exclusion-dialog{padding:18px}
+#source-dialog .dialog-body{gap:12px}#source-list:empty{display:none}#source-note{margin-block:0 4px}
+#sound-dialog{width:min(465px,calc(100% - 24px))}.sound-sources{display:grid;gap:8px}.sound-sources section{min-width:0;border:1px solid var(--line);border-radius:9px;padding:12px;background:#222428}.sound-sources h3{font-size:14px;margin:0 0 2px}.sound-sources .field{padding:5px 0;border-bottom:1px solid var(--line)}.sound-sources select{max-width:64%;min-height:34px;background:#202226;border:1px solid #51535c;border-radius:6px;padding:4px}.sound-sources input[type=range]{width:56%}.sound-level{height:5px;margin:10px 0 4px;border-radius:4px;background:#17191c}.sound-caption{display:flex;justify-content:space-between;color:var(--secondary);font-size:12px}
+#exclusion-dialog{width:min(460px,calc(100% - 24px))}#exclusion-list{min-height:44px;max-height:224px;overflow:auto;padding:4px 10px;border:1px solid var(--line);border-radius:7px;background:#202226}#exclusion-list label{display:flex;align-items:center;gap:9px;min-height:42px;overflow-wrap:anywhere}#exclusion-list label+label{border-top:1px solid var(--line)}#exclusion-list input{accent-color:var(--on)}#exclusion-clear{justify-self:start;border:1px solid var(--line)}
 #screenshot-dialog{width:min(460px,calc(100% - 24px));padding:18px}
+#screenshot-dialog .dialog-body{margin-block:14px}
 #screenshot-dialog select{max-width:55%;height:34px;padding-inline:8px;border:1px solid #51535c;border-radius:6px;background:#202226}
 .shot-review{padding:10px;border:1px solid var(--line);border-radius:8px;background:#202226}
 .shot-framing{display:grid;place-items:center;position:relative;isolation:isolate;aspect-ratio:16/9;margin-bottom:8px;border:1px solid #526174;border-radius:7px;background:#1d2634;text-align:center;color:var(--secondary);font-size:12px}
 .shot-framing::before{content:"";position:absolute;inset:8px;z-index:-1;border:1px dashed #8393aa;border-radius:4px}
 #screenshot-open{margin-right:auto;padding-inline:4px}
-@media(max-width:470px){.source-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}.sound-sources{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:390px){.source-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .live{display:flex;align-items:center;gap:8px;padding:8px 11px;border:1px solid var(--line);border-radius:13px;min-height:54px;background:#242629}
 .live button{display:flex;justify-content:center;align-items:center;flex:none;gap:6px;min-width:78px;padding:6px 8px;white-space:nowrap}
 .live button.primary{background:#a13240;color:white}
@@ -67,7 +71,7 @@ dialog{color:inherit;width:min(470px,calc(100% - 24px));max-height:calc(100% - 2
     </div>
     <div class="transport"><button id="start" class="record" data-action="start" data-icon="record" aria-label="开始录制" disabled>开始</button><span id="countdown" class="hint"></span></div>
   </div>
-  <footer><button id="auto" data-action="auto"><span data-icon="timer"></span><span id="auto-label">自动停止：关</span></button><div class="inline actions"><button data-action="screenshot" data-icon="shot">截图</button><button id="expand" data-icon="tools" aria-expanded="false" aria-controls="advanced"><span id="expand-text">更多工具</span></button><button id="library" data-action="library" data-icon="library">视频列表</button></div></footer>
+  <footer><button id="auto" data-action="auto"><span data-icon="timer"></span><span id="auto-label">自动停止：关</span></button><div class="inline actions"><button data-action="screenshot" data-icon="shot" aria-label="快速截图">截图</button><button id="expand" data-icon="tools" aria-expanded="false" aria-controls="advanced"><span id="expand-text">更多工具</span></button><button id="library" data-action="library" data-icon="library">视频列表</button></div></footer>
   <section id="advanced" class="advanced" hidden><h2>工具箱</h2><div class="grid" id="tools"></div>
     <div class="quick-settings"><label>帧率 <select id="fps"><option value="30">30</option><option value="60">60</option></select> FPS</label><label>画质 <select id="quality"><option value="720">标准</option><option value="1080">高清</option><option value="2160">超高清</option></select></label></div>
   </section>
@@ -87,9 +91,9 @@ dialog{color:inherit;width:min(470px,calc(100% - 24px));max-height:calc(100% - 2
   <div class="dialog-head"><h2 id="source-title">录制来源</h2><button data-close="source-dialog" aria-label="关闭录制来源">×</button></div>
   <div class="dialog-body">
     <div class="source-tabs" aria-label="来源类型"><button data-source="display">全屏</button><button data-source="monitor">显示器</button><button data-source="window">窗口</button><button data-source="region">自定义区域</button></div>
+    <p id="source-note" class="dialog-note"></p>
     <input id="source-search" type="search" aria-label="搜索窗口" placeholder="搜索窗口" hidden>
     <div id="source-list" class="source-list" aria-label="可用来源"></div>
-    <p id="source-note" class="dialog-note"></p>
     <p id="source-error" class="dialog-error" role="alert"></p>
   </div>
   <div class="dialog-actions"><button data-close="source-dialog">取消</button><button id="source-apply" class="primary">确认来源</button></div>
@@ -107,15 +111,19 @@ dialog{color:inherit;width:min(470px,calc(100% - 24px));max-height:calc(100% - 2
 <dialog id="sound-dialog" aria-labelledby="sound-title">
   <div class="dialog-head"><h2 id="sound-title">声音设置</h2><button data-close="sound-dialog" aria-label="关闭声音设置">×</button></div>
   <div class="dialog-body">
+    <p class="dialog-note">系统输出设备与音量在 macOS 中调整。</p>
     <div class="sound-sources">
       <section aria-labelledby="system-sound-title"><h3 id="system-sound-title">系统声音</h3>
-        <label class="field">启用<input id="sound-system" type="checkbox"></label>
-        <p class="dialog-note">使用系统混音。设备与输出音量在 macOS 中调整。</p>
+        <label class="field">启用<input id="sound-system" type="checkbox" aria-label="启用系统声音"></label>
+        <label class="field">设备<select aria-label="系统声音设备" disabled><option>系统输出</option></select></label>
+        <div class="field"><span>音量</span><span class="dialog-note">由 macOS 控制</span></div>
+        <div class="sound-level" aria-hidden="true"></div><div class="sound-caption"><span>实时信号不可用</span><span id="sound-system-state"></span></div>
       </section>
       <section aria-labelledby="microphone-title"><h3 id="microphone-title">麦克风</h3>
-        <label class="field">启用<input id="sound-microphone" type="checkbox"></label>
-        <label class="field">设备<select id="sound-device"></select></label>
-        <label class="field">音量<input id="sound-gain" type="range" min="0" max="2" step="0.05"></label>
+        <label class="field">启用<input id="sound-microphone" type="checkbox" aria-label="启用麦克风"></label>
+        <label class="field">设备<select id="sound-device" aria-label="麦克风设备"></select></label>
+        <label class="field">音量<input id="sound-gain" aria-label="麦克风音量" type="range" min="0" max="2" step="0.05"></label>
+        <div class="sound-level" aria-hidden="true"></div><div class="sound-caption"><span>实时信号不可用</span><span id="sound-microphone-state"></span></div>
       </section>
     </div>
     <p id="sound-note" class="dialog-note"></p><p id="sound-error" class="dialog-error" role="alert"></p>
@@ -131,6 +139,18 @@ dialog{color:inherit;width:min(470px,calc(100% - 24px));max-height:calc(100% - 2
     <p id="screenshot-status" class="dialog-note" role="status"></p>
   </div>
   <div class="dialog-actions"><button id="screenshot-open" hidden>打开截图</button><button data-close="screenshot-dialog">取消</button><button id="screenshot-apply" class="primary">截图</button></div>
+</dialog>
+<dialog id="exclusion-dialog" aria-labelledby="exclusion-title">
+  <div class="dialog-head"><h2 id="exclusion-title">排除窗口</h2><button data-close="exclusion-dialog" aria-label="关闭排除窗口">×</button></div>
+  <div class="dialog-body">
+    <input id="exclusion-search" type="search" aria-label="搜索排除窗口" placeholder="搜索窗口">
+    <p id="exclusion-reason" class="dialog-note" role="status"></p>
+    <div id="exclusion-list" role="group" aria-label="可排除窗口"></div>
+    <p id="exclusion-count" class="dialog-note" aria-live="polite"></p>
+    <button id="exclusion-clear" type="button">移除全部</button>
+    <p id="exclusion-error" class="dialog-error" role="alert"></p>
+  </div>
+  <div class="dialog-actions"><button data-close="exclusion-dialog">取消</button><button id="exclusion-apply" class="primary">应用</button></div>
 </dialog>
 <dialog id="schedule-dialog" aria-labelledby="schedule-title">
   <div class="dialog-head"><h2 id="schedule-title">定时录制</h2><button data-close="schedule-dialog" aria-label="关闭定时录制">×</button></div>
@@ -186,10 +206,13 @@ const sourceDialog = $('source-dialog');
 const autoDialog = $('auto-dialog');
 const soundDialog = $('sound-dialog');
 const screenshotDialog = $('screenshot-dialog');
+const exclusionDialog = $('exclusion-dialog');
 const scheduleDialog = $('schedule-dialog');
 let sourceData, sourceMode, sourceValue;
 let screenshotData;
 let screenshotBusy = false;
+let exclusionData;
+const exclusions = new Set();
 let displayTab = 'display';
 const sourceTarget = () => sourceMode === 'monitor' ? 'display' : sourceMode;
 function updateSources() {
@@ -233,7 +256,8 @@ function updateSources() {
 }
 for (const tab of sourceDialog.querySelectorAll('[data-source]')) tab.onclick = () => {
   sourceMode = tab.dataset.source;
-  sourceValue = sourceTarget() === sourceData.mode ? sourceData.selected : null;
+  sourceValue = sourceTarget() === sourceData.mode ? sourceData.selected : sourceData[sourceTarget()]?.[0]?.id;
+  $('source-search').value = '';
   updateSources();
 };
 $('source-search').oninput = updateSources;
@@ -262,6 +286,51 @@ $('sound-apply').onclick = () => {
   const audioMode = microphone ? (system ? 'mixed' : 'microphone') : (system ? 'system' : 'none');
   $('sound-apply').disabled = true;
   send('soundApply', {audioMode, device:Number($('sound-device').value), gain:Number($('sound-gain').value)});
+};
+function updateSoundStatus() {
+  for (const mode of ['system', 'microphone']) {
+    const control = $('sound-' + mode);
+    $('sound-' + mode + '-state').textContent = control.disabled ? '不可用' : control.checked ? '已启用' : '已关闭';
+  }
+}
+$('sound-system').onchange = $('sound-microphone').onchange = updateSoundStatus;
+
+function updateExclusionCount() {
+  $('exclusion-count').textContent = '已排除 ' + exclusions.size + ' 个窗口';
+  $('exclusion-clear').disabled = !exclusions.size;
+}
+function renderExclusions() {
+  const query = $('exclusion-search').value.trim().toLocaleLowerCase();
+  const list = $('exclusion-list');
+  list.replaceChildren();
+  for (const window of exclusionData.windows) {
+    if (!window.label.toLocaleLowerCase().includes(query)) continue;
+    const label = document.createElement('label');
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.checked = exclusions.has(window.id);
+    check.onchange = () => {
+      if (check.checked) exclusions.add(window.id);
+      else exclusions.delete(window.id);
+      updateExclusionCount();
+    };
+    label.append(check, window.label);
+    list.append(label);
+  }
+  if (!list.childElementCount) {
+    const empty = document.createElement('p');
+    empty.className = 'dialog-note';
+    empty.textContent = query ? '未找到匹配窗口' : '没有可排除的窗口';
+    list.append(empty);
+  }
+  updateExclusionCount();
+}
+$('exclusion-search').oninput = renderExclusions;
+$('exclusion-clear').onclick = () => { exclusions.clear(); renderExclusions(); };
+$('exclusion-apply').onclick = () => {
+  $('exclusion-apply').disabled = true;
+  $('exclusion-error').textContent = '';
+  send('excludeApply', [...exclusions]);
 };
 function updateScreenshot() {
   const mode = $('screenshot-source').value;
@@ -292,7 +361,7 @@ screenshotDialog.oncancel = event => { if (screenshotBusy) event.preventDefault(
 for (const button of document.querySelectorAll('[data-close]')) button.onclick = () => {
   if (button.dataset.close !== 'screenshot-dialog' || !screenshotBusy) $(button.dataset.close).close();
 };
-for (const dialog of [sourceDialog, autoDialog, soundDialog, screenshotDialog, scheduleDialog]) dialog.onclose = () => { updateHeight(); lastFocus?.focus({preventScroll:true}); };
+for (const dialog of [sourceDialog, autoDialog, soundDialog, screenshotDialog, exclusionDialog, scheduleDialog]) dialog.onclose = () => { updateHeight(); lastFocus?.focus({preventScroll:true}); };
 function positionMenu() {
   if (menu.hidden) return;
   const anchor = audio.getBoundingClientRect();
@@ -367,7 +436,7 @@ function openMenu(keyboard = false) {
 function updateHeight() {
   if (!$('live').hidden) return;
   const content = $('console').getBoundingClientRect().height;
-  const minimum = screenshotDialog.open ? 530 : sourceDialog.open || soundDialog.open ? 465
+  const minimum = soundDialog.open ? 676 : exclusionDialog.open ? 580 : screenshotDialog.open ? 542 : sourceDialog.open ? 465
     : autoDialog.open || scheduleDialog.open ? 365 : !menu.hidden && !userResized ? 395 : 0;
   const height = Math.max(content, minimum);
   send('height', Math.ceil(height));
@@ -470,6 +539,7 @@ bridge.onMessage(message => {
     $('sound-microphone').checked = ['mixed','microphone'].includes(message.audioMode);
     $('sound-system').disabled = !message.modes.includes('system');
     $('sound-microphone').disabled = !message.modes.includes('microphone');
+    updateSoundStatus();
     const device = $('sound-device');
     device.replaceChildren(new Option('系统默认设备', '-1'), ...message.devices.map((label,index) => new Option(label, String(index))));
     device.value = String(message.selected);
@@ -498,6 +568,29 @@ bridge.onMessage(message => {
     updateSources();
     sourceDialog.showModal();
     updateHeight();
+    return;
+  }
+  if (message.type === 'exclusion') {
+    exclusionData = message;
+    exclusions.clear();
+    for (const window of message.windows) if (window.checked) exclusions.add(window.id);
+    $('exclusion-search').value = '';
+    $('exclusion-search').disabled = Boolean(message.reason);
+    $('exclusion-reason').textContent = message.reason;
+    $('exclusion-reason').hidden = !message.reason;
+    $('exclusion-error').textContent = '';
+    $('exclusion-apply').disabled = Boolean(message.reason);
+    renderExclusions();
+    exclusionDialog.showModal();
+    updateHeight();
+    return;
+  }
+  if (message.type === 'exclusionResult') {
+    if (message.ok) exclusionDialog.close();
+    else {
+      $('exclusion-error').textContent = '无法应用。请关闭后重开，核对权限与当前窗口。';
+      $('exclusion-apply').disabled = false;
+    }
     return;
   }
   if (message.type === 'screenshot') {

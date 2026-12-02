@@ -8,6 +8,8 @@ const FPS = [[24, '24 帧/秒'], [30, '30 帧/秒'], [60, '60 帧/秒']];
 const RESOLUTIONS = [[720, '720p'], [1080, '1080p'], [2160, '2160p']];
 const COUNTDOWNS = [[0, '关闭'], [3, '3 秒'], [5, '5 秒'], [10, '10 秒']];
 const FORMATS = [['mp4', 'MP4'], ['mov', 'MOV']];
+const WIDTH = 540;
+const FRAME_HEIGHT = {recording: 462, storage: 391, shortcuts: 460};
 let windowSequence = 0;
 
 const CSS = `
@@ -64,7 +66,7 @@ function windowSpec(initialTab, canConfigureVideo, canSelectFormat, shortcutsAva
   return {
     id: 'recorder-preferences-' + ++windowSequence,
     title: TITLE, kind: 'normal', theme: 'dark', keyEvents: true,
-    position: {mode: 'anchor', size: {width: 540, height: 462}, horizontal: 'center', vertical: 'center', display: 'active'},
+    position: {mode: 'anchor', size: {width: WIDTH, height: FRAME_HEIGHT[initialTab]}, horizontal: 'center', vertical: 'center', display: 'active'},
     content: {css: CSS, html: `<main lang="zh-CN">
       <header><strong>${TITLE}</strong><button id="dismiss" type="button" aria-label="关闭设置">×</button></header>
       <div class="pages">
@@ -142,6 +144,8 @@ async function openNativePreferences({
       await update('page-' + id, {visible: true});
       await update('tab-' + id, {active: true});
       activeTab = id;
+      const bounds = (await window.getState()).bounds;
+      if (bounds) await window.setSize(bounds.width, FRAME_HEIGHT[id]);
     } finally {
       changingTab = false;
     }

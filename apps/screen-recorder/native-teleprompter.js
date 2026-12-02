@@ -20,22 +20,38 @@ const sharedCSS = [
 function editorSpec(id) {
   return {
     id, title: '编辑提词', kind: 'normal', theme: 'dark',
-    position: {mode: 'anchor', size: {width: 720, height: 400}, horizontal: 'center', vertical: 'center', display: 'active'},
+    position: {mode: 'anchor', size: {width: 720, height: 647}, horizontal: 'center', vertical: 'center', display: 'active'},
     content: {
-      html: '<main><label for="draft">提词正文</label>' +
+      html: '<main lang="zh-CN"><header><strong>提词器</strong><button id="dismissEditor" type="button" aria-label="关闭提词编辑">×</button></header><div class="editor-body"><label for="draft">提词正文</label>' +
         '<textarea id="draft" rows="8" maxlength="' + MAX_TEXT_LENGTH + '" placeholder="输入或粘贴提词正文"></textarea>' +
         '<section class="settings"><label for="font">字号</label><select id="font">' +
         '<option value="small">小</option><option value="normal" selected>中</option><option value="large">大</option></select>' +
         '<label for="speed">滚动速度</label><select id="speed">' +
         '<option value="slow">慢</option><option value="normal" selected>标准</option><option value="fast">快</option></select></section>' +
+        '<section class="preview" aria-label="滚动预览"><span>滚动预览</span>' +
+        '<div class="preview-reading" tabindex="0" aria-label="提词正文预览"><p id="previewText"></p></div>' +
+        '<div class="preview-controls"><button id="previewRun" type="button">开始</button>' +
+        '<button id="previewPause" type="button" disabled>暂停</button><button id="previewReset" type="button">回到顶部</button></div></section>' +
         '<p class="policy">浮层可见时，只能使用支持排除该窗口的录制模式。</p>' +
-        '<p id="error" role="alert"></p><footer><button id="cancel" type="button">取消</button>' +
+        '<p id="error" role="alert"></p></div><footer><button id="cancel" type="button">取消</button>' +
         '<button id="apply" type="button" class="primary">显示提词器</button></footer></main>',
       css: sharedCSS +
-        'main{min-height:100vh;padding:18px 22px;display:grid;gap:12px;align-content:start}' +
-        'textarea{display:block;width:100%;resize:vertical;min-height:138px;padding:10px 12px;line-height:1.5;background:#151e2b}' +
-        '.settings,footer{display:flex;gap:10px;flex-wrap:wrap;align-items:center}footer{justify-content:flex-end}' +
-        '.policy{margin:0;color:#b4c0d2}#error{margin:0;color:#ffb4b4}#error:empty{display:none}',
+        ':root{background:#292b30;font-size:14px}main{height:100vh;padding:16px;display:flex;flex-direction:column;gap:8px}' +
+        'header,footer{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid #41444c;padding-bottom:8px}' +
+        'header strong{font-size:16px}.editor-body{display:grid;gap:8px;align-content:start;overflow:auto;margin:0 -4px;padding:4px}' +
+        'textarea{display:block;width:100%;resize:vertical;min-height:112px;height:112px;padding:9px 10px;line-height:1.5}' +
+        'button,select,textarea{background:#363a41;border-color:#51555f}textarea,select{background:#202226}' +
+        '.settings{display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr);gap:8px;align-items:center;min-height:42px}' +
+        '.preview{display:grid;gap:8px;color:#bdc1c9}.preview-reading{height:132px;overflow:auto;border:1px solid #41444c;border-radius:7px;background:#202226;padding:8px 10px}' +
+        '#previewText{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.4}' +
+        Object.entries(FONT_SIZES).map(([key, size]) => '#previewText.' + key + '{font-size:' + size + 'px}').join('') +
+        'footer{justify-content:flex-end;margin-top:auto;border-top:1px solid #41444c;border-bottom:0;padding:8px 0 0}' +
+        'footer .primary{background:#b92738;color:#fff;border-color:#a13240}button:disabled{opacity:.45}' +
+        '.policy{margin:0;color:#bdc1c9}#error{margin:0;color:#ffb4b4}#error:empty{display:none}' +
+        '#previewText.running{animation-name:read-script;animation-timing-function:linear;animation-fill-mode:both}' +
+        '#previewText.paused{animation-play-state:paused}' +
+        '@keyframes read-script{to{transform:translateY(min(0px,calc(116px - 100%)))}}' +
+        DURATIONS.map(duration => '#previewText.seconds-' + duration + '{animation-duration:' + duration + 's}').join(''),
     },
   };
 }
@@ -185,6 +201,29 @@ function createNativeTeleprompter({
     await setPaused(record, false);
   }
 
+  function bindEditorPreview(editor) {
+    const control = id => editor.window.control(id);
+    const preview = control('previewText');
+    async function paint(classes = []) {
+      const [draft, font] = await Promise.all(['draft', 'font'].map(id => control(id).getState()));
+      await preview.update({text: draft.value, classes: [font.value, ...classes]});
+      editor.previewClasses = classes;
+      await control('previewPause').update({disabled: !classes.length || classes.includes('paused')});
+    }
+    const edit = () => {
+      if (windows.editor === editor && !pending && !closing) return change(() => paint()).catch(onError);
+    };
+    editor.subscriptions.push(control('draft').on('input', edit), control('font').on('change', edit));
+    button(editor, 'previewRun', async () => {
+      await paint();
+      const [body, speed] = await Promise.all([preview.getState(), control('speed').getState()]);
+      await paint(['running', durationClass(body.localBounds?.height, SCROLL_SPEEDS[speed.value])]);
+    });
+    button(editor, 'previewPause', () => paint([...editor.previewClasses, 'paused']));
+    button(editor, 'previewReset', () => paint());
+    return paint();
+  }
+
   async function applyEditor(editor) {
     const [draft, font, speed] = await Promise.all(['draft', 'font', 'speed'].map(id => editor.window.control(id).getState()));
     const text = draft?.value;
@@ -241,6 +280,8 @@ function createNativeTeleprompter({
           editor.window.control('font').update({value: saved.font}), editor.window.control('speed').update({value: saved.speed})]);
         button(editor, 'apply', () => applyEditor(editor));
         button(editor, 'cancel', () => closeWindow(editor));
+        button(editor, 'dismissEditor', () => closeWindow(editor));
+        await bindEditorPreview(editor);
         checkCurrent(editor);
         if (!isOnScreen(await editor.window.show())) throw failure('TELEPROMPTER_EDITOR_NOT_VISIBLE');
         checkCurrent(editor);

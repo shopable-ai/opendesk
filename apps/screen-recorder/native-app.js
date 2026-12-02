@@ -49,6 +49,7 @@ let windowPicker = null;
 let controls, controlsVisible = false, controlsExpanded = true, startingCapture = false, transportHeight;
 let countdownEnd = 0, cancelCountdown, auxiliary = null, advancedExpanded = false, toolsPanel;
 let excludedWindows = [], suppressSetup = false, folderInvalid = false, teleprompter, openLibraryWindow, libraryWindow;
+let preferencesModule, toolPanelsModule;
 let renderTail = Promise.resolve();
 let consoleWindow, consoleVisible = false, transportVisible = false;
 let consoleStateKey, consoleContentHeight, consoleReadyBounds;
@@ -535,7 +536,7 @@ async function openPreferences() {
   if (!presentation) return openRecordingSettings();
   await closeAuxiliary();
   if (closed || quitting || startingCapture) return;
-  const {openNativePreferences} = loadRecordingModule('native-preferences-ui.js');
+  const {openNativePreferences} = preferencesModule ??= loadRecordingModule('native-preferences-ui.js');
   auxiliary = await openNativePreferences({
     profile,
     canConfigureVideo: capabilities?.recording?.videoOptions === true,
@@ -571,7 +572,7 @@ async function openPreferences() {
 async function openToolPanel(tool) {
   await closeAuxiliary();
   if (closed || quitting || startingCapture) return;
-  const {openNativeToolPanel} = loadRecordingModule('native-tool-panels.js');
+  const {openNativeToolPanel} = toolPanelsModule ??= loadRecordingModule('native-tool-panels.js');
   auxiliary = await openNativeToolPanel({tool, onClose(window) {
     if (auxiliary === window) auxiliary = null;
     return consoleWindow?.postMessage({type: 'focus'}).catch(() => {});
@@ -704,25 +705,61 @@ function openTeleprompter() {
   return teleprompter.openEditor();
 }
 
+const windowIdentity = window => window.windowOwnerPid + ':' + window.windowId;
+
+async function listExcludableWindows() {
+  const ownId = (await consoleWindow.getState()).nativeWindowId;
+  try { return (await recorder.windows()).filter(window => window.windowId !== ownId); }
+  catch (error) {
+    if (errorMessage(error) !== 'NO_RECORDING_WINDOWS') throw error;
+    return [];
+  }
+}
+
 async function openExclusion() {
+  if (presentation) {
+    const supported = capabilities.engine === 'openscreen' && selected?.type === 'display';
+    const reason = !supported ? '排除窗口适用于 OpenScreen 全屏 MP4。'
+      : !permissionOK ? '请开启屏幕录制权限后读取窗口。' : '';
+    const windows = reason ? [] : await listExcludableWindows();
+    const choices = new Set(excludedWindows.map(windowIdentity));
+    return consoleWindow.postMessage({type: 'exclusion', reason, windows: windows.map(window => ({
+      id: windowIdentity(window), label: window.label, checked: choices.has(windowIdentity(window)),
+    }))});
+  }
   if (capabilities.engine !== 'openscreen' || selected?.type !== 'display') {
     return Dialog.alert({title: '排除窗口', message: '排除窗口适用于 OpenScreen 全屏 MP4。'});
   }
   const windows = (await recorder.windows()).slice(0, 12);
-  const identity = window => window.windowOwnerPid + ':' + window.windowId;
-  const current = new Set(excludedWindows.map(identity));
+  const current = new Set(excludedWindows.map(windowIdentity));
   return openPanel('排除窗口', panel => {
     if (!windows.length) panel.addLabel('empty', '没有可排除的窗口', {width: 240});
     windows.forEach((window, index) => {
-      const id = identity(window);
+      const id = windowIdentity(window);
       panel.addCheckbox('excluded' + index, Array.from(window.label).slice(0, 37).join(''), {value: current.has(id), width: 310},
         event => event.checked ? current.add(id) : current.delete(id));
     });
     panelActions(panel, () => {
-      excludedWindows = windows.filter(window => current.has(identity(window)))
+      excludedWindows = windows.filter(window => current.has(windowIdentity(window)))
         .map(({windowId, windowOwnerPid}) => ({windowId, windowOwnerPid}));
     });
   });
+}
+
+async function applyExclusion(ids) {
+  try {
+    if (!permissionOK || capabilities.engine !== 'openscreen' || selected?.type !== 'display') {
+      throw new Error('EXCLUSION_UNAVAILABLE');
+    }
+    const chosen = new Set(ids);
+    const targets = chosen.size ? (await listExcludableWindows()).filter(window => chosen.has(windowIdentity(window))) : [];
+    if (targets.length !== chosen.size) throw new Error('EXCLUSION_WINDOW_UNAVAILABLE');
+    excludedWindows = targets.map(({windowId, windowOwnerPid}) => ({windowId, windowOwnerPid}));
+    await consoleWindow.postMessage({type: 'exclusionResult', ok: true});
+  } catch (error) {
+    await consoleWindow.postMessage({type: 'exclusionResult', ok: false});
+    throw error;
+  }
 }
 
 async function chooseRegion() {
@@ -893,6 +930,7 @@ const consoleActions = {
   screenshotApply: choice => run(() => applyScreenshot(choice), '截图失败，请检查权限和保存目录'),
   screenshotOpen: () => lastScreenshot && run(() => openLocalRecordingPath(lastScreenshot.output), '无法打开截图'),
   exclude: () => run(openExclusion, '无法打开排除窗口'),
+  excludeApply: ids => run(() => applyExclusion(ids), '无法应用排除窗口'),
   prompt: () => run(openTeleprompter, '无法打开提词器'),
   library: () => run(openLibrary, '无法打开视频列表'),
   video: () => run(() => openLocalRecordingPath(recorder.result()?.output), '视频打不开，查目录'),
@@ -921,7 +959,7 @@ for (const [id, title] of [['spotlight', '聚光灯'], ['drawing', '屏幕涂鸦
 async function createConsole() {
   const window = await ui.createTrustedWindow({id: 'screenRecorder', title: '录屏控制台', kind: 'normal',
     position: {...placement, size: {width: 860, height: 274}},
-    content: {file: 'native-console.html', sha256: '6fd9bd4b877ba67b5ba695e51d7faa21a68748d0080d4062237465e3f943e0ec'}});
+    content: {file: 'native-console.html', sha256: '8feba74863142fcec7f2df41acba4081a32d23d1d70132d5907e38445492143f'}});
   consoleWindow = window;
   window.on('message', event => {
     if (quitting || closed || !event.value) return;
