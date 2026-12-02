@@ -1,18 +1,23 @@
-# Screen Recorder · UI R1.1 交互原型
+# Screen Recorder UI prototype
 
-目标：继承历史专业视频录屏控制台，独立于脚本自动化 Recorder。人、AI 与脚本最终共享正式录屏业务接口。本目录只含原型及历史档案，不修改正式入口、Manifest、引擎、宿主和产品版本。
+唯一正式交互原型：`index.html`（R1.3）。直接浏览器打开，无服务器或安装依赖。历史恢复基线 `baseline.html`、`baseline-workbench.html` 保留；原始历史提交 `ca4b3d04ad1d148687499d031f259da56c15b602`。历史 R1.1 说明及审计可从 [基线提交](https://github.com/shopable-ai/opendesk/tree/e6865d985ec9d4280b9438b457a733f3892c2a24/apps/screen-recorder/prototype) 查阅。历史桌面示例的 SF Symbols 及第三方产品截图仅作参考，不作为发行素材；保留原有素材边界，使用 SVG 图标。无新增竞品品牌资源。
 
-## 使用（仓库根目录）
-- 浏览器直接打开 `apps/screen-recorder/prototype/index.html`（单文件、离线、安全模拟）；也可从本目录执行 `python3 -m http.server 8765 --bind 127.0.0.1`，访问 http://127.0.0.1:8765/index.html 。不要将整个私有仓库对外暴露。
-- `baseline.html` 为历史 tray HTML + 原 CSS + 原内嵌图标，附安全浏览器模拟 bridge 与说明；展开高级工具后可进入 `baseline-workbench.html`。历史原样文件放在 `history/recording-console/`、`history/recording-console.js`，原控制器与原 server **仅档案，不运行**。原控制器含真实截图 API 及 MCP intent。
-- 正式引擎研发和真机验收继续以 ../NEXT.md 为唯一主入口。本原型不是正式 UI；不调用任何 Screen、MCP、getDisplayMedia、摄像头或音频 API，无文件生成，无网络连接。模拟视频列表仅内存，刷新清空；模拟定时录制只配置，不启动实际计划。
+该 HTML 只模拟，不调用真实录制、音频、摄像头、截图、文件访问或定时任务；水印仅用户主动选取的本地图片进入本页内存。关闭/刷新即丢失所有模拟配置和记录。正式入口、OpenScreen 及 native-app.js 不受影响。
 
-## 历史来源与许可
-历史 Git commit ca4b3d04ad1d148687499d031f259da56c15b602，目录 examples/custom-ui/recording-console/ 与上级 recording-console.js。原 HTML/CSS/服务器/控制器及 icons/ 直接使用原 Git blob/tree SHA，无转码。历史 tray 895 宽、原生外框 272/450 高；内容约 233/411 高。历史原 workbench 860×610（原生外框）。
-ApowerREC.png 与 ApowerREC-more.jpeg 未发现可证明再分发权利的许可，未复制；仅在原提交中保留引用。历史 icons 的 Swift 源显示使用 macOS SF Symbols 导出 PNG；现有档案只供内部历史审计，未将其作为跨平台产品分发素材。正式产品优先 Runtime 语义图标映射（docs/api/ui-icons.md），优化 HTML 使用独立 SVG，发布前仍需确认第三方素材许可并排除 history/ 和 baseline*.html。不要把本目录自动打入产品发行包。
+## 运行验收
+从仓库根目录，在具备 Python 3、Playwright 和 Chromium 的环境执行：
 
-## 证据边界
-index.html 经过隔离 Chromium / Playwright 32 项交互检查，浏览器测试的 Git blob 是 f7b4b89a93b2103a13e3aa6e616847e7c629c42f。历史精确原始资产已恢复；本轮环境无法直连 GitHub 下载大文件，因此历史截图为原始 DOM 构图、CSS 关键尺寸和提取 PNG alpha 缩采样的近似复现，非原始 128px PNG 逐像素浏览器验收。历史独立工作台原源码已恢复，未实窗确认。原生实窗 macOS / Windows 未运行。见 UI-AUDIT.md。
+```bash
+python3 -m pip install playwright
+python3 -m playwright install chromium
+python3 apps/screen-recorder/prototype/verify-preview.py
+```
 
-## 可重复的浏览器验收
-本轮 Playwright 检查脚本已保存为 `verify-preview.py`（Git blob e35354b5109070da75b51ed78b30aad9f7c13c78）。在已安装 Python Playwright 与 Chromium 的开发环境，从仓库根目录执行 `python3 apps/screen-recorder/prototype/verify-preview.py`。若系统 Chromium 不在 PATH，可设置 `CHROMIUM_PATH` 或使用 Playwright 已安装的 Chromium；缺失时先按 Playwright 官方安装说明准备。证据默认写入 `.runtime/tests/screen-recorder-ui/`，可用 `OD_UI_EVIDENCE` 指定目录。无屏幕/麦克风/摄像头采集，无原生应用启动。仅验证当前 HTML 原型。
+若已有系统 Chromium，设置 `CHROMIUM_PATH` 指定可执行文件。浏览器测试直接加载同目录 index.html；禁止调用真实捕获。`OD_UI_EVIDENCE` 可覆盖默认 `.runtime/tests/screen-recorder-ui/`。其中生成 `index.html` 截图索引、36张代表性 PNG（当前全通过时）、`test-results.json`（含 all_passed、实际通过断言、page_errors、Chromium 版本、被测原型 SHA-256）。断言失败则脚本非零退出，保留已生成证据。截图和日志不提交 Git。
+
+本轮 115 断言通过、36 截图、0 JS pageerror。原型评分未达95；真实200%浏览器缩放、完整键盘/读屏、真机 UI 和真实录制等另行验收。
+
+- UI-SPEC.md：功能状态、交互规范、竞品取舍。
+- UI-AUDIT.md：18区域实际证据、八维评分、反方审计和边界。
+- NEXT-UI.md：只补未完成 UI 缺陷；达到门槛再进入真实接入。
+- ../NEXT.md：并行原生录制工作唯一正式入口，保持独立，不用模拟测试替代原生 Gate。
