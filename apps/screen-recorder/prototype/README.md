@@ -1,6 +1,6 @@
 # Screen Recorder UI prototype
 
-唯一正式交互原型：`index.html`（R1.3）。直接浏览器打开，无服务器或安装依赖。历史恢复基线 `baseline.html`、`baseline-workbench.html` 保留；原始历史提交 `ca4b3d04ad1d148687499d031f259da56c15b602`。历史 R1.1 说明及审计可从 [基线提交](https://github.com/shopable-ai/opendesk/tree/e6865d985ec9d4280b9438b457a733f3892c2a24/apps/screen-recorder/prototype) 查阅。历史桌面示例的 SF Symbols 及第三方产品截图仅作参考，不作为发行素材；保留原有素材边界，使用 SVG 图标。无新增竞品品牌资源。
+唯一正式交互原型：`index.html`（R1.3-A）。直接浏览器打开，无服务器或安装依赖。历史恢复基线 `baseline.html`、`baseline-workbench.html` 保留；原始历史提交 `ca4b3d04ad1d148687499d031f259da56c15b602`。历史 R1.1 说明及审计可从 [基线提交](https://github.com/shopable-ai/opendesk/tree/e6865d985ec9d4280b9438b457a733f3892c2a24/apps/screen-recorder/prototype) 查阅。历史桌面示例的 SF Symbols 及第三方产品截图仅作参考，不作为发行素材；保留原有素材边界，使用 SVG 图标。无新增竞品品牌资源。
 
 该 HTML 只模拟，不调用真实录制、音频、摄像头、截图、文件访问或定时任务；水印仅用户主动选取的本地图片进入本页内存。关闭/刷新即丢失所有模拟配置和记录。正式入口、OpenScreen 及 native-app.js 不受影响。
 
@@ -13,9 +13,9 @@ python3 -m playwright install chromium
 python3 apps/screen-recorder/prototype/verify-preview.py
 ```
 
-若已有系统 Chromium，设置 `CHROMIUM_PATH` 指定可执行文件。浏览器测试直接加载同目录 index.html；禁止调用真实捕获。`OD_UI_EVIDENCE` 可覆盖默认 `.runtime/tests/screen-recorder-ui/`。其中生成 `index.html` 截图索引、36张代表性 PNG（当前全通过时）、`test-results.json`（含 all_passed、实际通过断言、page_errors、Chromium 版本、被测原型 SHA-256）。断言失败则脚本非零退出，保留已生成证据。截图和日志不提交 Git。
+若已有系统 Chromium，设置 `CHROMIUM_PATH` 指定可执行文件。浏览器测试直接加载同目录 index.html；禁止调用真实捕获。`OD_UI_EVIDENCE` 可覆盖默认 `.runtime/tests/screen-recorder-ui/`。其中生成 `index.html` 截图索引、44 张代表性 PNG（当前全通过时）、`test-results.json`（含 all_passed、实际通过断言、page_errors、Chromium 版本、被测原型 SHA-256）。断言失败则脚本非零退出，保留已生成证据。截图和日志不提交 Git。
 
-本轮 115 断言通过、36 截图、0 JS pageerror。原型评分未达95；真实200%浏览器缩放、完整键盘/读屏、真机 UI 和真实录制等另行验收。
+本轮 146 断言通过、44 截图、0 JS pageerror；R1.3-A 优先修复全屏镂空选区和录制中单行控制条。原型评分未达95；真实200%浏览器缩放、完整键盘/读屏、真机 UI 和真实录制等另行验收。
 
 - UI-SPEC.md：功能状态、交互规范、竞品取舍。
 - UI-AUDIT.md：18区域实际证据、八维评分、反方审计和边界。
