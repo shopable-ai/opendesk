@@ -16,7 +16,7 @@ export async function main(){
   const recorder=createNativeRecorder(async()=>toolbar!==null&&!closed&&!stopRequested&&(await toolbar.getState()).visible===true);
   const target=interactive?await recorder.selectRegion():normalizeTarget(input.target);
   const label=target.type==='region'?'区域 '+target.width+'×'+target.height+' @ '+target.x+','+target.y:'全屏';
-  const approved=await Dialog.confirm({title:'授权本次录屏',message:label+' · 显示器 '+(target.displayIndex+1)+' · 最长 '+duration+' 秒 · 无音频。请先确保画面不含隐私内容。',confirmText:'开始录制',cancelText:'取消'});
+  const approved=await Dialog.confirm({title:'授权本次录屏',message:label+' · 显示器 '+target.displayIndex+' · 最长 '+duration+' 秒 · 无音频。请先确保画面不含隐私内容。',confirmText:'开始录制',cancelText:'取消'});
   if(!approved)throw new Error('CANCELED');
   toolbar=new FloatingWindow({id:'screenRecorderScript',title:'Screen Recorder · 本地脚本',position:{mode:'anchor',horizontal:'center',vertical:'bottom',margin:24},toolbar:{maxColumns:3,maxRows:1}});
   toolbar.addButton('stop','停止录屏','stop.fill',()=>resolveStop());

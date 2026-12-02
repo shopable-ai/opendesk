@@ -4,7 +4,7 @@ const html='<main><div class="tools"><button id="display" title="切换全屏显
 const css='html,body{margin:0;background:#242a35;color:#eef1f5;font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{padding:7px 9px}.tools{display:flex;align-items:center;gap:7px;white-space:nowrap}button{height:40px;min-width:37px;padding:0 9px;border:1px solid #515a6b;border-radius:8px;background:#353e4b;color:#f0f3f7;font:600 13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;cursor:pointer}button:disabled{opacity:.42;cursor:default}#record{background:#b83b49;border-color:#d35d69;min-width:80px}#clock{width:49px;text-align:center;font-variant-numeric:tabular-nums;font-weight:600}.divider{height:30px;width:1px;background:#55606e;flex:none}#status{height:18px;line-height:18px;margin-top:5px;padding-left:2px;color:#c7cfd9;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}';
 function formatTime(ms){const s=Math.max(0,Math.floor(ms/1000));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');}
 function message(e){return String(e?.code||e?.message||e);}
-function describe(t){return !t?'未选择':t.type==='display'?'显示器 '+(t.displayIndex+1):'区域 '+t.width+'×'+t.height;}
+function describe(t){return !t?'未选择':t.type==='display'?'显示器 '+t.displayIndex:'区域 '+t.width+'×'+t.height;}
 export async function main(){
   const shell=automation.app.getCapabilities();
   if(!shell.enabled||!shell.available)throw new Error('APP_MODE_UNAVAILABLE');
@@ -19,7 +19,7 @@ export async function main(){
   const text=(id,value)=>panel.control(id).update({text:String(value)});
   const patch=(id,change)=>panel.control(id).update(change);
   const pickDisplay=(advance=false)=>{
-    const all=recorder.displays();
+    const all=recorder.displays().filter(d=>d.id!=='primary'&&d.hardwareId!=='unknown:primary');
     if(!all.length){selected=null;return;}
     const i=all.findIndex(d=>d.id===selected?.displayId);
     const d=advance&&i>=0?all[(i+1)%all.length]:all.find(d=>d.isPrimary)||all[0];
@@ -37,7 +37,7 @@ export async function main(){
   async function render(){
     if(closed)return;
     const s=recorder.status(), canEdit=!operation&&!s.busy&&!s.blocked&&!quitting;
-    await patch('display',{text:selected?.type==='display'?'▣ 全屏 '+(selected.displayIndex+1):'▣ 全屏',disabled:!canEdit||!available});
+    await patch('display',{text:selected?.type==='display'?'▣ 全屏 '+selected.displayIndex:'▣ 全屏',disabled:!canEdit||!available});
     await patch('region',{text:selected?.type==='region'?'⌗ 已选区':'⌗ 区域',disabled:!canEdit||!available||!selector||!permissionOK});
     await patch('record',{text:s.phase==='recording'?'■ 停止':s.phase==='stopping'?'保存中…':s.phase==='starting'?'启动中…':'● 开始',disabled:!!operation||quitting||s.blocked||(!available)||(!permissionOK)||(s.phase!=='recording'&&(s.busy||!selected))});
     await text('clock',formatTime(s.elapsedMs));

@@ -19,7 +19,7 @@
 ```bash
 ./dist/opendesk -ui -script apps/screen-recorder/native-record.mjs -console-mode script
 ```
-有结构化输入的可信本机调用可使用 native-record.mjs 的 confirmed、target、durationSeconds（1..1800）、showCursor 参数；target 必须提供当前 displayIndex、displayId；region 还需逻辑坐标 x/y/width/height。即便 confirmed 为 true 仍须可见指示和本地确认；ai run + UI 的具体组合未验收，不提供猜测的命令。
+有结构化输入的可信本机调用可使用 native-record.mjs 的 confirmed、target、durationSeconds（1..1800）、showCursor 参数；target 必须提供当前 1-based displayIndex、displayId（拒绝 synthetic primary fallback）；region 还需逻辑坐标 x/y/width/height。即便 confirmed 为 true 仍须可见指示和本地确认；ai run + UI 的具体组合未验收，不提供猜测的命令。
 
 ## 同核业务与边界
 

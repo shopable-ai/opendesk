@@ -4,8 +4,8 @@ import {makeNativeRecorder} from '../../apps/screen-recorder/native-core.mjs';
 function fixture(options={}) {
   const stats=new Map(), calls=[];
   let now=1000, stopCount=0, leaseCount=0, releaseCount=0;
-  const display={id:'d-1',index:0,x:-200,y:0,width:800,height:600,pixelWidth:1600,pixelHeight:1200,isPrimary:true};
-  const target={type:'display',displayIndex:0,displayId:'d-1'};
+  const display={id:options.fallback?'primary':'d-1',hardwareId:options.fallback?'unknown:primary':'hardware-1',index:1,x:-200,y:0,width:800,height:600,pixelWidth:1600,pixelHeight:1200,isPrimary:true};
+  const target={type:'display',displayIndex:1,displayId:'d-1'};
   const deps={
     capabilities:()=>({selector:{supported:options.unsupported!==true},recording:{supported:options.unsupported!==true,targets:{display:true,region:true}}}),
     displays:()=>[display],
@@ -14,7 +14,7 @@ function fixture(options={}) {
     visible:async()=>options.hidden!==true,
     stat:p=>stats.get(p)||null,
     newOutput:()=>'/safe/recording.mov',
-    selectRegion:async()=>{calls.push('select');if(options.cancel)throw Object.assign(new Error('CANCELED'),{code:'CANCELED'});return{displayId:'d-1',displayIndex:0,x:-100,y:20,width:400,height:300};},
+    selectRegion:async()=>{calls.push('select');if(options.cancel)throw Object.assign(new Error('CANCELED'),{code:'CANCELED'});return{displayId:'d-1',displayIndex:1,x:-100,y:20,width:400,height:300};},
     start:async o=>{calls.push('start');if(options.startGate)await options.startGate; if(options.startFailure)throw new Error('NATIVE_START_FAILED');
       return {output:options.badHandleOutput?'/other.mov':o.output,stop:options.syncStopFailure?()=>{throw new Error('SYNC_STOP_FAILURE');}:async()=>{stopCount++;calls.push('stop');if(options.stopGate)await options.stopGate;if(options.stopFailure)throw new Error('TIMEOUT');const path=options.badHandleOutput?'/other.mov':o.output;stats.set(path,{type:'file',size:options.badSize?999:1000});return {id:'native-1',output:path,container:'video/quicktime',codec:'H.264',fps:30,durationMs:1000,sizeBytes:1000,pixelWidth:800,pixelHeight:600,target:options.badReceiptTarget?{...o.target,displayId:'wrong'}:o.target,finalized:!options.invalidReceipt};}};},
     now:()=>now
@@ -62,3 +62,7 @@ test("synchronous stop failure quarantines session and is not replayed", async()
 test("native handle cannot redirect expected artifact", async()=>{const f=fixture({badHandleOutput:true});await f.recorder.start({confirmed:true,target:f.target});await rejects(()=>f.recorder.stop(),'INVALID_FINALIZATION');check(f.recorder.result()===null&&f.counts().releaseCount===1);});
 
 test("native receipt cannot misidentify captured target", async()=>{const f=fixture({badReceiptTarget:true});await f.recorder.start({confirmed:true,target:f.target});await rejects(()=>f.recorder.stop(),'RECORDING_TARGET_MISMATCH');check(f.recorder.result()===null&&f.counts().releaseCount===1);});
+
+test("native display index must be one-based", async()=>{const f=fixture();await rejects(()=>f.recorder.start({confirmed:true,target:{...f.target,displayIndex:0}}),'DISPLAY_IDENTITY_REQUIRED');check(f.calls.length===0);});
+
+test("synthetic primary display cannot authorize recording", async()=>{const f=fixture({fallback:true});await rejects(()=>f.recorder.start({confirmed:true,target:{...f.target,displayId:'primary'}}),'TARGET_UNAVAILABLE');check(!f.calls.includes('start'));});

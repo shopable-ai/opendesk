@@ -4,7 +4,7 @@ export function normalizeTarget(target) {
   if (type!=='display' && type!=='region') throw new Error('UNSUPPORTED_TARGET');
   const keys=type==='display'?['type','displayIndex','displayId']:['type','displayIndex','displayId','x','y','width','height'];
   if (Object.keys(target).some(k=>!keys.includes(k))) throw new Error('UNKNOWN_TARGET_FIELD');
-  if (!Number.isInteger(target.displayIndex)||target.displayIndex<0||typeof target.displayId!=='string'||!target.displayId) throw new Error('DISPLAY_IDENTITY_REQUIRED');
+  if (!Number.isInteger(target.displayIndex)||target.displayIndex<1||typeof target.displayId!=='string'||!target.displayId) throw new Error('DISPLAY_IDENTITY_REQUIRED');
   const result={type,displayIndex:target.displayIndex,displayId:target.displayId};
   if (type==='region') {
     for (const key of ['x','y','width','height']) {
@@ -42,7 +42,7 @@ export function makeNativeRecorder(deps) {
   }
   function checkTarget(t) {
     const d=displays().find(x=>x.id===t.displayId&&x.index===t.displayIndex);
-    if(!d)throw new Error('TARGET_UNAVAILABLE');
+    if(!d||d.id==='primary'||d.hardwareId==='unknown:primary')throw new Error('TARGET_UNAVAILABLE');
     if(t.type==='region'&&(t.x<d.x||t.y<d.y||t.x+t.width>d.x+d.width||t.y+t.height>d.y+d.height))throw new Error('REGION_OUTSIDE_DISPLAY');
   }
   function release() {
