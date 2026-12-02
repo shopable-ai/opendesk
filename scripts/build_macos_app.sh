@@ -9,7 +9,6 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT_DIR}"
-DIST_DIR="${DIST_DIR:-${ROOT_DIR}/dist}"
 source "${ROOT_DIR}/scripts/macos_app_name.sh"
 # An unset value selects the official product. An explicit empty value builds
 # the Runtime template; a third-party package keeps its existing contract.
@@ -17,6 +16,17 @@ APP_MODE_PACKAGE="${APP_MODE_PACKAGE-${ROOT_DIR}/apps/opendesk}"
 APP_FILENAME="${OPENDESK_PRODUCT_APP_NAME}"
 PROMPT_SHORTCUTS_PACKAGE="${ROOT_DIR}/apps/codex-prompt-shortcuts"
 PROMPT_SHORTCUTS_ID='com.opendesk.prompt-shortcuts.dev'
+SCREEN_RECORDER_PACKAGE="${ROOT_DIR}/apps/screen-recorder"
+SCREEN_RECORDER=false
+if [[ "${APP_MODE_PACKAGE}" == /* && ! -L "${APP_MODE_PACKAGE}" && "${APP_MODE_PACKAGE}" -ef "${SCREEN_RECORDER_PACKAGE}" ]]; then
+  SCREEN_RECORDER=true
+  DIST_DIR="${DIST_DIR:-${ROOT_DIR}/.runtime/screen-recorder/macos-dist}"
+  APP_NAME='OpenDesk Screen Recorder'
+  APP_FILENAME="${APP_NAME}.app"
+  BUNDLE_ID='com.opendesk.screen-recorder'
+  MACOS_DEPLOYMENT_TARGET="${MACOS_DEPLOYMENT_TARGET:-13.0}"
+fi
+DIST_DIR="${DIST_DIR:-${ROOT_DIR}/dist}"
 MINI_APP_DEMO="${OPENDESK_MINI_APP_DEMO:-}"
 if [[ "${APP_MODE_PACKAGE}" == "${PROMPT_SHORTCUTS_PACKAGE}" ]]; then
   if [[ "${DIST_DIR}" == "${ROOT_DIR}/dist" ]]; then
@@ -138,6 +148,10 @@ export CGO_CFLAGS="${CGO_CFLAGS:+${CGO_CFLAGS} }${MACOS_MIN_VERSION_FLAG}"
 export CGO_LDFLAGS="${CGO_LDFLAGS:+${CGO_LDFLAGS} }${MACOS_MIN_VERSION_FLAG}"
 
 mkdir -p "${DIST_DIR}"
+if [[ "${SCREEN_RECORDER}" == true && "${DIST_DIR}" -ef "${ROOT_DIR}/dist" ]]; then
+  echo 'Use a separate DIST_DIR for OpenDesk Screen Recorder.' >&2
+  exit 1
+fi
 if ! mkdir "${DIST_DIR}/.opendesk-build.lock"; then
   echo "Another build owns ${DIST_DIR}/.opendesk-build.lock; inspect it before retrying." >&2
   exit 1
@@ -448,12 +462,14 @@ if [[ "${MINI_APP_DEMO}" == 1 ]]; then
   plutil -remove UTExportedTypeDeclarations "${PLIST_PATH}"
 fi
 
-if [[ "${APP_MODE_PACKAGE}" == "${PROMPT_SHORTCUTS_PACKAGE}" ]]; then
-  # The external app must not register as the generic OpenDesk protocol or
-  # document handler when Finder discovers the signed bundle.
+if [[ "${APP_MODE_PACKAGE}" == "${PROMPT_SHORTCUTS_PACKAGE}" || "${SCREEN_RECORDER}" == true ]]; then
+  # Keep the official product's protocol and document associations exclusive.
   for key in CFBundleURLTypes CFBundleDocumentTypes UTExportedTypeDeclarations; do
     plutil -remove "${key}" "${PLIST_PATH}"
   done
+fi
+if [[ "${SCREEN_RECORDER}" == true ]]; then
+  plutil -replace NSScreenCaptureUsageDescription -string 'OpenDesk Screen Recorder records the display or region you choose and saves the video to Movies.' "${PLIST_PATH}"
 fi
 
 test -x "${UI_HOST_PATH}" || { printf 'Canonical OpenDesk UI host is missing or not executable: %s\n' "${UI_HOST_PATH}" >&2; exit 1; }

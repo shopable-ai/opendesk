@@ -134,8 +134,9 @@ Launch Services supplies no App Mode arguments; the current executable
 finds `Contents/Resources/AppMode/opendesk.app.json`, starts that package in the same process, and exposes the package's
 single App Shell / Menu Bar item. The user then chooses **录制自动化** from that real menu.
 
-Passing the absolute path to the repository's `apps/opendesk` selects the same official build. An explicit absolute path to
-a custom package stages it in `OpenDesk.app`. An explicit
+Passing the absolute path to the repository's `apps/opendesk` selects the same official build. A generic custom package
+stages in `OpenDesk.app`. The repository's [Screen Recorder](../../apps/screen-recorder/NEXT.md) and Prompt Shortcuts
+packages have their own bundle filenames and separate output directories. An explicit
 empty `APP_MODE_PACKAGE=` builds the generic Runtime template with the same filename and no bundled App Mode. Use a separate
 `DIST_DIR` for these builds if the official build already occupies the directory; the CLI entry and companion files use
 shared filenames. The existing launch scripts and `./dist/opendesk` remain available for the official build.

@@ -198,7 +198,8 @@ DIST_DIR="$PWD/.runtime/build/custom-script-app-dist" APP_MODE_PACKAGE=/absolute
 `/Applications/OpenDesk.app`。从仓库根目录运行 `bash scripts/install_macos_app.sh` 可验证并安装官方包，将同一身份的过渡包 `/Applications/OpenDesk Personal Menu.app` 移出「应用程序」作为可恢复备份。见[升级与回退](../../../../docs/maintenance/opendesk-personal-menu-local.md#升级和回退)。
 
 显式空值 `APP_MODE_PACKAGE=` 构建不含 App Mode 的通用 Runtime 模板；显式自定义包路径构建带该包的应用。
-两种构建都输出 `OpenDesk.app`；如果输出目录已有官方构建，必须另选 `DIST_DIR`。
+通用模板和通用自定义包输出 `OpenDesk.app`。如果输出目录已有官方构建，必须另选 `DIST_DIR`。
+仓库内的[录屏小应用](../../../../apps/screen-recorder/NEXT.md)和提示词快捷栏使用各自的包文件名及独立输出目录。
 按选择检查带有 App Mode 的构建是否包含对应路径：
 
 ```text

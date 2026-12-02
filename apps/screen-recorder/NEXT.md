@@ -3,19 +3,42 @@
 更新：2026-12-02。本合同采用 OpenScreen 原生引擎优先路线，保留 UI 直接复用要求、真实验收与系统录屏备用实现。此前合同见 Git 提交 3734ee1c5a8bf71361abf55904ffafcacc26d619，已有证据见 [R1.2-VERIFICATION.md](R1.2-VERIFICATION.md)，研究见 [RESEARCH.md](RESEARCH.md)。
 
 
-## R1.3-A macOS arm64 核心闭环（2026-12-02）
+## R1.3-A macOS 独立应用交付（2026-12-02）
+
+以下命令从仓库根目录运行。需要完整 Xcode、Go 和仓库配置的 macOS 开发签名。首次构建时先克隆 OpenScreen。
+
+```bash
+git clone --branch v2.4.0 --single-branch https://github.com/getopenscreen/openscreen.git .runtime/screen-recorder/openscreen
+```
+
+构建 Bridge 与 Helper，再生成签名应用。Bridge 构建脚本会核对 v2.4.0 的固定提交及许可证。Go 未在 PATH 时，通过 `GO_BIN` 指定本机 Go 的绝对路径。
+
+```bash
+apps/screen-recorder/openscreen-bridge/build.sh
+APP_MODE_PACKAGE="$PWD/apps/screen-recorder" MACOS_SIGNING_MODE=development ./scripts/build_macos_app.sh
+```
+
+本机产物为 `/Users/shopme/Documents/workspace/opendesk/.runtime/screen-recorder/macos-dist/OpenDesk Screen Recorder.app`。显示名为 **OpenDesk Screen Recorder**，Bundle ID 为 `com.opendesk.screen-recorder`，成片保存在 `~/Movies/OpenDesk Screen Recorder/`。
+
+- **直接打开**。在仓库根目录运行 `open "$PWD/.runtime/screen-recorder/macos-dist/OpenDesk Screen Recorder.app"`，或者在 Finder 双击该包。
+- **安装**。在 Finder 将整个 `OpenDesk Screen Recorder.app` 复制到个人的 `~/Applications/`（没有该目录时可先创建），然后双击该副本，或执行 `open "$HOME/Applications/OpenDesk Screen Recorder.app"`。更新前先关闭旧录屏窗口。
+- **移除**。关闭录屏窗口后，在 Finder 将 `~/Applications/OpenDesk Screen Recorder.app` 移到废纸篓。录屏成片仍在自己的 Movies 目录里。
+- **正式 OpenDesk**。默认构建仍产出 `dist/OpenDesk.app`，`dist/opendesk` 指向其中的 Runtime。`scripts/install_macos_app.sh` 继续安装 `/Applications/OpenDesk.app`，录屏包使用自己的安装方式。
+
+### 本轮验收
+
+- **包体和签名**。macOS 26.5.1 arm64、Go 1.25.13、Xcode 26.6。为避开并行修改，最终产物从基线 `e6865d985ec9d4280b9438b457a733f3892c2a24` 的源码归档构建，只带入本轮构建器改动。Runtime 2.7.0，录屏 Manifest 0.4.0-dev。AppMode 的八个文件与打包清单一致，包含固定 OpenScreen v2.4.0 Helper、Swift Bridge 和 MIT 许可证。核对了显示名、两个 Bundle ID、arm64、最低系统声明 13.0。严格签名验证以及包内 `app validate`、`app doctor` 通过，签名指定要求与旧候选相同。
+- **安装、启动和移除**。用 `ditto` 复制到 `~/Applications` 并复验签名。无参数启动显示原生工具栏，执行快照与包内入口一致。按钮探针沿用了旧文案并超时。运行日志确认窗口可见，AX 关闭回执确认同一窗口正常关闭，执行结果为 `succeeded`。验收副本已移出 `~/Applications`，应用进程已退出。
+- **正式产品隔离**。录屏构建拒绝 `dist/.`，官方安装器在隔离目标目录中拒绝录屏包。录屏包没有注册 `opendesk:` 或 `.odflow`；官方构建及已安装副本的身份、关键文件哈希和默认 CLI 链接前后一致。
+- **未验项目**。本轮只做一次安装启动冒烟，未复验录屏授权、全屏或区域实录、长录、评分、Windows、Intel、最低 macOS 真机、Developer ID 或公证。旧候选的实录记录见下一节。构建及验收证据保存在 `.runtime/screen-recorder/macos-delivery/`。
+
+## R1.3-A macOS arm64 核心闭环（旧候选，2026-12-02）
 
 候选包为 Screen Recorder 0.3.1-dev、OpenDesk Runtime 2.6.1。真机使用已获准的内置 Color LCD（CGDisplayID 1）和专用合成动画。全屏用 OpenScreen v2.4.0，区域由现有 AppKit 选区和 macOS 系统录屏保存为 MOV。系统音频、麦克风和摄像头关闭。远程 App Automation 只读状态和结果。
 
 ### 停止修复和复验入口
 
 - `/usr/sbin/screencapture` 收到管道 `q` 后 11 秒仍运行且无成片。向该进程发 SIGINT 后正常退出 0 并生成 MOV。单独发 SIGINT 的区域对照约 0.20 秒退出，`-V3` 定时和 SIGINT 全屏对照也正常退出并完整解码。记录见 `.runtime/screen-recorder/native-stop-cewisoxl/`。Runtime 现在向本次会话的子进程发 SIGINT，等待退出 0 后才验证输出。非零退出和残缺文件不会拿到 `finalized:true`。
-- 从仓库根目录按 [README.md](README.md) 的前两条命令准备 Bridge、Helper 与许可证。使用仓库配置的开发证书，从同一目录构建独立包：
-
-  ```bash
-  DIST_DIR="$PWD/.runtime/screen-recorder/r13a-dist" APP_MODE_PACKAGE="$PWD/apps/screen-recorder" BUNDLE_ID=com.opendesk.screen-recorder APP_NAME='OpenDesk Screen Recorder' MACOS_DEPLOYMENT_TARGET=13.0 MACOS_SIGNING_MODE=development ./scripts/build_macos_app.sh
-  ```
-
 - 实测包位于 `.runtime/screen-recorder/r13a/source/dist/OpenDesk.app`，由源码归档 `492fe28bde0b5ff1c3b6a2099eb445435d2406a1` 加本次停止修复、版本和打包清单构建。macOS 26.5.1 arm64、Go 1.25.13、Xcode 26.6。四个原生文件均为 arm64，Mach-O 最低目标和 App Info.plist 均为 13.0。严格开发签名、包内 `app validate` 和 `app doctor`、命令行启动身份的权限预检通过。包占用 63,796 KiB，AppMode 为 972 KiB，包含 8 个运行文件。构建、路径、架构、哈希、签名和权限检查记录在 `.runtime/screen-recorder/r13a/`。
 
   | 包内文件 | SHA-256 |
@@ -89,13 +112,7 @@ macOS arm64 Gate 1、2、3 的早期证据使用小应用 0.3.0-dev 的 `native-
 - 从源码提交 `5c039b47b13a41907a25cd4800c026f30587a4d6` 的归档构建。宿主、UI host、Bridge 和 Helper 均为 arm64。Runtime 2.6.0，Script App 0.3.0-dev，应用身份 `com.opendesk.screen-recorder`。产物为 `.runtime/screen-recorder/macos-stage-r13a/dist/OpenDesk.app`，磁盘占用 63,988 KiB，其中 AppMode payload 为 1,132 KiB，Bridge、Helper 和 MIT 许可证共 936 KiB。
 - 沿用仓库稳定开发证书，完整签名校验、打包后的 App Mode validate/doctor 及 CLI 权限预检通过。产物与签名后的哈希见同目录 `build.log`、`signature.log`、`architecture.txt` 和 `payload.sha256`。Finder 启动、Developer ID、公证、最低系统和 Intel 均有独立验收项。
 - 同一源码在 Apple Silicon 主机交叉构建了 x86_64 Bridge 和上游 Helper，随后与 x86_64 Runtime/UI host 一起构建为开发签名包，严格签名校验通过。证据在 `.runtime/screen-recorder/macos-intel-compile/`。SDK 构建记录声明 Bridge/Helper 最低目标为 macOS 13.0，Intel 真机和最低系统真机仍待验。
-- 从仓库根目录验证 staging 时，先在目标源码中准备本应用的 `bin/macos`，使用独立输出目录及仓库已配置的开发证书，运行：
-
-  ```bash
-  DIST_DIR="$PWD/.runtime/screen-recorder/macos-stage-r13a/dist" APP_MODE_PACKAGE="$PWD/apps/screen-recorder" BUNDLE_ID=com.opendesk.screen-recorder APP_NAME='OpenDesk Screen Recorder' MACOS_SIGNING_MODE=development ./scripts/build_macos_app.sh
-  ```
-
-  当前取证使用隔离源码归档、Go 1.25.13、arm64 和该归档的 Runtime 版本。重跑时先记录实际源码与构建版本。开发签名产物的 Mach-O 哈希独立于原始 Helper 收据，构建时会重签包内二进制。
+- 该次取证使用隔离源码归档、Go 1.25.13、arm64 和该归档的 Runtime 版本。构建时会重签包内 Mach-O，签名后的文件哈希独立于原始 Helper 收据。当前构建命令见顶部独立应用交付。
 
 ### 仍需独立验收
 
