@@ -51,6 +51,7 @@ let countdownEnd = 0, cancelCountdown, auxiliary = null, advancedExpanded = fals
 let excludedWindows = [], suppressSetup = false, folderInvalid = false, teleprompter, openLibraryWindow, libraryWindow;
 let preferencesModule, toolPanelsModule;
 let renderTail = Promise.resolve();
+let consoleResizeTail = Promise.resolve();
 let consoleWindow, consoleVisible = false, transportVisible = false;
 let consoleStateKey, consoleContentHeight, consoleReadyBounds;
 const rendered = new Map();
@@ -968,12 +969,22 @@ async function createConsole() {
     if (action === 'height') {
       if (transportVisible || startingCapture || !Number.isInteger(value) || value < 200 || value > 950 || value === consoleContentHeight) return;
       consoleContentHeight = value;
-      return window.getState().then(({bounds}) => {
-        const height = value + 32;
-        const workHeight = displays.find(display => display.isPrimary)?.height || height;
-        const targetHeight = Math.min(height, workHeight - 48);
-        return window.setBounds({...bounds, height: targetHeight, y: Math.max(0, bounds.y + bounds.height - targetHeight)});
+      consoleResizeTail = consoleResizeTail.then(async () => {
+        if (value !== consoleContentHeight || transportVisible || startingCapture || closed || quitting) return;
+        const {bounds} = await window.getState();
+        const centerX = bounds.x + bounds.width / 2;
+        const centerY = bounds.y + bounds.height / 2;
+        const display = displays.find(d => centerX >= d.x && centerX < d.x + d.width &&
+          centerY >= d.y && centerY < d.y + d.height);
+        const targetHeight = display ? Math.min(value + 32, display.height - 64) : value + 32;
+        if (bounds.height === targetHeight) return;
+        const top = bounds.y + bounds.height - targetHeight;
+        const y = display ? Math.max(display.y + 36, Math.min(top, display.y + display.height - targetHeight - 28)) : top;
+        await window.setBounds({...bounds, height: targetHeight, y});
+      }).catch(error => {
+        console.log('SCREEN_RECORDER_UI_RESIZE_ERROR=' + errorMessage(error));
       });
+      return consoleResizeTail;
     }
     if (Object.prototype.hasOwnProperty.call(consoleActions, action)) return consoleActions[action](value);
   });
