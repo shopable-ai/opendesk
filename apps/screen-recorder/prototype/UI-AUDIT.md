@@ -226,3 +226,9 @@ shopme 的 Chromium 156.0.8078.4：264 项通过、76 张图、0 页面异常。
 - 参考：[ApowerREC §5.3](https://www.apowersoft.com/faq/how-to-use-apowerrec.html) 将聚光灯作为录制中工具并注明 Windows 限制；[Bandicam 鼠标效果](https://www.bandicam.com/guide/overlay-cursor/) 调整指针高亮尺寸和透明度，效果写入成片，不能当作同类实时遮罩能力。比较继续用共享静态表单（短，但无法定点）、独立全屏覆盖模式（接近原生，但超出本轮且易让人误解正在采集）、配置与较大可操作预览并置。采用第三种。窄窗口改为单列且保留底部操作。
 - shopme 隔离 Chromium 156.0.8078.4：273 项通过、78 张浏览器截图、0 页面异常；`09-spotlight.png` 跟随、`09b-spotlight-fixed.png` 固定并键盘微调、`09c-spotlight-narrow.png` 390×640。另断言应用后重开、放弃草稿、模式隔离与关闭时不占键盘焦点；证据目录 `.runtime/tests/screen-recorder-ui/r14-spot-U5DvEl/evidence/`；HTML SHA-256 `0c3ba1481f5c1c469d7ebd6a0bf1fdcb6cf3760a4b4fd7dd3adb05f3798c9ec5`。
 - 浏览器自审（视觉 / 架构 / 效率 / 完整性 / 反馈 / 一致性 / 无障碍 / 原生可行性）：95 / 96 / 97 / 95 / 94 / 96 / 90 / 89；均值 94.00。固定中心对屏幕阅读器无位置播报，真实 200%/VoiceOver、系统级覆盖层和成片路径仍未验证，不计独立专家验收。此轮无 ScreenCaptureKit、摄像头或音频接入。
+
+### R1.4E 摄像头、截图
+- **摄像头**：旧 `06-camera.png` 中开关状态、设备可用性未限制位置和宽度，预览也与表单等宽。参考 [Camtasia Recorder](https://support.techsmith.com/hc/en-us/articles/39968968889101-How-to-Record-Audio-and-Video-with-Camtasia-Editor) 的独立相机输入开关。比较只保留开关的轻量弹层 vs. 有状态、侧边较大画布的设置对话框；保留设置对话框，关时禁用不适用字段、不可用时支持换设备并拒绝应用，窄窗纵排。试改后复查默认关、开、不可用及窄窗，减少不可用提示重复。
+- **截图**：旧 `08-capture.png` 更换来源只变结果文案，取景画面不变，旧结果会留在画面下。参考 [macOS Screenshot](https://support.apple.com/en-euro/guide/mac-help/mh26782/mac) 把整屏、窗口、区域区分。比较四个直接命令 vs. 紧凑的有取景对话框：直接命令更短，但模拟器需要可核对范围；保留单个对话框，继承来源，按选择显示不同遮罩，条件显示示例窗口；改来源即撤销旧结果。复查全屏、窗口、区域、重新打开与窄窗；完成后用一个明确的模拟结果取代来源摘要。
+- shopme 隔离 Chromium 156.0.8078.4：280 项通过、84 张浏览器截图、0 页面异常。前证据为 R1.4D；后证据 `.runtime/tests/screen-recorder-ui/r14-cam-shot-ZNUEIm/final/` 的 `06*.png`、`08*.png` 和 `test-results.json`。HTML SHA-256 `6b96cec799fe7efec0b77507dfa3a8a7f7de58228dbe018e9b97487a7c23839d`。
+- 八维自审顺序：视觉、架构、效率、完整性、反馈、一致性、无障碍、原生可行性。摄像头 95/95/96/94/96/95/92/88，均值 93.88；截图 95/96/95/94/96/95/92/88，均值 93.88。VoiceOver、实际 200% 及原生权限、设备断连、画中画合成、真实图片写入未验；不计独立评审、不宣称全维 ≥95。
