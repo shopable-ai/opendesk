@@ -31,13 +31,14 @@ dialog{color:inherit;width:min(470px,calc(100% - 24px));max-height:calc(100% - 2
 }
 @media(max-width:600px){.body{grid-template-columns:minmax(0,1fr) 86px}.tool{height:79px}.record{width:68px;height:68px}}
 @media(max-width:360px){.body{grid-template-columns:1fr}.transport{border-left:0;border-top:1px solid var(--line);padding-top:8px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.actions{gap:4px}}
-.source-tabs{grid-template-columns:repeat(4,minmax(0,1fr))}.source-tabs button,.presets button,.dialog-actions button:not(.primary){background:#363a41}.source-tabs button[aria-pressed=true]{background:#29423d;border-color:#78b5a5}.dialog-actions .primary{background:#b92738;color:white;font-weight:650}
+.source-tabs{grid-template-columns:repeat(4,minmax(0,1fr))}.source-tabs button,.presets button,.dialog-actions button:not(.primary){background:#363a41}.source-tabs button{border:1px solid var(--line)}.source-tabs button[aria-pressed=true]{background:#29423d;border-color:#78b5a5}.dialog-actions .primary{background:#b92738;color:white;font-weight:650}
 .source-list button{display:flex;align-items:center;gap:8px;padding-inline:8px;background:#202226}.source-list button[aria-pressed=true]{background:#29423d;border-color:#83d7c4;box-shadow:inset 0 0 0 1px #83d7c4}.source-choice{display:grid;gap:2px}.source-choice strong{font-size:13px}.source-choice small{color:var(--secondary);font-size:11px}
 .source-list button[aria-pressed=false] .check{visibility:hidden}
 .short-form{padding:16px 18px 20px}.short-form .dialog-body{margin:12px 0 17px}.short-form .field{min-height:45px;border-bottom:1px solid var(--line);font-size:13px}.short-form .field input[type=number]{width:74px}.short-form input[type=checkbox],#sound-dialog input{accent-color:#83d7c4}
 #source-dialog,#sound-dialog,#exclusion-dialog{padding:18px}
 #source-dialog .dialog-body{gap:12px}#source-list:empty{display:none}#source-note{margin-block:0 4px}
 #sound-dialog{width:min(465px,calc(100% - 24px))}.sound-sources{display:grid;gap:8px}.sound-sources section{min-width:0;border:1px solid var(--line);border-radius:9px;padding:12px;background:#222428}.sound-sources h3{font-size:14px;margin:0 0 2px}.sound-sources .field{padding:5px 0;border-bottom:1px solid var(--line)}.sound-sources select{max-width:64%;min-height:34px;background:#202226;border:1px solid #51535c;border-radius:6px;padding:4px}.sound-sources input[type=range]{width:56%}.sound-level{height:5px;margin:10px 0 4px;border-radius:4px;background:#17191c}.sound-caption{display:flex;justify-content:space-between;color:var(--secondary);font-size:12px}
+#sound-dialog .dialog-body{margin-block:14px;gap:12px}.sound-sources .field{min-height:45px}.sound-sources select{appearance:none;padding-right:23px;background:#202226 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m2 4 4 4 4-4' fill='none' stroke='%23bdc1c9'/%3E%3C/svg%3E") right 6px center no-repeat}.sound-sources output{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
 #exclusion-dialog{width:min(460px,calc(100% - 24px))}#exclusion-list{min-height:44px;max-height:224px;overflow:auto;padding:4px 10px;border:1px solid var(--line);border-radius:7px;background:#202226}#exclusion-list label{display:flex;align-items:center;gap:9px;min-height:42px;overflow-wrap:anywhere}#exclusion-list label+label{border-top:1px solid var(--line)}#exclusion-list input{accent-color:var(--on)}#exclusion-clear{justify-self:start;border:1px solid var(--line)}
 #screenshot-dialog{width:min(460px,calc(100% - 24px));padding:18px}
 #screenshot-dialog .dialog-body{margin-block:14px}
@@ -122,7 +123,7 @@ dialog{color:inherit;width:min(470px,calc(100% - 24px));max-height:calc(100% - 2
       <section aria-labelledby="microphone-title"><h3 id="microphone-title">麦克风</h3>
         <label class="field">启用<input id="sound-microphone" type="checkbox" aria-label="启用麦克风"></label>
         <label class="field">设备<select id="sound-device" aria-label="麦克风设备"></select></label>
-        <label class="field">音量<input id="sound-gain" aria-label="麦克风音量" type="range" min="0" max="2" step="0.05"></label>
+        <label class="field">音量<input id="sound-gain" aria-label="麦克风音量" type="range" min="0" max="2" step="0.05"><output id="sound-gain-label" for="sound-gain"></output></label>
         <div class="sound-level" aria-hidden="true"></div><div class="sound-caption"><span>实时信号不可用</span><span id="sound-microphone-state"></span></div>
       </section>
     </div>
@@ -294,6 +295,7 @@ function updateSoundStatus() {
   }
 }
 $('sound-system').onchange = $('sound-microphone').onchange = updateSoundStatus;
+$('sound-gain').oninput = () => { $('sound-gain-label').value = Math.round(Number($('sound-gain').value) * 100) + '%'; };
 
 function updateExclusionCount() {
   $('exclusion-count').textContent = '已排除 ' + exclusions.size + ' 个窗口';
@@ -545,6 +547,7 @@ bridge.onMessage(message => {
     device.value = String(message.selected);
     device.disabled = $('sound-gain').disabled = !message.deviceEditable;
     $('sound-gain').value = message.gain;
+    $('sound-gain').oninput();
     $('sound-note').textContent = message.note;
     $('sound-error').textContent = '';
     $('sound-apply').disabled = false;

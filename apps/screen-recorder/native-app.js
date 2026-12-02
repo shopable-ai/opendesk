@@ -960,7 +960,7 @@ for (const [id, title] of [['spotlight', '聚光灯'], ['drawing', '屏幕涂鸦
 async function createConsole() {
   const window = await ui.createTrustedWindow({id: 'screenRecorder', title: '录屏控制台', kind: 'normal',
     position: {...placement, size: {width: 860, height: 274}},
-    content: {file: 'native-console.html', sha256: '8feba74863142fcec7f2df41acba4081a32d23d1d70132d5907e38445492143f'}});
+    content: {file: 'native-console.html', sha256: 'b3b733f89ea9daef3275ed2354cbe7fa825e94b03a191950f25e9e2705ceb17f'}});
   consoleWindow = window;
   window.on('message', event => {
     if (quitting || closed || !event.value) return;

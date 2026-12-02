@@ -35,7 +35,7 @@ const CSS = `
   .field:last-child{border-bottom:0}
   select,input[type=text]{min-height:30px;min-width:0;padding:4px 8px;background:#1c1d20}
   select{max-width:54%}input[type=checkbox]{margin:0 2px;accent-color:var(--focus)}
-  .full-width{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:8px 0}
+  .full-width{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;padding:5px 0}
   .note,.key{color:var(--muted);font-size:13px}.note{margin:8px 0;line-height:1.5}
   .shortcut{min-height:49px}.key{min-width:104px;text-align:center;white-space:nowrap;
     border:1px solid var(--line);border-radius:6px;background:#202226;padding:4px 8px}
@@ -128,6 +128,11 @@ async function openNativePreferences({
     {id: 'globalShortcuts', value: profile.globalShortcuts, checkbox: true, disabled: !shortcutsAvailable},
   ];
   const editableFields = fields.filter(field => !field.disabled);
+  const pageFields = {
+    recording: ['fps', 'maxHeight', 'showCursor', 'countdown'],
+    storage: ['format', 'folder', 'filePrefix'],
+    shortcuts: ['globalShortcuts'],
+  };
   const window = await uiApi.createWindow(windowSpec(activeTab, canConfigureVideo, canSelectFormat, shortcutsAvailable));
   let closed = false;
   let applying = false;
@@ -139,13 +144,17 @@ async function openNativePreferences({
     if (activeTab === id || changingTab || applying || closed) return;
     changingTab = true;
     try {
-      await update('page-' + activeTab, {visible: false});
-      await update('tab-' + activeTab, {active: false});
+      const previous = activeTab;
+      await update('page-' + previous, {visible: false});
+      await update('tab-' + previous, {active: false});
       await update('page-' + id, {visible: true});
       await update('tab-' + id, {active: true});
       activeTab = id;
       const bounds = (await window.getState()).bounds;
       if (bounds) await window.setSize(bounds.width, FRAME_HEIGHT[id]);
+      // The host also refreshes the individual accessibility peers on a control read.
+      await Promise.all([...pageFields[previous], ...pageFields[id], ...TABS.map(([tab]) => 'tab-' + tab), 'cancel', 'apply']
+        .map(controlId => window.control(controlId).getState()));
     } finally {
       changingTab = false;
     }
