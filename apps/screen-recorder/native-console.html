@@ -13,22 +13,31 @@ header,footer,.inline{display:flex;align-items:center;gap:8px}header,footer{just
 .brand{font-weight:700;display:flex;align-items:center;gap:9px}.mark{width:10px;height:10px;border-radius:50%;background:#ed4655}.ready{color:var(--secondary);font-size:12px}
 .body{display:grid;grid-template-columns:minmax(0,1fr) 170px;align-items:center;gap:14px;padding:14px 18px 12px}.sources{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.tool{height:100px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:8px 4px;min-width:0;background:transparent}.tool svg{width:31px;height:31px}.tool strong{font-weight:600;font-size:13px}.tool small{font-size:11px;color:var(--secondary);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tool .on{color:var(--on)}
 .transport{border-left:1px solid var(--line);min-height:112px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px}.record{height:84px;width:84px;border-radius:50%;border:4px solid #69353b;background:#b92738;color:white;box-shadow:0 0 0 3px #343437;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:2px;font-weight:700;font-size:15px}.record:hover:not(:disabled){background:#ce3042}.hint{color:var(--secondary);font-size:11px;text-align:center}
-.advanced{border-top:1px solid var(--line);padding:12px 15px 14px;background:#2b2d31}.advanced h2{font-size:13px;margin:0 0 8px}.grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px}.grid button{min-height:64px;display:grid;place-content:center;justify-items:center;gap:6px;padding:4px;font-size:12px;background:#303239;border-color:#494b54}.grid button:hover:not(:disabled){background:#42454d}.quick-settings{display:flex;align-items:center;gap:16px;margin-top:12px;flex-wrap:wrap}.quick-settings label{display:flex;align-items:center;gap:6px}.quick-settings select{background:#202226;border:1px solid #51535c;border-radius:6px;padding:4px 6px}
+.advanced{border-top:1px solid var(--line);padding:12px 15px 14px;background:#2b2d31}.advanced h2{font-size:13px;margin:0 0 8px}
+.grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px}.grid button{min-height:64px;display:grid;place-content:center;justify-items:center;gap:6px;padding:4px;font-size:11px;background:#303239}.grid button:hover:not(:disabled){background:#42454d}
+.quick-settings{display:flex;justify-content:flex-end;align-items:center;gap:12px;margin-top:10px;flex-wrap:wrap}.quick-settings label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--secondary)}.quick-settings select{min-height:32px;background:#202226;border:1px solid #51535c;border-radius:6px;padding:4px 6px}
+#expand[aria-expanded=true]{background:#383b42}.actions{gap:3px}
 .feedback{margin:0;padding:8px 12px;min-height:34px;border-top:1px solid var(--line);font-size:12px;color:var(--secondary)}.feedback[data-tone=error]{color:#ffb4bc}.feedback[data-tone=warning]{color:#f1c272}.feedback[data-tone=success]{color:var(--on)}.result{padding:10px 12px;border-top:1px solid var(--line);flex-wrap:wrap}.result strong{margin-inline-end:auto;color:var(--on)}
 #audio-menu{position:fixed;z-index:1;width:224px;max-width:calc(100vw - 16px);overflow:auto;overscroll-behavior:contain;padding:5px;background:#292b30;border:1px solid #51535c;border-radius:9px;box-shadow:0 9px 26px #0008}#audio-menu button{display:flex;align-items:center;gap:9px;width:100%;min-height:34px;padding:7px 9px;text-align:left;font-size:13px;line-height:1.35;background:transparent}#audio-menu button:hover,#audio-menu button:focus-visible{background:#42464e}#audio-menu button[aria-pressed=true]{background:#383b42}#audio-menu button[aria-disabled=true]{color:var(--secondary);cursor:not-allowed}.check{width:16px;text-align:center;color:var(--on);font-weight:700;flex:none}.unavailable{font-size:11px;color:#ffbec4;margin-left:auto}.divider{height:1px;background:var(--line);margin:4px 5px}
 dialog{color:inherit;width:min(470px,calc(100% - 24px));max-height:calc(100% - 24px);padding:12px;border:1px solid #51535c;border-radius:10px;background:#27292e}dialog::backdrop{background:#101217a6}dialog h2{font-size:16px;margin:0}.dialog-head,.dialog-actions{display:flex;align-items:center;gap:8px;padding-block:0 8px;border-bottom:1px solid var(--line)}.dialog-head{justify-content:space-between}.dialog-actions{padding:8px 0 0;border-bottom:0;justify-content:flex-end;border-top:1px solid var(--line)}.dialog-actions button{min-width:72px}.dialog-body{display:grid;gap:8px;margin:8px 0}.dialog-note{margin:0;color:var(--secondary);font-size:12px}.dialog-error{margin:0;color:#ffbec4;font-size:12px}.dialog-error:empty{display:none}.source-list{display:grid;gap:4px;max-height:220px;overflow:auto}.source-list button{min-height:42px;text-align:left;border:1px solid var(--line);overflow-wrap:anywhere}.dialog-body button[aria-pressed=true],.primary{background:#29423d;color:var(--on)}.dialog-body input[type=search],.dialog-body input[type=number]{padding:7px 8px;border:1px solid #51535c;border-radius:6px;background:#202226}.source-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}.source-tabs button{padding:4px}.short-form{width:min(360px,calc(100% - 24px))}.field{display:flex;justify-content:space-between;align-items:center;min-height:42px;gap:8px}.field input[type=number]{width:100px}.presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}.presets button{padding:4px;border:1px solid var(--line)}
 @media(max-width:600px){.body{grid-template-columns:minmax(0,1fr) 86px;gap:4px;padding:10px 8px}.sources{grid-template-columns:repeat(2,minmax(0,1fr))}.tool{height:79px;gap:4px}.tool svg{width:25px;height:25px}.record{width:68px;height:68px;font-size:13px}.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:360px){.body{grid-template-columns:1fr}.transport{border-left:0;border-top:1px solid var(--line);padding-top:8px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.actions{gap:4px}}
-.live{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;min-height:54px;background:#292b2f}
-.live button{display:flex;justify-content:center;align-items:center;gap:6px;min-width:78px;background:#363a41;border-color:#51555f;padding:6px 8px;white-space:nowrap}
-.live button.primary{background:#b92738;border-color:#69353b;color:white}
+.source-tabs{grid-template-columns:repeat(4,minmax(0,1fr))}.source-tabs button,.presets button,.dialog-actions button:not(.primary){background:#363a41}.source-tabs button[aria-pressed=true]{background:#29423d;border-color:#78b5a5}.dialog-actions .primary{background:#b92738;color:white;font-weight:650}
+.source-list button{display:flex;align-items:center;gap:8px;padding-inline:8px;background:#202226}.source-list button[aria-pressed=true]{background:#29423d;border-color:#83d7c4;box-shadow:inset 0 0 0 1px #83d7c4}.source-choice{display:grid;gap:2px}.source-choice strong{font-size:13px}.source-choice small{color:var(--secondary);font-size:11px}
+.source-list button[aria-pressed=false] .check{visibility:hidden}
+.short-form{padding:16px 18px 20px}.short-form .field{min-height:45px;border-bottom:1px solid var(--line);font-size:13px}.short-form .field input[type=number]{width:74px}.short-form input[type=checkbox],#sound-dialog input{accent-color:#83d7c4}
+#sound-dialog{width:min(590px,calc(100% - 24px));padding:16px}.sound-sources{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.sound-sources section{min-width:0;border:1px solid var(--line);border-radius:8px;padding:10px}.sound-sources h3{font-size:13px;margin:0 0 8px}.sound-sources .field{font-size:12px}.sound-sources select{max-width:76%;background:#202226;border:1px solid #51535c;border-radius:6px;padding:4px}.sound-sources input[type=range]{width:63%}
+@media(max-width:470px){.source-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}.sound-sources{grid-template-columns:minmax(0,1fr)}}
+.live{display:flex;align-items:center;gap:8px;padding:8px 11px;border:1px solid var(--line);border-radius:13px;min-height:54px;background:#242629}
+.live button{display:flex;justify-content:center;align-items:center;flex:none;gap:6px;min-width:78px;padding:6px 8px;white-space:nowrap}
+.live button.primary{background:#a13240;color:white}
 .live button svg{width:16px;height:16px}.live #live-shot{min-width:36px;width:36px;padding:6px}
-.live-dot{width:10px;height:10px;border-radius:50%;background:#fa5058;flex:none}.live[data-phase=paused] .live-dot{background:#e9ae66}
-.live-clock{min-width:90px;font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}.live-state{font-size:12px;color:var(--secondary);white-space:nowrap}
-.live-time{flex:1;display:flex;align-items:center;gap:6px;min-width:0}.live-remaining{font-size:11px;color:var(--secondary);white-space:nowrap}
-.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.live-dot{width:10px;height:10px;border-radius:50%;background:#fa5058;flex:none}.live[data-phase=paused] .live-dot,.live[data-phase=countdown] .live-dot{background:#f1c272}.live[data-phase=stopping] .live-dot{background:var(--secondary)}
+.live-clock{min-width:76px;text-align:center;font-size:16px;font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}.live-state{min-width:49px;font-size:12px;font-weight:650;white-space:nowrap}
+.live-time{flex:1;display:flex;align-items:center;gap:8px;min-width:0}.live-remaining{font-size:11px;color:var(--secondary);white-space:nowrap}.live-separator{flex:none;width:1px;height:25px;background:var(--line)}
 #audio-menu button[data-keyboard-focus]{outline:2px solid var(--on);outline-offset:-2px}
 @media(max-width:390px){.live{gap:5px;padding-inline:6px}.live button{min-width:56px;padding-inline:5px}.live-clock{min-width:56px}.live-remaining{font-size:10px}}
+@media(max-width:360px){.live button{min-width:36px}.live button span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.live-separator{display:none}}
 </style>
 </head>
 <body>
@@ -53,7 +62,8 @@ dialog{color:inherit;width:min(470px,calc(100% - 24px));max-height:calc(100% - 2
 </main>
 <section id="live" class="live" aria-label="录制控制栏" hidden>
   <span class="live-dot" aria-hidden="true"></span>
-  <div class="live-time"><span id="live-state" class="sr-only" role="status"></span><span id="live-clock" class="live-clock" aria-label="录制时长"></span><span id="live-remaining" class="live-remaining"></span></div>
+  <div class="live-time"><span id="live-state" class="live-state" role="status"></span><span id="live-clock" class="live-clock" aria-label="录制时长"></span><span id="live-remaining" class="live-remaining"></span></div>
+  <span class="live-separator" aria-hidden="true"></span>
   <button id="live-shot" data-action="liveScreenshot" data-icon="shot" aria-label="截图"></button>
   <button id="live-pause" data-action="pause" data-icon="pause" aria-label="暂停录制"><span>暂停</span></button>
   <button id="live-stop" class="primary" data-action="start" data-icon="stop" aria-label="停止并保存录屏"><span>停止</span></button>
@@ -61,7 +71,7 @@ dialog{color:inherit;width:min(470px,calc(100% - 24px));max-height:calc(100% - 2
 <dialog id="source-dialog" aria-labelledby="source-title">
   <div class="dialog-head"><h2 id="source-title">录制来源</h2><button data-close="source-dialog" aria-label="关闭录制来源">×</button></div>
   <div class="dialog-body">
-    <div class="source-tabs" aria-label="来源类型"><button data-source="display">全屏</button><button data-source="window">窗口</button><button data-source="region">自定义区域</button></div>
+    <div class="source-tabs" aria-label="来源类型"><button data-source="display">全屏</button><button data-source="monitor">显示器</button><button data-source="window">窗口</button><button data-source="region">自定义区域</button></div>
     <input id="source-search" type="search" aria-label="搜索窗口" placeholder="搜索窗口" hidden>
     <div id="source-list" class="source-list" aria-label="可用来源"></div>
     <p id="source-note" class="dialog-note"></p>
@@ -72,12 +82,30 @@ dialog{color:inherit;width:min(470px,calc(100% - 24px));max-height:calc(100% - 2
 <dialog id="auto-dialog" class="short-form" aria-labelledby="auto-title">
   <div class="dialog-head"><h2 id="auto-title">自动停止</h2><button data-close="auto-dialog" aria-label="关闭自动停止">×</button></div>
   <div class="dialog-body">
-    <label class="field">启用自动停止<input id="auto-enabled" type="checkbox"></label>
-    <label class="field">时长（秒）<input id="auto-seconds" type="number" min="1" max="86400" step="1"></label>
-    <div class="presets"><button data-seconds="10">10 秒</button><button data-seconds="30">30 秒</button><button data-seconds="60">1 分钟</button><button data-seconds="300">5 分钟</button></div>
-    <p class="dialog-note">录制开始后计时，暂停期间不计时。</p><p id="auto-error" class="dialog-error" role="alert"></p>
+    <label class="field">到时停止<input id="auto-enabled" type="checkbox"></label>
+    <label class="field">录制时长（秒）<input id="auto-seconds" type="number" min="1" max="86400" step="1"></label>
+    <div class="presets"><button data-seconds="10">10 秒</button><button data-seconds="60">1 分钟</button><button data-seconds="300">5 分钟</button><button data-seconds="1800">30 分钟</button></div>
+    <p class="dialog-note">暂停不计入录制时长。</p><p id="auto-error" class="dialog-error" role="alert"></p>
   </div>
   <div class="dialog-actions"><button data-close="auto-dialog">取消</button><button id="auto-apply" class="primary">应用</button></div>
+</dialog>
+<dialog id="sound-dialog" aria-labelledby="sound-title">
+  <div class="dialog-head"><h2 id="sound-title">声音设置</h2><button data-close="sound-dialog" aria-label="关闭声音设置">×</button></div>
+  <div class="dialog-body">
+    <div class="sound-sources">
+      <section aria-labelledby="system-sound-title"><h3 id="system-sound-title">系统声音</h3>
+        <label class="field">启用<input id="sound-system" type="checkbox"></label>
+        <p class="dialog-note">使用系统混音。设备与输出音量在 macOS 中调整。</p>
+      </section>
+      <section aria-labelledby="microphone-title"><h3 id="microphone-title">麦克风</h3>
+        <label class="field">启用<input id="sound-microphone" type="checkbox"></label>
+        <label class="field">设备<select id="sound-device"></select></label>
+        <label class="field">音量<input id="sound-gain" type="range" min="0" max="2" step="0.05"></label>
+      </section>
+    </div>
+    <p id="sound-note" class="dialog-note"></p><p id="sound-error" class="dialog-error" role="alert"></p>
+  </div>
+  <div class="dialog-actions"><button data-close="sound-dialog">取消</button><button id="sound-apply" class="primary">应用</button></div>
 </dialog>
 <dialog id="schedule-dialog" aria-labelledby="schedule-title">
   <div class="dialog-head"><h2 id="schedule-title">定时录制</h2><button data-close="schedule-dialog" aria-label="关闭定时录制">×</button></div>
@@ -131,22 +159,39 @@ const audio = $('audio');
 let menuIndex = -1;
 const sourceDialog = $('source-dialog');
 const autoDialog = $('auto-dialog');
+const soundDialog = $('sound-dialog');
 const scheduleDialog = $('schedule-dialog');
 let sourceData, sourceMode, sourceValue;
+let displayTab = 'display';
+const sourceTarget = () => sourceMode === 'monitor' ? 'display' : sourceMode;
 function updateSources() {
   const search = $('source-search');
   search.hidden = sourceMode !== 'window';
-  $('source-note').hidden = sourceMode !== 'region';
-  $('source-note').textContent = sourceMode === 'region' ? '区域录制使用系统录制，保存为 MOV。' : '';
+  $('source-note').textContent = sourceMode === 'region' ? '区域录制使用系统录制，保存为 MOV。' :
+    sourceMode === 'window' ? '选择一个可录制窗口。' : '选择录制使用的显示器。';
   for (const tab of sourceDialog.querySelectorAll('[data-source]')) tab.setAttribute('aria-pressed', String(tab.dataset.source === sourceMode));
   const list = $('source-list');
   list.replaceChildren();
   const filter = search.value.trim().toLocaleLowerCase();
-  const items = sourceMode === 'region' ? [] : sourceData[sourceMode].filter(item =>
+  const items = sourceMode === 'region' ? [] : sourceData[sourceTarget()].filter(item =>
     sourceMode !== 'window' || item.label.toLocaleLowerCase().includes(filter));
   for (const item of items) {
     const row = document.createElement('button');
-    row.textContent = item.label;
+    const marker = document.createElement('span');
+    marker.className = 'check';
+    marker.setAttribute('aria-hidden', 'true');
+    marker.textContent = '✓';
+    const choice = document.createElement('span');
+    choice.className = 'source-choice';
+    const label = document.createElement('strong');
+    label.textContent = item.label;
+    choice.append(label);
+    if (item.details) {
+      const details = document.createElement('small');
+      details.textContent = item.details;
+      choice.append(details);
+    }
+    row.append(marker, choice);
     row.setAttribute('aria-pressed', String(sourceValue === item.id));
     row.onclick = () => {
       sourceValue = item.id;
@@ -160,21 +205,19 @@ function updateSources() {
 }
 for (const tab of sourceDialog.querySelectorAll('[data-source]')) tab.onclick = () => {
   sourceMode = tab.dataset.source;
-  sourceValue = sourceMode === sourceData.mode ? sourceData.selected : null;
+  sourceValue = sourceTarget() === sourceData.mode ? sourceData.selected : null;
   updateSources();
 };
 $('source-search').oninput = updateSources;
 $('source-apply').onclick = () => {
   sourceDialog.close();
-  send('sourceApply', {mode:sourceMode, id:sourceValue});
+  if (sourceTarget() === 'display') displayTab = sourceMode;
+  send('sourceApply', {mode:sourceTarget(), id:sourceValue});
 };
-function updateAuto() { $('auto-seconds').disabled = !$('auto-enabled').checked; }
-$('auto-enabled').onchange = updateAuto;
 for (const button of autoDialog.querySelectorAll('[data-seconds]')) button.onclick = () => {
   $('auto-enabled').checked = true;
   $('auto-seconds').value = button.dataset.seconds;
   $('auto-error').textContent = '';
-  updateAuto();
 };
 $('auto-apply').onclick = () => {
   const seconds = $('auto-enabled').checked ? $('auto-seconds').valueAsNumber : 0;
@@ -185,8 +228,15 @@ $('auto-apply').onclick = () => {
   }
   send('autoApply', seconds);
 };
+$('sound-apply').onclick = () => {
+  const system = $('sound-system').checked;
+  const microphone = $('sound-microphone').checked;
+  const audioMode = microphone ? (system ? 'mixed' : 'microphone') : (system ? 'system' : 'none');
+  $('sound-apply').disabled = true;
+  send('soundApply', {audioMode, device:Number($('sound-device').value), gain:Number($('sound-gain').value)});
+};
 for (const button of document.querySelectorAll('[data-close]')) button.onclick = () => $(button.dataset.close).close();
-for (const dialog of [sourceDialog, autoDialog, scheduleDialog]) dialog.onclose = () => { updateHeight(); lastFocus?.focus({preventScroll:true}); };
+for (const dialog of [sourceDialog, autoDialog, soundDialog, scheduleDialog]) dialog.onclose = () => { updateHeight(); lastFocus?.focus({preventScroll:true}); };
 function positionMenu() {
   if (menu.hidden) return;
   const anchor = audio.getBoundingClientRect();
@@ -259,7 +309,7 @@ function openMenu(keyboard = false) {
 function updateHeight() {
   if (!$('live').hidden) return;
   const content = $('console').getBoundingClientRect().height;
-  const minimum = sourceDialog.open ? 465 : autoDialog.open || scheduleDialog.open ? 365 : !menu.hidden && !userResized ? 395 : 0;
+  const minimum = sourceDialog.open || soundDialog.open ? 465 : autoDialog.open || scheduleDialog.open ? 365 : !menu.hidden && !userResized ? 395 : 0;
   const height = Math.max(content, minimum);
   send('height', Math.ceil(height));
 }
@@ -326,12 +376,13 @@ function renderLive(live) {
   const saving = live.phase === 'stopping';
   const showStatus = saving || live.phase === 'starting' || live.phase === 'failed';
   const paused = live.phase === 'paused';
-  bar.dataset.phase = live.phase;
-  $('live-state').textContent = live.counting ? '倒计时' : paused ? '已暂停' : live.text;
-  $('live-state').className = showStatus ? 'live-state' : 'sr-only';
+  bar.dataset.phase = live.counting ? 'countdown' : live.phase;
+  const status = live.counting ? '准备录制' : paused ? '已暂停' : live.phase === 'recording' ? '录制中' : live.text;
+  if ($('live-state').textContent !== status) $('live-state').textContent = status;
   $('live-clock').textContent = live.time || '';
   $('live-clock').hidden = showStatus;
-  $('live-remaining').textContent = live.remaining || '';
+  $('live-remaining').textContent = live.remaining ? '剩余 ' + live.remaining : '';
+  $('live-remaining').hidden = !live.remaining;
   $('live-shot').disabled = !live.canScreenshot;
   const pause = $('live-pause');
   pause.disabled = !live.canPause;
@@ -355,9 +406,34 @@ document.addEventListener('keydown', event => {
 bridge.onMessage(message => {
   if (message.type === 'saving') { renderLive({phase:'stopping',text:'正在保存…'}); return; }
   if (message.type === 'focus') { lastFocus?.focus({preventScroll:true}); return; }
+  if (message.type === 'sound') {
+    $('sound-system').checked = ['mixed','system'].includes(message.audioMode);
+    $('sound-microphone').checked = ['mixed','microphone'].includes(message.audioMode);
+    $('sound-system').disabled = !message.modes.includes('system');
+    $('sound-microphone').disabled = !message.modes.includes('microphone');
+    const device = $('sound-device');
+    device.replaceChildren(new Option('系统默认设备', '-1'), ...message.devices.map((label,index) => new Option(label, String(index))));
+    device.value = String(message.selected);
+    device.disabled = $('sound-gain').disabled = !message.deviceEditable;
+    $('sound-gain').value = message.gain;
+    $('sound-note').textContent = message.note;
+    $('sound-error').textContent = '';
+    $('sound-apply').disabled = false;
+    soundDialog.showModal();
+    updateHeight();
+    return;
+  }
+  if (message.type === 'soundResult') {
+    if (message.ok) soundDialog.close();
+    else {
+      $('sound-error').textContent = '无法保存声音设置。请检查音源是否可用。';
+      $('sound-apply').disabled = false;
+    }
+    return;
+  }
   if (message.type === 'source') {
     sourceData = message;
-    sourceMode = message.mode;
+    sourceMode = message.mode === 'display' ? displayTab : message.mode;
     sourceValue = message.selected;
     $('source-search').value = '';
     updateSources();
@@ -367,9 +443,8 @@ bridge.onMessage(message => {
   }
   if (message.type === 'auto') {
     $('auto-enabled').checked = message.seconds > 0;
-    $('auto-seconds').value = message.seconds || 10;
+    $('auto-seconds').value = message.seconds || 60;
     $('auto-error').textContent = '';
-    updateAuto();
     autoDialog.showModal();
     updateHeight();
     return;

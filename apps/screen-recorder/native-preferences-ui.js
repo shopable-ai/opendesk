@@ -41,7 +41,7 @@ const CSS = `
   #settingsError:empty{display:none}
   footer{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line);
     margin-top:8px;padding-top:8px}
-  .primary,.primary:hover:not(:disabled){background:#275046;border-color:#3f7b69;font-weight:650}
+  .primary,.primary:hover:not(:disabled){background:#b92738;border-color:#a13240;font-weight:650}
   @media(max-width:390px){main{padding:12px}.field{gap:6px}.key{min-width:88px}}
 `;
 
@@ -64,9 +64,9 @@ function windowSpec(initialTab, canConfigureVideo, canSelectFormat, shortcutsAva
   return {
     id: 'recorder-preferences-' + ++windowSequence,
     title: TITLE, kind: 'normal', theme: 'dark', keyEvents: true,
-    position: {mode: 'anchor', size: {width: 540, height: 390}, horizontal: 'center', vertical: 'center', display: 'active'},
+    position: {mode: 'anchor', size: {width: 540, height: 462}, horizontal: 'center', vertical: 'center', display: 'active'},
     content: {css: CSS, html: `<main lang="zh-CN">
-      <header><strong>${TITLE}</strong><button id="dismiss" type="button" aria-label="关闭设置">关闭</button></header>
+      <header><strong>${TITLE}</strong><button id="dismiss" type="button" aria-label="关闭设置">×</button></header>
       <div class="pages">
         <div class="tabs" role="group" aria-label="设置分类">${tabs}</div>
         ${page('recording', `

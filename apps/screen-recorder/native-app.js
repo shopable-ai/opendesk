@@ -185,7 +185,7 @@ function render() {
         const {bounds} = await consoleWindow.getState();
         if (showTransport) {
           consoleReadyBounds = bounds;
-          const width = Math.min(bounds.width, 401);
+          const width = Math.min(bounds.width, autoStopSeconds ? 489 : 401);
           const height = 86;
           await consoleWindow.setBounds({x: bounds.x + (bounds.width - width) / 2,
             y: bounds.y + bounds.height - height, width, height});
@@ -713,8 +713,8 @@ async function openSource() {
   const display = displays.map(item => {
     const id = 'display:' + item.index;
     choices.set(id, {type: 'display', displayIndex: item.index, displayId: item.id});
-    return {id, label: '显示器 ' + item.index + (item.isPrimary ? ' · 主屏' : '') + ' · ' +
-      item.pixelWidth + ' × ' + item.pixelHeight};
+    return {id, label: '显示器 ' + item.index,
+      details: item.pixelWidth + ' × ' + item.pixelHeight + (item.isPrimary ? ' · 主显示器' : '')};
   });
   let windows = [], windowError = '';
   if (!permissionOK || !capabilities.windowAvailable) windowError = '当前没有可用的窗口录制能力。';
@@ -773,6 +773,46 @@ async function applyAutoStop(seconds) {
   }
 }
 
+let soundDevices;
+async function showConsoleSoundSettings() {
+  const modes = capabilities?.recording?.audioModes || [];
+  let note = '';
+  soundDevices = undefined;
+  if (modes.includes('microphone')) {
+    try {
+      soundDevices = await recorder.microphones();
+    } catch (error) {
+      note = '无法读取可用麦克风。现有设备设置将保留。';
+      console.log('SCREEN_RECORDER_AUDIO_DEVICES_ERROR=' + errorMessage(error));
+    }
+  }
+  const devices = soundDevices || [];
+  const selected = devices.findIndex(device => device.id === profile.microphoneId);
+  if (profile.microphoneId && soundDevices && selected < 0) note = '已选麦克风不在可用列表中，请重新选择设备。';
+  await consoleWindow.postMessage({type:'sound', modes, audioMode:usableAudioMode(),
+    devices:devices.map(device => device.label), deviceEditable:!!soundDevices, selected, gain:profile.microphoneGain, note});
+}
+
+async function applyConsoleSound(patch) {
+  try {
+    const {audioMode, device, gain} = patch;
+    const modes = capabilities?.recording?.audioModes || [];
+    if (audioMode !== 'none' && !modes.includes(audioMode)) throw new Error('AUDIO_MODE_UNAVAILABLE');
+    if (!Number.isInteger(device) || device < -1 || (device >= 0 && !soundDevices?.[device]) ||
+        !Number.isFinite(gain) || gain < 0 || gain > 2) throw new Error('INVALID_SOUND_SETTINGS');
+    const changes = {audioMode};
+    if (soundDevices) {
+      changes.microphoneId = soundDevices[device]?.id || '';
+      changes.microphoneGain = gain;
+    }
+    await applyProfile(changes);
+    await consoleWindow.postMessage({type:'soundResult', ok:true});
+  } catch (error) {
+    await consoleWindow.postMessage({type:'soundResult', ok:false});
+    throw error;
+  }
+}
+
 async function publishConsole(state) {
   if (!consoleWindow) return;
   const key = JSON.stringify(state);
@@ -804,7 +844,8 @@ const consoleActions = {
   video: () => run(() => openLocalRecordingPath(recorder.result()?.output), '视频打不开，查目录'),
   folder: () => run(() => openLocalRecordingPath(recorder.outputRoot()), '无法打开录屏目录'),
   permission: () => run(requestScreenPermission, '无法检查录制权限'),
-  soundSettings: () => run(openSoundSettings, '无法打开声音设置'),
+  soundSettings: () => run(showConsoleSoundSettings, '无法打开声音设置'),
+  soundApply: patch => run(() => applyConsoleSound(patch), '声音设置未保存'),
   audioMode: value => {
     if (capabilities?.recording?.audioModes?.includes(value)) return run(() => applyProfile({audioMode: value}), '声音设置未保存');
   },
@@ -826,7 +867,7 @@ for (const [id, title] of [['spotlight', '聚光灯'], ['drawing', '屏幕涂鸦
 async function createConsole() {
   const window = await ui.createTrustedWindow({id: 'screenRecorder', title: '录屏控制台', kind: 'normal',
     position: {...placement, size: {width: 860, height: 274}},
-    content: {file: 'native-console.html', sha256: 'c3a7ef462667f2a9c4d11cc9bf6eb2e6eaf4f87e5edd818a77002f9897e00372'}});
+    content: {file: 'native-console.html', sha256: '0292d9cdadcc530c90d3cd5fd1a7964c97735d76e0378ac9519e4f3b594bcf11'}});
   consoleWindow = window;
   window.on('message', event => {
     if (quitting || closed || !event.value) return;

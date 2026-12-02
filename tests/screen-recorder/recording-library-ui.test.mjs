@@ -51,6 +51,7 @@ function fixture(initialEntries = []) {
         event(id, type, data) { return listeners.get(id + ':' + type)(data); },
         click(id) { return this.event(id, 'click', {}); },
         search(value) { return this.event('search', 'input', {value}); },
+        key(key, repeat = false) { return listeners.get('key')({fields: {key, repeat}}); },
         state(id) { return controls.get(id); },
       };
       windows.push(window);
@@ -92,6 +93,93 @@ test('uses the host window and renders filenames as text, with real row IDs and 
   assert.equal(window.state('name0').text, name);
   assert.equal(window.state('pager').visible, false);
   assert.deepEqual(calls.list, [{query: '', limit: 200}, {query: 'take', limit: 200}]);
+});
+
+test('switches between list and cards without replacing the scoped search results', async () => {
+  const {open, calls} = fixture([entry('first', 'First.mp4'), entry('second', 'Second.mp4')]);
+  const window = await open();
+  assert.equal(window.state('layoutList').active, true);
+  assert.equal(window.state('layoutCards').active, false);
+  await window.search('Second');
+  await window.click('layoutCards');
+  assert.equal(window.state('layoutList').active, false);
+  assert.equal(window.state('layoutCards').active, true);
+  assert.deepEqual(window.state('rows').classes, ['cards']);
+  assert.equal(window.state('name0').text, 'Second.mp4');
+  assert.equal(window.state('row1').visible, false);
+  assert.deepEqual(calls.list.map(({query}) => query), ['', 'Second']);
+
+  await window.search('missing');
+  assert.equal(window.state('row0').visible, false);
+  assert.equal(window.state('empty').visible, true);
+  assert.equal(window.state('empty').text, '没有匹配的视频。');
+  await window.click('layoutList');
+  assert.deepEqual(window.state('rows').classes, ['list']);
+  assert.equal(window.state('layoutList').active, true);
+  assert.equal(window.state('empty').visible, true);
+});
+
+test('shows real file metadata and returns to the same filtered page and layout', async () => {
+  const name = '<b>片段</b> & Demo.Mov';
+  const id = 'opaque<&"id';
+  const target = {
+    ...entry(id, name), extension: '.Mov', sizeBytes: 3 * 1024 ** 2,
+    modifiedAt: new Date(2026, 11, 2, 10, 5).toISOString(),
+  };
+  const {open, calls} = fixture([
+    entry('other', 'Other.mp4'),
+    ...Array.from({length: 8}, (_, index) => entry(index, 'Demo ' + index + '.mp4')),
+    target,
+  ]);
+  const window = await open();
+  await window.search('Demo');
+  await window.click('layoutCards');
+  await window.click('next');
+  await window.click('details0');
+  assert.equal(window.state('heading').text, '视频详情');
+  assert.equal(window.state('listView').visible, false);
+  assert.equal(window.state('detailView').visible, true);
+  assert.equal(window.state('detailName').text, name);
+  assert.equal(window.state('detailFormat').text, 'MOV');
+  assert.equal(window.state('detailSize').text, '3.0 MiB');
+  assert.equal(window.state('detailTime').text, '2026-12-02 10:05');
+  assert.equal(window.state('detailTime').text, window.state('time0').text);
+  assert.deepEqual(calls.open, []);
+  assert.ok(!window.spec.content.html.includes(name) && !window.spec.content.html.includes(id));
+  await window.click('openDetail');
+  assert.deepEqual(calls.open, [id]);
+
+  await window.key('Escape', true);
+  assert.equal(window.state('detailView').visible, true);
+  await window.key('Escape');
+  assert.equal(window.state('detailView').visible, false);
+  assert.equal(window.state('listView').visible, true);
+  assert.equal(window.state('layoutCards').active, true);
+  assert.equal(window.state('pageNumber').text, '2 / 2');
+  assert.equal(window.state('name0').text, name);
+  assert.deepEqual(calls.list.map(({query}) => query), ['', 'Demo']);
+  await window.click('details0');
+  await window.click('back');
+  assert.equal(window.state('heading').text, '视频列表');
+  await window.click('openDetail');
+  assert.deepEqual(calls.open, [id]);
+});
+
+test('returns from details with a real file error when the selected record disappears', async () => {
+  const {open, calls, settings, errors} = fixture([entry('stale', 'Stale.mp4')]);
+  const window = await open();
+  await window.click('details0');
+  const missing = Object.assign(new Error('missing'), {code: 'RECORDING_NOT_FOUND'});
+  settings.open = () => { throw missing; };
+  settings.entries = [entry('replacement', 'Replacement.mp4')];
+  await window.click('openDetail');
+  assert.deepEqual(calls.open, ['stale']);
+  assert.deepEqual(errors, [missing]);
+  assert.equal(window.state('detailView').visible, false);
+  assert.equal(window.state('openDetail').disabled, true);
+  assert.equal(window.state('listView').visible, true);
+  assert.equal(window.state('status').text, '文件已不存在。');
+  assert.equal(window.state('name0').text, 'Replacement.mp4');
 });
 
 test('keeps the latest search when a previous scan is pending', async () => {
