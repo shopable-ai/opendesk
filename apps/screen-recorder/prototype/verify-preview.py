@@ -109,6 +109,10 @@ with sync_playwright() as p:
             if entry=='#audio':click('#audioSettings')
             check('200% equivalent reflow '+entry,page.locator('#dialog').evaluate('e=>e.scrollWidth<=e.clientWidth+1'));page.keyboard.press('Escape');dialog_closed()
         click('#settings');shot('20b-narrow-settings');close();dialog_closed()
+        page.set_viewport_size({'width':320,'height':420})
+        click('#audio');check('320x420 audio menu remains inside viewport',page.locator('#audioMenu').evaluate('e=>{const r=e.getBoundingClientRect();return r.left>=8&&r.right<=innerWidth-8&&r.bottom<=innerHeight-8}'));shot('24-audio-menu-narrow');page.keyboard.press('Escape')
+        click('#source');click('[data-mode="窗口"]');check('narrow source is a compact selectable list',count('.source-card .thumb')==0 and page.locator('.source-card').first.bounding_box()['height']<=54);shot('25-source-narrow');close();dialog_closed()
+        click('#auto');check('narrow auto stop footer remains visible',page.locator('#applyDialog').evaluate('e=>e.getBoundingClientRect().bottom<=innerHeight'));shot('26-auto-narrow');close();dialog_closed()
         for width in [480,390,320]:
             page.set_viewport_size({'width':width,'height':760});click('#region');check('region overlay narrow '+str(width),page.locator('#dialog').evaluate('e=>e.scrollWidth<=e.clientWidth+1'));click('[data-size="1280,720"]');shot('21-region-'+str(width));close();dialog_closed();click('#start');tick(3100);check('live narrow single row '+str(width),page.locator('#live').evaluate('e=>e.scrollWidth<=e.clientWidth+1&&e.getBoundingClientRect().height<=60'));shot('22-live-'+str(width));click('#stop');tick(850);click('#dismiss')
         check('no JS errors',not errors)
