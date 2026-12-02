@@ -65,10 +65,10 @@ docs/api/ui.md：macOS AppKit，受限 HTML 用 WKWebView；Windows FloatingWind
 | 验收 | 实际结果与证据（路径从仓库根目录起算） |
 |---|---|
 | 历史精确浏览 | PASS。Ego Chromium 以 895×272 和 895×450 打开待命及高级工具。25 处图片全部解码为 128×128，解码前的 PNG 字节逐项匹配历史图标档案。工作台以 860px 宽打开并实拍，含安全提示的截图高 643px。证据为 `.runtime/tests/screen-recorder-ui/r12/historical-895-default.png`、`historical-895-expanded.png`、`historical-860-workbench.png`。 |
-| 浏览器模拟 | PASS。仓库根目录运行 `python3 apps/screen-recorder/prototype/verify-preview.py`，共 41 项。区域弹窗保留调用按钮焦点并关联坐标错误，倒计时结束保留停止焦点，保存过渡拥有焦点目标。320 CSS px（640px 在 200% 下的等效布局）无水平溢出，窄窗口弹窗保留操作按钮。录制键白字对比度为默认 4.82:1、悬停 5.43:1。证据为同目录 `candidate-gate/`、`contrast.json`。 |
+| 浏览器模拟 | PASS。仓库根目录运行 `python3 apps/screen-recorder/prototype/verify-preview.py`，共 47 项。摄像头开关的可访问名称在启停时保持稳定。区域提交失败时聚焦首个无效字段并标记错误，修正后清除。320 CSS px（640px 在 200% 下的等效布局）内，错误字段、焦点环、提示与确认按钮同屏可见。倒计时结束保留停止焦点，保存过渡拥有焦点目标。录制键白字对比度为默认 4.82:1、悬停 5.43:1。证据见 `.runtime/tests/screen-recorder-ui/r12/keyboard-gate/` 和上级 `contrast.json`。 |
 | macOS 原生待命 | PASS。Runtime 2.7.0 与现有 arm64 开发 UI host 使用 App Mode 加载隔离候选，实际脚本 SHA-256 为 `c01b191facee7d8fb79425e6f17d017bdb725dd89a2b808d73cc22facbc1738c`。主栏 289×88 pt，待命面板 348×136 pt，两窗相距 12 pt。实测收起、重开、关闭待命面板后重开、关闭主栏后进程正常退出。证据为同目录 `native-isolated/`。录制中隐藏待命面板及停止后恢复通过 JS 回归。 |
 | 录屏引擎 | 既有获准的 OpenScreen v2.4.0 arm64 独立引擎通过，当前阶段复用并重新核对历史 MP4 完整解码。1114×720 H.264，10.125 秒，297 帧，231,089 字节。历史播放器首尾与退出证据见 `.runtime/screen-recorder/record-tdt8_5qw/`。历史真实集成的 MP4、区域 MOV、关闭与重复录制另见 [NEXT.md](../NEXT.md)。其中 61 秒实录的 Bridge／Helper CPU 中位数为 0.1%／1.8%，峰值 RSS 为 8,688／41,744 KiB。旧候选签名包占磁盘 63,796 KiB。当前 UI 的新录制待显示器及无隐私画面授权。 |
-| 跨平台 | Windows 的能力禁用通过 JS 测试替身。Runtime 2.7.1 修复了 browserbridge 的 Windows 平台桩，测试包交叉编译为 amd64 和 arm64 PE，macOS 上两个相关 Go 包的测试通过。随后从 `2bfae898` 的归档用 Go 1.25.13、LLVM-MinGW 和启用的 CGO 交叉编译出 Windows x64 Runtime 的控制台和桌面 PE。用 .NET 8.0.428 交叉发布 x64 UI host，核对 GUI 子系统及 WebView2 程序集和 loader。证据见 `.runtime/tests/screen-recorder-ui/r12/windows-followup/` 中的 `runtime-llvm-mingw.log`、`runtime-pe-details.txt`、`winui-publish.log` 和 `winui-pe-details.txt`。WGC Helper、正式 Windows 便携包和 Windows 实机待验。既有 macOS Intel 有构建和签名包证据。 |
+| 跨平台 | Windows 的能力禁用通过 JS 测试替身。Runtime 2.7.1 修复了 browserbridge 的 Windows 平台桩，测试包交叉编译为 amd64 和 arm64 PE，macOS 上两个相关 Go 包的测试通过。随后从 `2bfae898` 的归档用 Go 1.25.13、LLVM-MinGW 和启用的 CGO 交叉编译出 Windows x64 Runtime 的控制台和桌面 PE。用 .NET 8.0.428 交叉发布 x64 UI host，核对 GUI 子系统及 WebView2 程序集和 loader。已从校验过 SHA-256 的 OpenScreen v2.4.0 官方 x64 发布包提取 WGC Helper（607,232 字节），核对 x64 控制台 PE、SHA-256、MIT 许可证和直接导入表。证据见 `.runtime/tests/screen-recorder-ui/r12/windows-followup/`，WGC 回执位于 `wgc-upstream/`。Windows WGC 实录、业务适配、正式便携包与实机 UI 待验。既有 macOS Intel 有构建和签名包证据。 |
 
 ### R1.2 八项自审
 
@@ -81,7 +81,7 @@ docs/api/ui.md：macOS AppKit，受限 HTML 用 WKWebView；Windows FloatingWind
 | 信息架构 | 96 | 待命来源设置、录制控制与高级说明在三处有明确入口。高级功能在原生应用中仅可查看支持情况。 |
 | 操作效率 | 95 | 实窗收起、重开、关闭后重开可用，开始与停止共用直达主键。当前版本的停止到成片操作耗时待实测。 |
 | 高级功能收纳 | 90 | 八项均保留在原型，高级说明入口可见。原生应用只提供支持状态说明。 |
-| 状态与交互完整性 | 91 | 41 项 Chromium 和 54 项 JS 串演均通过，含切换、停止与结果状态。新 UI 停止、保存和关窗录像待实测。 |
-| 可访问性及误操作防护 | 91 | 浏览器有键盘焦点、窄窗口和对比度证据，原生 AX 读到操控名称及启用状态。原生键盘全流程和读屏未独立核验。 |
-| 原生及跨平台可行性 | 70 | macOS arm64 实窗已运行，同平台既有引擎成片可用。Windows 已核对能力禁用路径及 x64 Runtime 和 UI host 的交叉构建产物，WGC 适配、便携分发和实机仍待验证。 |
-| 算术平均 | **90.00** | 每项及平均 95 分门槛尚未达到。 |
+| 状态与交互完整性 | 91 | 47 项 Chromium 和 54 项 JS 串演均通过，含切换、停止与结果状态。新 UI 停止、保存和关窗录像待实测。 |
+| 可访问性及误操作防护 | 92 | Chromium 验证开关的稳定名称与按下状态、窄窗口内错误提示和焦点环。原生 AX 读到操控名称及启用状态，原生键盘全流程和读屏待验。 |
+| 原生及跨平台可行性 | 70 | macOS arm64 实窗已运行，同平台既有引擎成片可用。Windows 已核对能力禁用路径、x64 Runtime 与 UI host 交叉构建产物及 WGC 发布构件。WGC 适配、便携分发和实机仍待验证。 |
+| 算术平均 | **90.125** | 每项及平均 95 分门槛尚未达到。 |

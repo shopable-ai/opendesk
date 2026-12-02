@@ -10,9 +10,16 @@ with sync_playwright() as p:
  check('default',vis('#start') and not vis('#advanced') and not vis('#live'))
  click('#expand');check('expanded',vis('#advanced') and page.locator('[data-tool]').count()==8);page.screenshot(path=str(out/'02-expanded.png'))
  click('#audio');page.locator('#sys').uncheck();click('#applyDialog');check('independent audio',txt('#audioSub')=='仅麦克风');click('#camera');check('camera toggle',page.locator('#camera').get_attribute('aria-pressed')=='true');click('#camera')
+ camera = page.get_by_role('button', name='摄像头', exact=True)
+ check('camera has an accessible name independent of its state',camera.count()==1 and camera.get_attribute('aria-pressed')=='false')
+ camera.focus();page.keyboard.press('Space');check('camera keeps its accessible name when pressed',camera.count()==1 and camera.get_attribute('aria-pressed')=='true' and txt('#cameraSub')=='已开启（模拟）');page.keyboard.press('Space')
  click('#source');click('#windowChoice');check('window source',txt('#sourceText').startswith('窗口'))
  click('#source');click('#regionChoice');check('region gives focus to coordinates',page.locator('#coordx').evaluate('(el) => el === document.activeElement'));page.keyboard.press('Escape');check('region restores source chooser focus',not vis('#dialog') and page.evaluate('document.activeElement.id')=='source')
- click('#source');click('#regionChoice');page.locator('#coordw').wait_for();page.locator('#coordw').fill('2000');click('#applyDialog');check('reject invalid area',vis('#dialog') and txt('#regionError') and page.locator('#coordw').get_attribute('aria-describedby')=='regionError');page.locator('#coordw').fill('1280');page.screenshot(path=str(out/'03-region.png'));click('#applyDialog');check('confirm area',txt('#sourceText').startswith('区域') and txt('#regionSub')=='1280 × 720')
+ click('#source');click('#regionChoice');page.locator('#coordw').wait_for();page.locator('#coordw').fill('2000');click('#applyDialog');check('reject invalid area',vis('#dialog') and txt('#regionError') and page.locator('#coordw').get_attribute('aria-describedby')=='regionError')
+ width = page.locator('#coordw')
+ check('invalid region submission focuses and marks its invalid field',page.evaluate('document.activeElement.id')=='coordw' and width.get_attribute('aria-invalid')=='true')
+ width.fill('1280');check('fixing the area clears the field and dialog error',width.get_attribute('aria-invalid') is None and not txt('#regionError'))
+ page.screenshot(path=str(out/'03-region.png'));click('#applyDialog');check('confirm area',txt('#sourceText').startswith('区域') and txt('#regionSub')=='1280 × 720')
  click('#region');page.locator('#coordw').fill('600');click('#cancelDialog');check('cancel area preserves previous',txt('#regionSub')=='1280 × 720')
  click('#region');box=page.locator('#screen').bounding_box();page.mouse.move(box['x']+50,box['y']+40);page.mouse.down();page.mouse.move(box['x']+300,box['y']+180,steps=4);page.mouse.up();click('#applyDialog');check('drag region',txt('#regionSub')!='1280 × 720')
  for k in ['spot','pen','exclude','water','text','keys','timer']:
@@ -34,6 +41,16 @@ with sync_playwright() as p:
  page.set_viewport_size({'width':320,'height':420})
  check('expanded tools reflow at 320 CSS px',page.locator('[data-tool]').evaluate_all('(items) => items.every(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)'))
  page.locator('#source').focus();page.keyboard.press('Tab');check('keyboard focus ring is visible',page.locator('#region').evaluate('(el) => el.matches(":focus-visible") && getComputedStyle(el).outlineStyle === "solid"'))
- page.keyboard.press('Enter');check('region dialog reflows',page.locator('#dialog').evaluate('(el) => el.scrollWidth <= el.clientWidth'));page.screenshot(path=str(out/'09-region-320.png'));click('#applyDialog');check('region confirmation remains reachable',not vis('#dialog'))
+ page.keyboard.press('Enter');check('region dialog reflows',page.locator('#dialog').evaluate('(el) => el.scrollWidth <= el.clientWidth'));page.screenshot(path=str(out/'09-region-320.png'))
+ original_height = page.locator('#coordh').input_value();page.locator('#coordh').fill('1081');page.locator('#applyDialog').focus();page.keyboard.press('Enter')
+ check('keyboard reaches and highlights the invalid height in a narrow dialog',page.evaluate('document.activeElement.id')=='coordh' and page.locator('#coordh').evaluate('(field) => field.matches(":focus-visible")'))
+ check('narrow dialog displays both the error and invalid field without manual scrolling',page.locator('#dialog').evaluate('''dialog => {
+   const field = dialog.querySelector('#coordh').getBoundingClientRect();
+   const body = dialog.querySelector('#dialogBody').getBoundingClientRect();
+   const error = dialog.querySelector('#regionError').getBoundingClientRect();
+   const actions = dialog.querySelector('#dialogActions').getBoundingClientRect();
+   return field.top >= body.top + 4 && field.bottom <= body.bottom - 4 && error.height > 0 && error.top >= body.bottom && error.bottom <= actions.top;
+ }'''))
+ page.screenshot(path=str(out/'10-region-error-320.png'));page.locator('#coordh').fill(original_height);click('#applyDialog');check('region confirmation remains reachable',not vis('#dialog'))
  b.close()
 print(json.dumps({'passed':len(checks),'checks':checks},ensure_ascii=False,indent=2));(out/'test-results.json').write_text(json.dumps({'passed':len(checks),'checks':checks},ensure_ascii=False,indent=2)+'\n')
