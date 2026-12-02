@@ -1,63 +1,74 @@
-# UI R1.1 · 历史复用与审计
+# Screen Recorder UI R1.3 · 逐项验收与评分
 
-审计基线 master 3e83b1e6415b4b16e26396d7362033e5b7c4db57；历史 ca4b3d04ad1d148687499d031f259da56c15b602。交付范围仅 prototype/。索引 HTML 是已测 blob f7b4b89a93b2103a13e3aa6e616847e7c629c42f，SHA-256 cae94125e74a81ee7b2b0e4cc83e59e997ee4d7d4aaf26b5af10bb46a1b54cb9。
+任务 OD-SCREEN-RECORDER-UI-R1.3-FULL-INTERACTION，2026-12-02。
+基线：master `e6865d985ec9d4280b9438b457a733f3892c2a24`（参考 d175f5261 后 4 个提交）；原型原 blob `f7b4b89a93b2103a13e3aa6e616847e7c629c42f`；历史 R1.1 审计 [原版](https://github.com/shopable-ai/opendesk/blob/e6865d985ec9d4280b9438b457a733f3892c2a24/apps/screen-recorder/prototype/UI-AUDIT.md)，旧分 92.875（维度与证据不同，不作同口径涨跌）。保留 baseline.html / baseline-workbench.html。
 
-## 结论与反方审计
-原历史不是当前自动化 Recorder。深灰横向控制台、四个大图标、右侧红色录制键、底部工具与八项展开区是高价值结构。旧版 895 宽、主要工具 128 高、record 104×104，暂停停止各 30 宽会换行；自动停止为 span；系统声与麦克风绑定；旧 previewBridge 把 traySourceFull/Region/Window 当来源（实际是截图、聚光、涂鸦），把高级工具当音频选项，导致点击改错字；旧 CSP img-src self 未允许 data PNG；工作台仍含 MCP/Raw Trace 意图，未连接视频采集。保留源码，安全 baseline 仅修复预览 bridge 和 data CSP，不混入自动化业务。
-新方案保持历史四工具 + 红色圆形主按钮 + 底栏 + 八工具，缩小不必要留白，明确音源、区域尺寸、摄像头状态。录制中换为 550px 上限的独立紧凑栏；开始前倒计时、取消；单调计时暂停不计时；保存成功/失败分离，失败不生成列表项。3 秒准备、30 FPS 默认、无实际文件的内存列表、模拟故障选择器属于本轮设计决定，可后续调整。高级工具不删除；配置仅模拟，不能声称聚光/涂鸦/水印/提词等已经叠加到视频。时间配置不等于调度。
-比较：A 全程 40pt 单行（录制中优秀，配置及高级收纳不足）；B 保留历史全程大控制台（待命优秀，录制期间遮挡）；C 可展开控制台 + 录制中紧凑栏（推荐，已做 HTML 模拟）。须验证窗口切换时坐标、焦点、遮挡、录制窗口入画和窗口关闭安全；禁止为图标替换引入 Electron。
+**结论：18 个区域均有浏览器模拟交互和截图；115 项断言通过，36 张截图，0 pageerror；95 门槛未通过。** 评分为同一模型六视角自审估计，不是六名独立真人专家，不将模拟等同真实能力。原型 SHA-256 `e142b68aed7ce8ebcd4f78676672a956433664ceaa52d63d064dcc8c125bb6a1`，Chromium 144.0.7559.96，以 Playwright `page.set_content` 加载精确 HTML（隔离环境 file:// 被拦截），虚拟时钟模拟倒计时/录制/保存，不接触真实设备。1000×760 基准、480/390/320 CSS px；480 为 960 宽在 200% 下的等效重排测试，不是 Chrome 实际 200% 缩放。证据目录 `.runtime/tests/screen-recorder-ui/`，环境变量 OD_UI_EVIDENCE 可覆盖；执行后打开其中 index.html，36 个原始 PNG 和 test-results.json。运行截图不入 Git。
 
-## 四层功能矩阵
-D=历史设计；P=本轮模拟交互；E=引擎/宿主源码或构建证据；V=真实目标成片/功能验收。历史 D 不表示 P/E/V。
-| 功能 | D | P | E（现有证据，非真机） | V |
-|---|---|---|---|---|
-| 全屏、窗口 | 有 | 选择模拟来源 | OpenScreen macOS helper display/window 源码；Windows WGC 方案 | 未验收 |
-| 区域 | 有 | 拖选、数字校验、取消 | OpenDesk Screen.selectRegion macOS Experimental；OpenScreen helper region 合同尚未证实 | 未验收 |
-| 系统声、麦克风 | 有 | 独立开关 | OpenScreen 源码有音频路径/版本限制；OpenDesk fallback audio=false | 未验收 |
-| 摄像头 | 有 | 开关模拟 | 合成路径、输入和跨平台能力未核实 | 未验收 |
-| 开始/暂停/继续/停止 | 有 | 倒计时、取消、暂停计时、正常停止 | OpenScreen helper stdin pause/resume/stop 源码；产品交互进程适配待核实；fallback 无暂停 | 未验收 |
-| 自动停止 | 有 | 模拟有效录制时长触发 | 产品计时策略待接入 | 未验收 |
-| 截图 | 有 | 请求反馈，零真实文件 | OpenDesk Screen.screenshot API | 未验收 |
-| 视频列表 | 有 | 内存模拟记录、空态、失败隔离 | 现有业务 result receipt；真实媒体索引、播放待接入 | 未验收 |
-| 展开/收起 | 有 | 实际浏览器交互 | ui.createWindow / FloatingWindow，宿主尺寸/位置待测试 | 未验收 |
-| 聚光灯、涂鸦 | 有 | 配置，未渲染覆盖层 | 需要独立 overlay/合成验证 | 未验收 |
-| 排除窗口、水印 | 有 | 配置模拟对象/内容 | 引擎/合成能力待查，不能承诺支持 | 未验收 |
-| 提词器、按键显示 | 有 | 内容/位置配置 | 独立 UI/键盘授权、隐私和合成待验证 | 未验收 |
-| 定时录制 | 有 | 未来日期配置，未调度 | 业务 scheduler 未验证 | 未验收 |
-| 帧率、画质、鼠标指针 | 有 | 同步设置 | fallback 只支持 30fps，OpenScreen 组合需实测；无损仅候选 | 未验收 |
+## 验收矩阵
+入口缩写 spot 等为 `[data-tool="..."]`。实际通过指列出的浏览器断言，不是全量穷举。
 
-## 现有原生能力复用
-已读当前 master 的 five-button-toolbar.js、toolbar-horizontal-actions.js（startPause/stop 与 updateButton）、floating-toolbar-primitives.js（drag/separator）、floating-toolbar-status-label.js（updateLabel）、floating-toolbar-controls.js（控件与 badge）、native-ui-components.js（busy/error/disabled）、custom-image-icons.js（path descriptor）、toolbar-wrap/main.js（换行）、icon-browser/main.js（161 内置语义图标）、examples/desktop/screen-record-region.js（现有选区及 Screen.startRecording），apps/opendesk/recorder/controller-core.js（借鉴状态、图标，不复制脚本录制）。
-docs/api/ui.md：macOS AppKit，受限 HTML 用 WKWebView；Windows FloatingWindow/Toast native WinForms/Win32，不需要 WebView2，而 ui.createWindow HTML 需要 WebView2；replaceButtons 原地更新仅文档明确 macOS。docs/api/ui-icons.md：语义图标映射 SF Symbols / Segoe Fluent。选择待命可展开控制台和录制中 FloatingWindow，具体 host 能力与平台回退须运行后决定。HTML browser 脚本不能直接当成 constrained native UI。正式接入按 ../NEXT.md 的 Gate 顺序。
-当前 NEXT.md 记录 macOS arm64 OpenScreen v2.4.0 helper 630896 bytes 独立构建 PASS（其他对话已记录，非本轮实测）；真实录制、完整解码、首尾播放未执行，Windows 未验收。不得以构建替代录制验收。
+|区域|入口|当前窗口类型|操作/预期|实际|截图（文件名）|缺陷、修复与剩余|复验自评分|
+|---|---|---|---|---|---|---|---:|
+|录制来源|`#source`|宽对话框|选择显示器/窗口、搜索、取消、确认|搜索空态禁止确认；选择取消保持，确认更新来源|[03-source.png](../../../.runtime/tests/screen-recorder-ui/03-source.png), [03b-source-empty.png](../../../.runtime/tests/screen-recorder-ui/03b-source-empty.png)|即时提交→草稿确认；合成缩略图，不读取真实窗口|92.250|
+|区域选择|`#region`|宽对话框|创建拖框、整体移动、右下手柄、预设、非法尺寸|八手柄存在；拖动、移动、单手柄缩放和坐标校验通过|[04-region.png](../../../.runtime/tests/screen-recorder-ui/04-region.png), [04b-region-invalid.png](../../../.runtime/tests/screen-recorder-ui/04b-region-invalid.png)|矩形背景增强；八个方向逐一边界复验仍待做|93.000|
+|声音|`#audio`|宽对话框|关系统音、USB 麦克风、调音量、选择不可用设备|独立开关、保持配置、拒绝不可用设备|[05-audio.png](../../../.runtime/tests/screen-recorder-ui/05-audio.png), [05b-audio-unavailable.png](../../../.runtime/tests/screen-recorder-ui/05b-audio-unavailable.png)|原两复选框→设备/音量/模拟电平；真机尚无证据|91.875|
+|摄像头|`#camera`|宽对话框|启用、换位置和大小、不可用、取消|PiP 预览实时变化、保存与异常恢复通过|[06-camera.png](../../../.runtime/tests/screen-recorder-ui/06-camera.png)|原单开关→PiP 模拟；设备与合成待接入|91.125|
+|自动停止|`#auto`|紧凑对话框|选择10秒、暂停越过阈值、继续到达时长|暂停不计时，自动结束模拟保存|[07-auto.png](../../../.runtime/tests/screen-recorder-ui/07-auto.png), [18c-paused.png](../../../.runtime/tests/screen-recorder-ui/18c-paused.png)|时长明确、剩余量显示；原生计时一致性待证|94.375|
+|截图|`#capture / #liveCapture / shot`|紧凑对话框|切来源、模拟截图、再次打开|明确无真实文件；录制中入口可用|[08-capture.png](../../../.runtime/tests/screen-recorder-ui/08-capture.png)|原 toast→合成效果预览；未导出真实图片|91.125|
+|聚光灯|`spot`|宽对话框|启用、调整半径与遮罩、重开|效果渲染，配置恢复|[09-spotlight.png](../../../.runtime/tests/screen-recorder-ui/09-spotlight.png)|表单→实时遮罩；真实叠加与鼠标跟随实窗未验|90.500|
+|屏幕涂鸦|`pen`|宽工作区对话框|拖画笔、示例箭头/矩形/文字、撤销清除|标记数量与重开恢复通过|[10-drawing.png](../../../.runtime/tests/screen-recorder-ui/10-drawing.png)|真实 canvas 绘制；键盘只能添加示例，其他工具逐一拖动待测|90.125|
+|排除窗口|`exclude`|宽对话框|多选、搜索、清除取消|搜索保留已选，重开与取消通过|[11-exclusion.png](../../../.runtime/tests/screen-recorder-ui/11-exclusion.png)|列表草稿→多选和计数；真实排除合同未证|91.375|
+|水印|`water`|宽对话框|文字、透明度、位置、本地 PNG、缺图错误|实时文字/图片，缺图拒绝，重开恢复|[12-watermark.png](../../../.runtime/tests/screen-recorder-ui/12-watermark.png), [12b-watermark-image.png](../../../.runtime/tests/screen-recorder-ui/12b-watermark-image.png)|合成预览；图片仅本地内存，跨平台合成待证|90.750|
+|提词器|`text`|宽对话框|填写多行文本、滚动、暂停、重开|滚动与暂停实测，关闭清理计时器|[13-teleprompter.png](../../../.runtime/tests/screen-recorder-ui/13-teleprompter.png)|表单→实际滚动；未独立原生浮层|91.375|
+|按键显示|`keys`|宽对话框|点击示例按键、换样式、启用|示例内容显示，配置应用|[14-keys.png](../../../.runtime/tests/screen-recorder-ui/14-keys.png)|禁止采集真实按键；隐私/独立叠层待原生设计验收|91.625|
+|定时录制|`timer`|管理对话框＋子页|空态、新建每日任务、冲突、Esc返回、启停取消|草稿保存与冲突拒绝通过|[15-scheduler.png](../../../.runtime/tests/screen-recorder-ui/15-scheduler.png), [15b-scheduler-empty.png](../../../.runtime/tests/screen-recorder-ui/15b-scheduler-empty.png), [15c-scheduler-edit.png](../../../.runtime/tests/screen-recorder-ui/15c-scheduler-edit.png), [15d-scheduler-conflict.png](../../../.runtime/tests/screen-recorder-ui/15d-scheduler-conflict.png)|列表/编辑替代空壳；不创建真实任务，DST/休眠/跨日待验证|90.125|
+|录制设置|`#settings / #fps / #quality`|宽对话框＋内联|修改帧率格式倒计时、重开|帧率同步、格式保持|[16-settings.png](../../../.runtime/tests/screen-recorder-ui/16-settings.png), [20b-narrow-settings.png](../../../.runtime/tests/screen-recorder-ui/20b-narrow-settings.png)|基础/高级分组；真实能力枚举与快捷键冲突待核对|91.500|
+|视频列表|`#library / #resultAction`|管理对话框＋子页|空态、列表/缩略图、搜索、重命名、预览播放暂停拖动、删除取消/确认|模拟列表操作通过，失败不入列表，打开目录只提示|[17-library.png](../../../.runtime/tests/screen-recorder-ui/17-library.png), [17b-library-empty.png](../../../.runtime/tests/screen-recorder-ui/17b-library-empty.png), [17c-library-tiles.png](../../../.runtime/tests/screen-recorder-ui/17c-library-tiles.png), [17d-library-preview.png](../../../.runtime/tests/screen-recorder-ui/17d-library-preview.png), [17e-library-delete.png](../../../.runtime/tests/screen-recorder-ui/17e-library-delete.png)|静态预览→动画播放；真实媒体、磁盘索引未接入|91.375|
+|录制控制栏|`#start / #pause / #stop`|独立布局（同一DOM）|倒计时取消、开始、暂停/继续、停止|紧凑宽度、按钮坐标不变、计时冻结|[18-recording.png](../../../.runtime/tests/screen-recorder-ui/18-recording.png), [18b-countdown.png](../../../.runtime/tests/screen-recorder-ui/18b-countdown.png), [18c-paused.png](../../../.runtime/tests/screen-recorder-ui/18c-paused.png)|短文案、固定按钮位置；原生浮动窗尚未验证|94.000|
+|保存结果|`#result / #resultAction / #dismiss`|内联反馈|保存中/成功/失败、查看列表、关闭|成功仅生成内存记录，失败不生成；无假文件|[19-save-success.png](../../../.runtime/tests/screen-recorder-ui/19-save-success.png), [19b-saving.png](../../../.runtime/tests/screen-recorder-ui/19b-saving.png), [19c-save-failure.png](../../../.runtime/tests/screen-recorder-ui/19c-save-failure.png)|重新录制不是恢复；真实部分文件恢复沿用原生合同|93.000|
+|主控制台/通用|`#expand / #closeDialog / #cancelDialog`|控制台＋内联工具箱|展开8工具、Esc、焦点返回、320/390/480宽及15弹窗480宽|无横向溢出；无JS异常；焦点恢复|[01-main.png](../../../.runtime/tests/screen-recorder-ui/01-main.png), [02-toolbox.png](../../../.runtime/tests/screen-recorder-ui/02-toolbox.png), [20-narrow.png](../../../.runtime/tests/screen-recorder-ui/20-narrow.png), [20b-narrow-settings.png](../../../.runtime/tests/screen-recorder-ui/20b-narrow-settings.png)|沿用历史布局；真实200%浏览器缩放、读屏、原生焦点未验|93.500|
 
-## 本轮浏览器检查（32/32）
-实际 Chromium + Playwright：default、expanded、independent audio、camera toggle、window source、reject invalid area、confirm area、cancel area preserves previous、drag region、advanced spot、pen、exclude、water、text、keys、timer、no fake screenshot、settings sync、countdown cancel、compact active width、active screenshot is mock、paused clock frozen、resume、success only mock、library mock entry、failure path、failure not listed、auto starts、auto stop、no JS errors、no horizontal overflow（390px）、escape and focus restoration。自动停止用浏览器虚拟时钟。首轮 Playwright 字符串 wait_for_function 被 CSP 拒绝；改用 DOM locator 等待，不放松 CSP。反审后缩小活动栏、调整红色对比、增加活动中截图模拟、区域恢复有效后清除错误、定时必须未来；重跑 32 项通过。截图在当前会话提供，不把运行截图提交为产品源码。
-未测：实际历史原始 PNG 像素对比及历史工作台视觉，系统窗口拖动、屏幕 DPI、语音设备/录屏权限、真实录制、macOS 与 Windows native 交互、屏幕阅读器与人类盲测。UI 原型测过不等于正式 App 已加载。
+## 八维评分（每项100分，等权算术平均）
 
-## 自审评分（100 分，非外部独立专家）
-| 维度 | 历史（源码+近似浏览） | 新版（浏览器模拟） |
-|---|---:|---:|
-| 历史优秀设计继承 | 100 | 94 |
-| 产品视觉品质 | 76 | 93 |
-| 信息架构 | 78 | 96 |
-| 操作效率 | 72 | 95 |
-| 高级功能收纳 | 83 | 95 |
-| 状态与交互完整性 | 56 | 92 |
-| 可访问性及误操作防护 | 61 | 92 |
-| 原生及跨平台可行性 | 67 | 86 |
-| 算术平均 | 74.125 | 92.875 |
-评分是本轮证据下的审阅估计，非外部评审，不为达到目标补造分数。95+ 每项及平均 Gate 未通过；真机评分 N/A（尚未执行，不能给 PASS）。继续做精确历史浏览截图、人机试用、对比度/读屏/DPI、覆盖层与原生窗口证据，合格再更新评分。
-
-## 下一阶段本地 Codex Gate
-1. 读取 master、AGENTS、../NEXT.md、当前文档，保留并行引擎成果；启动 index.html 与 baseline.html、baseline-workbench.html，精确原图标、展开/工作台截图。保持旧控制器未执行。
-2. 复测模拟矩阵、边界状态、键盘/读屏、不同尺寸、对比度与 200% 缩放，复核评分。用户确认视觉后再接入产品。原型模拟数据不作为 engine receipt。
-3. 按 ../NEXT.md 完成 OpenScreen 原生 helper 授权安全显示器真实 MP4 的 Gate 1（10 秒、stop、ffprobe、全解码、首尾播放、资源/进程）；未经安全显示器确认不录制。通过后再验证 pause/resume、window/region、音频，Windows 独立 WGC helper。仅将真实能力映射到正式 UI，未知功能标注未支持；不改自动化 Recorder。
-4. 原生实窗用语义图标、禁用/忙碌、计时、窗口位置、关闭 guard、权限变化、失败保存和无残留进程；双系统实际截图；人/AI/脚本共用既有业务合同。UI 与真实引擎验收分开，每项及平均 >=95、有证据才宣告完成。 
-
-复验脚本：`python3 apps/screen-recorder/prototype/verify-preview.py`（32 项；默认 .runtime 证据目录；历史精确基线、原生实窗与引擎需独立验收）。
+|区域|视觉|信息架构|效率|完整性|反馈|一致性|无障碍/防误操作|原生可行性估计|均值|
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+|录制来源|91|94|94|92|95|94|90|88|92.250|
+|区域选择|94|95|94|95|95|94|89|88|93.000|
+|声音|93|94|93|92|94|94|90|85|91.875|
+|摄像头|92|93|93|90|93|94|90|84|91.125|
+|自动停止|94|95|95|95|96|95|93|92|94.375|
+|截图|91|92|91|88|94|94|90|89|91.125|
+|聚光灯|92|93|92|92|94|94|87|80|90.500|
+|屏幕涂鸦|91|93|92|93|94|92|85|81|90.125|
+|排除窗口|91|94|93|92|94|94|91|82|91.375|
+|水印|92|93|91|93|93|94|89|81|90.750|
+|提词器|92|93|93|92|94|94|89|84|91.375|
+|按键显示|92|94|94|92|95|94|91|81|91.625|
+|定时录制|91|93|91|90|93|93|89|81|90.125|
+|录制设置|92|94|93|91|93|94|89|86|91.500|
+|视频列表|92|94|93|90|94|93|89|86|91.375|
+|录制控制栏|95|95|95|94|95|95|92|91|94.000|
+|保存结果|93|94|94|91|96|95|92|89|93.000|
+|主控制台/通用|94|95|94|94|94|95|91|91|93.500|
+|全产品|92.333|93.778|93.056|92.000|94.222|94.000|89.778|85.500|91.833|
 
 
+### 六视角与反方审计
+- 产品：核心布局与高频开始/暂停/停止优先；工具箱不扩展为视频编辑/直播。视频列表媒体、截图与系统设备均有明确模拟边界。
+- 视觉：首轮缩略图和选区背景缺乏层次，视频预览静态；第二轮重做合成缩略图、桌面示意和播放动画，修复窄 textarea、目录状态被遮挡；截图重新生成。源选择缩略图仍非真实内容、部分宽弹窗留白。
+- 交互：草稿确认/取消、嵌套 Esc 返回、固定暂停位置；简单开关仍通过弹窗，锚定浮层与独立工作台需原生适配，不把 HTML dialog 称为原生窗口。
+- 可用性：键盘 Esc 与焦点回归、无溢出已测；真实 200% 缩放、屏幕阅读器、键盘完整操控绘制和所有手柄、颜色对比量化未完成。
+- 桌面架构：当前原型无外部依赖，仍单 HTML，既有 OpenDesk 原生入口/引擎/manifest 不动。窗口宿主能力、摄像头和叠加层、排除窗口、快捷键、调度、媒体文件需真实能力核验；不能伪造支持。
+- 测试：首轮95项断言通过，第二轮115项全通过。浏览器模拟只覆盖已声明的场景，未做长时运行、真实设备拔插、并发会话或异常进程。定时每日冲突仅模拟，复杂跨时区/DST/休眠需原生策略。
+
+原生独立验收：本轮 N/A；并行 NEXT.md 记录旧候选 macOS arm64 核心全屏 MP4、系统备用区域 MOV、正常停止/关窗、播放及目录、EACCES 恢复证据；最新 Runtime 2.7.0 与正式应用仍须按照其 NEXT.md 复验。Windows、真实音视频及高级工具不得声称通过。历史 baseline 文件保留，未进行本轮逐像素对照。
+
+### 实测按钮与事件入口
+静态 DOM：source、region、audio、camera、start、auto、capture、expand、library、settings、fps、quality、pause、stop、liveCapture、resultAction、dismiss、closeDialog、outcome。toolGrid 动态生成 shot、spot、pen、exclude、water、text、keys、timer，均有处理函数；对话框动态生成 applyDialog/cancelDialog 及各面板内操作，见上矩阵及 test-results.json。原型实现设置存在内存，刷新不保留，不写正式偏好、媒体、系统定时任务；无真实采集或键盘监听。未测试全部动态控件组合，不声明全路径通过。
+
+### 95 分门槛与接续
+当前每区域八项平均、每独立维度均要求 ≥95；现有证据不足，门槛 FAIL，不能升级正式入口。先补剩余 UI 缺陷和证据，再进入原生集成。参见 NEXT-UI.md。真实原生评分单列。
 ## R1.2 增量验收（2026-12-02）
 
 历史来源仍为 ca4b3d04ad1d148687499d031f259da56c15b602。本轮只打开两个安全基线页和正式模拟原型。当前主应用的原生界面沿用两个 FloatingWindow，主栏负责录制、停止、计时与状态，待命面板按需显示来源、设置和输出。真实采集仍走原有控制器。高级功能以实际应用支持情况说明，完整模拟交互继续留在原型中。
@@ -85,3 +96,25 @@ docs/api/ui.md：macOS AppKit，受限 HTML 用 WKWebView；Windows FloatingWind
 | 可访问性及误操作防护 | 92 | Chromium 验证开关的稳定名称与按下状态、窄窗口内错误提示和焦点环。原生 AX 读到操控名称及启用状态，原生键盘全流程和读屏待验。 |
 | 原生及跨平台可行性 | 70 | macOS arm64 实窗已运行，同平台既有引擎成片可用。Windows 已核对能力禁用路径、x64 Runtime 与 UI host 交叉构建产物及 WGC 发布构件。WGC 适配、便携分发和实机仍待验证。 |
 | 算术平均 | **90.125** | 每项及平均 95 分门槛尚未达到。 |
+
+## R1.3 合并验收（2026-12-02）
+
+远端原型 ce1c8386 的 HTML 按原 SHA 重新运行，115 项断言、36 张截图、0 次页面异常。历史静态基线及 25 处图标的字节核对沿用 R1.2 记录。
+
+| 核查 | 结果与证据（路径从仓库根目录起算） |
+|---|---|
+| 正式原型 | Chromium 156.0.8078.4 通过 150 项断言、生成 39 张截图、0 次页面异常。HTML SHA-256 为 7d9921e7b71e861b8bc6ccfab521cc66aa348448bd42c78615859514c8446f87。保留全部 115 项远端检查，新增八方向边界、键盘焦点、搜索 Esc、窄选区错误和设置可见性检查。证据见 .runtime/tests/screen-recorder-ui/r13-integration/chromium/。 |
+| 浏览器缩放与可访问性 | 用 Chromium 的标签缩放 API 设为 200%。相同 960×760 视口变为 480×380 CSS px，DPR 从 1 变为 2。设置中曾有两个焦点控件被操作栏遮挡，修复后 Tab 经过八个设置项时完全可见。验证来源空态、区域错误与焦点返回、无横向溢出、reduced-motion 音量条。ego 记录待命、工具箱、来源、选区和设置的截图，区域错误另有浏览器 AX 树。开始按钮文字、选区错误文字和焦点环对比分别为 6.16:1、8.48:1、10.28:1。证据见上级目录的 browser-zoom.json、ego-receipt.json、ego-region-ax.json 和 PNG。另待 VoiceOver 实际播报核查。 |
+| macOS 实窗 | 18a12657 的原生入口 c01b191f… 在开发 Runtime 与 UI host 上通过 Tab、Shift-Tab、跳过禁用项、Space 收起、Return 展开和正常退出。证据见 .runtime/tests/screen-recorder-ui/r12/native-keyboard/run-1796197267759187000/ 的 evidence.jsonl、01-disclosure-focused.png、02-advanced-focused.png。同一已提交原生源码的 54 项 Node 测试通过，见 .runtime/tests/screen-recorder-ui/r13-integration/node-committed.log。原生读屏和窗口缩放待验。 |
+| 录屏引擎 | 并行开发候选 f339bd26… 的整屏 MP4（1670×1080，10.858 秒）和区域 MOV（1120×740，11.183 秒）来自获准的合成布景。两段均复核哈希和全量解码，QuickTime 播完，正常退出。录像中及保存后的实窗截图随媒体归档。待验 A/B 桌面全屏元素、区域内外、选窗及失效、录制中关闭、Finder 路径和当前资源指标。详见原生 [NEXT.md](../NEXT.md) 和 .runtime/screen-recorder/capture-scopes-20261202/parallel-playback/。 |
+| Windows | 已核实 x64 Runtime 与 UI host 交叉构建、OpenScreen v2.4.0 x64 WGC Helper 的官方发布来源、校验和与许可。证据见 .runtime/tests/screen-recorder-ui/r12/windows-followup/。程序当前禁用 Windows 采集。Windows 实机 Helper 短录、业务适配和正式便携包待验。 |
+
+### 合并验收八项自审
+
+沿用 R1.2 原型与原生候选合并口径。状态完整性和可访问性各增加 1 分，依据为上述复现和修复。91.833 为本页首节的远端原型历史分数。
+
+| 历史继承 | 视觉品质 | 信息架构 | 操作效率 | 高级功能收纳 | 状态完整性 | 可访问性 | 跨平台可行性 | 算术平均 |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 93 | 94 | 96 | 95 | 90 | 92 | 93 | 70 | **90.375** |
+
+每项及平均的目标为 95。待补原型及真机证据见 [NEXT-UI.md](NEXT-UI.md)。
