@@ -9,6 +9,23 @@
 
 @implementation ODAppShellApplicationDelegate
 
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)application hasVisibleWindows:(BOOL)hasVisibleWindows {
+    (void)application;
+    (void)hasVisibleWindows;
+    char action[] = "opendesk.open";
+    char source[] = "finder-reopen";
+    opendeskAppShellDarwinAction(action, source);
+    return NO;
+}
+
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)application {
+    (void)application;
+    char action[] = "opendesk.quit";
+    char source[] = "os-quit";
+    opendeskAppShellDarwinAction(action, source);
+    return NSTerminateCancel;
+}
+
 - (void)application:(NSApplication *)application openFiles:(NSArray<NSString *> *)filenames {
     (void)application;
     for (NSString *filename in filenames) {
@@ -126,13 +143,11 @@
 @property(nonatomic, strong) NSStatusItem *statusItem;
 @property(nonatomic, strong) NSMenu *menu;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSMenuItem *> *items;
-@property(nonatomic, copy) NSString *primaryAction;
 @property(nonatomic, strong) id<NSApplicationDelegate> appDelegate;
 @property(nonatomic, retain) id<NSApplicationDelegate> previousDelegate;
 @property(nonatomic) NSApplicationActivationPolicy previousActivationPolicy;
 @property(nonatomic) uint64_t reopenGeneration;
 @property(nonatomic, retain) ODPersonalMenuPanelController *personalMenuPanel;
-- (void)statusPressed:(id)sender;
 - (void)menuPressed:(id)sender;
 @end
 
@@ -269,14 +284,6 @@ void ODAppShellPresentPersonalMenuPanel(const char *panelJSON, uintptr_t token) 
     free(rawSource);
 }
 
-- (void)statusPressed:(id)sender {
-    // A normal click opens the same merged menu as the context gesture. The
-    // first menu item remains the explicit Open / Show action, so users do not
-    // need to remember a platform-specific primary-click behavior.
-    NSMenu *menu = [[self.menu retain] autorelease];
-    [self.statusItem popUpStatusItemMenu:menu];
-}
-
 - (void)menuPressed:(NSMenuItem *)sender {
     NSString *itemID = [sender.representedObject isKindOfClass:NSString.class] ? sender.representedObject : @"";
     if (self.items[itemID] != sender) return;
@@ -368,10 +375,11 @@ static BOOL ODInstallMenu(ODAppShellStatusController *controller, const char *me
     [controller.menu cancelTracking];
     controller.items = items;
     controller.menu = menu;
+    controller.statusItem.menu = menu;
     return YES;
 }
 
-int ODAppShellStart(const char *iconPath, int iconTemplate, const char *tooltip, const char *primaryAction, const char *menuJSON, char **errorMessage) {
+int ODAppShellStart(const char *iconPath, int iconTemplate, const char *tooltip, const char *menuJSON, char **errorMessage) {
     __block BOOL success = NO;
     ODOnMainThread(^{
         @autoreleasepool {
@@ -403,17 +411,13 @@ int ODAppShellStart(const char *iconPath, int iconTemplate, const char *tooltip,
             }
             controller.appDelegate = [ODAppShellApplicationDelegate new];
             [NSApp setDelegate:controller.appDelegate];
-            controller.primaryAction = primaryAction ? [NSString stringWithUTF8String:primaryAction] : @"";
             controller.statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
             controller.statusItem.button.image = image;
             controller.statusItem.button.imageScaling = NSImageScaleProportionallyDown;
             controller.statusItem.button.toolTip = tooltip ? [NSString stringWithUTF8String:tooltip] : @"";
-            controller.statusItem.button.target = controller;
-            controller.statusItem.button.action = @selector(statusPressed:);
-            // Left-click is the primary menu gesture. Right-click remains a
-            // compatible context gesture and Control-click is handled by
-            // AppKit as the equivalent macOS context action.
-            [controller.statusItem.button sendActionOn:(NSEventMaskLeftMouseDown | NSEventMaskRightMouseUp)];
+            [controller.statusItem.button setAccessibilityLabel:controller.statusItem.button.toolTip];
+            controller.statusItem.menu = controller.menu;
+
             ODAppShellController = controller;
             success = YES;
         }
@@ -810,13 +814,22 @@ static void ODStopAppShellLoop(void) {
 }
 
 void ODAppShellTeardown(void) {
+    if (!NSThread.isMainThread) {
+        // Menu tracking can suspend the main dispatch queue until the menu closes.
+        CFRunLoopRef mainLoop = CFRunLoopGetMain();
+        CFRunLoopPerformBlock(mainLoop, (CFArrayRef)@[NSRunLoopCommonModes, NSEventTrackingRunLoopMode], ^{
+            [ODAppShellController.menu cancelTracking];
+        });
+        CFRunLoopWakeUp(mainLoop);
+    }
     ODOnMainThread(^{
         if (ODAppShellController.reopenGeneration) return;
         if (ODAppShellController) {
             ODAppShellCloseMenuEditor();
             [ODAppShellController.personalMenuPanel.panel close];
             ODAppShellController.personalMenuPanel = nil;
-            ODAppShellController.statusItem.button.target = nil;
+            [ODAppShellController.menu cancelTracking];
+            ODAppShellController.statusItem.menu = nil;
             ODClearMenuTargets(ODAppShellController.menu);
             if (ODAppShellController.statusItem) {
                 [NSStatusBar.systemStatusBar removeStatusItem:ODAppShellController.statusItem];

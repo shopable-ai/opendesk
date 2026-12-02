@@ -4,7 +4,7 @@
 
 面向只需录制一段屏幕操作、随即查看成片的 macOS 用户。首次打开便可在工具栏看到录制入口、选中的屏幕和输出格式。录制时始终有文字状态、持续计时和停止入口。停止后持续显示保存进度，确认文件发布后才能打开成片。权限不足或失败时给出下一步。
 
-正式入口为 `apps/screen-recorder/`，基线为 `5c039b47b13a41907a25cd4800c026f30587a4d6`（`0.3.0-dev`）。基线真实工具栏证据在 `.runtime/screen-recorder/product-stop-av1t8d4x/`。本轮沿用 OpenScreen 全屏 H.264 MP4、原生浮动工具栏、App Mode 及退出保存。macOS 系统 MOV 和 AppKit 选区作为显式试用入口。区域引擎的历史停止修复与成片证据见 [NEXT.md](NEXT.md#r13-a-macos-arm64-核心闭环2026-12-02)。本轮评分覆盖正式全屏流程，以及区域入口的可发现性、选区和安全退回。
+正式入口为 `apps/screen-recorder/`，基线为 `164969b0a6b9acf4d60939b0e2076b348f665ce1`（`0.3.0-dev`）。基线真实工具栏证据在 `.runtime/screen-recorder/product-stop-av1t8d4x/`。本轮沿用 OpenScreen 全屏 H.264 MP4、原生浮动工具栏、App Mode 及退出保存。macOS 系统 MOV 和 AppKit 选区作为显式试用入口。区域引擎的历史停止修复与成片证据见 [NEXT.md](NEXT.md#r13-a-macos-arm64-核心闭环2026-12-02)。本轮评分覆盖正式全屏流程，以及区域入口的可发现性、选区和安全退回。
 
 ## 界面与交互
 

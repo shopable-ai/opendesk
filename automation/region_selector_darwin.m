@@ -36,6 +36,8 @@ typedef NS_ENUM(NSInteger, ODSelectionAction) {
 
 @interface ODRegionSelectorView : NSView
 @property(nonatomic, weak) ODRegionSelectorController *selectorController;
+@property(nonatomic, strong) NSButton *confirmButton;
+- (void)addSelectionControls;
 @end
 
 @interface ODRegionSelectorController : NSObject
@@ -57,7 +59,10 @@ typedef NS_ENUM(NSInteger, ODSelectionAction) {
 - (void)mouseDown:(NSEvent *)event;
 - (void)mouseDragged:(NSEvent *)event;
 - (void)mouseUp:(NSEvent *)event;
-- (void)keyDown:(NSEvent *)event;
+- (BOOL)handleSelectionKey:(NSEvent *)event;
+- (BOOL)canConfirmSelection;
+- (void)cancelSelection:(id)sender;
+- (void)confirmSelection:(id)sender;
 - (NSRect)localSelectionForView:(NSView *)view;
 - (void)redraw;
 - (void)stopApplicationLoop;
@@ -113,7 +118,13 @@ static CGRect ODDisplayBoundsForPoint(CGPoint point) {
 @implementation ODRegionSelectorWindow
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)canBecomeMainWindow { return YES; }
-- (void)keyDown:(NSEvent *)event { [self.selectorController keyDown:event]; }
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    if ([self.selectorController handleSelectionKey:event]) return YES;
+    return [super performKeyEquivalent:event];
+}
+- (void)keyDown:(NSEvent *)event {
+    if (![self.selectorController handleSelectionKey:event]) [super keyDown:event];
+}
 @end
 
 @implementation ODRegionSelectorView
@@ -122,7 +133,39 @@ static CGRect ODDisplayBoundsForPoint(CGPoint point) {
 - (void)mouseDown:(NSEvent *)event { [self.selectorController mouseDown:event]; }
 - (void)mouseDragged:(NSEvent *)event { [self.selectorController mouseDragged:event]; }
 - (void)mouseUp:(NSEvent *)event { [self.selectorController mouseUp:event]; }
-- (void)keyDown:(NSEvent *)event { [self.selectorController keyDown:event]; }
+- (void)keyDown:(NSEvent *)event {
+    if (![self.selectorController handleSelectionKey:event]) [super keyDown:event];
+}
+
+- (void)addSelectionControls {
+    BOOL chinese = [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"];
+    NSButton *cancel = [NSButton buttonWithTitle:(chinese ? @"取消" : @"Cancel")
+                                        target:self.selectorController action:@selector(cancelSelection:)];
+    self.confirmButton = [NSButton buttonWithTitle:(chinese ? @"使用选区" : @"Use Selection")
+                                           target:self.selectorController action:@selector(confirmSelection:)];
+    self.confirmButton.enabled = NO;
+    self.confirmButton.keyEquivalent = @"\r";
+    cancel.controlSize = NSControlSizeLarge;
+    self.confirmButton.controlSize = NSControlSizeLarge;
+
+    NSStackView *actions = [NSStackView stackViewWithViews:@[cancel, self.confirmButton]];
+    actions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    actions.alignment = NSLayoutAttributeCenterY;
+    actions.spacing = 8;
+    actions.edgeInsets = NSEdgeInsetsMake(8, 10, 8, 10);
+    actions.translatesAutoresizingMaskIntoConstraints = NO;
+    actions.wantsLayer = YES;
+    actions.layer.backgroundColor = [NSColor colorWithWhite:0.11 alpha:0.92].CGColor;
+    actions.layer.cornerRadius = 10;
+    actions.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    [self addSubview:actions];
+    [NSLayoutConstraint activateConstraints:@[
+        [actions.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+        [actions.bottomAnchor constraintEqualToAnchor:self.safeAreaLayoutGuide.bottomAnchor constant:-24],
+        [cancel.heightAnchor constraintGreaterThanOrEqualToConstant:40],
+        [self.confirmButton.heightAnchor constraintGreaterThanOrEqualToConstant:40],
+    ]];
+}
 
 - (void)drawRect:(NSRect)dirtyRect {
     [super drawRect:dirtyRect];
@@ -199,7 +242,9 @@ static CGRect ODDisplayBoundsForPoint(CGPoint point) {
 
 - (void)redraw {
     for (ODRegionSelectorWindow *window in self.windows) {
-        [window.contentView setNeedsDisplay:YES];
+        ODRegionSelectorView *view = (ODRegionSelectorView *)window.contentView;
+        view.confirmButton.enabled = self.canConfirmSelection;
+        [view setNeedsDisplay:YES];
     }
 }
 
@@ -276,20 +321,34 @@ static CGRect ODDisplayBoundsForPoint(CGPoint point) {
     [self redraw];
 }
 
-- (void)keyDown:(NSEvent *)event {
+- (BOOL)handleSelectionKey:(NSEvent *)event {
+    if (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)) return NO;
     if (event.keyCode == 53) {
-        self.canceled = YES;
-        self.finished = YES;
-        [self stopApplicationLoop];
-        return;
+        [self cancelSelection:nil];
+        return YES;
     }
-    if ((event.keyCode == 36 || event.keyCode == 76) && self.hasSelection &&
-        self.selection.size.width >= self.minWidth && self.selection.size.height >= self.minHeight) {
-        self.canceled = NO;
-        self.finished = YES;
-        [self stopApplicationLoop];
-        return;
+    if ((event.keyCode == 36 || event.keyCode == 76) && self.canConfirmSelection) {
+        [self confirmSelection:nil];
+        return YES;
     }
+    return NO;
+}
+
+- (BOOL)canConfirmSelection {
+    return self.hasSelection && self.selection.size.width >= self.minWidth && self.selection.size.height >= self.minHeight;
+}
+
+- (void)cancelSelection:(id)sender {
+    self.canceled = YES;
+    self.finished = YES;
+    [self stopApplicationLoop];
+}
+
+- (void)confirmSelection:(id)sender {
+    if (!self.canConfirmSelection) return;
+    self.canceled = NO;
+    self.finished = YES;
+    [self stopApplicationLoop];
 }
 
 - (void)stopApplicationLoop {
@@ -371,6 +430,7 @@ opendesk_region_selector_result opendesk_region_selector_run(
             ODRegionSelectorView *view = [[ODRegionSelectorView alloc] initWithFrame:NSMakeRect(0, 0, screen.frame.size.width, screen.frame.size.height)];
             view.selectorController = controller;
             window.contentView = view;
+            [view addSelectionControls];
             [controller.windows addObject:window];
         }
         if (controller.windows.count == 0) return result;

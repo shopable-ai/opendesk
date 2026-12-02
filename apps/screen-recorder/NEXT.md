@@ -2,6 +2,62 @@
 
 更新：2026-12-02。本合同采用 OpenScreen 原生引擎优先路线，保留 UI 直接复用要求、真实验收与系统录屏备用实现。此前合同见 Git 提交 3734ee1c5a8bf71361abf55904ffafcacc26d619，已有证据见 [R1.2-VERIFICATION.md](R1.2-VERIFICATION.md)，研究见 [RESEARCH.md](RESEARCH.md)。
 
+## macOS 整屏、区域、选窗验收（2026-12-02）
+
+### 接手续跑核对
+
+现场验收因缺少可录制和展示的非敏感桌面时段而阻塞。并行录屏进程已退出，最后复查仍有其他可见窗口，见 `desktop-coordination.txt`。本轮 A/B 布景没有启动，待补的截图和成片见下表。接手时本地 `master` 为 `a37c695b`，远端 `master` 为 `cbbabe3b`。并行原型改动后，本地 HEAD 为 `18a12657`，远端最新实查为 `ce1c8386`，本地跟踪引用仍为 `cbbabe3b`，暂存区为空。本轮未编辑 `automation/region_selector_darwin.m` 或 `UI-QUALITY.md`。签名包使用的原生区域选择器源码与现场工作树一致。
+
+| 检查 | 通过条件 | 本轮实测 | 证据 |
+| --- | --- | --- | --- |
+| 整屏 | 冻结基线和候选各录约 10 秒。参考图和成片前后帧均可确认菜单栏、状态图标、Dock、桌面图标、两扇非最大化窗口及 A 的计时变化。核对录制指示器排除 | 未验证 | 待存桌面参考图、Helper 请求和前后抽帧 |
+| 区域 | 原生框选的 MOV 只有 A IN。逻辑选框按 `scene.json` 核对，建议的 290×132 点在 2× 时为 580×264 像素。取消后保留来源 | 未验证 | 待存选区、取消、录制状态截图及 MOV 抽帧 |
+| 选窗 | AppKit 菜单可以辨认 A、B。MP4 仅含 WINDOW A 及两处 A 标记，取消保留来源。关闭 A 后再录提示重选且无新增成片 | 未验证 | 待存选择器、取消、失效提示和 MP4 抽帧 |
+| 保存、播放与退出 | 三种模式均从应用开始、可见计时、正常停止、保存及播放。额外短录关闭窗口后仍保存，应用可打开视频和目录 | 未验证 | 待存停止回执、全量解码、播放与目录证据、进程退出记录 |
+| 开发 CLI | 冻结基线、候选和已签名兼容宿主可启动并实录 | 签名、`app validate`、`app doctor`、辅助功能与屏幕录制只读预检通过。现场启动及录制未验证 | `current-cli-identity.txt`、`current-cli-permissions.json`、`baseline-*.json`、`candidate-*.json` |
+| Finder / Launch Services | 当前独立签名包无参数加载正确的脚本，并从该身份保存及播放 | 候选包已签名。包内 CLI 的辅助功能、屏幕录制预检及 Helper 预检通过。Launch Services 实际身份、权限和实录未验证 | `finder/verify-signature.log`、`finder/frozen-payload-compare.txt`、`finder/cli-permissions.json`、`finder/cli-helper-permissions.json` |
+
+签名包位于 `.runtime/screen-recorder/capture-scopes-20261202/finder/OpenDesk Screen Recorder.app`，Bundle ID 为 `com.opendesk.screen-recorder`，Runtime 2.7.1。首次构建从工作树带入了旧 Bridge，载荷核验发现后，从源码归档和冻结候选重建。最终包的 JavaScript 与冻结候选逐字节一致，重签后的 Bridge 和 Helper 保留冻结版 Mach-O UUID。58 项 JavaScript、16 项 Bridge 和 Python smoke 均通过，日志为 `current-node.log`、`current-bridge-tests.log`、`current-python-smoke.log`。
+
+### 并行实测补证
+
+已从 `.runtime/tests/screen-recorder/installed-desktop-FmacPA/` 对照两段真实 CLI 录制。两段日志使用的开发 Runtime 和 UI host 的 SHA-256 与本轮一致，JavaScript、Manifest、Bridge 和 Helper 逐字节匹配冻结候选。重新执行 SHA-256、ffprobe 和 FFmpeg 完整解码，检查 QuickTime 精确打开成片并播完的回执及 Runtime 正常退出。复查输出见本轮 `parallel-playback/`。
+
+| 并行实测 | 已复查证据 | 本轮仍需验证 |
+| --- | --- | --- |
+| 整屏 MP4 | OpenScreen，显示器 ID 1，1670×1080，10.86 秒。正式工具栏完成录制与保存，并在 QuickTime 播完。原始证据在 `full-lr1ox6mp/` | 测试图案覆盖了桌面。仍需在带真实菜单栏、Dock、桌面图标及两扇测试窗口的同一桌面完成基线与候选前后帧比对，并核对录屏控件排除 |
+| 区域 MOV | AppKit 选区回执为原点 (554, 349)、560×370 点。系统录制输出 1120×740 像素、11.18 秒。正式工具栏完成保存并在 QuickTime 播完。原始证据在 `record-tzvuf95e/` | 该场景使用合成色带。仍需从相同 A/B 桌面验证 `A IN` 入画以及 `A OUT`、`B OUT` 出画，复验取消保留已选区域 |
+
+从仓库根目录运行下列命令。上一应用退出后再启动下一项。截图、成片和运行回执保存到本轮证据目录的各段子目录。
+
+```bash
+scope_root="$PWD/.runtime/screen-recorder/capture-scopes-20261202"
+scope_scene="$(mktemp -d "$scope_root/live.XXXXXX")"
+"$scope_root/scope-fixture" "$scope_scene" &
+./dist/development/opendesk -app .runtime/screen-recorder/capture-scopes-20261202/baseline -console-mode script
+./dist/development/opendesk -app .runtime/screen-recorder/capture-scopes-20261202/candidate -console-mode script
+open "$PWD/.runtime/screen-recorder/capture-scopes-20261202/finder/OpenDesk Screen Recorder.app"
+```
+
+布景写出 `$scope_scene/scene.json`，窗口 A 在创建 `$scope_scene/close-a` 后关闭，创建 `$scope_scene/end-scene` 后整个布景退出。每次 CLI 正式取证可在启动命令末尾附加 `-log-dir "$scope_scene/candidate-runtime"`，基线用独立日志目录。每段保存后用 `python3 "$scope_root/collect-capture.py" "$scope_scene/candidate-runtime/stdout.log" 1 "$scope_scene/candidate-full"` 收集第一次停止回执、复制成片、计算 SHA-256、运行 ffprobe 和完整解码，并抽取 1、4、7 秒帧。后续各段按对应回执序号和证据目录执行。`verify-media.sh` 可直接接收已归档的 MP4 或 MOV。留证时记录后端进程参数和退出结果，关闭目标时比较录像目录前后的文件清单。
+
+本轮证据目录为 `.runtime/screen-recorder/capture-scopes-20261202/`。开发态冻结了交接提交 `e6865d98` 的基线 JS，以及包含选窗实现的 `0.5.0-dev` 候选 JS 和 Bridge。两个源码包都通过 `app validate`、`app doctor`。实际拟用 Runtime 是 `dist/development/OpenDesk.app/Contents/MacOS/opendesk`（Runtime 2.7.0），配套 UI host 随包。Runtime、UI host、Bridge、Helper 签名校验通过，开发 CLI 预检的辅助功能、屏幕录制均已授权，Helper 的 `--screen-access-status` 返回 `granted:true`。显示器只读预检为 ID 1、1728×1117 点、3456×2234 模式像素、Retina 2×。路径、签名、SHA-256 和只读权限回执均在证据目录。并行任务期间更新了开发宿主，本目录另存首轮哈希并记录最新宿主；接续仍须核对。
+
+| 模式 | 本轮状态 | 取证要点 |
+| --- | --- | --- |
+| 整屏 MP4 | 成片未验证 | 旧布景是覆盖整个显示器的置顶窗口，旧 MP4 的 4 秒抽帧见 `historical-full-4s.png`。基线请求使用真实 displayId，指定排除项只有录制指示器，OpenScreen 的 1920×1080 是等比输出上限。固定上游还会过滤 Notification Center 所属窗口，源码同时保留 Finder 桌面图标并使用包含菜单栏和 Dock 的 ScreenCaptureKit 显示器过滤器。需从无遮挡实际成片逐项核对。 |
+| 区域 MOV | 成片未验证 | 继续使用 AppKit 选区和 macOS 系统录制。需在同一桌面对照边界内外标记、逻辑坐标和实际输出像素，实测取消后保留来源及正常停录。 |
+| 选窗 MP4 | 实现及离线检查通过，真实窗口和成片未验证 | AppKit 提供原生下拉选窗，Bridge 开录前核对窗口 ID 与所属 PID，OpenScreen 使用 `desktopIndependentWindow` 采集。模拟验证取消保留来源和格式、失效后要求重选。Swift 测试验证不存在的窗口不会启动录制。 |
+
+目前桌面仍有日常窗口，同机也有并行录屏验收，尚未取得可安全截图和录制的桌面时段。本轮未启动录屏小应用、抓取任何桌面画面或生成成片。Finder／Launch Services 实录权限未验证。并行打包任务对独立基线包取得无参数启动、载入和退出证据，见 `.runtime/screen-recorder/macos-delivery/launch-verified.txt`。这份回执对应基线包。离线日志包括 58 项 JS 用例、Swift Bridge 构建及 16 项协议用例、Python smoke，公开主 `dist` 及已安装主应用由其原任务保留。
+
+### 接续实录
+
+1. 等待空闲且无敏感内容的 macOS 桌面。退出应用全屏模式，菜单栏、状态图标和 Dock 保持可见，保留一个无敏感名称的真实桌面图标。从仓库根目录启动 `.runtime/screen-recorder/capture-scopes-20261202/scope-fixture`，唯一参数为本批次证据目录。它创建两扇非最大化测试窗口并更新时间标记，输出窗口 ID、Retina 参数和建议选区到 `scene.json`。设置整批 5 分钟单调时钟截止，预留正常停止和退出时间。
+2. 在仓库根目录执行 `./dist/development/opendesk -app .runtime/screen-recorder/capture-scopes-20261202/baseline -console-mode script`，先验证基线整屏。开录前保存真实桌面参考图，录约 10 秒后用工具栏停止。保存请求中的 source 和排除 ID、实际加载脚本与 UI host PID。出现画面缺失才用同桌面做短系统录屏对照。
+3. 正常退出。用同一开发 CLI 将 `-app` 指向同目录的 `candidate`，先核对 `payload.sha256` 和预检。三种模式各录约 10 秒。区域使用 `scene.json` 指定的逻辑选区，检查 A IN 入画，A OUT、B OUT 不入画，并从成片像素尺寸核对 Retina 比例。选窗通过 AppKit 选择 WINDOW A，检查两处 A 标记均可见，WINDOW B 和系统桌面元素均不入画。分别测试取消保留来源。创建证据目录中的 `close-a` 让布景程序关闭 A，再按录制，检查提示重选及无新增成片。
+4. 用一次短重录覆盖录制中关闭保存，完成打开视频、播放和打开目录。每段保留停止回执和进程退出证据，复制成片到对应子目录，用 `verify-media.sh` 记录常规短录的 SHA-256、ffprobe、全量解码和抽帧。离开桌面前正常关闭本轮进程。若还要验收 Finder，使用当前源码的签名独立包，重新检查该 Launch Services 身份的屏幕录制权限、实际载入及操作行为。
+
 
 ## R1.3-A macOS 独立应用交付（2026-12-02）
 
@@ -238,4 +294,15 @@ cmake --build build/wgc --target wgc-capture
 
 macOS 26.5 SDK 说明显示器排除式过滤器包含桌面和 Dock，自 macOS 14.2 起此类过滤器的 `includeMenuBar` 默认开启。Helper 未设置 `sourceRect`，1920×1080 是等比输出上限。1728×1117 点的显示器按此计算得到 1670×1080，与旧成片一致。状态图标、弹出菜单、通知和系统覆盖层需要按实帧核对，同属菜单栏区域不足以确定窗口归属或漏录原因。[Apple 菜单栏属性](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/includemenubar) · [Apple 采样区域](https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration/sourcerect)
 
+本机只读复核：冻结 baseline 与 candidate 的 ScreenCaptureKit Helper SHA-256 一致，Bridge 不同。两份脚本对整屏均发送同一类显示器来源与录制栏排除；candidate 显式设置的 `hideDesktopIcons: false` 等同固定 Helper 对旧版缺省值的处理。此 A/B 验证集成回归，不能单独隔离 Notification Center 的归属排除；先做同屏系统录屏对照，再按实帧决定是否准备仅改过滤规则的单变量诊断包。旧归档 MP4 与 MOV 已在无界面操作下重新完整解码，通过；本机 59 项 Node 回归通过。复跑哈希、媒体探测及日志在 `.runtime/tests/screen-recorder/full-display-readonly-mDGqpa/`；这些结果不证明无遮挡的整屏取景。
+
 取得目标显示器和非敏感布景授权后，按上面的接续步骤先做整屏。参考图逐项记录菜单栏文字、右侧常驻状态图标、Dock、测试桌面图标、A/B 两扇普通窗口和一扇获准的系统应用窗口。用同一个显示器、分辨率和布景比较冻结基线与候选，另记录临时菜单和系统覆盖层开合时刻。若元素在参考图可见但在成片缺失，先用 macOS「录制整个屏幕」取得同屏对照。若窗口归属证据指向 Notification Center，再用同版本 Helper 做只改变该归属排除规则的对照，保留录制栏排除、显示器与输出几何。取得前后成片后再确定功能改动。新的桌面截图、录屏与取景修复待完成。
+
+
+## 系统关闭按钮：框架、录屏和实窗验收
+
+- **框架所有权**：这是 OpenDesk 的 Custom UI host，不是 OpenCodex。macOS `pkg/customui/machost/native_darwin.m` 已创建 AppKit 原生关闭按钮；Windows `pkg/customui/winhost/Host.cs` 使用窗体系统按钮。主窗 `closeBehavior: "quit"` 的系统关闭现在先发退出请求，保留窗口和录制指示；`hide`、辅助窗关闭及程序化回收不改变。
+- **生命周期**：`automation/custom_ui.go` 认领主窗意图，`automation/app_shell.go` 将旧宿主的终态回退也送入守卫。`opendesk.app.json` 选择 quit，`native-app.js` 复用 stop/save/quit，不从轮询推断新版系统关闭；旧 hide 清单仍兼容。
+- **验收顺序**：先测主窗边界及录制状态机，再构建匹配 Runtime 与 UI host。获准桌面时，用已核对身份的同一签名候选验证待命红钮、辅助窗口红钮、录制中红钮后完成回执/解码/播放、连续关闭只保存一次、失败有可见提示。单测不是实窗；Windows 同样先构建后实机。
+
+本轮本机结果：63 项录屏 Node 回归通过（包含待命关闭、辅助窗隔离、录制中等待回执、连续关闭、失败不报成功）；Go 守卫路由、主窗归属、隐藏兼容和版本一致性通过。使用本机 Go 1.26.7 构建 Runtime 2.7.2 与 UI host（均为 arm64），`app validate apps/screen-recorder --json` 通过。日志、二进制及哈希在仓库根目录 `.runtime/tests/screen-recorder/window-close-guard/`。未签名安装、未复用任何测试以外的录屏权限、未进行新截图/新实录；Windows 源码已对应，待 Windows UI host 构建和实机。与并行 App Shell、Bridge 和签名工作保持分离，本轮修改留在 shopme 工作区。

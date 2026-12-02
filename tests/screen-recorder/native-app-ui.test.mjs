@@ -14,16 +14,18 @@ const runEntry = new AsyncFunction('FloatingWindow', 'File', 'Execution', 'autom
 const primary = {id: 'display-1', index: 1, isPrimary: true};
 const secondary = {id: 'display-2', index: 2, isPrimary: false};
 const selectedRegion = {type: 'region', displayId: primary.id, displayIndex: primary.index, x: 20, y: 30, width: 640, height: 480};
+const selectedWindow = {type: 'window', windowId: 101, windowOwnerPid: 222};
 const outputRoot = '/movies/OpenDesk Screen Recorder';
 const receipt = {output: outputRoot + '/recording-session.mp4', durationMs: 65_000, sizeBytes: 1000};
 
 async function launch({permission = true, displays = [primary], confirm = () => false,
-  regionAvailable = true, selectRegion = () => selectedRegion, openPath, platform = 'darwin', keepControlsVisible = false} = {}) {
+  regionAvailable = true, selectRegion = () => selectedRegion, selectWindow = () => selectedWindow,
+  openPath, platform = 'darwin', keepControlsVisible = false} = {}) {
   const buttons = new Map();
   const labels = new Map();
   const actions = new Map();
   const intervals = new Map();
-  const calls = {start: [], stop: 0, engine: [], regionSelections: 0, permissionChecks: 0, settings: [], confirm: [], open: [], log: []};
+  const calls = {start: [], stop: 0, shutdown: 0, quit: 0, engine: [], regionSelections: 0, permissionChecks: 0, settings: [], confirm: [], open: [], log: []};
   const state = {phase: 'idle', busy: false, blocked: false, elapsedMs: 0};
   const fixture = {displays, permission, state, calls};
   const startPending = Promise.withResolvers();
@@ -31,6 +33,7 @@ async function launch({permission = true, displays = [primary], confirm = () => 
   let engine = 'openscreen';
   let published = null;
   const windows = [];
+  let onAppAction;
 
   class FloatingWindow {
     constructor(options) {
@@ -59,7 +62,7 @@ async function launch({permission = true, displays = [primary], confirm = () => 
     status: () => ({...state}),
     result: () => published,
     outputRoot: () => outputRoot,
-    capabilities: () => ({engine, regionAvailable: platform === 'darwin' && regionAvailable,
+    capabilities: () => ({engine, regionAvailable: platform === 'darwin' && regionAvailable, windowAvailable: platform === 'darwin',
       recording: {supported: platform === 'darwin', targets: {region: engine === 'opendesk-native'}}}),
     async checkPermission() {
       calls.permissionChecks++;
@@ -67,6 +70,7 @@ async function launch({permission = true, displays = [primary], confirm = () => 
     },
     setEngine(value) { calls.engine.push(value); engine = value; },
     async selectRegion() { calls.regionSelections++; return selectRegion(); },
+    async selectWindow(signal) { return selectWindow(signal); },
     async start(options) {
       calls.start.push(options);
       published = null;
@@ -78,6 +82,10 @@ async function launch({permission = true, displays = [primary], confirm = () => 
         Object.assign(state, {phase: 'failed', busy: false});
         throw error;
       }
+    },
+    async shutdown() {
+      calls.shutdown++;
+      return state.busy ? this.stop() : published;
     },
     async stop() {
       calls.stop++;
@@ -107,12 +115,17 @@ async function launch({permission = true, displays = [primary], confirm = () => 
       return modules.get(name);
     },
   }, {scriptDir}, {
-    app: {getCapabilities: () => ({enabled: true, available: true, guardQuit: true}), onAction() {}},
+    app: {
+      getCapabilities: () => ({enabled: true, available: true, guardQuit: true, closeBehavior: 'quit'}),
+      onAction(handler) { onAppAction = handler; },
+      async quit() { calls.quit++; },
+    },
   }, {
     createNativeRecorder: () => recorder,
     async openLocalRecordingPath(path) { calls.open.push(path); await openPath?.(path); },
   }, {
     async confirm(options) { calls.confirm.push(options); return confirm(); },
+    async alert(options) { calls.confirm.push(options); },
   }, {
     async requestPermissions(options) { calls.settings.push(options); },
   }, {
@@ -126,6 +139,8 @@ async function launch({permission = true, displays = [primary], confirm = () => 
   const dispatch = id => actions.get(id)();
   return Object.assign(fixture, {
     windows,
+    openFromShell: () => onAppAction({id: 'opendesk.open', source: 'tray-menu'}),
+    closeFromOS: () => onAppAction({id: 'app.quit-requested', source: 'window-close'}),
     button: id => buttons.get(id),
     label: id => labels.get(id),
     // Dispatch bypasses native disabled handling to model a callback already queued by the host.
@@ -250,6 +265,24 @@ test('collapses the standby console and reopens after dismissal', async () => {
   await ui.click('tools');
   assert.ok(ui.windows[2].visible);
   assert.equal(ui.label('source').text, '屏幕 1 · MP4');
+});
+
+test('reopens the same standby console from the App Shell only when idle', async () => {
+  const ui = await launch();
+  const [transport, controls] = ui.windows;
+  await ui.click('tools');
+  await ui.openFromShell();
+  assert.deepEqual(ui.windows, [transport, controls]);
+  assert.ok(transport.visible && controls.visible);
+  await ui.click('tools');
+  await beginRecording(ui);
+  await ui.openFromShell();
+  assert.ok(transport.visible && !controls.visible);
+  const stop = ui.click('record');
+  ui.stopPending.resolve(receipt);
+  await stop;
+  assert.ok(!controls.visible);
+  assert.equal(ui.calls.start.length, 1);
 });
 
 test('Windows keeps native controls usable with capture unavailable', async () => {
@@ -403,6 +436,31 @@ test('clears a source that disappears before capture starts', async () => {
   assert.equal(ui.button('display').disabled, false);
 });
 
+test('canceling a window pick retains the prior region and MOV engine', async () => {
+  const ui = await launch({confirm: () => true, selectWindow: () => { throw new Error('CANCELED'); }});
+  await ui.click('region');
+  await ui.click('window');
+  assert.deepEqual(ui.calls.engine, ['opendesk-native']);
+  assert.equal(ui.label('source').text, '选区 · 屏幕 1 · MOV');
+  assert.equal(ui.label('status').text, '选窗已取消');
+});
+
+test('a picked window selects MP4 and a closed window requires explicit reselection', async () => {
+  const ui = await launch({confirm: () => true});
+  await ui.click('region');
+  await ui.click('window');
+  assert.deepEqual(ui.calls.engine, ['opendesk-native', 'openscreen']);
+  await ui.tick();
+  assert.equal(ui.label('source').text, '窗口 · MP4');
+  const start = ui.click('record');
+  ui.startPending.reject(new Error('TARGET_UNAVAILABLE'));
+  await start;
+  assert.deepEqual(ui.calls.start, [{confirmed: true, target: selectedWindow, showCursor: true}]);
+  assert.equal(ui.label('status').text, '来源已变化，请重选');
+  assertActionsDisabled(ui, ['record', 'video', 'folder']);
+  assert.equal(ui.button('window').disabled, false);
+});
+
 test('offers retry and keeps output actions disabled after a recoverable save failure', async () => {
   const ui = await launch();
   await beginRecording(ui);
@@ -447,4 +505,50 @@ test('reports when the published video can no longer be opened', async () => {
   await saveRecording(ui);
   await ui.click('video');
   assert.deepEqual(ui.label('status'), {text: '视频打不开，查目录', tone: 'error'});
+});
+
+
+test('native main window close waits for recording finalization before quitting once', async () => {
+  const ui = await launch();
+  await beginRecording(ui);
+  const closing = ui.closeFromOS();
+  await flushActions();
+  assert.equal(ui.calls.shutdown, 1);
+  assert.equal(ui.calls.stop, 1);
+  assert.equal(ui.calls.quit, 0, 'host and helper must survive until receipt');
+  await ui.closeFromOS();
+  ui.stopPending.resolve(receipt);
+  await closing;
+  assert.equal(ui.calls.quit, 1);
+  assert.equal(ui.calls.log.filter(v => v.startsWith('SCREEN_RECORDER_RESULT=')).length, 1);
+});
+
+test('native main close while idle exits without starting a recording', async () => {
+  const ui = await launch();
+  await ui.closeFromOS();
+  assert.equal(ui.calls.start.length, 0);
+  assert.equal(ui.calls.stop, 0);
+  assert.equal(ui.calls.quit, 1);
+});
+
+test('closing the standby console is not an application quit', async () => {
+  const ui = await launch();
+  ui.windows[1].dismiss();
+  await flushActions();
+  assert.equal(ui.calls.shutdown, 0);
+  assert.equal(ui.calls.quit, 0);
+  assert.ok(ui.windows[0].visible);
+});
+
+test('failed finalization warns and does not announce a saved file on native close', async () => {
+  const ui = await launch();
+  await beginRecording(ui);
+  const closing = ui.closeFromOS();
+  await flushActions();
+  ui.stopPending.reject(new Error('FINALIZATION_FAILED'));
+  await closing;
+  assert.equal(ui.calls.quit, 1);
+  assert.match(ui.calls.confirm.at(-1).title, /未能确认保存/);
+  assert.ok(ui.calls.log.some(v => v.includes('SCREEN_RECORDER_QUIT_FINALIZE_FAILED')));
+  assert.ok(!ui.calls.log.some(v => v.startsWith('SCREEN_RECORDER_RESULT=')));
 });

@@ -1,6 +1,6 @@
 # OpenScreen session bridge for macOS
 
-The App Mode adapter owns the recorder lock, user authorization, and publication of the verified output. This foreground Swift executable owns one OpenScreen child and its stdin. It uses macOS 13+ Foundation and AVFoundation.
+The App Mode adapter owns the recorder lock, user authorization, and publication of the verified output. The Swift bridge uses AppKit for window selection and owns one OpenScreen child and its stdin per recording. It requires macOS 13 or later.
 
 ## Build and stage
 
@@ -22,6 +22,7 @@ Pass argv directly. Use the same real user and `TMPDIR` across calls.
 | Arguments | Successful stdout |
 | --- | --- |
 | `create-session` | `{"directory":"/absolute/private/path"}` |
+| `pick-window <indicator-ID>` | `{"windowId":103,"windowOwnerPid":456}` or `null` on cancel |
 | `record <directory> <absolute-helper-path> <request-JSON>` | One object with `output`, `durationMs`, `sizeBytes`, `pixelWidth`, `pixelHeight`, and `droppedVideoFrames` |
 | `status <directory>` | A `phase` of `pending`, `recording`, `stopped`, or `failed` with an optional `error` |
 | `stop <directory>` | Empty. Sets this session's stop request. |
@@ -29,6 +30,8 @@ Pass argv directly. Use the same real user and `TMPDIR` across calls.
 | `cleanup <directory>` | Empty. Removes known files from an inactive session. |
 
 `record` claims the session once and blocks through finalization. Pass `timeout: 0` to `Command.run` and issue `status` and `stop` concurrently. Pass one JSON string for the request. Set `outputs.screenPath` to the returned directory plus `/capture.mp4`, leave `outputs.manifestPath` unset, and disable system audio, microphone, and webcam. The request is otherwise forwarded unchanged. Failed commands return a nonzero exit and a bounded stderr diagnostic.
+
+`pick-window` lists visible standard-level windows on the current desktop and excludes windows owned by the recorder indicator's UI host. A window request passes its ID and owner PID in `source`. The bridge checks both again before launching the helper. A missing window fails the session with `TARGET_UNAVAILABLE`.
 
 After `record` succeeds, await `publish` and compare the destination's byte size with `sizeBytes` before calling `cleanup`. Publication requires an inactive, stopped session and an existing destination parent outside the session. It uses a same-volume atomic rename that refuses to overwrite destination entries. After a lost response, repeat `publish` with the same destination to verify the published file's identity. If the rename fails, the staged MP4 remains available for retry. Cleanup can remove a partial capture from a failed recording after the foreground invocation settles.
 

@@ -16,17 +16,38 @@ function makeOpenScreenBackend({directory, stat, run, delay, now}) {
     return {
       supported,
       reason: supported ? '' : 'OpenScreen Helper 未构建',
-      targets: {display: true, region: false, window: false},
+      targets: {display: true, region: false, window: true},
       format: FORMAT,
     };
   }
 
+  async function pickWindow(indicatorWindowId, signal) {
+    if (!staged()) throw new Error('OPENSCREEN_HELPER_NOT_STAGED');
+    if (!Number.isInteger(indicatorWindowId) || indicatorWindowId < 1 || indicatorWindowId > 0xffffffff) {
+      throw new Error('VISIBLE_RECORDING_INDICATOR_REQUIRED');
+    }
+    try {
+      const response = await command(['pick-window', String(indicatorWindowId)], {...COMMAND_OPTIONS, timeout: 0, signal});
+      return JSON.parse(response.stdout);
+    } catch (error) {
+      if (error?.code === 'CANCELED') throw error;
+      throw bridgeError(error);
+    }
+  }
+
   async function start({target, fps, output, showCursor, indicatorWindowId}) {
     if (!staged()) throw new Error('OPENSCREEN_HELPER_NOT_STAGED');
-    const displayId = Number(target.displayId);
-    if (target.type !== 'display' || !Number.isInteger(displayId) || displayId < 1 ||
-        displayId > 0xffffffff || String(displayId) !== target.displayId) {
-      throw new Error('OPENSCREEN_DISPLAY_ID_REQUIRED');
+    let source;
+    if (target.type === 'window') {
+      const {windowId, windowOwnerPid} = target;
+      source = {type: 'window', sourceId: 'window:' + windowId + ':0', windowId, windowOwnerPid};
+    } else {
+      const displayId = Number(target.displayId);
+      if (target.type !== 'display' || !Number.isInteger(displayId) || displayId < 1 ||
+          displayId > 0xffffffff || String(displayId) !== target.displayId) {
+        throw new Error('OPENSCREEN_DISPLAY_ID_REQUIRED');
+      }
+      source = {type: 'display', sourceId: 'screen:' + displayId + ':0', displayId};
     }
     const created = JSON.parse((await command(['create-session'])).stdout);
     const session = created.directory;
@@ -34,13 +55,14 @@ function makeOpenScreenBackend({directory, stat, run, delay, now}) {
     const capture = session + '/capture.mp4';
     const request = {
       schemaVersion: 1,
-      source: {type: 'display', sourceId: 'screen:' + displayId + ':0', displayId},
+      source,
       video: {fps, width: 1920, height: 1080, hideSystemCursor: !showCursor},
       audio: {system: {enabled: false}, microphone: {enabled: false, gain: 1}},
       webcam: {enabled: false, width: 640, height: 480, fps: 30},
       cursor: {mode: 'system'},
       outputs: {screenPath: capture},
-      excludedWindowIds: indicatorWindowId ? [indicatorWindowId] : [],
+      excludedWindowIds: source.type === 'display' && indicatorWindowId ? [indicatorWindowId] : [],
+      hideDesktopIcons: false,
     };
     const abort = new AbortController();
     let settled;
@@ -131,7 +153,7 @@ function makeOpenScreenBackend({directory, stat, run, delay, now}) {
       },
     };
   }
-  return {recordingCapabilities, start};
+  return {recordingCapabilities, pickWindow, start};
 }
 
 module.exports = {makeOpenScreenBackend};

@@ -163,3 +163,37 @@ func TestCustomUIInternalErrorConversion(t *testing.T) {
 		}
 	}
 }
+
+func TestCustomUIInternalMainWindowCloseUsesGuardAndIgnoresAuxiliary(t *testing.T) {
+	for _, policy := range []string{"quit", "hide"} {
+		t.Run(policy, func(t *testing.T) {
+			shell, err := appshell.New(appshell.Manifest{SchemaVersion: 1, Version: "1.0.0", ID: "com.example.close-guard", Entry: "main.js", SingleInstance: true, Window: appshell.WindowManifest{MainID: "main", CloseBehavior: policy}}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var events []appshell.ActionEvent
+			if err := shell.BindActionSink(func(event appshell.ActionEvent) error { events = append(events, event); return nil }); err != nil {
+				t.Fatal(err)
+			}
+			shell.SetUserQuitGuard(true)
+			runtime := goja.New()
+			u := &CustomUIRuntime{runtime: runtime, queue: customui.NewEventQueue(8), appShell: &AppShellRuntime{shell: shell}}
+			for _, id := range []string{"auxiliary", "main"} {
+				if err := u.queue.Push(customui.Event{WindowID: id, Type: "appQuit", Reason: "window-close"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			u.drainEvents(runtime)
+			if policy == "hide" {
+				if len(events) != 0 {
+					t.Fatalf("hide policy dispatched quit: %v", events)
+				}
+			} else if len(events) != 1 || events[0].ID != appshell.ActionUserQuitRequested || events[0].Source != "window-close" {
+				t.Fatalf("wanted exactly one guarded main close, got %v", events)
+			}
+			if shell.State() != appshell.StateRunning {
+				t.Fatal("host closed before the app authorized quit")
+			}
+		})
+	}
+}

@@ -4,6 +4,8 @@ native-app.js
 native-core.js
 native-runtime.js
 openscreen-runtime.js
+assets/tray.ico
+assets/tray-template.png
 bin/macos/openscreen-session
 bin/macos/openscreen-screencapturekit-helper
 bin/macos/OpenScreen-LICENSE.txt

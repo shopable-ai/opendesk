@@ -1630,7 +1630,13 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 			inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:nil];
 		return NO;
 	}
-	if (self.programmaticClose || ![self.appCloseBehavior isEqualToString:@"hide"]) return YES;
+	if (self.programmaticClose) return YES;
+	if (self.appOwned && [self.appCloseBehavior isEqualToString:@"quit"]) {
+		// Keep the real window alive until the App Mode quit guard has finished.
+		[self emitType:@"appQuit" target:nil body:@{} reason:@"window-close"];
+		return NO;
+	}
+	if (![self.appCloseBehavior isEqualToString:@"hide"]) return YES;
 	// A user X in App Mode hide policy keeps this exact NSWindow and its WKWebView
 	// alive. Programmatic/session close paths set programmaticClose and bypass it.
 	self.hiddenByOwner = YES;

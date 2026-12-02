@@ -3,6 +3,15 @@ const NATIVE_FORMAT={extension:'.mov',container:'video/quicktime',engine:'opende
 function normalizeTarget(target) {
   if (!target || typeof target !== 'object' || Array.isArray(target)) throw new Error('INVALID_TARGET');
   const type=target.type;
+  if (type === 'window') {
+    const {windowId, windowOwnerPid} = target;
+    if (Object.keys(target).some(key => !['type', 'windowId', 'windowOwnerPid'].includes(key))) throw new Error('UNKNOWN_TARGET_FIELD');
+    if (!Number.isInteger(windowId) || windowId < 1 || windowId > 0xffffffff ||
+        !Number.isInteger(windowOwnerPid) || windowOwnerPid < 1 || windowOwnerPid > 0x7fffffff) {
+      throw new Error('WINDOW_IDENTITY_REQUIRED');
+    }
+    return {type, windowId, windowOwnerPid};
+  }
   if (type!=='display' && type!=='region') throw new Error('UNSUPPORTED_TARGET');
   const keys=type==='display'?['type','displayIndex','displayId']:['type','displayIndex','displayId','x','y','width','height'];
   if (Object.keys(target).some(k=>!keys.includes(k))) throw new Error('UNKNOWN_TARGET_FIELD');
@@ -64,6 +73,22 @@ function makeNativeRecorder(deps) {
       return selected;
     } catch(e){fail(e);throw e;}
   }
+  async function selectWindow(signal) {
+    checkIdle();
+    phase = 'selecting';
+    error = null;
+    try {
+      if (caps().windowAvailable !== true) throw new Error('WINDOW_SELECTION_UNSUPPORTED');
+      await deps.checkPermission();
+      const indicator = await deps.visible();
+      if (indicator?.visible !== true) throw new Error('VISIBLE_RECORDING_INDICATOR_REQUIRED');
+      const picked = await deps.selectWindow(indicator.nativeWindowId, signal);
+      if (picked === null) throw new Error('CANCELED');
+      const selected = normalizeTarget({type: 'window', windowId: picked?.windowId, windowOwnerPid: picked?.windowOwnerPid});
+      phase = receipt ? 'saved' : 'idle';
+      return selected;
+    } catch (e) { fail(e); throw e; }
+  }
   function start(input) {
     checkIdle();
     const opts=validateStart(input);
@@ -73,7 +98,7 @@ function makeNativeRecorder(deps) {
         const c=checkCapability('recording');
         if(c.recording.targets?.[target.type]!==true)throw new Error('UNSUPPORTED_TARGET');
         await deps.checkPermission();
-        checkTarget(target);
+        if (target.type !== 'window') checkTarget(target);
         lease=deps.acquire();
         expectedFormat=c.recording.format || NATIVE_FORMAT;
         const output=deps.newOutput(expectedFormat.extension);
@@ -120,7 +145,9 @@ function makeNativeRecorder(deps) {
           !Number.isFinite(r.durationMs)||r.durationMs<=0||!Number.isSafeInteger(r.sizeBytes)||r.sizeBytes<=0||
           !Number.isSafeInteger(r.pixelWidth)||r.pixelWidth<=0||!Number.isSafeInteger(r.pixelHeight)||r.pixelHeight<=0)
           throw new Error('INVALID_FINALIZATION_RECEIPT');
-        const reported=normalizeTarget({type:r.target?.type,displayIndex:r.target?.displayIndex,displayId:r.target?.displayId,...(r.target?.type==='region'?{x:r.target.x,y:r.target.y,width:r.target.width,height:r.target.height}:{})});
+        const reported = normalizeTarget(r.target?.type === 'window'
+          ? {type: 'window', windowId: r.target.windowId, windowOwnerPid: r.target.windowOwnerPid}
+          : {type:r.target?.type,displayIndex:r.target?.displayIndex,displayId:r.target?.displayId,...(r.target?.type==='region'?{x:r.target.x,y:r.target.y,width:r.target.width,height:r.target.height}:{})});
         if(Object.keys(target).some(key=>reported[key]!==target[key]))throw new Error('RECORDING_TARGET_MISMATCH');
         const actual=deps.stat(expected);
         if(actual?.type!=='file'||actual.size!==r.sizeBytes)throw new Error('OUTPUT_NOT_CONFIRMED');
@@ -144,7 +171,7 @@ function makeNativeRecorder(deps) {
     if(handle||blocked)return stop();
     return result();
   }
-  return {capabilities:caps,displays,selectRegion,start,status,stop,result,shutdown};
+  return {capabilities:caps,displays,selectRegion,selectWindow,start,status,stop,result,shutdown};
 }
 
 module.exports = {makeNativeRecorder, normalizeTarget, validateStart};

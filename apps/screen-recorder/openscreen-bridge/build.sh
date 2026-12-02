@@ -67,7 +67,7 @@ if [[ -n "$receipt" ]]; then
 fi
 
 xcrun --sdk macosx swiftc -swift-version 6 -warnings-as-errors -O -target "$arch-apple-macosx13.0" \
-    -parse-as-library "$here/Bridge.swift" "$here/Helper.swift" "$here/Session.swift" -o "$work/$bridge"
+    -parse-as-library "$here/Bridge.swift" "$here/Helper.swift" "$here/Session.swift" "$here/WindowPicker.swift" -o "$work/$bridge"
 for binary in "$bridge" "$product"; do
     xcrun lipo "$work/$binary" -verify_arch "$arch" || fail "Wrong architecture for $binary."
     /usr/bin/codesign --verify --strict "$work/$binary"

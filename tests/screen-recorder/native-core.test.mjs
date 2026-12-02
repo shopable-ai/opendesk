@@ -7,14 +7,16 @@ function fixture(options={}) {
   const display={id:options.fallback?'primary':'d-1',hardwareId:options.fallback?'unknown:primary':'hardware-1',index:1,x:-200,y:0,width:800,height:600,pixelWidth:1600,pixelHeight:1200,isPrimary:true};
   const target={type:'display',displayIndex:1,displayId:'d-1'};
   const deps={
-    capabilities:()=>({selector:{supported:options.unsupported!==true},recording:{supported:options.unsupported!==true,targets:{display:true,region:true}}}),
+    capabilities:()=>({selector:{supported:options.unsupported!==true},windowAvailable:options.windowAvailable===true,
+      recording:{supported:options.unsupported!==true,targets:{display:true,region:true,window:options.windowAvailable===true}}}),
     displays:()=>[display],
     checkPermission:async()=>{calls.push('permission');if(options.denied)throw new Error('PERMISSION_DENIED');},
     acquire:()=>{calls.push('acquire');if(options.locked)throw new Error('RECORDING_BUSY');leaseCount++;return{close(){releaseCount++;}};},
-    visible:async()=>options.hidden!==true,
+    visible:async()=>options.windowAvailable ? {visible: true, nativeWindowId: 8} : options.hidden!==true,
     stat:p=>stats.get(p)||null,
     newOutput:()=>'/safe/recording.mov',
     selectRegion:async()=>{calls.push('select');if(options.cancel)throw Object.assign(new Error('CANCELED'),{code:'CANCELED'});return{displayId:'d-1',displayIndex:1,x:-100,y:20,width:400,height:300};},
+    selectWindow:async indicator=>{check(indicator===8);return options.windowSelection;},
     start:async o=>{calls.push('start');if(options.startGate)await options.startGate; if(options.startFailure)throw new Error('NATIVE_START_FAILED');
       return {output:options.badHandleOutput?'/other.mov':o.output,stop:options.syncStopFailure?()=>{throw new Error('SYNC_STOP_FAILURE');}:async()=>{stopCount++;calls.push('stop');if(options.stopGate)await options.stopGate;if(options.stopFailure)throw new Error('TIMEOUT');const path=options.badHandleOutput?'/other.mov':o.output;stats.set(path,{type:'file',size:options.badSize?999:1000});return {id:'native-1',output:path,container:'video/quicktime',codec:'H.264',fps:30,durationMs:1000,sizeBytes:1000,pixelWidth:800,pixelHeight:600,target:options.badReceiptTarget?{...o.target,displayId:'wrong'}:o.target,finalized:!options.invalidReceipt};}};},
     now:()=>now
@@ -38,6 +40,17 @@ test("missing visible indicator releases lease without capture", async()=>{const
 test("stale display id and region outside display rejected", async()=>{const f=fixture();await rejects(()=>f.recorder.start({confirmed:true,target:{...f.target,displayId:'missing'}}),'TARGET_UNAVAILABLE');await rejects(()=>f.recorder.start({confirmed:true,target:{...f.target,type:'region',x:-300,y:0,width:100,height:100}}),'OUTSIDE');check(f.counts().leaseCount===0);});
 
 test("native region selection cancels without capture", async()=>{const f=fixture({cancel:true});await rejects(()=>f.recorder.selectRegion(),'CANCELED');check(f.recorder.status().phase==='canceled');check(!f.calls.includes('start'));});
+
+test('window selection and finalization preserve native window identity', async () => {
+  const selected = {windowId: 42, windowOwnerPid: 123};
+  const f = fixture({windowAvailable: true, windowSelection: selected});
+  const target = await f.recorder.selectWindow();
+  check(target.type === 'window' && target.windowId === 42 && target.windowOwnerPid === 123);
+  await rejects(() => f.recorder.start({confirmed: true, target: {...target, windowOwnerPid: 0}}), 'WINDOW_IDENTITY_REQUIRED');
+  await f.recorder.start({confirmed: true, target});
+  const receipt = await f.recorder.stop();
+  check(receipt.finalized && receipt.target.windowId === 42 && receipt.target.windowOwnerPid === 123);
+});
 
 test("selected region plus manual stop yields verified metadata only", async()=>{const f=fixture();const target=await f.recorder.selectRegion();check(target.x===-100&&target.type==='region');await f.recorder.start({confirmed:true,target});f.advance(420);check(f.recorder.status().elapsedMs===420);const r=await f.recorder.stop();check(r.finalized&&r.playbackVerified===false&&r.sizeBytes===1000);check(f.recorder.status().phase==='saved');check(f.recorder.result().output===r.output);});
 

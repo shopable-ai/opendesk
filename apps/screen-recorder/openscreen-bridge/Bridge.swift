@@ -3,6 +3,10 @@ import Darwin
 import Foundation
 
 private struct DirectoryResult: Encodable { let directory: String }
+private struct WindowResult: Encodable {
+    let windowId: UInt32
+    let windowOwnerPid: Int32
+}
 private struct CaptureResult: Encodable {
     let output: String
     let durationMs: Int
@@ -16,9 +20,15 @@ private struct Request: Decodable {
     struct Toggle: Decodable { let enabled: Bool }
     struct Audio: Decodable { let system: Toggle; let microphone: Toggle }
     struct Output: Decodable { let screenPath: String; let manifestPath: String? }
+    struct Source: Decodable {
+        let type: String
+        let windowId: UInt32?
+        let windowOwnerPid: Int32?
+    }
     let audio: Audio
     let webcam: Toggle
     let outputs: Output
+    let source: Source?
 
     func validate(output: String) throws {
         guard outputs.screenPath == output, outputs.manifestPath == nil else {
@@ -27,6 +37,13 @@ private struct Request: Decodable {
         guard !audio.system.enabled, !audio.microphone.enabled, !webcam.enabled else {
             throw BridgeError("This bridge supports screen video only.")
         }
+    }
+
+    func validateWindow() throws {
+        guard let source, source.type == "window" else { return }
+        guard let windowId = source.windowId, let owner = source.windowOwnerPid,
+              RecordingWindow.visible().contains(where: { $0.windowId == windowId && $0.windowOwnerPid == owner })
+        else { throw BridgeError("TARGET_UNAVAILABLE") }
     }
 }
 
@@ -65,6 +82,12 @@ struct Bridge {
                 try Helper.execInOwnerGroup(owner: owner, path: args[2], argument: args[3])
             case ("create-session", 1):
                 try emit(DirectoryResult(directory: Session.create()))
+            case ("pick-window", 2):
+                guard let excludedWindowId = UInt32(args[1]), excludedWindowId > 0 else {
+                    throw BridgeError("A native indicator window ID is required.")
+                }
+                let picked = try RecordingWindow.pick(excluding: excludedWindowId)
+                try emit(picked.map { WindowResult(windowId: $0.windowId, windowOwnerPid: $0.windowOwnerPid) })
             case ("status", 2):
                 try emit(Session(args[1]).status())
             case ("stop", 2):
@@ -77,7 +100,7 @@ struct Bridge {
                 let interruption = Interruption()
                 try await record(Session(args[1]), helperPath: args[2], request: args[3], interruption: interruption)
             default:
-                throw BridgeError("Usage: openscreen-session create-session | record <directory> <absolute helper path> <request JSON> | status|stop|cleanup <directory> | publish <directory> <absolute .mp4 destination>")
+                throw BridgeError("Usage: openscreen-session create-session | pick-window <indicator ID> | record <directory> <absolute helper path> <request JSON> | status|stop|cleanup <directory> | publish <directory> <absolute .mp4 destination>")
             }
         } catch {
             let message = String(String(describing: error).prefix(1200))
@@ -94,13 +117,15 @@ struct Bridge {
                   access(helperPath, X_OK) == 0 else {
                 throw BridgeError("Helper must be an absolute path to a regular executable.")
             }
-            try JSONDecoder().decode(Request.self, from: Data(request.utf8)).validate(output: session.output)
+            let decoded = try JSONDecoder().decode(Request.self, from: Data(request.utf8))
+            try decoded.validate(output: session.output)
             try session.requireUnusedOutput()
             let helper = Helper(path: helperPath, interruption: interruption)
             try requireStartAllowed(session, interruption: interruption)
             try helper.preflight()
             try requireStartAllowed(session, interruption: interruption)
             try session.requireUnusedOutput()
+            try decoded.validateWindow()
             let summary = try helper.record(request, session: session)
             let result = try await verify(summary, session: session)
             guard !interruption.requested else { throw BridgeError("Recording bridge interrupted during finalization.") }

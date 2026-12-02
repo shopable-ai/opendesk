@@ -86,7 +86,12 @@ internal abstract class Surface : IDisposable
 			// User close is the only origin eligible for App Mode hide. Script,
 			// session, and shutdown paths set CloseReason before Form.Close and must
 			// destroy the native window so teardown cannot retain it accidentally.
-			if(!Closed&&CloseReason.Length==0&&J.S(Spec,"appCloseBehavior")=="hide") {
+			if(Closed||CloseReason.Length!=0||eventArgs.CloseReason!=System.Windows.Forms.CloseReason.UserClosing) return;
+			string policy=J.S(Spec,"appCloseBehavior");
+			if(J.B(Spec,"appOwned")&&policy=="quit") {
+				eventArgs.Cancel=true;
+				Emit("appQuit",reason:"window-close");
+			} else if(policy=="hide") {
 				eventArgs.Cancel=true;Form.Hide();Revision++;Native.DwmFlush();
 				Emit("appWindowHidden",reason:"user");
 			}

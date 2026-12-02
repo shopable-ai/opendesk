@@ -825,7 +825,10 @@ func (a *AppShellRuntime) mainWindowEvent(event customUIAppWindowEvent) {
 	manifest := a.shell.Manifest()
 	if event.WindowID == manifest.Window.MainID && event.Type == "close" && event.Reason == "user" && manifest.Window.CloseBehavior == "quit" {
 		a.loop.SetTimeout(func(*goja.Runtime) {
-			if err := a.shell.RequestQuit(); err != nil {
+			// An older host may report a close rather than a pre-close intent.
+			// Honor the guard in this fallback too; never skip finalization.
+			if err := a.shell.RequestUserQuit("window-close"); err != nil &&
+				!errors.Is(err, appshell.ErrNotRunning) && !errors.Is(err, appshell.ErrTornDown) {
 				a.reportAsyncError(err)
 			}
 		}, 0)

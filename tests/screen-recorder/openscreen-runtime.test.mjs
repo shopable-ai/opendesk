@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import backend from '../../apps/screen-recorder/openscreen-runtime.js';
 
-for (const scenario of ['normal', 'collision', 'lost stop reply', 'lost publish reply']) {
+for (const scenario of ['display', 'window', 'collision', 'lost stop reply', 'lost publish reply']) {
   test('OpenScreen stop and publication: ' + scenario, async () => {
     const directory = '/app/bin/macos';
     const session = '/private/tmp/opendesk-openscreen-r1';
@@ -12,6 +12,8 @@ for (const scenario of ['normal', 'collision', 'lost stop reply', 'lost publish 
     let finishRecord;
     let staged = false;
     let published = false;
+    const window = scenario === 'window';
+    const target = window ? {type: 'window', windowId: 22, windowOwnerPid: 33} : {type: 'display', displayId: '1'};
     const timeout = () => Object.assign(new Error('Command timed out'), {code: 'TIMEOUT'});
     const recorder = backend.makeOpenScreenBackend({
       directory,
@@ -26,7 +28,11 @@ for (const scenario of ['normal', 'collision', 'lost stop reply', 'lost publish 
           case 'record': {
             const request = JSON.parse(args[2]);
             assert.equal(request.outputs.screenPath, capture);
-            assert.deepEqual(request.excludedWindowIds, [101]);
+            assert.deepEqual(request.excludedWindowIds, window ? [] : [101]);
+            assert.deepEqual(request.source, window ? {...target, sourceId: 'window:22:0'}
+              : {type: 'display', sourceId: 'screen:1:0', displayId: 1});
+            assert.equal(request.hideDesktopIcons, false);
+            assert.equal(request.audio.system.enabled || request.audio.microphone.enabled || request.webcam.enabled, false);
             return new Promise(resolve => { finishRecord = resolve; });
           }
           case 'status': return {stdout: '{"phase":"recording"}'};
@@ -51,13 +57,15 @@ for (const scenario of ['normal', 'collision', 'lost stop reply', 'lost publish 
         }
       },
     });
-    const handle = await recorder.start({target: {type: 'display', displayId: '1'}, fps: 30,
+    const handle = await recorder.start({target, fps: 30,
       output, showCursor: false, indicatorWindowId: 101});
     if (scenario === 'collision') {
       await assert.rejects(handle.stop(), error => error.captureEnded === true && error.message.includes(session));
       assert.equal(staged, true);
     } else {
-      assert.equal((await handle.stop()).output, output);
+      const receipt = await handle.stop();
+      assert.equal(receipt.output, output);
+      assert.deepEqual(receipt.target, target);
     }
     await handle.completion;
     assert.deepEqual(calls, ['create-session', 'record', 'status', 'stop', 'publish',

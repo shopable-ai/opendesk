@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-int ODAppShellStart(const char *iconPath, int iconTemplate, const char *tooltip, const char *primaryAction, const char *menuJSON, char **errorMessage);
+int ODAppShellStart(const char *iconPath, int iconTemplate, const char *tooltip, const char *menuJSON, char **errorMessage);
 int ODAppShellStartReopen(uint64_t generation, char **errorMessage);
 int ODAppShellRunReopen(uint64_t generation, char **errorMessage);
 void ODAppShellActivateReopen(uint64_t generation);

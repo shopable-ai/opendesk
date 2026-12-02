@@ -99,6 +99,11 @@ class BridgeTest(unittest.TestCase):
             time.sleep(0.02)
         self.fail('Bridge never reached recording')
 
+    def test_stale_window_does_not_launch_capture(self):
+        self.request['source'] = {'type': 'window', 'windowId': 4294967295, 'windowOwnerPid': 2147483647}
+        self.assert_failed(self.record(), 'TARGET_UNAVAILABLE')
+        self.assertFalse(self.output.exists())
+
     def assert_failed(self, process, message):
         out, err = process.communicate(timeout=6)
         self.assertNotEqual(process.returncode, 0)

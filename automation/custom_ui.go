@@ -685,7 +685,15 @@ func (u *CustomUIRuntime) drainEvents(runtime *goja.Runtime) {
 		// Reserved native lifecycle intent must never become a public UI event.
 		if event.Type == "appQuit" {
 			if u.appShell != nil && !u.appShell.closing.Load() {
-				if err := u.appShell.shell.RequestUserQuit("window-menu"); err != nil &&
+				source := "window-menu"
+				if event.Reason == "window-close" {
+					manifest := u.appShell.shell.Manifest()
+					if event.WindowID != manifest.Window.MainID || manifest.Window.CloseBehavior != "quit" {
+						continue // Only the declared main window can request quit by closing.
+					}
+					source = "window-close"
+				}
+				if err := u.appShell.shell.RequestUserQuit(source); err != nil &&
 					!errors.Is(err, appshell.ErrNotRunning) && !errors.Is(err, appshell.ErrTornDown) {
 					// Failing to deliver a user request must not force shutdown.
 					log.Printf("native window quit request dispatch failed: %v", err)

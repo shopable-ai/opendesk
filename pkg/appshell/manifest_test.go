@@ -451,6 +451,17 @@ func TestEnsureRecorderMenuLeavesDisabledTrayAlone(t *testing.T) {
 	}
 }
 
+func TestEnsureRecorderMenuLeavesScreenRecorderTrayAlone(t *testing.T) {
+	app, err := LoadPackage(filepath.Join("..", "..", "apps", "screen-recorder"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := EnsureRecorderMenu(app.Manifest)
+	if !manifest.Tray.Enabled || manifest.Tray.PrimaryAction != ActionOpen || len(manifest.Tray.Menu) != 0 {
+		t.Fatalf("unexpected Screen Recorder tray: %+v", manifest.Tray)
+	}
+}
+
 func TestOpenDeskProductMenuUsesPrivateCompositionWithoutManifestSubmenus(t *testing.T) {
 	localization.ConfigureDefault(localization.Options{
 		CatalogDir:     filepath.Join("..", "..", "apps", "opendesk", "locales"),

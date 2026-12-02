@@ -22,7 +22,6 @@ import (
 type darwinNativeHost struct {
 	appPackage  *Package
 	productMenu *ProductMenuPolicy
-	primaryID   string
 	reopenID    uint64
 
 	mu           sync.RWMutex
@@ -63,16 +62,7 @@ var darwinActiveHost struct {
 }
 
 func newPlatformNativeHost(appPackage *Package, policy *ProductMenuPolicy) (NativeHost, error) {
-	primaryID := appPackage.Manifest.Tray.PrimaryAction
-	if primaryID != "opendesk.open" {
-		for _, item := range appPackage.Manifest.Tray.Menu {
-			if item.Action == primaryID {
-				primaryID = item.ID
-				break
-			}
-		}
-	}
-	return &darwinNativeHost{appPackage: appPackage, productMenu: policy, primaryID: primaryID, done: make(chan struct{})}, nil
+	return &darwinNativeHost{appPackage: appPackage, productMenu: policy, done: make(chan struct{})}, nil
 }
 
 func (h *darwinNativeHost) Start(_ context.Context, handler func(string, string)) error {
@@ -124,14 +114,12 @@ func (h *darwinNativeHost) startAppKit() error {
 		iconTemplate = 1
 	}
 	tooltip := C.CString(h.appPackage.Manifest.Tray.Tooltip)
-	primary := C.CString(h.primaryID)
 	menu := C.CString(string(menuJSON))
 	defer C.free(unsafe.Pointer(icon))
 	defer C.free(unsafe.Pointer(tooltip))
-	defer C.free(unsafe.Pointer(primary))
 	defer C.free(unsafe.Pointer(menu))
 
-	if C.ODAppShellStart(icon, iconTemplate, tooltip, primary, menu, &nativeError) == 0 {
+	if C.ODAppShellStart(icon, iconTemplate, tooltip, menu, &nativeError) == 0 {
 		return darwinError("create macOS menu bar item", nativeError)
 	}
 	return nil

@@ -111,7 +111,7 @@ interface OpenDeskAppActionEvent {
 }
 ```
 
-当前 source 包括 `tray-primary`、`tray-menu`、`second-instance`、`app-activation`，以及 macOS 退出守卫的 `window-menu`。
+当前 source 包括 `tray-primary`、`tray-menu`、`second-instance`、`app-activation`，以及 `window-menu`（macOS 窗口应用菜单）和 `window-close`（App Mode 主窗口的系统关闭操作）。
 
 **返回值**
 
@@ -121,7 +121,7 @@ interface OpenDeskAppActionEvent {
 
 - Handler 按注册顺序进入当前 Execution 的事件循环；不会为一个 Tray/Menu action 创建新的 Runtime。
 - Handler 返回 Promise 时 Runtime 会观察 rejection；同步抛错或 Promise rejection 进入当前 execution 的异步错误处理。
-- 注册 `guardQuit: true` 后，从原生状态菜单退出，或在 macOS 从窗口的应用菜单、⌘Q、Dock 退出时，仅向该守卫分发 `app.quit-requested`。应用继续运行；守卫可以先确认或保存草稿，之后用 `automation.app.quit()` 明确退出。回调返回或报错本身不会退出。取消订阅移除守卫。强制退出、系统终止和进程崩溃不受守卫承诺保护。
+- 注册 `guardQuit: true` 后，从原生状态菜单退出、关闭采用 `closeBehavior: "quit"` 的主窗口，或在 macOS 从窗口的应用菜单、⌘Q、Dock 退出时，仅向该守卫分发 `app.quit-requested`。系统关闭主窗口时，宿主保留窗口直至应用明确退出；辅助窗口和 `hide` 不受影响。应用继续运行；守卫可以先确认或保存草稿，之后用 `automation.app.quit()` 明确退出。回调返回或报错本身不会退出。取消订阅移除守卫。强制退出、系统终止和进程崩溃不受守卫承诺保护。
 - shutdown 开始后拒绝新的 listener，尚未进入 Runtime 的待分发 action 会停止继续进入业务代码。
 - 非函数 handler、无效 options 或重复注册退出守卫抛 `INVALID_ARGUMENT`。
 - 非 App Mode execution 抛 `APP_MODE_DISABLED`。

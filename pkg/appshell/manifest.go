@@ -25,6 +25,8 @@ const (
 	ActionRecorder = "opendesk.recorder"
 	ActionQuit     = "opendesk.quit"
 
+	screenRecorderPackageID = "com.opendesk.screen-recorder"
+
 	RecorderMenuLabel        = "打开 Recorder"
 	ProductRecorderMenuLabel = "录制自动化"
 )
@@ -457,7 +459,7 @@ func (m Manifest) StatusOnlyMenuItem(itemID string) bool {
 }
 
 func EnsureRecorderMenu(manifest Manifest) Manifest {
-	if !manifest.Tray.Enabled || manifest.ID == OpenDeskAssistantPackageID {
+	if !manifest.Tray.Enabled || manifest.ID == OpenDeskAssistantPackageID || manifest.ID == screenRecorderPackageID {
 		return manifest
 	}
 	for _, item := range manifest.Tray.Menu {
