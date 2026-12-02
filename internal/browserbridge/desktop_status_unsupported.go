@@ -13,7 +13,7 @@ func (DesktopConnection) Projects(context.Context) ([]DesktopProject, error) {
 }
 
 func (DesktopConnection) Workspaces(context.Context) ([]DesktopWorkspace, error) {
-	return errPlatform
+	return nil, errPlatform
 }
 
 func (DesktopConnection) RevokeProject(context.Context, DesktopProject) error { return errPlatform }
