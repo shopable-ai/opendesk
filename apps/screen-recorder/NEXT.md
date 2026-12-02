@@ -13,6 +13,46 @@
 - 现有 native-app.mjs 是 HTML/CSS 工具栏，尚未改为 FloatingWindow；原生录屏和 UI 真机未验收。64,573 bytes 仅是 87e3b18c2 快照的增量源码 ZIP STORE，不包括引擎、宿主和媒体。
 - 上一轮已审计 OpenScreen v2.4.0 的 Swift / C++ native helper、MIT 根许可证、构建和 stdin 控制协议，不重新做市场搜索或复制 Electron UI。固定上游：https://github.com/getopenscreen/openscreen ，tag v2.4.0，commit eb36b98b205b0b28e69935570f72267fd05b689c（GitHub tag ref 已核实）。正式使用时核查 tag/commit、子模块及具体依赖许可证；不得把源码可编译路径说成实际构建通过。
 
+## 首次执行：安装、编译、直接使用（先做这件事）
+
+**用什么：** OpenScreen v2.4.0 的独立原生录屏 Helper，不是完整 Electron 应用，也不是自研录屏框架。macOS 使用 Swift + Apple ScreenCaptureKit + AVAssetWriter（H.264/MP4）；Windows 使用 C++20 + WGC/DXGI + Media Foundation。当前仅完成上游源码核查，尚未实机编译运行。
+
+**macOS 最短路径：** macOS 13+，准备 Git、完整 Xcode 和满足源码要求的当前 SDK/Swift 工具链；ScreenCaptureKit/AVFoundation 已随 Apple SDK 提供，不单独安装第三方框架，不运行 npm install。先执行 sw_vers、uname -m、xcodebuild -version、swift --version、xcrun --sdk macosx --show-sdk-version；工具或权限缺失时按实际原因安装/引导授权，不擅自 sudo 或接受系统许可。
+
+从 OpenDesk 仓库根目录执行以下候选命令；若 checkout 已存在，核对其 commit 并复用，不覆盖文件：
+
+```bash
+mkdir -p .runtime/screen-recorder
+git clone --branch v2.4.0 --single-branch https://github.com/getopenscreen/openscreen.git .runtime/screen-recorder/openscreen
+git -C .runtime/screen-recorder/openscreen rev-parse HEAD
+```
+
+确认输出为 eb36b98b205b0b28e69935570f72267fd05b689c，再执行：
+
+```bash
+PKG="$PWD/.runtime/screen-recorder/openscreen/electron/native/screencapturekit"
+swift build --package-path "$PKG" -c release --product openscreen-screencapturekit-helper
+HELPER="$(swift build --package-path "$PKG" -c release --show-bin-path)/openscreen-screencapturekit-helper"
+"$HELPER" --screen-access-status
+```
+
+这是根据固定源码中 Package.swift 的 executable product 和 ScreenCaptureRecorder.swift 的真实 flag 写出的待真机验证命令，不代表构建已经成功。权限探测输出 event=screen-access/granted；不足时由用户在实际 macOS 执行身份下授权并重启探测。
+
+**第一次实际调用：** helper 只接收一个 JSON argv；从 ScreenCaptureRecorder.swift 的 RecordingRequest 构建配置，包括 source.type=display、source.sourceId、实际 UInt32 displayId、video.fps/width/height/hideSystemCursor、audio.system.enabled、audio.microphone.enabled/gain、webcam.enabled/width/height/fps、cursor.mode、outputs.screenPath。sourceId/cursor.mode 等取实际上游调用契约，勿猜测；可通过 swift -e 'import CoreGraphics; print(CGMainDisplayID())' 发现当前主屏 ID，但仍须确认目标授权。第一次只录屏、禁用所有音源/摄像头，使用专用非敏感画面与新建唯一输出路径（上游会尝试删除已有目标文件）。
+
+编写并真正执行一个最小 Python subprocess.Popen 或等价测试驱动，直接以参数数组启动 helper，stdin/stdout/stderr 使用 pipe，持续消费输出并保留 stdin。收到 recording-started 后录制约10秒，再发送 stop 加换行并 flush；等待 recording-stopped 且路径匹配、无 error/writer-failed、进程退出、MP4 实际解码及首尾播放通过。禁止一启动就关闭 stdin：Mac helper 的 EOF 路径不等价于显式 stop/finalize。仅有 exit 0 也不能证明成片成功。Python/FFmpeg 仅用于开发验收，非最终运行依赖。把最小驱动与复现命令放入本应用目录；先解决这一个真实 Demo，才进入下面的 Gate 2–4。
+
+**Windows 准备：** Visual Studio Build Tools（Desktop development with C++、Windows SDK）、CMake >=3.20、Ninja，固定 checkout 同上。在对应目标架构的 MSVC Developer Command Prompt 内，优先直接 CMake 构建 wgc-capture target：
+
+```powershell
+cmake -S electron/native/wgc-capture -B build/wgc -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/wgc --target wgc-capture
+```
+
+以上从上游源码根目录执行；如实际 SDK/架构环境需要上游构建脚本，使用 node scripts/build-windows-wgc-helper.mjs（Node 仅构建时使用）。实际配置依据 src/main.cpp parseConfig；保持 stdin，等待 started，再发送 stop。无 Windows 真机记 NOT RUN，不阻塞 macOS 首次 Demo。
+
+**首次完成标准：** 取得一个独立可执行录屏 helper、真实录屏视频、正常停止和播放证据、依赖/进程树检查。没有这些证据，不继续 UI 美化或深度功能研发，不宣称引擎可用。
+
 ## Gate 1（P0）：只验证开源引擎，不先开发 UI
 
 1. 在 .runtime/screen-recorder/ 下隔离临时上游 checkout/build/test；不改原项目，不下载来源不明的二进制。使用固定提交的实际源码与原生构建入口：
