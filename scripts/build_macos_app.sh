@@ -456,6 +456,12 @@ cat > "${PLIST_PATH}" <<EOF
 </plist>
 EOF
 
+if [[ "$SCREEN_RECORDER" == true ]]; then
+  plutil -replace NSScreenCaptureUsageDescription -string 'OpenDesk Screen Recorder captures the display or window you select when you start a recording or screenshot.' "${PLIST_PATH}"
+  plutil -replace NSAudioCaptureUsageDescription -string 'OpenDesk Screen Recorder saves system audio with your video when you select a system-audio mode.' "${PLIST_PATH}"
+  plutil -insert NSMicrophoneUsageDescription -string 'OpenDesk Screen Recorder saves microphone audio with your video when you select a microphone mode.' "${PLIST_PATH}"
+fi
+
 if [[ "${MINI_APP_DEMO}" == 1 ]]; then
   plutil -replace CFBundleURLTypes -json '[{"CFBundleURLName":"com.opendesk.cli.mini-app-demo","CFBundleURLSchemes":["opendesk-mini-app-demo"]}]' "${PLIST_PATH}"
   plutil -remove CFBundleDocumentTypes "${PLIST_PATH}"

@@ -11,6 +11,10 @@ function makeOpenScreenBackend({directory, stat, run, delay, now}) {
   const helper = directory + '/openscreen-screencapturekit-helper';
   const command = (args, opts = COMMAND_OPTIONS) => run(bridge, args, opts);
   const staged = () => stat(bridge)?.type === 'file' && stat(helper)?.type === 'file';
+  let features = null;
+  async function discover() {
+    if (staged()) features = JSON.parse((await command(['audio-features'])).stdout);
+  }
   function recordingCapabilities() {
     const supported = staged();
     return {
@@ -18,6 +22,12 @@ function makeOpenScreenBackend({directory, stat, run, delay, now}) {
       reason: supported ? '' : 'OpenScreen Helper 未构建',
       targets: {display: true, region: false, window: true},
       format: FORMAT,
+      ...(features ? {
+        pause: true,
+        videoOptions: true,
+        audioModes: ['none', ...(features.system ? ['system'] : []), ...(features.microphone ? ['microphone'] : []),
+          ...(features.system && features.microphone ? ['mixed'] : [])],
+      } : {}),
     };
   }
 
@@ -35,7 +45,8 @@ function makeOpenScreenBackend({directory, stat, run, delay, now}) {
     }
   }
 
-  async function start({target, fps, output, showCursor, indicatorWindowId}) {
+  async function start({target, fps, output, showCursor, indicatorWindowId, audioMode = 'none',
+    microphoneGain = 1, microphoneId = '', maxHeight = 1080, excludedWindows = [], overlayWindowIds = []}) {
     if (!staged()) throw new Error('OPENSCREEN_HELPER_NOT_STAGED');
     let source;
     if (target.type === 'window') {
@@ -49,6 +60,16 @@ function makeOpenScreenBackend({directory, stat, run, delay, now}) {
       }
       source = {type: 'display', sourceId: 'screen:' + displayId + ':0', displayId};
     }
+    let excludedIds = [];
+    if (source.type === 'display') {
+      const current = excludedWindows.length ? await windows() : [];
+      excludedIds = excludedWindows.filter(item => current.some(candidate => candidate.windowId === item.windowId &&
+        candidate.windowOwnerPid === item.windowOwnerPid)).map(item => item.windowId);
+      if (excludedIds.length !== excludedWindows.length) throw new Error('EXCLUDED_WINDOW_UNAVAILABLE');
+      for (const id of [indicatorWindowId, ...overlayWindowIds]) {
+        if (Number.isInteger(id) && id > 0) excludedIds.push(id);
+      }
+    }
     const created = JSON.parse((await command(['create-session'])).stdout);
     const session = created.directory;
     if (typeof session !== 'string' || !session.startsWith('/')) throw new Error('INVALID_OPENSCREEN_SESSION');
@@ -56,12 +77,16 @@ function makeOpenScreenBackend({directory, stat, run, delay, now}) {
     const request = {
       schemaVersion: 1,
       source,
-      video: {fps, width: 1920, height: 1080, hideSystemCursor: !showCursor},
-      audio: {system: {enabled: false}, microphone: {enabled: false, gain: 1}},
+      video: {fps, width: Math.round(maxHeight * 16 / 9), height: maxHeight, hideSystemCursor: !showCursor},
+      audio: {
+        system: {enabled: audioMode === 'system' || audioMode === 'mixed'},
+        microphone: {enabled: audioMode === 'microphone' || audioMode === 'mixed', gain: microphoneGain,
+          ...(microphoneId ? {deviceId: microphoneId} : {})},
+      },
       webcam: {enabled: false, width: 640, height: 480, fps: 30},
       cursor: {mode: 'system'},
       outputs: {screenPath: capture},
-      excludedWindowIds: source.type === 'display' && indicatorWindowId ? [indicatorWindowId] : [],
+      excludedWindowIds: Array.from(new Set(excludedIds)),
       hideDesktopIcons: false,
     };
     const abort = new AbortController();
@@ -107,7 +132,20 @@ function makeOpenScreenBackend({directory, stat, run, delay, now}) {
     }
 
     let stopping = false;
+    async function changeTransport(verb, phase) {
+      try { await command([verb, session]); } catch (error) { throw bridgeError(error); }
+      const deadline = now() + 5500;
+      while (!settled && now() < deadline) {
+        const state = JSON.parse((await command(['status', session])).stdout);
+        if (state.phase === phase) return;
+        if (state.phase === 'failed' || state.phase === 'stopped') throw new Error(state.error || 'OPENSCREEN_TRANSPORT_ENDED');
+        await delay(100);
+      }
+      throw settled?.error || new Error('OPENSCREEN_TRANSPORT_TIMEOUT');
+    }
     return {
+      pause: () => changeTransport('pause', 'paused'),
+      resume: () => changeTransport('resume', 'recording'),
       completion: completion.then(async outcome => {
         if (!stopping && outcome.error) await cleanup();
         return outcome.error;
@@ -129,7 +167,8 @@ function makeOpenScreenBackend({directory, stat, run, delay, now}) {
         try {
           const result = JSON.parse(outcome.value.stdout);
           const stagedFile = stat(capture);
-          if (result.output !== capture || stagedFile?.type !== 'file' || stagedFile.size !== result.sizeBytes ||
+          if (result.output !== capture || (audioMode !== 'none' && result.audioTracks !== 1) ||
+              stagedFile?.type !== 'file' || stagedFile.size !== result.sizeBytes ||
               !Number.isSafeInteger(result.sizeBytes) || result.sizeBytes <= 0) {
             throw new Error('OPENSCREEN_STAGED_OUTPUT_NOT_CONFIRMED');
           }
@@ -153,7 +192,9 @@ function makeOpenScreenBackend({directory, stat, run, delay, now}) {
       },
     };
   }
-  return {recordingCapabilities, pickWindow, start};
+  const windows = async () => JSON.parse((await command(['list-windows'])).stdout);
+  return {recordingCapabilities, pickWindow, start, discover, windows,
+    microphones: async () => JSON.parse((await command(['microphones'])).stdout)};
 }
 
 module.exports = {makeOpenScreenBackend};

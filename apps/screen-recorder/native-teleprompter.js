@@ -1,0 +1,273 @@
+'use strict';
+
+const MAX_TEXT_LENGTH = 3000;
+const FONT_SIZES = {small: 24, normal: 30, large: 38};
+const SCROLL_SPEEDS = {slow: 22, normal: 34, fast: 52};
+const DURATIONS = Array.from({length: 33}, (_, index) => Math.round(5 * 1.25 ** index));
+const END_OFFSET = 80;
+const CAPTURE_POLICY = 'require-exclusion';
+let windowSequence = 0;
+
+const sharedCSS = [
+  ':root{color-scheme:dark;color:#f4f6fb;background:#111721;font:15px system-ui,sans-serif}',
+  '*{box-sizing:border-box}body{margin:0}',
+  'button,select,textarea{font:inherit;color:inherit;background:#202a39;border:1px solid #435269;border-radius:7px}',
+  'button,select{min-height:36px;padding:4px 12px}button:hover{background:#2d3b50}',
+  'button:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #9bb7ff;outline-offset:2px}',
+  '.primary{background:#b4c7ff;border-color:#b4c7ff;color:#121b30;font-weight:650}.primary:hover{background:#d0dcff}',
+].join('\n');
+
+function editorSpec(id) {
+  return {
+    id, title: '编辑提词', kind: 'normal', theme: 'dark',
+    position: {mode: 'anchor', size: {width: 720, height: 400}, horizontal: 'center', vertical: 'center', display: 'active'},
+    content: {
+      html: '<main><label for="draft">提词正文</label>' +
+        '<textarea id="draft" rows="8" maxlength="' + MAX_TEXT_LENGTH + '" placeholder="输入或粘贴提词正文"></textarea>' +
+        '<section class="settings"><label for="font">字号</label><select id="font">' +
+        '<option value="small">小</option><option value="normal" selected>中</option><option value="large">大</option></select>' +
+        '<label for="speed">滚动速度</label><select id="speed">' +
+        '<option value="slow">慢</option><option value="normal" selected>标准</option><option value="fast">快</option></select></section>' +
+        '<p class="policy">浮层可见时，只能使用支持排除该窗口的录制模式。</p>' +
+        '<p id="error" role="alert"></p><footer><button id="cancel" type="button">取消</button>' +
+        '<button id="apply" type="button" class="primary">显示提词器</button></footer></main>',
+      css: sharedCSS +
+        'main{min-height:100vh;padding:18px 22px;display:grid;gap:12px;align-content:start}' +
+        'textarea{display:block;width:100%;resize:vertical;min-height:138px;padding:10px 12px;line-height:1.5;background:#151e2b}' +
+        '.settings,footer{display:flex;gap:10px;flex-wrap:wrap;align-items:center}footer{justify-content:flex-end}' +
+        '.policy{margin:0;color:#b4c0d2}#error{margin:0;color:#ffb4b4}#error:empty{display:none}',
+    },
+  };
+}
+
+function overlaySpec(id, fontSize) {
+  return {
+    id, title: '提词器', kind: 'floating', theme: 'dark', alwaysOnTop: true, draggable: true,
+    position: {mode: 'anchor', size: {width: 720, height: 238}, horizontal: 'center', vertical: 'top', margin: 18, display: 'active'},
+    content: {
+      html: '<main><header><span data-opendesk-drag="true">提词器</span>' +
+        '<button id="restart" type="button">从头播放</button><button id="toggle" type="button">暂停</button>' +
+        '<button id="dismiss" type="button">关闭</button></header>' +
+        '<section class="reading" aria-label="提词正文"><p id="script"></p></section></main>',
+      css: sharedCSS + [
+        'main{height:100vh;display:flex;flex-direction:column}',
+        'header{display:flex;align-items:center;gap:7px;padding:8px 12px;border-bottom:1px solid #2b3748}',
+        'header span{flex:1;min-width:0;padding:8px 4px;cursor:move}',
+        '.reading{flex:1;min-height:0;overflow:hidden;padding:8px 22px 0}',
+        '#script{margin:0;min-height:' + END_OFFSET + 'px;white-space:pre-wrap;overflow-wrap:anywhere;' +
+          'font-size:' + fontSize + 'px;line-height:1.4}',
+        '#script.running{animation-name:read-script;animation-timing-function:linear;animation-fill-mode:both}',
+        '#script.paused{animation-play-state:paused}',
+        '@keyframes read-script{to{transform:translateY(calc(-100% + ' + END_OFFSET + 'px))}}',
+        ...DURATIONS.map(duration => '#script.seconds-' + duration + '{animation-duration:' + duration + 's}'),
+      ].join('\n'),
+    },
+  };
+}
+
+function failure(code, details) {
+  return Object.assign(new Error(code), {code}, details);
+}
+
+function isOnScreen(state) {
+  return state?.visible === true && state.onScreen === true;
+}
+
+function verifiedWindowId(state) {
+  const id = state?.nativeWindowId;
+  return isOnScreen(state) && Number.isInteger(id) && id > 0 && id <= 0xffffffff ? id : null;
+}
+
+function durationClass(height, speed) {
+  if (!Number.isFinite(height) || height <= 0) throw failure('TELEPROMPTER_LAYOUT_UNAVAILABLE');
+  const seconds = Math.max(0, height - END_OFFSET) / speed;
+  return 'seconds-' + (DURATIONS.find(duration => duration >= seconds) ?? DURATIONS[DURATIONS.length - 1]);
+}
+
+// Keep the overlay window alive for the entire capture using its reported ID.
+// The capture owner must honor captureBlocked and exclude a visible nativeWindowId.
+function createNativeTeleprompter({
+  onChange,
+  onError = error => console.error('TELEPROMPTER_ERROR=' + (error?.code || error?.message || String(error))),
+  uiApi = ui,
+  platform = System.getPlatformInfo().os,
+} = {}) {
+  const windows = {editor: null, overlay: null};
+  let saved = {text: '', font: 'normal', speed: 'normal'};
+  let pending = null;
+  let closing = null;
+
+  function getState() {
+    const {editor, overlay} = windows;
+    const transitioning = Boolean(pending || closing);
+    return {
+      editorOpen: Boolean(editor), visible: overlay?.visible === true, paused: overlay?.paused === true,
+      nativeWindowId: overlay?.nativeWindowId ?? null, capturePolicy: CAPTURE_POLICY, transitioning,
+      captureBlocked: Boolean(transitioning || editor || (overlay && !overlay.ready)),
+    };
+  }
+
+  function emit() {
+    if (typeof onChange !== 'function') return;
+    try { Promise.resolve(onChange(getState())).catch(onError); }
+    catch (error) { onError(error); }
+  }
+
+  function change(action) {
+    if (closing || pending) return Promise.reject(failure('TELEPROMPTER_BUSY'));
+    pending = Promise.resolve().then(action).finally(() => {
+      pending = null;
+      emit();
+    });
+    const operation = pending;
+    emit();
+    return operation;
+  }
+
+  function release(record) {
+    if (windows[record.kind] !== record) return;
+    windows[record.kind] = null;
+    for (const unsubscribe of record.subscriptions) unsubscribe();
+    emit();
+  }
+
+  async function closeWindow(record) {
+    if (!record || windows[record.kind] !== record) return;
+    const state = await record.window.close();
+    if (windows[record.kind] === record && state?.status !== 'closed') {
+      throw failure('TELEPROMPTER_CLOSE_UNCONFIRMED');
+    }
+    release(record);
+  }
+
+  async function discardAfterFailure(record, error) {
+    try { await closeWindow(record); }
+    catch (cleanupError) { throw failure('TELEPROMPTER_CLEANUP_FAILED', {cause: error, cleanupError}); }
+    throw error;
+  }
+
+  async function ownWindow(kind, spec) {
+    const window = await uiApi.createWindow(spec);
+    const record = {kind, window, subscriptions: []};
+    windows[kind] = record;
+    try {
+      record.subscriptions.push(window.on('close', () => release(record)));
+      return record;
+    } catch (error) {
+      return discardAfterFailure(record, error);
+    }
+  }
+
+  function button(record, id, action) {
+    record.subscriptions.push(record.window.control(id).on('click', () => {
+      if (windows[record.kind] !== record || pending || closing) return;
+      return change(action).catch(onError);
+    }));
+  }
+
+  function checkCurrent(record) {
+    if (closing || windows[record.kind] !== record) throw failure('TELEPROMPTER_WINDOW_CLOSED');
+  }
+
+  async function setPaused(record, paused) {
+    if (!record || record.paused === paused) return;
+    checkCurrent(record);
+    const classes = ['running', record.duration];
+    if (paused) classes.push('paused');
+    await record.window.control('script').update({classes});
+    record.paused = paused;
+    await record.window.control('toggle').update({text: paused ? '继续' : '暂停'});
+  }
+
+  async function restart(record) {
+    await record.window.control('script').update({classes: []});
+    record.paused = true;
+    await setPaused(record, false);
+  }
+
+  async function applyEditor(editor) {
+    const [draft, font, speed] = await Promise.all(['draft', 'font', 'speed'].map(id => editor.window.control(id).getState()));
+    const text = draft?.value;
+    if (typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT_LENGTH) {
+      await editor.window.control('error').update({text: '请输入 1–3000 字的提词正文。'});
+      return;
+    }
+    if (!Object.prototype.hasOwnProperty.call(FONT_SIZES, font?.value) ||
+        !Object.prototype.hasOwnProperty.call(SCROLL_SPEEDS, speed?.value)) {
+      throw failure('INVALID_TELEPROMPTER_SETTINGS');
+    }
+    await editor.window.control('error').update({text: ''});
+    checkCurrent(editor);
+    await closeWindow(windows.overlay);
+    checkCurrent(editor);
+    const overlay = await ownWindow('overlay', overlaySpec('teleprompterOverlay' + (++windowSequence), FONT_SIZES[font.value]));
+    try {
+      checkCurrent(editor);
+      await overlay.window.control('script').update({text});
+      button(overlay, 'toggle', () => setPaused(overlay, !overlay.paused));
+      button(overlay, 'restart', () => restart(overlay));
+      button(overlay, 'dismiss', () => closeWindow(overlay));
+      checkCurrent(overlay);
+      const state = await overlay.window.show();
+      overlay.visible = isOnScreen(state);
+      overlay.nativeWindowId = verifiedWindowId(state);
+      if (!overlay.nativeWindowId) throw failure('TELEPROMPTER_NATIVE_WINDOW_ID_UNAVAILABLE');
+      checkCurrent(editor);
+      const script = await overlay.window.control('script').getState();
+      overlay.duration = durationClass(script?.localBounds?.height, SCROLL_SPEEDS[speed.value]);
+      overlay.paused = true;
+      await setPaused(overlay, false);
+      checkCurrent(editor);
+      await closeWindow(editor);
+      checkCurrent(overlay);
+      overlay.ready = true;
+      saved = {text, font: font.value, speed: speed.value};
+    } catch (error) {
+      return discardAfterFailure(overlay, error);
+    }
+  }
+
+  function openEditor() {
+    return change(async () => {
+      if (windows.editor) return;
+      const caps = uiApi.getCapabilities();
+      if (platform !== 'darwin' || caps?.enabled !== true || caps.available !== true || caps.window?.nativeIdentity !== true) {
+        throw failure('NATIVE_TELEPROMPTER_UNAVAILABLE');
+      }
+      const editor = await ownWindow('editor', editorSpec('teleprompterEditor' + (++windowSequence)));
+      try {
+        checkCurrent(editor);
+        await Promise.all([editor.window.control('draft').update({value: saved.text}),
+          editor.window.control('font').update({value: saved.font}), editor.window.control('speed').update({value: saved.speed})]);
+        button(editor, 'apply', () => applyEditor(editor));
+        button(editor, 'cancel', () => closeWindow(editor));
+        checkCurrent(editor);
+        if (!isOnScreen(await editor.window.show())) throw failure('TELEPROMPTER_EDITOR_NOT_VISIBLE');
+        checkCurrent(editor);
+      } catch (error) {
+        return discardAfterFailure(editor, error);
+      }
+    });
+  }
+
+  function close() {
+    if (closing) return closing;
+    const activeChange = pending;
+    closing = Promise.resolve().then(async () => {
+      if (activeChange) await activeChange.catch(() => {});
+      const result = await Promise.allSettled([closeWindow(windows.editor), closeWindow(windows.overlay)]);
+      const errors = result.filter(item => item.status === 'rejected').map(item => item.reason);
+      if (errors.length) throw failure('TELEPROMPTER_CLEANUP_FAILED', {cause: errors[0], errors});
+    }).finally(() => {
+      closing = null;
+      emit();
+    });
+    emit();
+    return closing;
+  }
+
+  return {getState, openEditor, pause: () => change(() => setPaused(windows.overlay, true)),
+    resume: () => change(() => setPaused(windows.overlay, false)), close};
+}
+
+module.exports = {createNativeTeleprompter};

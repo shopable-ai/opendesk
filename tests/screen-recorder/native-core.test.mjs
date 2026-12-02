@@ -18,7 +18,7 @@ function fixture(options={}) {
     selectRegion:async()=>{calls.push('select');if(options.cancel)throw Object.assign(new Error('CANCELED'),{code:'CANCELED'});return{displayId:'d-1',displayIndex:1,x:-100,y:20,width:400,height:300};},
     selectWindow:async indicator=>{check(indicator===8);return options.windowSelection;},
     start:async o=>{calls.push('start');if(options.startGate)await options.startGate; if(options.startFailure)throw new Error('NATIVE_START_FAILED');
-      return {completion:options.completion,output:options.badHandleOutput?'/other.mov':o.output,stop:options.syncStopFailure?()=>{throw new Error('SYNC_STOP_FAILURE');}:async()=>{stopCount++;calls.push('stop');if(options.stopGate)await options.stopGate;if(options.stopFailure)throw new Error('TIMEOUT');const path=options.badHandleOutput?'/other.mov':o.output;stats.set(path,{type:'file',size:options.badSize?999:1000});return {id:'native-1',output:path,container:'video/quicktime',codec:'H.264',fps:30,durationMs:1000,sizeBytes:1000,pixelWidth:800,pixelHeight:600,target:options.badReceiptTarget?{...o.target,displayId:'wrong'}:o.target,finalized:!options.invalidReceipt};}};},
+      return {...(options.transport ? {pause: async () => calls.push('engine-pause'), resume: async () => calls.push('engine-resume')} : {}),completion:options.completion,output:options.badHandleOutput?'/other.mov':o.output,stop:options.syncStopFailure?()=>{throw new Error('SYNC_STOP_FAILURE');}:async()=>{stopCount++;calls.push('stop');if(options.stopGate)await options.stopGate;if(options.stopFailure)throw new Error('TIMEOUT');const path=options.badHandleOutput?'/other.mov':o.output;stats.set(path,{type:'file',size:options.badSize?999:1000});return {id:'native-1',output:path,container:'video/quicktime',codec:'H.264',fps:30,durationMs:1000,sizeBytes:1000,pixelWidth:800,pixelHeight:600,target:options.badReceiptTarget?{...o.target,displayId:'wrong'}:o.target,finalized:!options.invalidReceipt};}};},
     setTimeout:options.noTimer?undefined:(callback, ms)=>{if(options.timerFailure)throw new Error('TIMER_UNAVAILABLE');const id=++timerId;timers.set(id,{callback,ms});return id;},
     clearTimeout:id=>timers.delete(id),
     onAutoStop:event=>autoEvents.push(event),
@@ -162,4 +162,29 @@ test('failure to arm a requested timer immediately falls back to normal stop', a
   await Promise.resolve();
   check(f.timers.size === 0 && f.counts().stopCount === 1 && f.recorder.result().finalized);
   check(f.autoEvents.length === 1 && f.autoEvents[0].result.finalized && f.autoEvents[0].error.message === 'TIMER_UNAVAILABLE');
+});
+
+
+test('pause awaits the engine and counts only active recording toward auto-stop', async () => {
+  const f = fixture({transport: true});
+  await f.recorder.start({confirmed: true, target: f.target, autoStopSeconds: 10});
+  f.advance(3000);
+  await f.recorder.pause();
+  check(f.calls.at(-1) === 'engine-pause');
+  check(f.recorder.status().phase === 'paused' && f.timers.size === 0);
+  f.advance(12000);
+  check(f.recorder.status().elapsedMs === 3000);
+  await f.recorder.resume();
+  check(f.calls.at(-1) === 'engine-resume' && [...f.timers.values()][0].ms === 7000);
+  f.advance(7000);
+  await f.fireTimer();
+  check(f.counts().stopCount === 1 && f.autoEvents[0].result.finalized);
+});
+
+test('paused recordings finalize through the ordinary quit path', async () => {
+  const f = fixture({transport: true});
+  await f.recorder.start({confirmed: true, target: f.target});
+  await f.recorder.pause();
+  const [a, b] = await Promise.all([f.recorder.shutdown(), f.recorder.stop()]);
+  check(a.output === b.output && f.counts().stopCount === 1 && f.counts().releaseCount === 1);
 });

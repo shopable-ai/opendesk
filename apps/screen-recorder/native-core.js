@@ -6,6 +6,7 @@ function validateAutoStopSeconds(value) {
 }
 
 const NATIVE_FORMAT={extension:'.mov',container:'video/quicktime',engine:'opendesk-native'};
+const AUDIO_MODES = Object.freeze(['none', 'system', 'microphone', 'mixed']);
 
 function normalizeTarget(target) {
   if (!target || typeof target !== 'object' || Array.isArray(target)) throw new Error('INVALID_TARGET');
@@ -36,16 +37,31 @@ function normalizeTarget(target) {
 
 function validateStart(input) {
   if(!input||typeof input!=='object'||Array.isArray(input))throw new Error('INVALID_INPUT');
-  if(Object.keys(input).some(k=>!['confirmed','target','showCursor','autoStopSeconds'].includes(k)))throw new Error('UNKNOWN_INPUT_FIELD');
+  if(Object.keys(input).some(k=>!['confirmed','target','showCursor','autoStopSeconds','audioMode','microphoneGain','microphoneId','fps','maxHeight','filePrefix','excludedWindows','overlayWindowIds'].includes(k)))throw new Error('UNKNOWN_INPUT_FIELD');
   if(input.confirmed!==true)throw new Error('EXPLICIT_RECORDING_CONSENT_REQUIRED');
   if(input.showCursor!==undefined&&typeof input.showCursor!=='boolean')throw new Error('INVALID_CURSOR_OPTION');
-  return {target:normalizeTarget(input.target),showCursor:input.showCursor!==false,
+  const {audioMode = 'none', microphoneGain = 1, microphoneId = '', fps = 30, maxHeight = 1080, filePrefix = 'recording'} = input;
+  if (!AUDIO_MODES.includes(audioMode) || !Number.isFinite(microphoneGain) || microphoneGain < 0 || microphoneGain > 2 ||
+      typeof microphoneId !== 'string' || microphoneId.length > 256) {
+    throw new Error('INVALID_AUDIO_OPTION');
+  }
+  if (![24, 30, 60].includes(fps) || ![720, 1080, 2160].includes(maxHeight)) throw new Error('INVALID_VIDEO_OPTION');
+  if (typeof filePrefix !== 'string' || !/^[A-Za-z0-9_\u3400-\u9fff-]{1,40}$/.test(filePrefix)) throw new Error('INVALID_FILE_PREFIX');
+  const {excludedWindows = [], overlayWindowIds = []} = input;
+  if (!Array.isArray(excludedWindows) || excludedWindows.length > 40 || !Array.isArray(overlayWindowIds) ||
+      overlayWindowIds.length > 16 || overlayWindowIds.some(id => !Number.isInteger(id) || id < 1 || id > 0xffffffff)) {
+    throw new Error('INVALID_EXCLUDED_WINDOWS');
+  }
+  const exclusions = excludedWindows.map(item => normalizeTarget({...item, type: 'window'}));
+  return {target:normalizeTarget(input.target),showCursor:input.showCursor!==false, audioMode, microphoneGain, microphoneId, fps, maxHeight, filePrefix,
+    excludedWindows: exclusions, overlayWindowIds: overlayWindowIds.slice(),
     autoStopSeconds:validateAutoStopSeconds(input.autoStopSeconds === undefined ? 0 : input.autoStopSeconds)};
 }
 
 function makeNativeRecorder(deps) {
   let phase='idle', error=null, receipt=null, target=null, started=0, handle=null, lease=null;
   let starting=null, stopping=null, blocked=false, expectedOutput=null, expectedFormat=NATIVE_FORMAT;
+  let transport = null, elapsed = 0, maximumMs = 0, expectedFps = 30;
   let autoStopTimer = null;
   function clearAutoStop() {
     if (autoStopTimer === null) return;
@@ -60,12 +76,24 @@ function makeNativeRecorder(deps) {
       error => deps.onAutoStop?.({result: null, error}),
     );
   }
-  const busy=()=>['selecting','starting','recording','stopping'].includes(phase);
+  function elapsedMs() {
+    return elapsed + (phase === 'recording' ? Math.max(0, deps.now() - started) : 0);
+  }
+  function scheduleAutoStop(activeHandle) {
+    if (!maximumMs || phase !== 'recording') return;
+    try {
+      autoStopTimer = deps.setTimeout(() => finishAutomatically(activeHandle), Math.max(0, maximumMs - elapsedMs()));
+    } catch (error) {
+      // If the limit cannot be armed, leave the normal finalizer in charge.
+      void finishAutomatically(activeHandle, error);
+    }
+  }
+  const busy=()=>['selecting','starting','recording','paused','stopping'].includes(phase);
   const fail=e=>{phase=e?.code==='CANCELED'||e?.message==='CANCELED'?'canceled':'failed';error=String(e?.code||e?.message||e);};
   const copy=v=>v===null?null:JSON.parse(JSON.stringify(v));
   const caps=()=>deps.capabilities();
   const displays=()=>deps.displays();
-  const status=()=>({phase,busy:busy()||blocked,blocked,error,target:copy(target),elapsedMs:phase==='recording'||phase==='stopping'?Math.max(0,deps.now()-started):receipt?.durationMs||0});
+  const status=()=>({phase,busy:busy()||blocked,blocked,error,target:copy(target),elapsedMs:busy()?elapsedMs():receipt?.durationMs||0});
   const result=()=>copy(receipt);
   const checkIdle=()=>{if(blocked)throw new Error('SESSION_REQUIRES_TEARDOWN');if(busy())throw new Error('RECORDING_BUSY');};
   function checkCapability(kind) {
@@ -116,41 +144,41 @@ function makeNativeRecorder(deps) {
     const opts=validateStart(input);
     if (opts.autoStopSeconds > 0 && (!deps.setTimeout || !deps.clearTimeout)) throw new Error('AUTO_STOP_UNAVAILABLE');
     phase='starting';error=null;receipt=null;target=opts.target;started=0;expectedOutput=null;
+    elapsed = 0;
+    maximumMs = opts.autoStopSeconds * 1000;
     starting=Promise.resolve().then(async()=>{
       try{
         const c=checkCapability('recording');
         if(c.recording.targets?.[target.type]!==true)throw new Error('UNSUPPORTED_TARGET');
+        if (opts.audioMode !== 'none' && !c.recording.audioModes?.includes(opts.audioMode)) throw new Error('AUDIO_MODE_UNSUPPORTED');
+        if ((opts.fps !== 30 || opts.maxHeight !== 1080) && !c.recording.videoOptions) throw new Error('VIDEO_OPTIONS_UNSUPPORTED');
         await deps.checkPermission();
         if (target.type !== 'window') checkTarget(target);
         lease=deps.acquire();
         expectedFormat=c.recording.format || NATIVE_FORMAT;
-        const output=deps.newOutput(expectedFormat.extension);
+        expectedFps = opts.fps;
+        const output=deps.newOutput(expectedFormat.extension, opts.filePrefix);
         if(typeof output!=='string'||!output.startsWith('/')||!output.endsWith(expectedFormat.extension)||deps.stat(output))throw new Error('INVALID_OR_EXISTING_OUTPUT');
         expectedOutput=output;
         const indicator=await deps.visible();
         if(indicator!==true&&indicator?.visible!==true)throw new Error('VISIBLE_RECORDING_INDICATOR_REQUIRED');
         const indicatorWindowId=Number.isInteger(indicator?.nativeWindowId)?indicator.nativeWindowId:null;
-        handle=await deps.start({target:copy(target),fps:30,output,showCursor:opts.showCursor,indicatorWindowId});
+        handle=await deps.start({target:copy(target),fps:expectedFps,output,showCursor:opts.showCursor,indicatorWindowId,
+          ...(c.recording.audioModes ? {audioMode: opts.audioMode, microphoneGain: opts.microphoneGain, microphoneId: opts.microphoneId} : {}),
+          ...(c.recording.videoOptions ? {maxHeight: opts.maxHeight} : {}),
+          ...(opts.excludedWindows.length ? {excludedWindows: opts.excludedWindows} : {}),
+          ...(opts.overlayWindowIds.length ? {overlayWindowIds: opts.overlayWindowIds} : {})});
         if(!handle||typeof handle.stop!=='function'){blocked=true;throw new Error('INVALID_NATIVE_HANDLE');}
         started=deps.now();phase='recording';
         const activeHandle=handle;
         if(activeHandle.completion) void activeHandle.completion.then(err=>{
-          if(handle!==activeHandle||phase!=='recording')return;
+          if(handle!==activeHandle||(phase!=='recording'&&phase!=='paused'))return;
           clearAutoStop();
           handle=null;
           fail(err||new Error('RECORDER_EXITED_WITHOUT_STOP'));
           try{release();}catch(e){fail(e);}
         });
-        if (opts.autoStopSeconds > 0) {
-          // Use the host elapsed-time timer, not Date.now() or toolbar repaint polling.
-          // A capture startup delay is never deducted from the requested duration.
-          try {
-            autoStopTimer = deps.setTimeout(() => finishAutomatically(activeHandle), opts.autoStopSeconds * 1000);
-          } catch (e) {
-            // Do not leave a capture running if its requested safety limit could not be armed.
-            void finishAutomatically(activeHandle, e);
-          }
-        }
+        scheduleAutoStop(activeHandle);
         return status();
       }catch(e){
         fail(e);
@@ -160,6 +188,27 @@ function makeNativeRecorder(deps) {
     });
     return starting;
   }
+  function setPaused(paused) {
+    const action = paused ? 'pause' : 'resume';
+    const from = paused ? 'recording' : 'paused';
+    if (phase !== from || transport) return Promise.reject(new Error('INVALID_RECORDING_TRANSPORT_STATE'));
+    const activeHandle = handle;
+    if (typeof activeHandle?.[action] !== 'function') return Promise.reject(new Error('PAUSE_UNSUPPORTED'));
+    transport = Promise.resolve().then(() => activeHandle[action]()).then(() => {
+      if (phase !== from || handle !== activeHandle) return;
+      if (paused) {
+        elapsed = elapsedMs();
+        clearAutoStop();
+        phase = 'paused';
+      } else {
+        started = deps.now();
+        phase = 'recording';
+        scheduleAutoStop(activeHandle);
+      }
+    }).finally(() => { transport = null; });
+    return transport;
+  }
+
   function stop() {
     if(stopping)return stopping;
     if(phase === 'starting' && starting)return starting.then(()=>stop());
@@ -168,15 +217,17 @@ function makeNativeRecorder(deps) {
       if(receipt)return Promise.resolve(result());
       return Promise.reject(new Error('NO_ACTIVE_RECORDING'));
     }
+    elapsed = elapsedMs();
     phase='stopping';
     clearAutoStop();
     stopping=Promise.resolve().then(async()=>{
       let nativeStopped=false;
       try {
+        if (transport) await transport.catch(() => {});
         const expected=expectedOutput;
         const r=await handle.stop();
         nativeStopped=true;handle=null;
-        if(!r||r.finalized!==true||r.output!==expected||typeof r.id!=='string'||!r.id||r.container!==expectedFormat.container||r.codec!=='H.264'||r.fps!==30||
+        if(!r||r.finalized!==true||r.output!==expected||typeof r.id!=='string'||!r.id||r.container!==expectedFormat.container||r.codec!=='H.264'||r.fps!==expectedFps||
           !Number.isFinite(r.durationMs)||r.durationMs<=0||!Number.isSafeInteger(r.sizeBytes)||r.sizeBytes<=0||
           !Number.isSafeInteger(r.pixelWidth)||r.pixelWidth<=0||!Number.isSafeInteger(r.pixelHeight)||r.pixelHeight<=0)
           throw new Error('INVALID_FINALIZATION_RECEIPT');
@@ -206,7 +257,8 @@ function makeNativeRecorder(deps) {
     if(handle||blocked)return stop();
     return result();
   }
-  return {capabilities:caps,displays,selectRegion,selectWindow,start,status,stop,result,shutdown};
+  return {capabilities:caps,displays,selectRegion,selectWindow,start,status,stop,result,shutdown,
+    pause: () => setPaused(true), resume: () => setPaused(false)};
 }
 
-module.exports = {makeNativeRecorder, normalizeTarget, validateStart};
+module.exports = {makeNativeRecorder, normalizeTarget, validateStart, AUDIO_MODES};

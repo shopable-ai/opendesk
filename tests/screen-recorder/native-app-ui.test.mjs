@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -8,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 const entry = new URL('../../apps/screen-recorder/native-app.js', import.meta.url);
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const runEntry = new AsyncFunction('FloatingWindow', 'File', 'Execution', 'automation',
-  'recorderRuntime', 'Dialog', 'page', 'console', 'setInterval', 'clearInterval', 'System',
+  'recorderRuntime', 'Dialog', 'page', 'console', 'setInterval', 'clearInterval', 'System', 'ui',
   readFileSync(entry, 'utf8') + '\n//# sourceURL=' + entry.href);
 
 const primary = {id: 'display-1', index: 1, isPrimary: true};
@@ -20,7 +21,8 @@ const receipt = {output: outputRoot + '/recording-session.mp4', durationMs: 65_0
 
 async function launch({permission = true, displays = [primary], confirm = () => false,
   regionAvailable = true, selectRegion = () => selectedRegion, selectWindow = () => selectedWindow,
-  openPath, platform = 'darwin', keepControlsVisible = false, prompt = () => null, storedProfile, loadProfileError, saveProfile = () => {}} = {}) {
+  openPath, platform = 'darwin', keepControlsVisible = false, prompt = () => null, storedProfile, loadProfileError, saveProfile = () => {},
+  trustedWindowApi} = {}) {
   const buttons = new Map();
   const labels = new Map();
   const actions = new Map();
@@ -144,7 +146,7 @@ async function launch({permission = true, displays = [primary], confirm = () => 
     const id = Symbol('interval');
     intervals.set(id, callback);
     return id;
-  }, id => intervals.delete(id), {getPlatformInfo: () => ({os: platform})});
+  }, id => intervals.delete(id), {getPlatformInfo: () => ({os: platform})}, trustedWindowApi);
 
   const dispatch = id => actions.get(id)();
   return Object.assign(fixture, {
@@ -168,6 +170,52 @@ async function launch({permission = true, displays = [primary], confirm = () => 
     stopPending,
   });
 }
+
+test('trusted macOS console keeps the App Mode main window through real recorder state transitions', async () => {
+  const mainBounds = {x: 200, y: 400, width: 860, height: 274};
+  let bounds = mainBounds;
+  let visible = false;
+  const messages = [];
+  const floating = [];
+  let dispatch;
+  const app = await launch({storedProfile: {version: 2, countdown: 0}, trustedWindowApi: {
+    async createTrustedWindow(spec) {
+      assert.equal(spec.id, 'screenRecorder');
+      const bytes = readFileSync(new URL(spec.content.file, entry));
+      assert.equal(spec.content.sha256, createHash('sha256').update(bytes).digest('hex'));
+      const state = () => ({nativeWindowId: 75, visible, bounds});
+      return {
+        async show() { visible = true; return state(); },
+        async getState() { return state(); },
+        on(event, handler) { if (event === 'message') dispatch = handler; },
+        async postMessage(message) { messages.push(message); },
+        async setBounds(next) { bounds = next; },
+        async setAlwaysOnTop(enabled) { floating.push(enabled); },
+      };
+    },
+  }});
+  const press = () => dispatch({value: {type: 'action', action: 'start'}});
+  assert.equal(messages.at(-1).live, null);
+  const starting = press();
+  await flushActions();
+  assert.deepEqual(bounds, {x: 429.5, y: 588, width: 401, height: 86});
+  assert.equal(visible, true);
+  assert.equal(messages.at(-1).live.canStop, false);
+  app.startPending.resolve();
+  await starting;
+  assert.equal(messages.at(-1).live.phase, 'recording');
+  assert.equal(messages.at(-1).live.canStop, true);
+  const stopping = press();
+  await flushActions();
+  assert.equal(messages.at(-1).live.phase, 'stopping');
+  assert.equal(messages.at(-1).live.canStop, false);
+  app.stopPending.resolve(receipt);
+  await stopping;
+  assert.deepEqual(bounds, mainBounds);
+  assert.deepEqual(floating, [true, false]);
+  assert.equal(messages.at(-1).live, null);
+  assert.equal(messages.at(-1).result, receipt.output);
+});
 
 async function beginRecording(ui) {
   const start = ui.click('record');
@@ -349,7 +397,7 @@ test('opens settings while permission stays denied and enables recording after a
   await ui.click('settings');
   assert.equal(ui.calls.permissionChecks, 4);
   assert.equal(ui.calls.settings.length, 1);
-  assert.equal(ui.label('status').text, '准备就绪 · 无音频');
+  assert.equal(ui.label('status').text, '准备就绪');
   assert.equal(ui.button('record').disabled, false);
 });
 

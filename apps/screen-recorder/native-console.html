@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>录屏控制台</title>
+<style>
+:root{color-scheme:dark;font:14px -apple-system,BlinkMacSystemFont,sans-serif;color:#f1f1f2;background:#242629;--line:#41444c;--secondary:#bdc1c9;--on:#9ce4cf}
+*{box-sizing:border-box}body{margin:0}[hidden]{display:none!important}
+button,select,input{font:inherit;color:inherit}button{border:1px solid transparent;border-radius:6px;background:transparent;min-height:36px;padding:6px 10px;cursor:pointer}button:hover:not(:disabled){background:#41444d}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--on);outline-offset:-2px}
+svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+header,footer,.inline{display:flex;align-items:center;gap:8px}header,footer{justify-content:space-between;background:#292b2f}header{min-height:52px;padding:8px 15px;border-bottom:1px solid var(--line)}footer{padding:7px 12px;border-top:1px solid var(--line);flex-wrap:wrap}header button{width:36px;display:grid;place-items:center;padding:0}footer button,.actions button{display:flex;align-items:center;gap:6px;font-size:12px}footer svg{width:16px;height:16px}
+.brand{font-weight:700;display:flex;align-items:center;gap:9px}.mark{width:10px;height:10px;border-radius:50%;background:#ed4655}.ready{color:var(--secondary);font-size:12px}
+.body{display:grid;grid-template-columns:minmax(0,1fr) 170px;align-items:center;gap:14px;padding:14px 18px 12px}.sources{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.tool{height:100px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:8px 4px;min-width:0;background:transparent}.tool svg{width:31px;height:31px}.tool strong{font-weight:600;font-size:13px}.tool small{font-size:11px;color:var(--secondary);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tool .on{color:var(--on)}
+.transport{border-left:1px solid var(--line);min-height:112px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px}.record{height:84px;width:84px;border-radius:50%;border:4px solid #69353b;background:#b92738;color:white;box-shadow:0 0 0 3px #343437;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:2px;font-weight:700;font-size:15px}.record:hover:not(:disabled){background:#ce3042}.hint{color:var(--secondary);font-size:11px;text-align:center}
+.advanced{border-top:1px solid var(--line);padding:12px 15px 14px;background:#2b2d31}.advanced h2{font-size:13px;margin:0 0 8px}.grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px}.grid button{min-height:64px;display:grid;place-content:center;justify-items:center;gap:6px;padding:4px;font-size:12px;background:#303239;border-color:#494b54}.grid button:hover:not(:disabled){background:#42454d}.quick-settings{display:flex;align-items:center;gap:16px;margin-top:12px;flex-wrap:wrap}.quick-settings label{display:flex;align-items:center;gap:6px}.quick-settings select{background:#202226;border:1px solid #51535c;border-radius:6px;padding:4px 6px}
+.feedback{margin:0;padding:8px 12px;min-height:34px;border-top:1px solid var(--line);font-size:12px;color:var(--secondary)}.feedback[data-tone=error]{color:#ffb4bc}.feedback[data-tone=warning]{color:#f1c272}.feedback[data-tone=success]{color:var(--on)}.result{padding:10px 12px;border-top:1px solid var(--line);flex-wrap:wrap}.result strong{margin-inline-end:auto;color:var(--on)}
+#audio-menu{position:fixed;z-index:1;width:224px;max-width:calc(100vw - 16px);overflow:auto;overscroll-behavior:contain;padding:5px;background:#292b30;border:1px solid #51535c;border-radius:9px;box-shadow:0 9px 26px #0008}#audio-menu button{display:flex;align-items:center;gap:9px;width:100%;min-height:34px;padding:7px 9px;text-align:left;font-size:13px;line-height:1.35;background:transparent}#audio-menu button:hover,#audio-menu button:focus-visible{background:#42464e}#audio-menu button[aria-pressed=true]{background:#383b42}#audio-menu button[aria-disabled=true]{color:var(--secondary);cursor:not-allowed}.check{width:16px;text-align:center;color:var(--on);font-weight:700;flex:none}.unavailable{font-size:11px;color:#ffbec4;margin-left:auto}.divider{height:1px;background:var(--line);margin:4px 5px}
+dialog{color:inherit;width:min(470px,calc(100% - 24px));max-height:calc(100% - 24px);padding:12px;border:1px solid #51535c;border-radius:10px;background:#27292e}dialog::backdrop{background:#101217a6}dialog h2{font-size:16px;margin:0}.dialog-head,.dialog-actions{display:flex;align-items:center;gap:8px;padding-block:0 8px;border-bottom:1px solid var(--line)}.dialog-head{justify-content:space-between}.dialog-actions{padding:8px 0 0;border-bottom:0;justify-content:flex-end;border-top:1px solid var(--line)}.dialog-actions button{min-width:72px}.dialog-body{display:grid;gap:8px;margin:8px 0}.dialog-note{margin:0;color:var(--secondary);font-size:12px}.dialog-error{margin:0;color:#ffbec4;font-size:12px}.dialog-error:empty{display:none}.source-list{display:grid;gap:4px;max-height:220px;overflow:auto}.source-list button{min-height:42px;text-align:left;border:1px solid var(--line);overflow-wrap:anywhere}.dialog-body button[aria-pressed=true],.primary{background:#29423d;color:var(--on)}.dialog-body input[type=search],.dialog-body input[type=number]{padding:7px 8px;border:1px solid #51535c;border-radius:6px;background:#202226}.source-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}.source-tabs button{padding:4px}.short-form{width:min(360px,calc(100% - 24px))}.field{display:flex;justify-content:space-between;align-items:center;min-height:42px;gap:8px}.field input[type=number]{width:100px}.presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}.presets button{padding:4px;border:1px solid var(--line)}
+@media(max-width:600px){.body{grid-template-columns:minmax(0,1fr) 86px;gap:4px;padding:10px 8px}.sources{grid-template-columns:repeat(2,minmax(0,1fr))}.tool{height:79px;gap:4px}.tool svg{width:25px;height:25px}.record{width:68px;height:68px;font-size:13px}.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:360px){.body{grid-template-columns:1fr}.transport{border-left:0;border-top:1px solid var(--line);padding-top:8px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.actions{gap:4px}}
+.live{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;min-height:54px;background:#292b2f}
+.live button{display:flex;justify-content:center;align-items:center;gap:6px;min-width:78px;background:#363a41;border-color:#51555f;padding:6px 8px;white-space:nowrap}
+.live button.primary{background:#b92738;border-color:#69353b;color:white}
+.live button svg{width:16px;height:16px}.live #live-shot{min-width:36px;width:36px;padding:6px}
+.live-dot{width:10px;height:10px;border-radius:50%;background:#fa5058;flex:none}.live[data-phase=paused] .live-dot{background:#e9ae66}
+.live-clock{min-width:90px;font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}.live-state{font-size:12px;color:var(--secondary);white-space:nowrap}
+.live-time{flex:1;display:flex;align-items:center;gap:6px;min-width:0}.live-remaining{font-size:11px;color:var(--secondary);white-space:nowrap}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#audio-menu button[data-keyboard-focus]{outline:2px solid var(--on);outline-offset:-2px}
+@media(max-width:390px){.live{gap:5px;padding-inline:6px}.live button{min-width:56px;padding-inline:5px}.live-clock{min-width:56px}.live-remaining{font-size:10px}}
+</style>
+</head>
+<body>
+<main id="console" aria-label="录屏控制台">
+  <header><div class="brand"><span class="mark" aria-hidden="true"></span>OpenDesk 录屏</div><div class="inline"><span id="ready" class="ready">待命</span><button id="preferences" data-action="preferences" data-icon="gear" aria-label="录制设置"></button></div></header>
+  <div class="body">
+    <div class="sources">
+      <button class="tool" id="source" data-action="source" data-icon="screen" aria-haspopup="dialog"><strong id="source-mode">全屏 ⌄</strong><small id="source-description">未选来源</small></button>
+      <button class="tool" id="region" data-action="region" data-icon="region"><strong>选择区域</strong><small id="region-description">未选择</small></button>
+      <button class="tool" id="audio" data-icon="audio" aria-label="声音" aria-expanded="false" aria-controls="audio-menu" aria-describedby="audio-description"><strong>声音 ⌄</strong><small id="audio-description">关闭</small></button>
+      <button class="tool" id="camera" data-action="camera" data-icon="camera" aria-label="摄像头" aria-haspopup="dialog" aria-describedby="camera-description"><strong>摄像头</strong><small id="camera-description">关闭</small></button>
+    </div>
+    <div class="transport"><button id="start" class="record" data-action="start" data-icon="record" aria-label="开始录制" disabled>开始</button><span id="countdown" class="hint"></span></div>
+  </div>
+  <footer><button id="auto" data-action="auto"><span data-icon="timer"></span><span id="auto-label">自动停止：关</span></button><div class="inline actions"><button data-action="screenshot" data-icon="shot">截图</button><button id="expand" data-icon="tools" aria-expanded="false" aria-controls="advanced"><span id="expand-text">更多工具</span></button><button id="library" data-action="library" data-icon="library">视频列表</button></div></footer>
+  <section id="advanced" class="advanced" hidden><h2>工具箱</h2><div class="grid" id="tools"></div>
+    <div class="quick-settings"><label>帧率 <select id="fps"><option value="30">30</option><option value="60">60</option></select> FPS</label><label>画质 <select id="quality"><option value="720">标准</option><option value="1080">高清</option><option value="2160">超高清</option></select></label></div>
+  </section>
+  <section id="result" class="result inline" hidden><strong id="result-text"></strong><button data-action="video">打开视频</button><button data-action="folder">打开目录</button><button data-action="library">视频列表</button><button id="dismiss">关闭提示</button></section>
+  <div id="feedback-row" class="feedback inline" hidden><span id="feedback" role="status" aria-live="polite"></span><button id="permission" data-action="permission" hidden>录制权限</button></div>
+  <div id="audio-menu" role="group" aria-label="录制声音" hidden></div>
+</main>
+<section id="live" class="live" aria-label="录制控制栏" hidden>
+  <span class="live-dot" aria-hidden="true"></span>
+  <div class="live-time"><span id="live-state" class="sr-only" role="status"></span><span id="live-clock" class="live-clock" aria-label="录制时长"></span><span id="live-remaining" class="live-remaining"></span></div>
+  <button id="live-shot" data-action="liveScreenshot" data-icon="shot" aria-label="截图"></button>
+  <button id="live-pause" data-action="pause" data-icon="pause" aria-label="暂停录制"><span>暂停</span></button>
+  <button id="live-stop" class="primary" data-action="start" data-icon="stop" aria-label="停止并保存录屏"><span>停止</span></button>
+</section>
+<dialog id="source-dialog" aria-labelledby="source-title">
+  <div class="dialog-head"><h2 id="source-title">录制来源</h2><button data-close="source-dialog" aria-label="关闭录制来源">×</button></div>
+  <div class="dialog-body">
+    <div class="source-tabs" aria-label="来源类型"><button data-source="display">全屏</button><button data-source="window">窗口</button><button data-source="region">自定义区域</button></div>
+    <input id="source-search" type="search" aria-label="搜索窗口" placeholder="搜索窗口" hidden>
+    <div id="source-list" class="source-list" aria-label="可用来源"></div>
+    <p id="source-note" class="dialog-note"></p>
+    <p id="source-error" class="dialog-error" role="alert"></p>
+  </div>
+  <div class="dialog-actions"><button data-close="source-dialog">取消</button><button id="source-apply" class="primary">确认来源</button></div>
+</dialog>
+<dialog id="auto-dialog" class="short-form" aria-labelledby="auto-title">
+  <div class="dialog-head"><h2 id="auto-title">自动停止</h2><button data-close="auto-dialog" aria-label="关闭自动停止">×</button></div>
+  <div class="dialog-body">
+    <label class="field">启用自动停止<input id="auto-enabled" type="checkbox"></label>
+    <label class="field">时长（秒）<input id="auto-seconds" type="number" min="1" max="86400" step="1"></label>
+    <div class="presets"><button data-seconds="10">10 秒</button><button data-seconds="30">30 秒</button><button data-seconds="60">1 分钟</button><button data-seconds="300">5 分钟</button></div>
+    <p class="dialog-note">录制开始后计时，暂停期间不计时。</p><p id="auto-error" class="dialog-error" role="alert"></p>
+  </div>
+  <div class="dialog-actions"><button data-close="auto-dialog">取消</button><button id="auto-apply" class="primary">应用</button></div>
+</dialog>
+<dialog id="schedule-dialog" aria-labelledby="schedule-title">
+  <div class="dialog-head"><h2 id="schedule-title">定时录制</h2><button data-close="schedule-dialog" aria-label="关闭定时录制">×</button></div>
+  <div class="dialog-body"><button disabled>＋ 新建任务</button><p class="dialog-note" role="status">当前版本不支持定时录制。</p><p class="dialog-note">暂无定时录制任务</p></div>
+  <div class="dialog-actions"><button data-close="schedule-dialog">取消</button><button disabled>保存计划</button></div>
+</dialog>
+<script>
+'use strict';
+const bridge = window.OpenDeskApp;
+const $ = id => document.getElementById(id);
+const icons = {
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M10 3h4l.6 2.7 2 .9 2.4-1.4 2 3.4-2 1.8v2.3l2 1.8-2 3.4-2.4-1.4-2 .9L14 21h-4l-.6-2.7-2-.9L5 18.8l-2-3.4 2-1.8v-2.3L3 9.5l2-3.4 2.4 1.4 2-.9z"/>',
+  screen: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/>',
+  region: '<path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6m6-3h6m-3-3v6"/>',
+  audio: '<path d="M4 9h4l4-4v14l-4-4H4zM16 9a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/>',
+  camera: '<rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/>',
+  record: '<circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/>',
+  pause: '<path d="M9 5v14m6-14v14" stroke-width="3"/>',
+  play: '<path d="m8 5 12 7-12 7z"/>',
+  stop: '<rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" stroke="none"/>',
+  timer: '<circle cx="12" cy="13" r="8"/><path d="M9 2h6m-3 0v3m0 4v5l3 1"/>',
+  shot: '<rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="3"/><path d="M8 6l2-2h4l2 2"/>',
+  tools: '<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/>',
+  library: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 8 6 4-6 4z"/>',
+  spotlight: '<circle cx="12" cy="12" r="5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2m0-14-2 2M7 17l-2 2"/>',
+  drawing: '<path d="m4 16-1 5 5-1L20 8l-4-4zM14 6l4 4"/>',
+  exclude: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="m4 20 16-16"/>',
+  watermark: '<path d="M12 3c3 5 7 9 7 13a7 7 0 0 1-14 0c0-4 4-8 7-13z"/>',
+  prompt: '<path d="M4 4h16v16H4zm3 5h10M7 13h10m-10 4h6"/>',
+  keys: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M5 10h1m3 0h1m3 0h1m3 0h1M7 14h10"/>'
+};
+const svg = name => '<svg viewBox="0 0 24 24" aria-hidden="true">' + icons[name] + '</svg>';
+for (const el of document.querySelectorAll('[data-icon]')) el.insertAdjacentHTML('afterbegin', svg(el.dataset.icon));
+for (const [action, label, icon] of [
+  ['screenshot','截图','shot'], ['spotlight','聚光灯','spotlight'], ['drawing','屏幕涂鸦','drawing'], ['exclude','排除窗口','exclude'],
+  ['watermark','水印','watermark'], ['prompt','提词器','prompt'], ['keys','按键显示','keys'], ['schedule','定时录制','timer']
+]) {
+  const button = document.createElement('button');
+  button.dataset.action = action;
+  button.innerHTML = svg(icon);
+  button.append(label);
+  $('tools').append(button);
+}
+const send = (action, value) => bridge.postMessage({type:'action', action, value:value ?? null});
+let state;
+let dismissedResult;
+let lastFocus;
+let userResized = false;
+const menu = $('audio-menu');
+const audio = $('audio');
+let menuIndex = -1;
+const sourceDialog = $('source-dialog');
+const autoDialog = $('auto-dialog');
+const scheduleDialog = $('schedule-dialog');
+let sourceData, sourceMode, sourceValue;
+function updateSources() {
+  const search = $('source-search');
+  search.hidden = sourceMode !== 'window';
+  $('source-note').hidden = sourceMode !== 'region';
+  $('source-note').textContent = sourceMode === 'region' ? '区域录制使用系统录制，保存为 MOV。' : '';
+  for (const tab of sourceDialog.querySelectorAll('[data-source]')) tab.setAttribute('aria-pressed', String(tab.dataset.source === sourceMode));
+  const list = $('source-list');
+  list.replaceChildren();
+  const filter = search.value.trim().toLocaleLowerCase();
+  const items = sourceMode === 'region' ? [] : sourceData[sourceMode].filter(item =>
+    sourceMode !== 'window' || item.label.toLocaleLowerCase().includes(filter));
+  for (const item of items) {
+    const row = document.createElement('button');
+    row.textContent = item.label;
+    row.setAttribute('aria-pressed', String(sourceValue === item.id));
+    row.onclick = () => {
+      sourceValue = item.id;
+      for (const button of list.querySelectorAll('button')) button.setAttribute('aria-pressed', String(button === row));
+      $('source-apply').disabled = false;
+    };
+    list.append(row);
+  }
+  $('source-error').textContent = sourceMode === 'window' && !items.length ? sourceData.windowError || '没有匹配的录制窗口' : '';
+  $('source-apply').disabled = sourceMode === 'region' ? !sourceData.region : !items.some(item => sourceValue === item.id);
+}
+for (const tab of sourceDialog.querySelectorAll('[data-source]')) tab.onclick = () => {
+  sourceMode = tab.dataset.source;
+  sourceValue = sourceMode === sourceData.mode ? sourceData.selected : null;
+  updateSources();
+};
+$('source-search').oninput = updateSources;
+$('source-apply').onclick = () => {
+  sourceDialog.close();
+  send('sourceApply', {mode:sourceMode, id:sourceValue});
+};
+function updateAuto() { $('auto-seconds').disabled = !$('auto-enabled').checked; }
+$('auto-enabled').onchange = updateAuto;
+for (const button of autoDialog.querySelectorAll('[data-seconds]')) button.onclick = () => {
+  $('auto-enabled').checked = true;
+  $('auto-seconds').value = button.dataset.seconds;
+  $('auto-error').textContent = '';
+  updateAuto();
+};
+$('auto-apply').onclick = () => {
+  const seconds = $('auto-enabled').checked ? $('auto-seconds').valueAsNumber : 0;
+  if (!Number.isInteger(seconds) || seconds < 0 || seconds > 86400 || ($('auto-enabled').checked && !seconds)) {
+    $('auto-error').textContent = '请输入 1–86400 的整数秒。';
+    $('auto-seconds').focus();
+    return;
+  }
+  send('autoApply', seconds);
+};
+for (const button of document.querySelectorAll('[data-close]')) button.onclick = () => $(button.dataset.close).close();
+for (const dialog of [sourceDialog, autoDialog, scheduleDialog]) dialog.onclose = () => { updateHeight(); lastFocus?.focus({preventScroll:true}); };
+function positionMenu() {
+  if (menu.hidden) return;
+  const anchor = audio.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(anchor.left, innerWidth - menu.offsetWidth - 8)) + 'px';
+  const above = anchor.top - 14;
+  const below = innerHeight - anchor.bottom - 14;
+  const up = below < menu.scrollHeight && above > below;
+  menu.style.maxHeight = Math.max(42, up ? above : below) + 'px';
+  menu.style.top = (up ? anchor.top - menu.offsetHeight - 6 : anchor.bottom + 6) + 'px';
+}
+function closeMenu(focus = true) {
+  if (menu.hidden) return;
+  menu.hidden = true;
+  menuIndex = -1;
+  audio.setAttribute('aria-expanded', 'false');
+  if (focus) audio.focus();
+  updateHeight();
+}
+function focusMenuItem(index, keyboard) {
+  const items = [...menu.querySelectorAll('button')];
+  menuIndex = index;
+  for (const [position, item] of items.entries()) {
+    item.tabIndex = position === index ? 0 : -1;
+    item.toggleAttribute('data-keyboard-focus', keyboard && position === index);
+  }
+  items[index].focus({preventScroll:true});
+  items[index].scrollIntoView({block:'nearest'});
+}
+function openMenu(keyboard = false) {
+  if (!state || audio.disabled) return;
+  menu.replaceChildren();
+  for (const [mode, label] of [['mixed','系统声音和麦克风'], ['system','系统声音'], ['microphone','麦克风'], ['none','不录制声音']]) {
+    const item = document.createElement('button');
+    item.setAttribute('aria-label', label);
+    item.setAttribute('aria-pressed', String(mode === state.audioMode));
+    const enabled = mode === 'none' || state.audioModes.includes(mode);
+    item.setAttribute('aria-disabled', String(!enabled));
+    const marker = document.createElement('span');
+    marker.className = 'check';
+    marker.setAttribute('aria-hidden', 'true');
+    marker.textContent = mode === state.audioMode ? '✓' : '';
+    item.append(marker, label);
+    if (!enabled) {
+      const unavailable = document.createElement('span');
+      unavailable.className = 'unavailable';
+      unavailable.textContent = '不可用';
+      item.append(unavailable);
+    }
+    item.tabIndex = -1;
+    item.onclick = () => { if (enabled) { closeMenu(); send('audioMode', mode); } };
+    menu.append(item);
+  }
+  const divider = document.createElement('div');
+  divider.setAttribute('role', 'separator');
+  divider.className = 'divider';
+  const settings = document.createElement('button');
+  settings.setAttribute('aria-label', '声音设置…');
+  settings.tabIndex = -1;
+  settings.innerHTML = svg('gear') + '声音设置…';
+  settings.onclick = () => { closeMenu(); lastFocus = audio; send('soundSettings'); };
+  menu.append(divider, settings);
+  menu.hidden = false;
+  audio.setAttribute('aria-expanded', 'true');
+  const initial = [...menu.querySelectorAll('button')].findIndex(item => item.getAttribute('aria-pressed') === 'true');
+  const index = Math.max(0, initial);
+  focusMenuItem(index, keyboard);
+  requestAnimationFrame(positionMenu);
+  updateHeight();
+}
+function updateHeight() {
+  if (!$('live').hidden) return;
+  const content = $('console').getBoundingClientRect().height;
+  const minimum = sourceDialog.open ? 465 : autoDialog.open || scheduleDialog.open ? 365 : !menu.hidden && !userResized ? 395 : 0;
+  const height = Math.max(content, minimum);
+  send('height', Math.ceil(height));
+}
+document.addEventListener('keydown', event => {
+  if (menu.hidden) return;
+  const items = [...menu.querySelectorAll('button')];
+  let next;
+  if (event.key === 'ArrowDown') next = (menuIndex + 1) % items.length;
+  else if (event.key === 'ArrowUp') next = (menuIndex + items.length - 1) % items.length;
+  else if (event.key === 'Home') next = 0;
+  else if (event.key === 'End') next = items.length - 1;
+  else if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    items[menuIndex]?.click();
+    return;
+  }
+  else if (event.key === 'Escape') { event.preventDefault(); closeMenu(); return; }
+  else if (event.key === 'Tab') { closeMenu(); return; }
+  else return;
+  event.preventDefault();
+  focusMenuItem(next, true);
+});
+audio.onclick = () => menu.hidden ? openMenu() : closeMenu();
+audio.onkeydown = event => {
+  if (menu.hidden && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+    event.preventDefault();
+    event.stopPropagation();
+    openMenu(true);
+  }
+};
+document.addEventListener('pointerdown', event => { if (!menu.contains(event.target) && !audio.contains(event.target)) closeMenu(false); });
+window.addEventListener('blur', () => closeMenu(false));
+window.addEventListener('resize', () => { userResized = innerWidth < 600; positionMenu(); updateHeight(); });
+new ResizeObserver(updateHeight).observe($('console'));
+$('expand').onclick = () => {
+  const expanded = $('advanced').hidden;
+  $('advanced').hidden = !expanded;
+  $('expand').setAttribute('aria-expanded', String(expanded));
+  $('expand-text').textContent = expanded ? '收起工具' : '更多工具';
+};
+$('dismiss').onclick = () => { dismissedResult = state.result; $('result').hidden = true; };
+$('fps').onchange = event => send('fps', event.target.value);
+$('quality').onchange = event => send('quality', event.target.value);
+document.addEventListener('click', event => {
+  const button = event.target.closest('button[data-action]');
+  if (!button) return;
+  lastFocus = button;
+  if (button.dataset.action === 'schedule') {
+    scheduleDialog.showModal();
+    updateHeight();
+    return;
+  }
+  send(button.dataset.action);
+});
+function renderLive(live) {
+  const bar = $('live');
+  const wasVisible = !bar.hidden;
+  bar.hidden = !live;
+  $('console').hidden = !!live;
+  if (!live) {
+    if (wasVisible) requestAnimationFrame(() => $('start').focus({preventScroll:true}));
+    return;
+  }
+  const saving = live.phase === 'stopping';
+  const showStatus = saving || live.phase === 'starting' || live.phase === 'failed';
+  const paused = live.phase === 'paused';
+  bar.dataset.phase = live.phase;
+  $('live-state').textContent = live.counting ? '倒计时' : paused ? '已暂停' : live.text;
+  $('live-state').className = showStatus ? 'live-state' : 'sr-only';
+  $('live-clock').textContent = live.time || '';
+  $('live-clock').hidden = showStatus;
+  $('live-remaining').textContent = live.remaining || '';
+  $('live-shot').disabled = !live.canScreenshot;
+  const pause = $('live-pause');
+  pause.disabled = !live.canPause;
+  pause.setAttribute('aria-label', paused ? '继续录制' : '暂停录制');
+  if (pause.dataset.icon !== (paused ? 'play' : 'pause')) {
+    pause.dataset.icon = paused ? 'play' : 'pause';
+    pause.innerHTML = svg(pause.dataset.icon) + '<span>' + (paused ? '继续' : '暂停') + '</span>';
+  }
+  const stop = $('live-stop');
+  stop.disabled = !live.canStop;
+  stop.setAttribute('aria-label', live.counting ? '取消录制倒计时' : '停止并保存录屏');
+  stop.querySelector('span').textContent = live.counting ? '取消' : '停止';
+  if (!wasVisible && live.canStop) requestAnimationFrame(() => stop.focus({preventScroll:true}));
+}
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && state?.live?.counting) {
+    event.preventDefault();
+    send('start');
+  }
+});
+bridge.onMessage(message => {
+  if (message.type === 'saving') { renderLive({phase:'stopping',text:'正在保存…'}); return; }
+  if (message.type === 'focus') { lastFocus?.focus({preventScroll:true}); return; }
+  if (message.type === 'source') {
+    sourceData = message;
+    sourceMode = message.mode;
+    sourceValue = message.selected;
+    $('source-search').value = '';
+    updateSources();
+    sourceDialog.showModal();
+    updateHeight();
+    return;
+  }
+  if (message.type === 'auto') {
+    $('auto-enabled').checked = message.seconds > 0;
+    $('auto-seconds').value = message.seconds || 10;
+    $('auto-error').textContent = '';
+    updateAuto();
+    autoDialog.showModal();
+    updateHeight();
+    return;
+  }
+  if (message.type === 'autoResult') {
+    if (message.ok) autoDialog.close();
+    else $('auto-error').textContent = '无法保存自动停止设置。';
+    return;
+  }
+  if (message.type !== 'state') return;
+  state = message;
+  renderLive(state.live);
+  $('source-mode').textContent = state.sourceMode + ' ⌄';
+  $('source-description').textContent = state.sourceDescription;
+  $('region-description').textContent = state.region || '未选择';
+  $('audio-description').textContent = ({mixed:'系统 + 麦克风',system:'仅系统声音',microphone:'仅麦克风',none:'关闭'})[state.audioMode];
+  $('audio-description').classList.toggle('on', state.audioMode !== 'none');
+  $('ready').textContent = state.status.tone === 'error' ? '不可用' : '待命';
+  $('feedback').textContent = state.status.text;
+  $('feedback-row').dataset.tone = state.status.tone;
+  $('feedback-row').hidden = state.status.tone === 'secondary' && state.status.text === '准备就绪';
+  $('permission').hidden = state.permissionOK;
+  $('auto-label').textContent = '自动停止：' + (state.autoStop ? state.autoStop + ' 秒' : '关');
+  $('countdown').textContent = state.countdown ? state.countdown + ' 秒准备' : '';
+  $('start').disabled = !state.canStart;
+  $('region').disabled = !state.canSelectRegion;
+  audio.disabled = !state.canEdit;
+  if (!state.canEdit) closeMenu(false);
+  $('fps').disabled = $('quality').disabled = !state.videoOptions;
+  $('fps').value = state.fps;
+  $('quality').value = state.quality;
+  $('result').hidden = !state.result || state.result === dismissedResult;
+  $('result-text').textContent = state.result ? '已保存 · ' + state.duration : '';
+  for (const button of document.querySelectorAll('[data-action]')) {
+    if (!button.closest('#live') && !['start','region','library','video','folder'].includes(button.dataset.action)) button.disabled = !state.canEdit;
+  }
+  updateHeight();
+});
+</script>
+</body>
+</html>

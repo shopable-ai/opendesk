@@ -19,11 +19,12 @@ struct Publication: Codable {
 }
 
 struct SessionState: Codable {
-    enum Phase: String, Codable { case pending, recording, stopped, failed }
+    enum Phase: String, Codable { case pending, recording, paused, stopped, failed }
     var phase: Phase = .pending
     var error: String?
     var claimed = false
     var stopRequested = false
+    var requestedPaused: Bool?
     var publication: Publication?
 }
 
@@ -277,10 +278,28 @@ final class Session {
 
     func shouldStop() throws -> Bool { try locked { try readState().stopRequested } }
 
+    func control() throws -> (stop: Bool, paused: Bool?) {
+        try locked {
+            let state = try readState()
+            return (state.stopRequested, state.requestedPaused)
+        }
+    }
+
+    func requestPaused(_ paused: Bool) throws {
+        try locked {
+            var state = try readState()
+            guard (state.phase == .recording || state.phase == .paused), !state.stopRequested else {
+                throw BridgeError("Recording transport is unavailable.")
+            }
+            state.requestedPaused = paused
+            try writeState(state)
+        }
+    }
+
     func requestStop() throws {
         try locked {
             var state = try readState()
-            if state.phase == .pending || state.phase == .recording {
+            if state.phase == .pending || state.phase == .recording || state.phase == .paused {
                 state.stopRequested = true
                 try writeState(state)
             }
@@ -290,7 +309,7 @@ final class Session {
     func status() throws -> SessionStatus {
         try locked {
             var state = try readState()
-            if state.claimed && (state.phase == .pending || state.phase == .recording), try takeLease() {
+            if state.claimed && (state.phase == .pending || state.phase == .recording || state.phase == .paused), try takeLease() {
                 defer { _ = flock(fd, LOCK_UN) }
                 state.phase = .failed
                 state.error = "Recording bridge exited before finalizing the session."

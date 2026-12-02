@@ -83,6 +83,8 @@ struct Helper {
         var capture: CaptureSummary?
         var stopped = false
         var stopSent = false
+        var paused = false
+        var sentPause: Bool?
         var deadline: TimeInterval? = now() + 20
         var abortDeadline: TimeInterval?
         var nextStatusRead = now()
@@ -96,10 +98,16 @@ struct Helper {
             }
             guard capture != nil, !stopSent, time >= nextStatusRead || abortDeadline != nil else { return }
             nextStatusRead = time + 0.10
-            if try abortDeadline != nil || session.shouldStop() {
+            let control = try session.control()
+            if abortDeadline != nil || control.stop {
                 try input.write(contentsOf: Data("stop\n".utf8))
                 stopSent = true
                 deadline = abortDeadline ?? (time + 20)
+            } else if sentPause == nil, let requested = control.paused, requested != paused {
+                let command = requested ? "pause\n" : "resume\n"
+                try input.write(contentsOf: Data(command.utf8))
+                sentPause = requested
+                deadline = time + 4
             }
         }, event: { event, kind in
             if kind == "error" || kind == "writer-failed" { throw helperError(event) }
@@ -112,6 +120,15 @@ struct Helper {
                 capture = CaptureSummary(width: width, height: height)
                 deadline = nil
                 try session.update(.recording)
+            case "recording-paused", "recording-resumed":
+                let acknowledged = kind == "recording-paused"
+                guard sentPause == acknowledged, !stopped else {
+                    throw BridgeError("Unexpected OpenScreen transport response.")
+                }
+                paused = acknowledged
+                sentPause = nil
+                if !stopSent { deadline = nil }
+                try session.update(paused ? .paused : .recording)
             case "recording-stopped":
                 guard capture != nil, stopSent, !stopped, event["screenPath"] as? String == session.output,
                       let drops = integer(event["droppedVideoFrames"]), drops >= 0 else {

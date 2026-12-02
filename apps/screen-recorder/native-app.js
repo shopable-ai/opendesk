@@ -1,6 +1,6 @@
 'use strict';
 
-// App Mode loads a plain script. Resolve only these three package-owned modules.
+// App Mode loads a plain script. Resolve only explicitly supplied package modules.
 function loadRecordingModule(name, dependencies = {}) {
   const module = {exports: {}};
   const require = specifier => {
@@ -11,7 +11,7 @@ function loadRecordingModule(name, dependencies = {}) {
   eval(File.read(path) + '\n//# sourceURL=' + path);
   return module.exports;
 }
-const {createNativeRecorder, openLocalRecordingPath, createRecordingProfileStore} = loadRecordingModule('native-runtime.js', {
+const {createNativeRecorder, openLocalRecordingPath, createRecordingProfileStore, PROFILE_OPTIONS} = loadRecordingModule('native-runtime.js', {
   './native-core.js': loadRecordingModule('native-core.js'),
   './openscreen-runtime.js': loadRecordingModule('openscreen-runtime.js'),
 });
@@ -20,13 +20,17 @@ const TITLE = 'OpenDesk Screen Recorder';
 const shell = automation.app.getCapabilities();
 if (!shell.enabled || !shell.available) throw new Error('APP_MODE_UNAVAILABLE');
 const macOS = System.getPlatformInfo().os === 'darwin';
+const presentation = macOS && typeof ui !== 'undefined' && typeof ui.createTrustedWindow === 'function';
 const placement = {mode: 'anchor', horizontal: 'center', vertical: 'bottom', margin: 16, display: 'active'};
 const toolbar = new FloatingWindow({
-  id: 'screenRecorder', title: TITLE, theme: 'dark', alwaysOnTop: true, draggable: true,
+  id: presentation ? 'recorderTransport' : 'screenRecorder', title: TITLE, theme: 'dark', alwaysOnTop: true, draggable: true,
   keyboardNavigation: macOS,
-  toolbar: {maxColumns: 3, maxRows: 1}, position: placement,
+  toolbar: {maxColumns: 4, maxRows: 1}, position: placement,
 });
-const recorder = createNativeRecorder(() => !closed && toolbar.getState(), {
+const recorder = createNativeRecorder(() => {
+  if (presentation) return consoleWindow?.getState();
+  return !closed && toolbar.getState();
+}, {
   onAutoStop({result, error}) {
     if (error) {
       console.log('SCREEN_RECORDER_AUTO_STOP_ERROR=' + errorMessage(error));
@@ -43,7 +47,11 @@ let feedback = null;
 let closed = false, quitting = false, operation = null, timer = null, ticking = false;
 let windowPicker = null;
 let controls, controlsVisible = false, controlsExpanded = true, startingCapture = false, transportHeight;
+let countdownEnd = 0, cancelCountdown, auxiliary = null, advancedExpanded = false, toolsPanel;
+let excludedWindows = [], suppressSetup = false, folderInvalid = false, teleprompter, openLibraryWindow, libraryWindow;
 let renderTail = Promise.resolve();
+let consoleWindow, consoleVisible = false, transportVisible = false;
+let consoleStateKey, consoleContentHeight, consoleReadyBounds;
 const rendered = new Map();
 const textIcon = text => ({text});
 
@@ -85,6 +93,7 @@ async function refreshPermissions() {
 function statusLabel(state, native, available) {
   switch (state.phase) {
   case 'recording': return {text: '● 录制中 · ' + clock(state.elapsedMs), tone: 'warning'};
+  case 'paused': return {text: '已暂停 · ' + clock(state.elapsedMs), tone: 'warning'};
   case 'starting': return {text: '正在启动录制…', tone: 'warning'};
   case 'stopping': return {text: '正在保存…', tone: 'warning'};
     case 'selecting': return {text: windowPicker ? '选择录制窗口' : '拖动选区 · Esc 取消', tone: 'primary'};
@@ -93,11 +102,12 @@ function statusLabel(state, native, available) {
   if (shell.guardQuit !== true) return {text: '请更新 OpenDesk 宿主', tone: 'error'};
   if (!available) return {text: '录制不可用 · 检查引擎', tone: 'error'};
   if (!permissionOK) return {text: '请开启屏幕录制权限', tone: 'warning'};
+  if (folderInvalid) return {text: '保存目录不可用，请重选', tone: 'error'};
   if (feedback) return feedback;
   if (!selected) return {text: '没有可用的录制来源', tone: 'warning'};
   if (state.phase === 'failed') return {text: '录制已中断，可重试', tone: 'error'};
   if (state.phase === 'saved') return {text: '已保存 · ' + clock(state.elapsedMs), tone: 'success'};
-  return {text: native ? '系统录制 · 试用' : '准备就绪 · 无音频', tone: 'secondary'};
+  return {text: native ? '系统录制 · 试用' : '准备就绪', tone: 'secondary'};
 }
 
 function render() {
@@ -107,14 +117,16 @@ function render() {
     const {showCursor, autoStopSeconds} = profile;
     const native = capabilities?.engine === 'opendesk-native';
     const available = capabilities?.recording.supported === true;
-    const ready = shell.guardQuit === true && available && permissionOK;
-    const capturing = state.phase === 'recording';
+    const ready = shell.guardQuit === true && available && permissionOK && !folderInvalid;
+    const capturing = state.phase === 'recording' || state.phase === 'paused';
     const canEdit = !operation && !state.busy;
     const starting = (startingCapture && !state.busy) || state.phase === 'starting';
     const compact = startingCapture || state.busy;
-    const showControls = controlsExpanded && !compact;
+    const showControls = !presentation && controlsExpanded && !compact && !suppressSetup;
     if (showControls && !controls && transportHeight !== undefined) controls = createControls();
     const panel = controls;
+    if (compact && auxiliary) await closeAuxiliary();
+    if (toolsPanel && !showControls && (await toolsPanel.getState()).visible) await toolsPanel.hide();
     if (panel && !showControls && controlsVisible) {
       await panel.hide();
       if ((await panel.getState()).visible) throw new Error('RECORDING_CONTROLS_STILL_VISIBLE');
@@ -125,9 +137,13 @@ function render() {
       : selected ? '屏幕 ' + selected.displayIndex : '未选来源';
     const result = canEdit && recorder.result();
     const buttons = {
-      record: {label: capturing ? '停止并保存录屏' : '开始录制屏幕', icon: textIcon(capturing ? '停止' : '录制'),
-        active: capturing || (ready && canEdit && !!selected), busy: starting || state.phase === 'stopping',
-        disabled: Boolean(operation || state.blocked || (!capturing && (!ready || !canEdit || !selected)))},
+      record: {label: countdownEnd ? '取消录制倒计时' : capturing ? '停止并保存录屏' : '开始录制屏幕',
+        icon: countdownEnd ? textIcon('取消') : capturing ? (presentation ? 'stop.fill' : textIcon('停止')) : 'video.circle.fill',
+        active: capturing || (ready && canEdit && !!selected), busy: !countdownEnd && (starting || state.phase === 'stopping'),
+        disabled: !countdownEnd && Boolean(operation || state.blocked || (!capturing && (!ready || !canEdit || !selected)))},
+      transport: {label: state.phase === 'paused' ? '继续录制' : '暂停录制',
+        icon: state.phase === 'paused' ? 'play.fill' : 'pause.fill',
+        disabled: !capturing || !!operation || capabilities?.recording?.pause !== true},
       tools: {label: showControls ? '收起录屏控制台' : '展开录屏控制台',
         icon: textIcon(showControls ? '收起' : '展开'), disabled: !canEdit || compact},
       display: {label: selected && selected.type !== 'display' ? '切回全屏录制' : '选择全屏显示器',
@@ -145,26 +161,83 @@ function render() {
       folder: {disabled: !result},
       shortcuts: {disabled: !canEdit},
       advanced: {disabled: !canEdit},
+      preferences: {disabled: !canEdit},
+      library: {disabled: !canEdit || !macOS},
+      camera: {disabled: !canEdit},
     };
-    const status = starting ? {text: '正在启动录制…', tone: 'warning'} : statusLabel(state, native, available);
+    const status = countdownEnd ? {text: '即将开始 · ' + Math.max(1, Math.ceil((countdownEnd - Date.now()) / 1000)) + ' 秒', tone: 'primary'}
+      : starting ? {text: '正在启动录制…', tone: 'warning'} : statusLabel(state, native, available);
     const changed = async (id, values, update) => {
       const key = JSON.stringify(values);
       if (rendered.get(id) === key) return;
       await update(id, values);
       rendered.set(id, key);
     };
+    if (presentation) {
+      const showConsole = !suppressSetup;
+      const showTransport = !suppressSetup && compact && state.phase !== 'selecting';
+      if (consoleVisible && !showConsole) {
+        await consoleWindow.hide();
+        if ((await consoleWindow.getState()).visible) throw new Error('RECORDING_CONTROLS_STILL_VISIBLE');
+        consoleVisible = false;
+      }
+      if (showTransport !== transportVisible) {
+        const {bounds} = await consoleWindow.getState();
+        if (showTransport) {
+          consoleReadyBounds = bounds;
+          const width = Math.min(bounds.width, 401);
+          const height = 86;
+          await consoleWindow.setBounds({x: bounds.x + (bounds.width - width) / 2,
+            y: bounds.y + bounds.height - height, width, height});
+          await consoleWindow.setAlwaysOnTop(true);
+        } else {
+          await consoleWindow.setAlwaysOnTop(false);
+          await consoleWindow.setBounds(consoleReadyBounds);
+        }
+        transportVisible = showTransport;
+      }
+      if (showConsole && !consoleVisible && consoleWindow) {
+        consoleVisible = (await consoleWindow.show()).visible;
+      }
+      await publishConsole({type: 'state', status, canEdit: canEdit && !compact, permissionOK,
+        live: showTransport ? {counting: !!countdownEnd, phase: state.phase, text: status.text,
+          time: countdownEnd ? Math.max(1, Math.ceil((countdownEnd - Date.now()) / 1000)) + ' 秒' : clock(state.elapsedMs),
+          remaining: capturing && autoStopSeconds ? clock(Math.max(0, autoStopSeconds * 1000 - state.elapsedMs)) : '',
+          canPause: !buttons.transport.disabled, canStop: !buttons.record.disabled || !!countdownEnd,
+          canScreenshot: capturing && !operation} : null,
+        canStart: !buttons.record.disabled && !compact && !state.blocked,
+        canSelectRegion: !buttons.region.disabled && !compact,
+        sourceMode: selected?.type === 'window' ? '窗口' : selected?.type === 'region' ? '区域' : '全屏',
+        sourceDescription: source + (selected ? ' · ' + format : ''),
+        region: selected?.type === 'region' ? selected.width + ' × ' + selected.height : '',
+        audioMode: usableAudioMode(), audioModes: capabilities?.recording?.audioModes || [],
+        autoStop: autoStopSeconds || 0, countdown: profile.countdown || 0,
+        videoOptions: canEdit && capabilities?.recording?.videoOptions === true,
+        result: result?.output || null, duration: result ? clock(result.durationMs) : '',
+        fps: String(profile.fps || 30), quality: String(profile.maxHeight || 1080),
+      });
+      return;
+    }
     const updates = Object.entries(buttons).map(([id, values]) => {
-      const window = id === 'record' || id === 'tools' ? toolbar : panel;
+      const window = ['record', 'transport', 'tools'].includes(id) ? toolbar : panel;
       return window && changed(id, values, (id, patch) => window.updateButton(id, patch));
     });
     updates.push(changed('status', status, (id, patch) => toolbar.updateLabel(id, patch)));
     if (panel) updates.push(changed('source', {text: source + ' · ' + format, tone: 'secondary'},
       (id, patch) => panel.updateLabel(id, patch)));
+    if (panel && typeof panel.updateControl === 'function') {
+      updates.push(changed('sound', {value: usableAudioMode(), disabled: !canEdit || !capabilities?.recording?.audioModes?.length},
+        (id, patch) => panel.updateControl(id, patch)));
+    }
     await Promise.all(updates);
     if (panel && showControls && !closed && !quitting && !controlsVisible && panel === controls) {
       const shown = await panel.show();
       if (panel === controls) controlsVisible = shown.visible;
     }
+    if (showControls && advancedExpanded && panel) {
+      if (!toolsPanel) toolsPanel = createAdvanced((await panel.getState()).bounds?.height || 80);
+      if (!(await toolsPanel.getState()).visible) await toolsPanel.show();
+    } else if (toolsPanel && (await toolsPanel.getState()).visible) await toolsPanel.hide();
   });
   renderTail = next.catch(error => console.log('SCREEN_RECORDER_UI_ERROR=' + errorMessage(error)));
   return next;
@@ -177,7 +250,7 @@ function run(task, failure, {canceled = '选区已取消', invalidateSource = fa
     try { if (!closed && !quitting) await task(); }
     catch (error) {
       const code = errorMessage(error);
-      console.log('SCREEN_RECORDER_ACTION_ERROR=' + code);
+      console.log('SCREEN_RECORDER_ACTION_ERROR=' + code + ' ' + String(error?.message || ''));
       if (code === 'SCREEN_RECORDING_PERMISSION_REQUIRED') { permissionOK = false; return; }
       if (code === 'CANCELED') { feedback = {text: canceled, tone: 'secondary'}; return; }
       if (code === 'NO_RECORDING_WINDOWS') { feedback = {text: '没有可录制的窗口', tone: 'warning'}; return; }
@@ -213,54 +286,592 @@ function confirmMOV(selectingRegion) {
 function requestExit() {
   if (quitting) return;
   quitting = true;
+  cancelCountdown?.();
   windowPicker?.abort();
   if (timer !== null) clearInterval(timer);
   return (async () => {
     try {
       if (operation) await operation;
       const saving = recorder.status().busy;
+      if (presentation && saving && transportVisible) await consoleWindow.postMessage({type: 'saving'}).catch(() => {});
       const result = await recorder.shutdown();
       if (saving) logResult(result);
     } catch (error) {
       const message = errorMessage(error);
       console.log('SCREEN_RECORDER_QUIT_FINALIZE_FAILED=' + message);
       await Dialog.alert({title: '退出前未能确认保存', message: '请检查保存目录。若没有这次的成片，请重新录制。\n\n' + message, level: 'error'});
-    } finally { await automation.app.quit(); }
+    } finally {
+      await Promise.allSettled([closeAuxiliary(), teleprompter?.close(), libraryWindow?.close()]);
+      await syncShortcuts(false).catch(() => {});
+      await automation.app.quit();
+    }
   })();
 }
 
-toolbar.addButton('record', '开始录制屏幕', textIcon('录制'), () => {
-  if (recorder.status().phase === 'recording') {
+function recordAction() {
+  if (cancelCountdown) { cancelCountdown(); return; }
+  if (['recording', 'paused'].includes(recorder.status().phase)) {
     return run(async () => logResult(await recorder.stop()), '保存失败，请检查磁盘');
   }
-  if (!permissionOK || shell.guardQuit !== true || !capabilities?.recording.supported || !selected) return;
+  if (!permissionOK || folderInvalid || shell.guardQuit !== true || !capabilities?.recording.supported || !selected) return;
   return run(async () => {
     startingCapture = true;
     try {
+      const shouldStart = profile.countdown ? waitCountdown(profile.countdown) : Promise.resolve(true);
       await render();
+      if (!await shouldStart) return;
       const {showCursor, autoStopSeconds} = profile;
-      if (!closed && !quitting) await recorder.start({confirmed: true, target: selected, showCursor, ...(autoStopSeconds ? {autoStopSeconds} : {})});
+      const prompt = teleprompter?.getState();
+      if (prompt?.captureBlocked) throw new Error('TELEPROMPTER_EDITOR_ACTIVE');
+      if (prompt?.visible && capabilities.engine !== 'openscreen') await teleprompter.close();
+      if (libraryWindow) { await libraryWindow.close(); libraryWindow = null; }
+      const params = PROFILE_OPTIONS ? {
+        audioMode: usableAudioMode(), microphoneId: profile.microphoneId, microphoneGain: profile.microphoneGain,
+        filePrefix: profile.filePrefix, ...(capabilities.recording.videoOptions ? {fps: profile.fps, maxHeight: profile.maxHeight} : {}),
+        ...(capabilities.engine === 'openscreen' && selected.type === 'display' ? {excludedWindows} : {}),
+        ...(capabilities.engine === 'openscreen' && prompt?.nativeWindowId ? {overlayWindowIds: [prompt.nativeWindowId]} : {}),
+      } : {};
+      if (!closed && !quitting) await recorder.start({confirmed: true, target: selected, showCursor,
+        ...params, ...(autoStopSeconds ? {autoStopSeconds} : {})});
     } finally { startingCapture = false; }
   }, '未能开始录制，请重试', {invalidateSource: true});
-});
-toolbar.addLabel('status', '正在检查录制能力…', {width: 164});
-toolbar.addSeparator('transportTools');
-toolbar.addButton('tools', '收起录屏控制台', textIcon('收起'), () => run(() => {
-  if (!recorder.status().busy) controlsExpanded = !controlsExpanded;
-}, '无法切换控制台'));
+}
+
+function waitCountdown(seconds) {
+  countdownEnd = Date.now() + seconds * 1000;
+  return new Promise(resolve => {
+    const finish = start => {
+      clearTimeout(id);
+      countdownEnd = 0;
+      cancelCountdown = null;
+      resolve(start);
+    };
+    const id = setTimeout(() => finish(true), seconds * 1000);
+    cancelCountdown = () => finish(false);
+  });
+}
+
+function transportAction() {
+  const phase = recorder.status().phase;
+  if (!capabilities?.recording?.pause || !['recording', 'paused'].includes(phase)) return;
+  return run(() => phase === 'paused' ? recorder.resume() : recorder.pause(), '操作失败，请停止并保存录像');
+}
+
+if (!presentation) {
+  toolbar.addButton('record', '开始录制屏幕', 'video.circle.fill', recordAction);
+  toolbar.addButton('transport', '暂停录制', 'pause.fill', transportAction);
+  toolbar.addLabel('status', '正在检查录制能力…', {width: 164});
+  toolbar.addSeparator('transportTools');
+  toolbar.addButton('tools', '收起录屏控制台', textIcon('收起'), () => run(() => {
+    if (!recorder.status().busy) controlsExpanded = !controlsExpanded;
+  }, '无法切换控制台'));
+}
 
 async function applyProfile(patch) {
   if (closed || quitting || recorder.status().busy) return;
-  const next = {...profile, ...patch};
+  const next = PROFILE_OPTIONS ? {...PROFILE_OPTIONS, ...profile, ...patch, version: 2} : {...profile, ...patch};
   if (profileStore.available) await profileStore.save(next);
   profile = next;
+}
+
+const soundModes = [
+  ['mixed', '系统声音和麦克风'], ['system', '系统声音'], ['microphone', '麦克风'], ['none', '不录制声音'],
+];
+
+function usableAudioMode() {
+  return capabilities?.recording?.audioModes?.includes(profile.audioMode) ? profile.audioMode : 'none';
+}
+
+async function closeAuxiliary() {
+  if (!auxiliary) return;
+  const window = auxiliary;
+  auxiliary = null;
+  return window.close();
+}
+
+async function openPanel(title, configure) {
+  await closeAuxiliary();
+  if (closed || quitting || startingCapture) return;
+  const window = new FloatingWindow({title, theme: 'dark', orientation: 'vertical', draggable: true, alwaysOnTop: true,
+    position: {...placement, vertical: 'center'}});
+  configure(window);
+  window.on('close', () => {
+    if (auxiliary === window) auxiliary = null;
+    void consoleWindow?.postMessage({type: 'focus'}).catch(() => {});
+  });
+  window.onError(error => console.log('SCREEN_RECORDER_UI_ERROR=' + errorMessage(error)));
+  auxiliary = window;
+  try { await window.show(); }
+  catch (error) { if (auxiliary === window) await closeAuxiliary(); throw error; }
+}
+
+function panelActions(window, apply) {
+  window.addButton('dismiss', '取消并关闭', textIcon('取消'), closeAuxiliary);
+  window.addButton('apply', '应用设置', textIcon('应用'), async () => {
+    if (auxiliary !== window || recorder.status().busy || operation || quitting) return;
+    try {
+      await apply();
+      if (auxiliary === window) await closeAuxiliary();
+      await render();
+    } catch (error) {
+      console.log('SCREEN_RECORDER_PREFS_ERROR=' + errorMessage(error));
+      if (auxiliary === window) await Dialog.alert({title: '无法应用设置', message: '请检查设置值和系统权限。', level: 'error'});
+    }
+  });
+}
+
+function optionList(values) {
+  return values.map(([value, label]) => ({value: String(value), label}));
+}
+
+async function openSoundSettings() {
+  const micAvailable = capabilities?.recording?.audioModes?.includes('microphone');
+  const devices = micAvailable ? await recorder.microphones() : [];
+  return openPanel('声音设置', window => {
+    window.addLabel('micTitle', micAvailable ? '麦克风输入' : '当前录制格式或系统不支持麦克风', {width: 240});
+    const choices = optionList([['default', '系统默认设备'], ...devices.slice(0, 11).map((device, i) =>
+      [i, Array.from(device.label).slice(0, 40).join('')])]);
+    const selectedIndex = devices.findIndex(device => device.id === profile.microphoneId);
+    let deviceIndex = selectedIndex >= 0 && selectedIndex < 11 ? String(selectedIndex) : 'default';
+    let gain = profile.microphoneGain;
+    if (choices.length > 1) {
+      window.addSelect('device', '麦克风设备', {options: choices, value: deviceIndex, width: 310}, event => { deviceIndex = event.value; });
+    } else {
+      window.addLabel('deviceStatus', micAvailable ? '未检测到可选设备' : '请使用支持的 MP4 来源', {width: 240, tone: 'secondary'});
+    }
+    window.addLabel('gainTitle', '麦克风音量', {width: 240});
+    window.addSlider('gain', '麦克风音量', {min: 0, max: 2, step: 0.05, value: gain, width: 310, disabled: !micAvailable},
+      event => { gain = event.value; });
+    panelActions(window, () => applyProfile({microphoneId: deviceIndex === 'default' ? '' : devices[Number(deviceIndex)].id, microphoneGain: gain}));
+  });
+}
+
+function openRecordingSettings() {
+  return openPanel('录制设置', window => {
+    const draft = {...profile};
+    const canConfigureVideo = capabilities?.recording?.videoOptions === true;
+    const select = (key, title, choices, disabled = false) => {
+      window.addLabel(key + 'Title', title, {width: 240});
+      window.addSelect(key, title, {options: optionList(choices), value: String(draft[key]), width: 310, disabled},
+        event => { draft[key] = Number(event.value); });
+    };
+    select('fps', '帧率', [[24, '24 帧/秒'], [30, '30 帧/秒'], [60, '60 帧/秒']], !canConfigureVideo);
+    select('maxHeight', '分辨率上限（保持比例）', [[720, '720p'], [1080, '1080p'], [2160, '2160p']], !canConfigureVideo);
+    select('countdown', '倒计时', [[0, '关闭'], [3, '3 秒'], [5, '5 秒'], [10, '10 秒']]);
+    window.addSwitch('showPointer', '录制鼠标指针', {value: draft.showCursor, width: 310}, event => { draft.showCursor = event.checked; });
+    window.addLabel('quality', '画质：由录制引擎控制', {width: 240, tone: 'secondary'});
+    panelActions(window, () => applyProfile(draft));
+  });
+}
+
+function openStorageSettings() {
+  return openPanel('保存设置', window => {
+    const draft = {...profile};
+    window.addLabel('formatTitle', '默认录制格式', {width: 240});
+    window.addSelect('format', '默认录制格式', {options: optionList([['mp4', 'MP4 · OpenScreen'], ['mov', 'MOV · 系统录制']]),
+      value: draft.format, width: 310, disabled: !capabilities?.regionAvailable}, event => { draft.format = event.value; });
+    window.addLabel('folderTitle', '保存目录', {width: 240});
+    window.addInput('outputFolder', '保存目录', {value: draft.folder, placeholder: '默认「影片 / OpenDesk Screen Recorder」',
+      maxLength: 256, width: 310}, event => { draft.folder = event.value.trim(); });
+    window.addLabel('prefixTitle', '文件名前缀', {width: 240});
+    window.addInput('outputPrefix', '文件名前缀', {value: draft.filePrefix, maxLength: 40, width: 310},
+      event => { draft.filePrefix = event.value.trim(); });
+    panelActions(window, async () => {
+      draft.folder = (await window.getControlState('outputFolder')).value.trim();
+      draft.filePrefix = (await window.getControlState('outputPrefix')).value.trim();
+      recorder.setOutputFolder(draft.folder);
+      try { await applyProfile(draft); }
+      catch (error) { recorder.setOutputFolder(profile.folder); throw error; }
+      folderInvalid = false;
+      recorder.setEngine(draft.format === 'mov' ? 'opendesk-native' : 'openscreen');
+      pickDisplay();
+      await refreshPermissions();
+    });
+  });
+}
+
+const activeShortcuts = new Set();
+async function syncShortcuts(enable) {
+  if (typeof globalShortcut === 'undefined') {
+    if (enable) throw new Error('GLOBAL_SHORTCUT_UNAVAILABLE');
+    return;
+  }
+  if (!enable) {
+    for (const key of activeShortcuts) {
+      await globalShortcut.unregister(key);
+      activeShortcuts.delete(key);
+    }
+    return;
+  }
+  try {
+    for (const [key, callback] of [['CommandOrControl+Shift+Alt+R', recordAction], ['CommandOrControl+Shift+Alt+P', transportAction]]) {
+      if (activeShortcuts.has(key)) continue;
+      await globalShortcut.register(key, callback);
+      activeShortcuts.add(key);
+    }
+  } catch (error) {
+    await syncShortcuts(false);
+    throw error;
+  }
+}
+
+function openShortcuts() {
+  return openPanel('快捷键设置', window => {
+    let enabled = profile.globalShortcuts;
+    window.addLabel('localKeys', '窗口内：Tab 选控件，回车执行', {width: 240});
+    window.addSwitch('enableGlobal', '启用系统全局快捷键', {value: enabled, width: 310, disabled: typeof globalShortcut === 'undefined'},
+      event => { enabled = event.checked; });
+    window.addLabel('recordKeys', '⌘⇧⌥R  开始 / 停止', {width: 240});
+    window.addLabel('transportKeys', '⌘⇧⌥P  暂停 / 继续', {width: 240});
+    panelActions(window, async () => {
+      await syncShortcuts(enabled);
+      try { await applyProfile({globalShortcuts: enabled}); }
+      catch (error) { await syncShortcuts(profile.globalShortcuts); throw error; }
+    });
+  });
+}
+
+async function openPreferences() {
+  if (!presentation) return openRecordingSettings();
+  await closeAuxiliary();
+  if (closed || quitting || startingCapture) return;
+  const {openNativePreferences} = loadRecordingModule('native-preferences-ui.js');
+  auxiliary = await openNativePreferences({
+    profile,
+    canConfigureVideo: capabilities?.recording?.videoOptions === true,
+    canSelectFormat: capabilities?.regionAvailable === true,
+    shortcutsAvailable: typeof globalShortcut !== 'undefined',
+    async onApply(patch) {
+      if (closed || quitting || recorder.status().busy || operation) throw new Error('RECORDING_BUSY');
+      const previous = profile;
+      try {
+        if ('folder' in patch) recorder.setOutputFolder(patch.folder);
+        if ('globalShortcuts' in patch) await syncShortcuts(patch.globalShortcuts);
+        await applyProfile(patch);
+      } catch (error) {
+        if ('folder' in patch) recorder.setOutputFolder(previous.folder);
+        if ('globalShortcuts' in patch) await syncShortcuts(previous.globalShortcuts);
+        throw error;
+      }
+      if ('folder' in patch) folderInvalid = false;
+      if ('format' in patch) {
+        recorder.setEngine(patch.format === 'mov' ? 'opendesk-native' : 'openscreen');
+        pickDisplay();
+        await refreshPermissions();
+      }
+      return true;
+    },
+    onClose(window) {
+      if (auxiliary === window) auxiliary = null;
+      return consoleWindow?.postMessage({type: 'focus'}).catch(() => {});
+    },
+  });
+}
+
+async function openToolPanel(tool) {
+  await closeAuxiliary();
+  if (closed || quitting || startingCapture) return;
+  const {openNativeToolPanel} = loadRecordingModule('native-tool-panels.js');
+  auxiliary = await openNativeToolPanel({tool, onClose(window) {
+    if (auxiliary === window) auxiliary = null;
+    return consoleWindow?.postMessage({type: 'focus'}).catch(() => {});
+  }});
+}
+
+let screenshots, library;
+
+async function screenshotTarget(type, currentTarget) {
+  await closeAuxiliary();
+  if (!screenshots) {
+    const {createNativeScreenshot} = loadRecordingModule('native-screenshot.js');
+    screenshots = createNativeScreenshot({outputRoot: recorder.outputRoot, captureWindow: async (target, path) => {
+      const alive = async () => (await recorder.windows()).some(window => window.windowId === target.windowId &&
+        window.windowOwnerPid === target.windowOwnerPid);
+      if (!await alive()) throw new Error('TARGET_UNAVAILABLE');
+      const captured = await Command.run('/usr/sbin/screencapture', ['-x', '-t', 'png', '-l', String(target.windowId), path],
+        {timeout: 10000, emitOutput: false});
+      if (captured.exitCode !== 0 || !await alive()) throw new Error('WINDOW_SCREENSHOT_FAILED');
+    }});
+  }
+  let target;
+  if (currentTarget) target = currentTarget;
+  else if (type === 'region') target = await screenshots.selectRegion();
+  else if (type === 'display') {
+    const display = displays.find(item => item.id === selected?.displayId) || displays.find(item => item.isPrimary) || displays[0];
+    if (!display) throw new Error('TARGET_UNAVAILABLE');
+    target = {type, displayId: display.id, displayIndex: display.index};
+  } else {
+    windowPicker = new AbortController();
+    try { target = await recorder.selectWindow(windowPicker.signal); }
+    finally { windowPicker = null; }
+  }
+  if (quitting) return;
+  let result;
+  suppressSetup = !currentTarget;
+  try {
+    await render();
+    if (!presentation) await toolbar.hide();
+    result = await screenshots.capture({target});
+  } finally {
+    suppressSetup = false;
+    if (!presentation && !quitting) await toolbar.show();
+  }
+  feedback = {text: '截图已保存', tone: 'success'};
+  console.log('SCREEN_RECORDER_SCREENSHOT=' + JSON.stringify(result));
+  const show = await Dialog.confirm({title: '截图已保存', message: result.width + ' × ' + result.height + ' PNG',
+    confirmText: '打开截图', cancelText: '完成'});
+  if (show) await openLocalRecordingPath(result.output);
+}
+
+function openScreenshot() {
+  return openPanel('截图', window => {
+    const shot = (id, label, icon) => window.addButton(id, label, icon,
+      () => run(() => screenshotTarget(id), '截图失败，请检查权限和保存目录'));
+    shot('display', '全屏截图', 'display');
+    shot('region', '区域截图', 'crop');
+    shot('window', '选择窗口截图', 'photo.on.rectangle');
+  });
+}
+
+async function openLibrary() {
+  if (!library) {
+    const {createRecordingLibrary} = loadRecordingModule('recording-library.js');
+    library = createRecordingLibrary({outputRoot: recorder.outputRoot, openPath: openLocalRecordingPath});
+    const {createRecordingLibraryWindow} = loadRecordingModule('recording-library-ui.js');
+    openLibraryWindow = createRecordingLibraryWindow({library, onError: error => console.log('SCREEN_RECORDER_LIBRARY_ERROR=' + errorMessage(error))});
+  }
+  await closeAuxiliary();
+  libraryWindow = await openLibraryWindow();
+}
+
+function openTeleprompter() {
+  if (!teleprompter) {
+    const {createNativeTeleprompter} = loadRecordingModule('native-teleprompter.js');
+    teleprompter = createNativeTeleprompter();
+  }
+  return teleprompter.openEditor();
+}
+
+async function openExclusion() {
+  if (capabilities.engine !== 'openscreen' || selected?.type !== 'display') {
+    return Dialog.alert({title: '排除窗口', message: '排除窗口适用于 OpenScreen 全屏 MP4。'});
+  }
+  const windows = (await recorder.windows()).slice(0, 12);
+  const identity = window => window.windowOwnerPid + ':' + window.windowId;
+  const current = new Set(excludedWindows.map(identity));
+  return openPanel('排除窗口', panel => {
+    if (!windows.length) panel.addLabel('empty', '没有可排除的窗口', {width: 240});
+    windows.forEach((window, index) => {
+      const id = identity(window);
+      panel.addCheckbox('excluded' + index, Array.from(window.label).slice(0, 37).join(''), {value: current.has(id), width: 310},
+        event => event.checked ? current.add(id) : current.delete(id));
+    });
+    panelActions(panel, () => {
+      excludedWindows = windows.filter(window => current.has(identity(window)))
+        .map(({windowId, windowOwnerPid}) => ({windowId, windowOwnerPid}));
+    });
+  });
+}
+
+async function chooseRegion() {
+  const enableNative = capabilities.engine === 'openscreen';
+  if (enableNative && !presentation && !await confirmMOV(true)) return;
+  await closeAuxiliary();
+  const region = await recorder.selectRegion();
+  if (enableNative) {
+    recorder.setEngine('opendesk-native');
+    capabilities = recorder.capabilities();
+  }
+  selected = region;
+}
+
+async function chooseWindow() {
+  await closeAuxiliary();
+  windowPicker = new AbortController();
+  try {
+    const window = await recorder.selectWindow(windowPicker.signal);
+    recorder.setEngine('openscreen');
+    capabilities = recorder.capabilities();
+    selected = window;
+  } finally {
+    windowPicker = null;
+  }
+}
+
+async function requestScreenPermission() {
+  await refreshPermissions();
+  if (!permissionOK) {
+    await page.requestPermissions({capabilities: ['screenCapture'], openSettings: true, forceOpenSettings: true});
+    await refreshPermissions();
+  }
+}
+
+let sourceChoices = new Map();
+async function openSource() {
+  refreshDisplays();
+  const choices = new Map();
+  const display = displays.map(item => {
+    const id = 'display:' + item.index;
+    choices.set(id, {type: 'display', displayIndex: item.index, displayId: item.id});
+    return {id, label: '显示器 ' + item.index + (item.isPrimary ? ' · 主屏' : '') + ' · ' +
+      item.pixelWidth + ' × ' + item.pixelHeight};
+  });
+  let windows = [], windowError = '';
+  if (!permissionOK || !capabilities.windowAvailable) windowError = '当前没有可用的窗口录制能力。';
+  else {
+    const ownId = (await consoleWindow.getState()).nativeWindowId;
+    try {
+      windows = (await recorder.windows()).filter(item => item.windowId !== ownId).slice(0, 80).map(item => {
+        const id = 'window:' + item.windowOwnerPid + ':' + item.windowId;
+        choices.set(id, {type: 'window', windowId: item.windowId, windowOwnerPid: item.windowOwnerPid});
+        return {id, label: Array.from(item.label).slice(0, 110).join('')};
+      });
+    } catch (error) {
+      if (errorMessage(error) !== 'NO_RECORDING_WINDOWS') windowError = '无法读取可录制窗口。';
+    }
+  }
+  sourceChoices = choices;
+  const mode = selected?.type || 'display';
+  const current = mode === 'window' ? 'window:' + selected.windowOwnerPid + ':' + selected.windowId
+    : (selected?.displayIndex ? 'display:' + selected.displayIndex : display[0]?.id) || null;
+  await consoleWindow.postMessage({type: 'source', mode, selected: current, display, window: windows, windowError,
+    region: permissionOK && capabilities.regionAvailable === true});
+}
+
+async function applySource(choice) {
+  if (choice?.mode === 'region') {
+    if (!permissionOK || !capabilities.regionAvailable) return;
+    return chooseRegion();
+  }
+  const candidate = sourceChoices.get(choice?.id);
+  if (!candidate || candidate.type !== choice.mode) throw new Error('TARGET_UNAVAILABLE');
+  if (candidate.type === 'window') {
+    if (!(await recorder.windows()).some(item => item.windowId === candidate.windowId && item.windowOwnerPid === candidate.windowOwnerPid)) {
+      throw new Error('TARGET_UNAVAILABLE');
+    }
+  } else {
+    refreshDisplays();
+    if (!displays.some(item => item.id === candidate.displayId && item.index === candidate.displayIndex)) {
+      throw new Error('TARGET_UNAVAILABLE');
+    }
+  }
+  if (capabilities.engine !== 'openscreen') {
+    recorder.setEngine('openscreen');
+    capabilities = recorder.capabilities();
+  }
+  selected = candidate;
+}
+
+async function applyAutoStop(seconds) {
+  if (!Number.isInteger(seconds) || seconds < 0 || seconds > 86400) return;
+  try {
+    await applyProfile({autoStopSeconds: seconds});
+    await consoleWindow.postMessage({type: 'autoResult', ok: true});
+  } catch (error) {
+    await consoleWindow.postMessage({type: 'autoResult', ok: false});
+    throw error;
+  }
+}
+
+async function publishConsole(state) {
+  if (!consoleWindow) return;
+  const key = JSON.stringify(state);
+  if (consoleStateKey === key) return;
+  await consoleWindow.postMessage(state);
+  consoleStateKey = key;
+}
+
+const consoleActions = {
+  start: recordAction,
+  pause: transportAction,
+  liveScreenshot() {
+    const target = recorder.status().target;
+    if (target && ['recording', 'paused'].includes(recorder.status().phase)) {
+      return run(() => screenshotTarget(target.type, target), '截图失败，请检查权限和保存目录');
+    }
+  },
+  source: () => run(openSource, '无法打开录制来源'),
+  sourceApply: choice => run(() => applySource(choice), '无法选择录制来源'),
+  region: () => run(chooseRegion, '无法打开选区，请重试'),
+  camera: () => run(() => openToolPanel('camera'), '无法打开摄像头状态'),
+  preferences: () => run(openPreferences, '无法打开录制设置'),
+  auto: () => consoleWindow.postMessage({type: 'auto', seconds: profile.autoStopSeconds || 0}),
+  autoApply: seconds => run(() => applyAutoStop(seconds), '计时设置未保存'),
+  screenshot: () => run(openScreenshot, '无法打开截图'),
+  exclude: () => run(openExclusion, '无法打开排除窗口'),
+  prompt: () => run(openTeleprompter, '无法打开提词器'),
+  library: () => run(openLibrary, '无法打开视频列表'),
+  video: () => run(() => openLocalRecordingPath(recorder.result()?.output), '视频打不开，查目录'),
+  folder: () => run(() => openLocalRecordingPath(recorder.outputRoot()), '无法打开录屏目录'),
+  permission: () => run(requestScreenPermission, '无法检查录制权限'),
+  soundSettings: () => run(openSoundSettings, '无法打开声音设置'),
+  audioMode: value => {
+    if (capabilities?.recording?.audioModes?.includes(value)) return run(() => applyProfile({audioMode: value}), '声音设置未保存');
+  },
+  fps: value => {
+    if (capabilities?.recording?.videoOptions && [30, 60].includes(Number(value))) {
+      return run(() => applyProfile({fps: Number(value)}), '帧率设置未保存');
+    }
+  },
+  quality: value => {
+    if (capabilities?.recording?.videoOptions && [720, 1080, 2160].includes(Number(value))) {
+      return run(() => applyProfile({maxHeight: Number(value)}), '画质设置未保存');
+    }
+  },
+};
+for (const [id, title] of [['spotlight', '聚光灯'], ['drawing', '屏幕涂鸦'], ['watermark', '水印'], ['keys', '按键显示']]) {
+  consoleActions[id] = () => run(() => openToolPanel(id), '无法打开' + title);
+}
+
+async function createConsole() {
+  const window = await ui.createTrustedWindow({id: 'screenRecorder', title: '录屏控制台', kind: 'normal',
+    position: {...placement, size: {width: 860, height: 274}},
+    content: {file: 'native-console.html', sha256: 'c3a7ef462667f2a9c4d11cc9bf6eb2e6eaf4f87e5edd818a77002f9897e00372'}});
+  consoleWindow = window;
+  window.on('message', event => {
+    if (quitting || closed || !event.value) return;
+    const {type, action, value} = event.value;
+    if (type !== 'action') return;
+    if (action === 'height') {
+      if (transportVisible || startingCapture || !Number.isInteger(value) || value < 200 || value > 950 || value === consoleContentHeight) return;
+      consoleContentHeight = value;
+      return window.getState().then(({bounds}) => {
+        const height = value + 32;
+        const workHeight = displays.find(display => display.isPrimary)?.height || height;
+        const targetHeight = Math.min(height, workHeight - 48);
+        return window.setBounds({...bounds, height: targetHeight, y: Math.max(0, bounds.y + bounds.height - targetHeight)});
+      });
+    }
+    if (Object.prototype.hasOwnProperty.call(consoleActions, action)) return consoleActions[action](value);
+  });
+  return window;
+}
+
+function createAdvanced(panelHeight) {
+  const window = new FloatingWindow({title: '高级工具箱', theme: 'dark', draggable: true, alwaysOnTop: true,
+    keyboardNavigation: macOS, toolbar: {maxColumns: 5, maxRows: 2},
+    position: {...placement, margin: placement.margin + transportHeight + panelHeight + 24}});
+  const add = (id, label, action) => window.addButton(id, label, textIcon(Array.from(label).slice(0, 4).join('')),
+    () => run(action, '无法打开' + label));
+  const unavailable = (title, message) => () => Dialog.alert({title, message});
+  add('screenshot', '截图', openScreenshot);
+  add('spotlight', '聚光灯', unavailable('聚光灯', '当前宿主没有鼠标穿透聚光灯覆盖层。'));
+  add('drawing', '屏幕涂鸦', unavailable('屏幕涂鸦', '当前宿主没有可写入录制成片的桌面绘图覆盖层。'));
+  add('exclude', '排除窗口', openExclusion);
+  add('watermark', '水印', unavailable('水印', '当前发布的 OpenScreen 录制路径没有水印合成。'));
+  add('prompt', '提词器', openTeleprompter);
+  add('keys', '按键显示', unavailable('按键显示', '组合键显示当前不可用。'));
+  add('schedule', '定时录制', unavailable('定时录制', '当前包未提供录制任务调度。'));
+  add('storage', '保存设置', openStorageSettings);
+  add('shortcutSettings', '快捷键设置', openShortcuts);
+  window.on('close', () => { if (toolsPanel === window) { toolsPanel = null; advancedExpanded = false; } });
+  return window;
 }
 
 function createControls() {
   const panel = new FloatingWindow({
     title: '录屏控制台', theme: 'dark', alwaysOnTop: true, draggable: true,
-    keyboardNavigation: macOS,
-    toolbar: {maxColumns: 6, maxRows: 2},
+    toolbar: {maxColumns: 6, maxRows: 3},
     position: {...placement, margin: placement.margin + transportHeight + 12},
   });
   panel.addButton('display', '选择全屏显示器', textIcon('全屏'), () => run(() => pickDisplay(true), '无法读取显示器'));
@@ -286,6 +897,25 @@ function createControls() {
     }
   }, '无法打开选窗，请重试', {canceled: '选窗已取消'}));
   panel.addLabel('source', '未选来源', {width: 136});
+  if (typeof panel.addSelect === 'function') {
+    panel.addSelect('sound', '声音', {width: 180, value: usableAudioMode(), options: [
+      ...soundModes.map(([value, label]) => ({value, label,
+        ...(macOS && value !== 'none' && !capabilities?.audioModes?.includes(value) ? {disabled: true} : {})})),
+      {value: 'settings', label: '声音设置…', ...(macOS ? {separatorBefore: true} : {})},
+    ]}, event => run(async () => {
+      if (event.value === 'settings') {
+        await panel.updateControl('sound', {value: usableAudioMode()});
+        await openSoundSettings();
+      } else if (capabilities?.recording?.audioModes?.includes(event.value)) {
+        await applyProfile({audioMode: event.value});
+      } else {
+        await panel.updateControl('sound', {value: usableAudioMode()});
+        throw new Error('AUDIO_MODE_UNSUPPORTED');
+      }
+    }, '声音模式不可用，已保留原设置'));
+  }
+  panel.addButton('camera', '摄像头', 'camera.fill', () => run(() => Dialog.alert({title: '摄像头',
+    message: '当前原生采集链路没有摄像头画中画合成。摄像头未开启。'}), '无法打开摄像头状态'));
   panel.addButton('engine', '切换到 MOV 系统录制试用', textIcon('MOV'), () => run(async () => {
     const enableNative = capabilities.engine === 'openscreen';
     if (enableNative && !await confirmMOV(false)) return;
@@ -330,10 +960,9 @@ function createControls() {
     message: macOS ? '点击工具栏标题栏聚焦。\nTab / Shift+Tab：在可用按钮间移动。\n空格 / Return：执行聚焦按钮。\n这些按键仅在工具栏聚焦时生效；没有全局或可自定义快捷键。'
       : '当前平台没有录屏工具栏键盘导航，也没有全局或可自定义快捷键。',
   }), '无法打开快捷键帮助'));
-  panel.addButton('advanced', '查看高级功能支持情况', textIcon('高级'), () => run(() => Dialog.alert({
-    title: '高级功能支持情况',
-    message: '当前应用尚未提供截图、聚光灯、屏幕涂鸦、排除窗口、添加水印、提词器、按键显示、定时录制。\n\n暂停、系统声音、麦克风和摄像头也暂不可用。',
-  }), '无法打开高级功能说明'));
+  panel.addButton('advanced', '高级工具箱', textIcon('高级'), () => run(() => { advancedExpanded = !advancedExpanded; }, '无法打开高级工具箱'));
+  panel.addButton('preferences', '录制设置', 'gearshape.fill', () => run(openRecordingSettings, '无法打开录制设置'));
+  panel.addButton('library', '视频列表', 'play.rectangle.fill', () => run(openLibrary, '无法打开视频列表'));
   panel.on('close', () => {
     if (controls !== panel) return;
     controls = undefined;
@@ -355,17 +984,38 @@ automation.app.onAction(event => {
   }
 }, {guardQuit: shell.guardQuit === true});
 
+try { await recorder.discover?.(); }
+catch (error) { console.log('SCREEN_RECORDER_FEATURES_ERROR=' + errorMessage(error)); }
 await refreshPermissions();
 pickDisplay();
-try { profile = await profileStore.load(); }
+try {
+  profile = {...PROFILE_OPTIONS, ...(presentation ? {countdown: 3} : {}), ...await profileStore.load()};
+  if (PROFILE_OPTIONS) {
+    try { recorder.setOutputFolder(profile.folder); }
+    catch (error) { folderInvalid = true; }
+    if (profile.format === 'mov' && capabilities.regionAvailable) {
+      recorder.setEngine('opendesk-native');
+      capabilities = recorder.capabilities();
+    }
+    try { await syncShortcuts(profile.globalShortcuts); }
+    catch (error) { feedback = {text: '快捷键注册失败 · 检查权限或冲突', tone: 'warning'}; }
+  }
+}
 catch (error) {
   console.log('SCREEN_RECORDER_PROFILE_LOAD_ERROR=' + errorMessage(error));
   feedback = {text: '无法读取录屏设置，已使用默认值', tone: 'warning'};
 }
-await render();
-const shown = await toolbar.show();
-transportHeight = shown.bounds.height;
-await render();
+let shown;
+if (presentation) {
+  await createConsole();
+  await render();
+  shown = await consoleWindow.getState();
+} else {
+  await render();
+  shown = await toolbar.show();
+  transportHeight = shown.bounds.height;
+  await render();
+}
 console.log('SCREEN_RECORDER_NATIVE_UI_READY=' + JSON.stringify(shown));
 timer = setInterval(async () => {
   if (closed || quitting || ticking) return;

@@ -26,7 +26,7 @@ test('native profile scopes bounded atomic reads and writes to separate app-owne
   assert.deepEqual(await store.load(), profile);
   for (const [kind, file, options] of calls) {
     assert.equal(file, '/home/owner/Library/Application Support/com.opendesk.screen-recorder/settings.json');
-    assert.equal(options.maxBytes, 1024);
+    assert.equal(options.maxBytes, 4096);
     if (kind === 'write') assert.ok(!Object.hasOwn(options, 'defaultValue'));
   }
 });
