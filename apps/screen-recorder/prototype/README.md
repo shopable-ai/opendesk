@@ -13,3 +13,6 @@ ApowerREC.png 与 ApowerREC-more.jpeg 未发现可证明再分发权利的许可
 
 ## 证据边界
 index.html 经过隔离 Chromium / Playwright 32 项交互检查，浏览器测试的 Git blob 是 f7b4b89a93b2103a13e3aa6e616847e7c629c42f。历史精确原始资产已恢复；本轮环境无法直连 GitHub 下载大文件，因此历史截图为原始 DOM 构图、CSS 关键尺寸和提取 PNG alpha 缩采样的近似复现，非原始 128px PNG 逐像素浏览器验收。历史独立工作台原源码已恢复，未实窗确认。原生实窗 macOS / Windows 未运行。见 UI-AUDIT.md。
+
+## 可重复的浏览器验收
+本轮 Playwright 检查脚本已保存为 `verify-preview.py`（Git blob e35354b5109070da75b51ed78b30aad9f7c13c78）。在已安装 Python Playwright 与 Chromium 的开发环境，从仓库根目录执行 `python3 apps/screen-recorder/prototype/verify-preview.py`。若系统 Chromium 不在 PATH，可设置 `CHROMIUM_PATH` 或使用 Playwright 已安装的 Chromium；缺失时先按 Playwright 官方安装说明准备。证据默认写入 `.runtime/tests/screen-recorder-ui/`，可用 `OD_UI_EVIDENCE` 指定目录。无屏幕/麦克风/摄像头采集，无原生应用启动。仅验证当前 HTML 原型。

@@ -54,3 +54,5 @@ docs/api/ui.md：macOS AppKit，受限 HTML 用 WKWebView；Windows FloatingWind
 2. 复测模拟矩阵、边界状态、键盘/读屏、不同尺寸、对比度与 200% 缩放，复核评分。用户确认视觉后再接入产品。原型模拟数据不作为 engine receipt。
 3. 按 ../NEXT.md 完成 OpenScreen 原生 helper 授权安全显示器真实 MP4 的 Gate 1（10 秒、stop、ffprobe、全解码、首尾播放、资源/进程）；未经安全显示器确认不录制。通过后再验证 pause/resume、window/region、音频，Windows 独立 WGC helper。仅将真实能力映射到正式 UI，未知功能标注未支持；不改自动化 Recorder。
 4. 原生实窗用语义图标、禁用/忙碌、计时、窗口位置、关闭 guard、权限变化、失败保存和无残留进程；双系统实际截图；人/AI/脚本共用既有业务合同。UI 与真实引擎验收分开，每项及平均 >=95、有证据才宣告完成。 
+
+复验脚本：`python3 apps/screen-recorder/prototype/verify-preview.py`（32 项；默认 .runtime 证据目录；历史精确基线、原生实窗与引擎需独立验收）。
