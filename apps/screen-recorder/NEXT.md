@@ -3,9 +3,65 @@
 更新：2026-12-02。本合同采用 OpenScreen 原生引擎优先路线，保留 UI 直接复用要求、真实验收与系统录屏备用实现。此前合同见 Git 提交 3734ee1c5a8bf71361abf55904ffafcacc26d619，已有证据见 [R1.2-VERIFICATION.md](R1.2-VERIFICATION.md)，研究见 [RESEARCH.md](RESEARCH.md)。
 
 
-## R1.3-A 真机恢复点（2026-12-02）
+## R1.3-A macOS arm64 核心闭环（2026-12-02）
 
-**macOS arm64 Gate 1 最小闭环、Gate 2 控制器和 Gate 3 原生工具栏通过。** 正式入口为小应用 0.3.0-dev 的 `native-app.js`。当前工作以此节为准，下文保留后续平台和发布验收合同。
+候选包为 Screen Recorder 0.3.1-dev、OpenDesk Runtime 2.6.1。真机使用已获准的内置 Color LCD（CGDisplayID 1）和专用合成动画。全屏用 OpenScreen v2.4.0，区域由现有 AppKit 选区和 macOS 系统录屏保存为 MOV。系统音频、麦克风和摄像头关闭。远程 App Automation 只读状态和结果。
+
+### 停止修复和复验入口
+
+- `/usr/sbin/screencapture` 收到管道 `q` 后 11 秒仍运行且无成片。向该进程发 SIGINT 后正常退出 0 并生成 MOV。单独发 SIGINT 的区域对照约 0.20 秒退出，`-V3` 定时和 SIGINT 全屏对照也正常退出并完整解码。记录见 `.runtime/screen-recorder/native-stop-cewisoxl/`。Runtime 现在向本次会话的子进程发 SIGINT，等待退出 0 后才验证输出。非零退出和残缺文件不会拿到 `finalized:true`。
+- 从仓库根目录按 [README.md](README.md) 的前两条命令准备 Bridge、Helper 与许可证。使用仓库配置的开发证书，从同一目录构建独立包：
+
+  ```bash
+  DIST_DIR="$PWD/.runtime/screen-recorder/r13a-dist" APP_MODE_PACKAGE="$PWD/apps/screen-recorder" BUNDLE_ID=com.opendesk.screen-recorder APP_NAME='OpenDesk Screen Recorder' MACOS_DEPLOYMENT_TARGET=13.0 MACOS_SIGNING_MODE=development ./scripts/build_macos_app.sh
+  ```
+
+- 实测包位于 `.runtime/screen-recorder/r13a/source/dist/OpenDesk.app`，由源码归档 `492fe28bde0b5ff1c3b6a2099eb445435d2406a1` 加本次停止修复、版本和打包清单构建。macOS 26.5.1 arm64、Go 1.25.13、Xcode 26.6。四个原生文件均为 arm64，Mach-O 最低目标和 App Info.plist 均为 13.0。严格开发签名、包内 `app validate` 和 `app doctor`、命令行启动身份的权限预检通过。包占用 63,796 KiB，AppMode 为 972 KiB，包含 8 个运行文件。构建、路径、架构、哈希、签名和权限检查记录在 `.runtime/screen-recorder/r13a/`。
+
+  | 包内文件 | SHA-256 |
+  |---|---|
+  | Runtime | `4ce9faeeade53ed3ee3cc5c8bb02e0357dcb64104e792d18074aec6dc3583baa` |
+  | UI host | `7fb7baac92d427b28ee6a30d6c78434774d966cd6609e104181bd4fa77d6fc1d` |
+  | Swift Bridge | `3189e503e031a913e89a55d10caba69a5437995a4fac005ec921642dd40673c8` |
+  | OpenScreen Helper（重签后） | `d3aa846cd3fbff9302870fa5138d7eb82595506d7b314438f1c628d039417c73` |
+  | `native-app.js` | `562824f28acb29736f7f0547b641397c77e7d86b9175d923db1f8e2620c7516d` |
+
+- 公开区域命令在隔离的候选源码根目录 `.runtime/screen-recorder/r13a/source/` 原样通过。主工作区 `dist/` 当前由其他任务使用。示例收据、选择坐标、进程和媒体记录在 `.runtime/screen-recorder/public-region-dgll096g/`。
+
+  ```bash
+  ./dist/opendesk -script examples/desktop/screen-record-region.js -console-mode script
+  ```
+
+### 成片与真机操作
+
+路径从仓库根目录起算。各段均为单轨 H.264，FFmpeg `-xerror` 完整解码通过。应用保存均收到 `finalized:true`，录制中关闭时 Runtime 返回 0，各轮录制进程均已退出。
+
+| 操作 | 探测时长和尺寸 | 成片路径 | SHA-256 |
+|---|---|---|---|
+| 公开示例区域停止 | 1.808 秒，1130×800 | `.runtime/screen-recorder/public-region-dgll096g/capture.mov` | `8a842785b049e63b778984bee92ff5157e85f4976d5410ad1c6b6accc8daef3f` |
+| 全屏工具栏停止 | 10.325 秒，1670×1080 | `.runtime/screen-recorder/r13a/app-full-__a569mr/full/capture.mp4` | `eca1cb2ab318fa8186d2f9eb640209f6d98a12a53d5538d366abf690e7583b5e` |
+| 同一实例全屏再录 | 9.800 秒，1670×1080 | `.runtime/screen-recorder/r13a/app-full-__a569mr/repeat/capture.mp4` | `861a787376ed8c6cb2efcf57fa5375e99024858fb7cadff996fe0c2f94920fba` |
+| 独立调用同一 Helper | 9.700 秒，1670×1080 | `.runtime/screen-recorder/r13a/app-full-__a569mr/direct-helper/capture.mp4` | `8c3453535e4dc51e7d52d5b8ae09352e96e7b8738d9071258e5d6a588aebc300` |
+| 全屏录制中关闭 | 9.928 秒，1670×1080 | `.runtime/screen-recorder/r13a/app-close-wcikegdd/full-close/capture.mp4` | `f2c76491d9f082b6b3e7206c9bd8ee576fb0b7f497ce0e6c9f775849989adc00` |
+| 区域工具栏停止 | 9.363 秒，1130×800 | `.runtime/screen-recorder/r13a/app-region-fr30608u/region/capture.mov` | `03c045bddab31b6d93e2775f66a021207030fcb597439ad10451727939925ac5` |
+| 同一实例区域再录并关闭 | 9.700 秒，1130×800 | `.runtime/screen-recorder/r13a/app-region-fr30608u/region-close/capture.mov` | `04b470916268719da7fbf6e58760697c9ffd34061dc937014657e11e67bf1dd7` |
+
+- `report.json`、实际加载身份、命令、停止回执和进程采样与成片同目录或上一级。全屏两次共用 Runtime PID 18176，区域两次共用 PID 20802。全屏按钮停止至回执约 0.37 秒，关窗约 0.41 秒。区域两者约 0.18 和 0.27 秒。原生工具栏截图确认录制状态、计时和保存反馈可见，行内标签及按钮无裁切。
+- 使用同一签名 Helper、同一输出尺寸和约 60 Hz 的合成动画，`ffprobe` 实测全屏 App 28.77 fps（297 帧），独立 Helper 28.66 fps（278 帧），同实例再录 28.98 fps（284 帧）。30 fps 是请求值。
+- 工具栏打开了第二次全屏录制的原始 Movies 路径。QuickTime 首、中、尾采样实际播放，最后自然停在 9.91 秒。工具栏打开保存目录，经 Finder AX URL 确认。区域原始 MOV 在 QuickTime 播放首、中、尾并自然停在 9.363 秒。播放日志和截图在对应目录。
+- Launch Services 以 `open -n` 无参数启动签名包，实际脚本快照与包内哈希一致。该启动身份提示需要屏幕录制权限，开始按钮禁用，窗口可正常关闭。证据 `.runtime/screen-recorder/r13a/desktop-launch/`。上述实录使用签名包内 Runtime 的命令行入口。无参数启动身份授权后的实录待验。
+- 离线通过 29 项 JS、15 项 Swift Bridge、Python 协议和媒体验证，以及 Go 的录屏、AppMode payload 和版本源测试。权限拒绝和 Helper 异常退出用模拟协议及无桌面子进程验证。发布时用受限目录触发真实文件系统 EACCES，确认无成片误报、暂存文件仍在，并能原样恢复。物理磁盘写满尚未注入。记录见 `.runtime/screen-recorder/r13a/disk-fault.log`。
+- 30 分钟耐久另排空闲时段。Windows、Intel、最低系统真机、Developer ID、公证、其他音视频能力和完整八项评分保留为后续验收。
+
+## 历史恢复点
+
+macOS arm64 Gate 1、2、3 的早期证据使用小应用 0.3.0-dev 的 `native-app.js`。以下保留历史现场和后续平台合同。
+
+### 真机录屏测试时长
+
+- 常规实录约 10 秒。开始、停止、关闭保存、合并、完整解码和播放器首尾检查使用短样本；合并优先复用已有测试视频。稳定性或性能需要观察趋势时，先采样 30–60 秒。
+- 核心验收先覆盖全屏和区域录制、录制状态、正常停止与关闭保存、打开成片与目录、连续录制。如需超过 5 分钟验证资源增长、持续掉帧或长文件封装，另行安排空闲机时并明确时长和停止条件。核心验收完成后再考虑这类测试。
+- 同一批自动化验收占用交互桌面的时间上限为 5 分钟，包含重试和媒体播放。确需连续观察时也必须在这 5 分钟内安排，并为保存和退出留出时间。启动前在测试驱动配置单调时钟截止时间；到时或收到中断，走正常停止和保存，核对录制进程退出并归还桌面。后续解码、日志分析和故障注入尽量脱离交互桌面执行。
 
 ### 原生 Helper 构建与独立录制
 
@@ -25,11 +81,27 @@
 - 逻辑测试 29 项、Swift Bridge 离线测试 15 项、Python 录制驱动协议与媒体测试均通过，`app validate` 和 `app doctor` 通过。覆盖停止或发布响应丢失、目标文件冲突以及发布后目标被替换。公开的 `floating-toolbar-controls.js` 和 `recording-console-simple.js` 已打开真实窗口并正常关闭。
 - 原主窗口的宿主退出策略可能取消慢速成片，应用改为识别原生按钮隐藏窗口，由录屏控制器完成停止和保存后主动退出。将本轮 Helper 暂停调度 3.107 秒模拟慢速结束，恢复后收到正常停止的 7.897 秒成片并完整解码，无录屏进程残留。证据 `.runtime/screen-recorder/product-delay-close-dzld493_/`。
 - 首次长录的测试驱动在约 18 分钟时收到中断，经工具栏正常停止得到 1097.808 秒的 MP4，FFmpeg 完整解码通过。证据 `.runtime/screen-recorder/product-close-yneh4aq7/`。
+- 另一次用户暂停得到 90.260 秒的 MP4。接续后首次预检拦截了输入法浮窗，采集尚未开始。随后一轮在第 335.572 秒因测试校验器拦截工具栏自己的提示窗，经正常停止保存。分别见 `product-close-l90qr2r0/`、`product-endurance-x0JtRv/`、`product-endurance-ffH0q6/`。这些运行保留为历史证据，后续按本节上方的真机录屏测试时长执行。
+- 最后一轮长录因测试驱动检测到控制中心窗口而收尾。应用回执为 `finalized:true`，脚本正常退出，驱动、Runtime、UI host 和 Bridge 采样 PID 已退出，Helper 无残留，输入法已恢复。成片 `.runtime/screen-recorder/product-endurance-3PpoKW/capture.mp4` 为 1,181.068 秒、1670×1080、36,027,045 字节，SHA-256 `21f09d987899bf5be9a062d4bdb765b87c5375b57d9fe3fe5330370b56e76422`。本轮补验 FFmpeg 完整解码和 AVPlayer 从末尾前 2 秒自然播放到 1,181.181667 秒，见 `.runtime/screen-recorder/r13a/previous-endurance-decode.exit` 和 `.runtime/screen-recorder/r13a/historical-playback/avplayer-tail.log`。
+
+### macOS 独立包开发签名验收
+
+- 从源码提交 `5c039b47b13a41907a25cd4800c026f30587a4d6` 的归档构建。宿主、UI host、Bridge 和 Helper 均为 arm64。Runtime 2.6.0，Script App 0.3.0-dev，应用身份 `com.opendesk.screen-recorder`。产物为 `.runtime/screen-recorder/macos-stage-r13a/dist/OpenDesk.app`，磁盘占用 63,988 KiB，其中 AppMode payload 为 1,132 KiB，Bridge、Helper 和 MIT 许可证共 936 KiB。
+- 沿用仓库稳定开发证书，完整签名校验、打包后的 App Mode validate/doctor 及 CLI 权限预检通过。产物与签名后的哈希见同目录 `build.log`、`signature.log`、`architecture.txt` 和 `payload.sha256`。Finder 启动、Developer ID、公证、最低系统和 Intel 均有独立验收项。
+- 同一源码在 Apple Silicon 主机交叉构建了 x86_64 Bridge 和上游 Helper，随后与 x86_64 Runtime/UI host 一起构建为开发签名包，严格签名校验通过。证据在 `.runtime/screen-recorder/macos-intel-compile/`。SDK 构建记录声明 Bridge/Helper 最低目标为 macOS 13.0，Intel 真机和最低系统真机仍待验。
+- 从仓库根目录验证 staging 时，先在目标源码中准备本应用的 `bin/macos`，使用独立输出目录及仓库已配置的开发证书，运行：
+
+  ```bash
+  DIST_DIR="$PWD/.runtime/screen-recorder/macos-stage-r13a/dist" APP_MODE_PACKAGE="$PWD/apps/screen-recorder" BUNDLE_ID=com.opendesk.screen-recorder APP_NAME='OpenDesk Screen Recorder' MACOS_SIGNING_MODE=development ./scripts/build_macos_app.sh
+  ```
+
+  当前取证使用隔离源码归档、Go 1.25.13、arm64 和该归档的 Runtime 版本。重跑时先记录实际源码与构建版本。开发签名产物的 Mach-O 哈希独立于原始 Helper 收据，构建时会重签包内二进制。
 
 ### 仍需独立验收
 
-- `examples/desktop/screen-record-region.js` 已真实打开 AppKit 并选择测试区域，OpenDesk 系统录屏备用后端在停止时报告 `TIMEOUT`，没有成片。证据 `.runtime/runs/direct-20261202-131140-898000/`。OpenScreen 当前产品路径只接入全屏；先定位备用后端停止问题，再独立验证区域。上游窗口、系统声音、麦克风、摄像头和暂停没有本轮产品证据。
+- 修复前公开示例的区域停止 `TIMEOUT` 证据在 `.runtime/runs/direct-20261202-131140-898000/`，本轮结果见顶部核心闭环。上游窗口、系统声音、麦克风、摄像头和暂停尚无产品证据。
 - Windows 尚无当前构建和真机证据。最终签名/公证分发包、支持的最低系统及其他架构、GPU 与备用实现对照性能、真机拒绝权限及磁盘故障均需单独核验。现有分发证据仅限原生构建、暂存、许可证和开发态加载。
+- Windows 构建预检缺少 MSVC 兼容链接器、Windows SDK、C++/WinRT headers、CMake 和 Ninja。Go 1.25.13 的 Windows amd64 宿主交叉探测也失败，`CGO_ENABLED=0` 缺少 RobotGo 符号，另有 `internal/browserbridge/desktop_status_unsupported.go` 返回值签名不匹配。见 `.runtime/screen-recorder/windows-runtime-cross/build.log`。OpenScreen WGC helper、Windows App Mode 适配、portable staging 和真机录制各自待验。
 
 ## 原始产品目标（不得漂移）
 
@@ -111,7 +183,7 @@ cmake --build build/wgc --target wgc-capture
 ## Gate 4：真实产品验收与量化（不提前扩功能）
 
 - 同一实际 Runtime/host 进行权限预检、app validate/doctor、-app、node --test；原例与新应用截图对照，明确复用控件及视觉验收。只有明确授权的非敏感录制场景才运行。
-- 分平台实际 10 秒、60 秒与 P0 通过后的 30 分钟测试；验证全屏/区域、手动停止、计时、保存、打开视频/目录、退出、重复录制、权限拒绝、异常、磁盘错误、工具栏入画、音视频完整性、进程残留。未支持能力禁用说明，不伪造。
+- 分平台用约 10 秒的实际录制验证全屏/区域、手动停止、计时、保存、打开视频/目录、退出、重复录制、权限拒绝、异常、磁盘错误、工具栏入画、音视频完整性、进程残留。未支持能力禁用说明，不伪造。
 - 同等条件比较原生备用引擎与 OpenScreen helper，记录包体积（源码 ZIP、helper ZIP、完整独立包分开）、真实安装磁盘、空闲/录制进程树 RSS、CPU/GPU、启动/停止耗时、真实帧率、码率、文件时长和完整性。小应用源码 ZIP <=1 MB、每平台 helper 增量 ZIP <=20 MB 是研究目标，不是硬凑结论；完整宿主另计。
 - 分别核对 macOS/Windows 真实运行、许可/SBOM/签名/分发。先确保 macOS 当前机最小闭环，Windows 使用可用真机独立推进，不把 cross-build 当 live。
 - 真机证据保留 .runtime/（不将用户录屏、隐私截图放进 Git）；正式源码、测试、研究更新、脱敏证据索引、构建复现说明写入 apps/screen-recorder/ 和既有测试目录。外部引擎源码放置/固定版本、构建方式与许可证根据实际集成决策在本应用内明确，不创建第二个正式应用目录。未通过 gate 时更新本 NEXT.md 记录精确恢复点，不添加平行入口。

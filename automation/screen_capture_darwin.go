@@ -56,14 +56,9 @@ func (b *darwinScreenCaptureBackend) StartRecording(ctx context.Context, options
 	}
 	args = append(args, options.Output)
 	cmd := exec.Command("/usr/sbin/screencapture", args...)
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, captureOperationError("", ScreenCaptureBackendFailed, "recording control pipe could not be created", err)
-	}
 	output := &boundedCaptureBuffer{limit: 4096}
 	cmd.Stdout, cmd.Stderr = output, output
 	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
 		return nil, mapDarwinCaptureError(err, "recording process could not start", "")
 	}
 	done := make(chan error, 1)
@@ -72,10 +67,8 @@ func (b *darwinScreenCaptureBackend) StartRecording(ctx context.Context, options
 	defer timer.Stop()
 	select {
 	case waitErr := <-done:
-		_ = stdin.Close()
 		return nil, mapDarwinCaptureError(waitErr, "recording process exited during startup", output.snapshot())
 	case <-ctx.Done():
-		_ = stdin.Close()
 		_ = cmd.Process.Kill()
 		<-done
 		return nil, captureOperationError("", ScreenCaptureCanceled, "recording start was canceled", ctx.Err())
@@ -83,7 +76,7 @@ func (b *darwinScreenCaptureBackend) StartRecording(ctx context.Context, options
 	}
 	id := fmt.Sprintf("recording-%d", captureRecordingSequence.Add(1))
 	return &darwinScreenRecordingSession{
-		id: id, options: options, startedAt: time.Now(), cmd: cmd, stdin: stdin,
+		id: id, options: options, startedAt: time.Now(), cmd: cmd,
 		done: done, stopDone: make(chan struct{}),
 	}, nil
 }
@@ -93,7 +86,6 @@ type darwinScreenRecordingSession struct {
 	options    ScreenRecordingOptions
 	startedAt  time.Time
 	cmd        *exec.Cmd
-	stdin      io.WriteCloser
 	done       chan error
 	stopOnce   sync.Once
 	stopDone   chan struct{}
@@ -119,10 +111,9 @@ func (s *darwinScreenRecordingSession) Stop(ctx context.Context) (ScreenRecordin
 }
 
 func (s *darwinScreenRecordingSession) stop(ctx context.Context) (ScreenRecordingResult, error) {
-	if s.stdin != nil {
-		_, _ = s.stdin.Write([]byte("q\n"))
-		_ = s.stdin.Close()
-	}
+	// screencapture handles Ctrl-C (SIGINT) by finalizing the movie. It does
+	// not accept a stop command on non-interactive stdin.
+	_ = s.cmd.Process.Signal(os.Interrupt)
 	var waitErr error
 	select {
 	case waitErr = <-s.done:
@@ -135,6 +126,9 @@ func (s *darwinScreenRecordingSession) stop(ctx context.Context) (ScreenRecordin
 		case <-time.After(time.Second):
 		}
 		return ScreenRecordingResult{}, captureOperationError("", ScreenCaptureTimeout, "recording process did not stop before timeout", ctx.Err())
+	}
+	if waitErr != nil {
+		return ScreenRecordingResult{}, mapDarwinCaptureError(waitErr, "recording process exited without finalizing", s.helperOutput())
 	}
 	info, statErr := os.Stat(s.options.Output)
 	if statErr != nil || info.Size() == 0 {
@@ -152,9 +146,6 @@ func (s *darwinScreenRecordingSession) stop(ctx context.Context) (ScreenRecordin
 	}
 	if !bytes.Contains(header[:n], []byte("ftyp")) {
 		return ScreenRecordingResult{}, captureOperationError("", ScreenCaptureOutputFailed, "recording output is not a QuickTime media container", nil)
-	}
-	if waitErr != nil && info.Size() < 1024 {
-		return ScreenRecordingResult{}, mapDarwinCaptureError(waitErr, "recording process failed before producing a complete output", s.helperOutput())
 	}
 	return ScreenRecordingResult{
 		ID: s.id, Output: s.options.Output, Container: "video/quicktime", Codec: "H.264",

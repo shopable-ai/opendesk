@@ -1,0 +1,9 @@
+# Runtime files for the macOS Screen Recorder desktop bundle.
+opendesk.app.json
+native-app.js
+native-core.js
+native-runtime.js
+openscreen-runtime.js
+bin/macos/openscreen-session
+bin/macos/openscreen-screencapturekit-helper
+bin/macos/OpenScreen-LICENSE.txt

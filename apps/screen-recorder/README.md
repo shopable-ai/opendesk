@@ -1,10 +1,10 @@
 # OpenDesk Screen Recorder R1.3-A
 
-独立 Script App 版本 0.3.0-dev。macOS 默认使用 OpenScreen v2.4.0 原生 Helper 录制全屏 H.264 MP4，前台使用 OpenDesk 原生 FloatingWindow，区域选择沿用 AppKit 控件。
+独立 Script App 版本 0.3.1-dev。macOS 默认使用 OpenScreen v2.4.0 原生 Helper 录制全屏 H.264 MP4，前台使用 OpenDesk 原生 FloatingWindow，区域选择沿用 AppKit 控件。
 
 ## macOS 开发态使用
 
-从仓库根目录运行。首次构建使用完整 Xcode 和当前 macOS SDK。FFmpeg 与 Python 用于开发验收。
+从仓库根目录运行，要求 OpenDesk Runtime 2.6.1 或更新版本。首次构建使用完整 Xcode 和当前 macOS SDK。FFmpeg 与 Python 用于开发验收。
 
 ```bash
 python3 apps/screen-recorder/openscreen-smoke.py prepare
@@ -17,7 +17,9 @@ apps/screen-recorder/openscreen-bridge/build.sh --helper-receipt .runtime/screen
 
 开始前核对目标显示器和屏幕录制权限。工具栏支持切换显示器、控制光标及检查权限，录制时显示状态、计时和停止按钮。正常停止后，MP4 保存到 `~/Movies/OpenDesk Screen Recorder/`，工具栏启用成片和目录按钮。
 
-胶片按钮显式切换到已有的 macOS 系统录屏 MOV 后端，再用区域按钮打开 AppKit 选区。该备用后端的公开示例在本轮完成选区，但停止超时。OpenScreen 路径暂未接入区域、窗口、暂停、麦克风、系统音频和摄像头录制。Windows 构建及真机运行待验收。
+胶片按钮切换到 macOS 系统录屏 MOV，再用区域按钮打开 AppKit 选区。选定区域后点击开始。录制中可以点击停止，或关闭录屏窗口并等待保存。全屏 MP4 和区域 MOV 均保存到同一个目录。OpenScreen 当前提供无音频的全屏录制。Windows 构建及真机运行待验收。
+
+从 Finder 启动的独立包使用自己的 macOS 权限。若工具栏提示需要屏幕录制权限，点击齿轮为 OpenDesk Screen Recorder 授权并重新打开应用。
 
 ## 本地脚本与业务接口
 
