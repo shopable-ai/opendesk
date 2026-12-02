@@ -1,6 +1,6 @@
 # OpenDesk Screen Recorder R1.3-A
 
-独立 Script App 版本 0.6.0-dev。macOS 使用 OpenScreen v2.4.0 原生 Helper 录制全屏或单个窗口的 H.264 MP4，原生工具栏使用 OpenDesk FloatingWindow，区域选择沿用 AppKit 控件。
+独立 Script App 版本 0.7.0-dev。macOS 使用 OpenScreen v2.4.0 原生 Helper 录制全屏或单个窗口的 H.264 MP4，原生工具栏使用 OpenDesk FloatingWindow，区域选择沿用 AppKit 控件。
 
 ## macOS 开发态使用
 
@@ -23,7 +23,7 @@ apps/screen-recorder/openscreen-bridge/build.sh --helper-receipt .runtime/screen
 
 点击「窗口」，从 AppKit 下拉框选择当前桌面上的应用窗口，点击「选择窗口」，再点击「录制」开始录制该窗口的 MP4。取消选区或选窗会保留上次来源和格式。窗口在开录前关闭时，工具栏提示重新选择来源。
 
-录制中可点击「停止」或关闭录屏窗口并等待保存。三种模式均默认关闭系统音频、麦克风和摄像头。Windows 构建及真机运行待验收。
+录制前可在控制台点击「计时」，输入 1–86400 秒或用 0 关闭，默认关闭，设置只在当前应用会话生效。计时从引擎报告录制已启动后开始，到时与手动「停止」、关闭录屏窗口共用同一保存流程。三种模式均不录制系统音频、麦克风和摄像头，当前不支持暂停。Windows 构建及真机运行待验收。
 
 ## 本地脚本与业务接口
 

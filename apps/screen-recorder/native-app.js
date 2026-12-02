@@ -26,9 +26,18 @@ const toolbar = new FloatingWindow({
   keyboardNavigation: macOS,
   toolbar: {maxColumns: 3, maxRows: 1}, position: placement,
 });
-const recorder = createNativeRecorder(() => !closed && toolbar.getState());
+const recorder = createNativeRecorder(() => !closed && toolbar.getState(), {
+  onAutoStop({result, error}) {
+    if (error) {
+      console.log('SCREEN_RECORDER_AUTO_STOP_ERROR=' + errorMessage(error));
+      feedback = {text: result ? '计时器故障 · 已提前保存' : '自动停止保存失败', tone: 'error'};
+    }
+    logResult(result);
+    void render().catch(() => {});
+  },
+});
 let selected = null, displays = [], showCursor = true, permissionOK = false, capabilities;
-let feedback = null;
+let feedback = null, autoStopSeconds = 0;
 let closed = false, quitting = false, operation = null, timer = null, ticking = false;
 let windowPicker = null;
 let controls, controlsVisible = false, controlsExpanded = true, startingCapture = false, transportHeight;
@@ -126,6 +135,8 @@ function render() {
         disabled: !canEdit || shell.guardQuit !== true || !permissionOK || capabilities?.windowAvailable !== true},
       engine: {label: native ? '切换到 MP4 全屏录制' : '切换到 MOV 系统录制试用', icon: textIcon(native ? 'MP4' : 'MOV'), disabled: !canEdit || !capabilities?.regionAvailable},
       cursor: {label: showCursor ? '隐藏录制中的指针' : '录制鼠标指针', icon: textIcon(showCursor ? '指针' : '无指针'), disabled: !canEdit || !available},
+      autoStop: {label: autoStopSeconds ? '自动停止：' + autoStopSeconds + ' 秒' : '自动停止：关闭',
+        icon: textIcon(autoStopSeconds ? '计时开' : '计时'), active: autoStopSeconds > 0, disabled: !canEdit || !available},
       settings: {label: permissionOK ? '复查屏幕录制权限' : '打开设置并复查屏幕录制权限', disabled: !canEdit || !macOS},
       video: {disabled: !result},
       folder: {disabled: !result},
@@ -181,8 +192,11 @@ function run(task, failure, {canceled = '选区已取消', invalidateSource = fa
     await render();
   });
 }
+let lastLoggedOutput;
 function logResult(result) {
-  if (result) console.log('SCREEN_RECORDER_RESULT=' + JSON.stringify(result));
+  if (!result || result.output === lastLoggedOutput) return;
+  lastLoggedOutput = result.output;
+  console.log('SCREEN_RECORDER_RESULT=' + JSON.stringify(result));
 }
 function confirmMOV(selectingRegion) {
   return Dialog.confirm({
@@ -220,7 +234,7 @@ toolbar.addButton('record', '开始录制屏幕', textIcon('录制'), () => {
     startingCapture = true;
     try {
       await render();
-      if (!closed && !quitting) await recorder.start({confirmed: true, target: selected, showCursor});
+      if (!closed && !quitting) await recorder.start({confirmed: true, target: selected, showCursor, ...(autoStopSeconds ? {autoStopSeconds} : {})});
     } finally { startingCapture = false; }
   }, '未能开始录制，请重试', {invalidateSource: true});
 });
@@ -234,7 +248,7 @@ function createControls() {
   const panel = new FloatingWindow({
     title: '录屏控制台', theme: 'dark', alwaysOnTop: true, draggable: true,
     keyboardNavigation: macOS,
-    toolbar: {maxColumns: 5, maxRows: 2},
+    toolbar: {maxColumns: 6, maxRows: 2},
     position: {...placement, margin: placement.margin + transportHeight + 12},
   });
   panel.addButton('display', '选择全屏显示器', textIcon('全屏'), () => run(() => pickDisplay(true), '无法读取显示器'));
@@ -282,6 +296,22 @@ function createControls() {
   panel.addButton('folder', '打开录屏目录', textIcon('目录'), () => run(async () => {
     await openLocalRecordingPath(recorder.outputRoot());
   }, '无法打开录屏目录'));
+  panel.addButton('autoStop', '自动停止：关闭', textIcon('计时'), () => run(async () => {
+    if (recorder.status().busy || capabilities?.recording.supported !== true) return;
+    const input = await Dialog.prompt({
+      title: '自动停止',
+      message: '设置本次应用会话中每次录制的时限。录制实际启动后开始计时。输入 1–86400 秒，0 为关闭。',
+      defaultValue: String(autoStopSeconds),
+      confirmText: '应用', cancelText: '取消',
+    });
+    if (input === null || closed || quitting) return;
+    const value = input.trim();
+    if (!/^\d{1,5}$/.test(value) || Number(value) > 86400) {
+      feedback = {text: '请输入 0–86400 的整数秒', tone: 'error'};
+      return;
+    }
+    autoStopSeconds = Number(value);
+  }, '无法设置自动停止'));
   panel.addButton('advanced', '查看高级功能支持情况', textIcon('高级'), () => run(() => Dialog.alert({
     title: '高级功能支持情况',
     message: '当前应用尚未提供截图、聚光灯、屏幕涂鸦、排除窗口、添加水印、提词器、按键显示、定时录制。\n\n暂停、系统声音、麦克风和摄像头也暂不可用。',

@@ -1,3 +1,10 @@
+const MAX_AUTO_STOP_SECONDS = 86400;
+
+function validateAutoStopSeconds(value) {
+  if (!Number.isInteger(value) || value < 0 || value > MAX_AUTO_STOP_SECONDS) throw new Error('INVALID_AUTO_STOP_SECONDS');
+  return value;
+}
+
 const NATIVE_FORMAT={extension:'.mov',container:'video/quicktime',engine:'opendesk-native'};
 
 function normalizeTarget(target) {
@@ -29,15 +36,30 @@ function normalizeTarget(target) {
 
 function validateStart(input) {
   if(!input||typeof input!=='object'||Array.isArray(input))throw new Error('INVALID_INPUT');
-  if(Object.keys(input).some(k=>!['confirmed','target','showCursor'].includes(k)))throw new Error('UNKNOWN_INPUT_FIELD');
+  if(Object.keys(input).some(k=>!['confirmed','target','showCursor','autoStopSeconds'].includes(k)))throw new Error('UNKNOWN_INPUT_FIELD');
   if(input.confirmed!==true)throw new Error('EXPLICIT_RECORDING_CONSENT_REQUIRED');
   if(input.showCursor!==undefined&&typeof input.showCursor!=='boolean')throw new Error('INVALID_CURSOR_OPTION');
-  return {target:normalizeTarget(input.target),showCursor:input.showCursor!==false};
+  return {target:normalizeTarget(input.target),showCursor:input.showCursor!==false,
+    autoStopSeconds:validateAutoStopSeconds(input.autoStopSeconds === undefined ? 0 : input.autoStopSeconds)};
 }
 
 function makeNativeRecorder(deps) {
   let phase='idle', error=null, receipt=null, target=null, started=0, handle=null, lease=null;
   let starting=null, stopping=null, blocked=false, expectedOutput=null, expectedFormat=NATIVE_FORMAT;
+  let autoStopTimer = null;
+  function clearAutoStop() {
+    if (autoStopTimer === null) return;
+    deps.clearTimeout(autoStopTimer);
+    autoStopTimer = null;
+  }
+  function finishAutomatically(activeHandle, timerError = null) {
+    if (handle !== activeHandle || phase !== 'recording') return;
+    // Manual stop, auto-stop and guarded quit all converge on the same finalizer.
+    return stop().then(
+      result => deps.onAutoStop?.({result, error: timerError}),
+      error => deps.onAutoStop?.({result: null, error}),
+    );
+  }
   const busy=()=>['selecting','starting','recording','stopping'].includes(phase);
   const fail=e=>{phase=e?.code==='CANCELED'||e?.message==='CANCELED'?'canceled':'failed';error=String(e?.code||e?.message||e);};
   const copy=v=>v===null?null:JSON.parse(JSON.stringify(v));
@@ -92,6 +114,7 @@ function makeNativeRecorder(deps) {
   function start(input) {
     checkIdle();
     const opts=validateStart(input);
+    if (opts.autoStopSeconds > 0 && (!deps.setTimeout || !deps.clearTimeout)) throw new Error('AUTO_STOP_UNAVAILABLE');
     phase='starting';error=null;receipt=null;target=opts.target;started=0;expectedOutput=null;
     starting=Promise.resolve().then(async()=>{
       try{
@@ -113,10 +136,21 @@ function makeNativeRecorder(deps) {
         const activeHandle=handle;
         if(activeHandle.completion) void activeHandle.completion.then(err=>{
           if(handle!==activeHandle||phase!=='recording')return;
+          clearAutoStop();
           handle=null;
           fail(err||new Error('RECORDER_EXITED_WITHOUT_STOP'));
           try{release();}catch(e){fail(e);}
         });
+        if (opts.autoStopSeconds > 0) {
+          // Use the host elapsed-time timer, not Date.now() or toolbar repaint polling.
+          // A capture startup delay is never deducted from the requested duration.
+          try {
+            autoStopTimer = deps.setTimeout(() => finishAutomatically(activeHandle), opts.autoStopSeconds * 1000);
+          } catch (e) {
+            // Do not leave a capture running if its requested safety limit could not be armed.
+            void finishAutomatically(activeHandle, e);
+          }
+        }
         return status();
       }catch(e){
         fail(e);
@@ -128,13 +162,14 @@ function makeNativeRecorder(deps) {
   }
   function stop() {
     if(stopping)return stopping;
-    if(starting)return starting.then(()=>stop());
+    if(phase === 'starting' && starting)return starting.then(()=>stop());
     if(blocked)return Promise.reject(new Error('SESSION_REQUIRES_TEARDOWN'));
     if(!handle){
       if(receipt)return Promise.resolve(result());
       return Promise.reject(new Error('NO_ACTIVE_RECORDING'));
     }
     phase='stopping';
+    clearAutoStop();
     stopping=Promise.resolve().then(async()=>{
       let nativeStopped=false;
       try {
