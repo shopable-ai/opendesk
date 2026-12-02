@@ -161,3 +161,6 @@ flowchart TD
 
 审计基线 `2edab5c950710fc2ef3ab6e1b3e1e03b7fecac90`。未取得官方原文和账户授权、本机 MCP 不可用，真实消息收发/人工接管/AI 自动发送均未验收。设计先行、Mock 可复验；下一轮仅 OFFICIAL-R6-KF-PILOT（真实 HTTP mock→事务持久化→官方获准测试账号），不提前重做 UI/Query/AI 模型/个人微信实验。通过 R1 独立双向证据后再推进业务整合与自动回复。综合证据自评 72.25/100，未达 95。
 
+## 11. WECHAT-MARKET-INTELLIGENCE-R1 专项研究（2026-12-02）
+
+[专项总入口](research/wechat-market-intelligence/README.md)：区分个人微信桌面RPA、官方ClawBot及企业微信客服；保存38条候选数据与源码、授权、风险、评分。建议官方微信客服优先验证自动接待，原有客户维持用户主动导入的人工副驾；ClawBot独立Agent通道，不承诺接管个人好友。当前研究有缺证，非生产批准，不覆盖CHANNEL-R4/QUERY-Q1和既有商业试点。专项后续唯一入口：[NEXT.md](research/wechat-market-intelligence/NEXT.md)。
