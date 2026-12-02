@@ -8,8 +8,9 @@ const createService=require('../../apps/voice-input-receiver/service');
 const operations=require('../../apps/voice-input-receiver/buffer-automation');
 const clientAPI=require('../../apps/codex-prompt-shortcuts/voice-buffer-client');
 const path='/v1/voice-input/segments';
-function fixture(options){
-  const buffer=createBuffer(options),receiver=createService(core,randomUUID,buffer);
+const noStart=code=>({actionState:'not_started',code});
+function fixture(options,insertAtFocus=()=>noStart('TARGET_NOT_FOUND')){
+  const buffer=createBuffer(options),receiver=createService(core,randomUUID,buffer,insertAtFocus);
   const {peer}=receiver.enable(),sessionId=randomUUID();
   let clip='',failCopy=false,allowed=true;
   const ops=operations({receiver,buffer,sessionId,writeText:s=>{if(failCopy)throw Error('COPY_FAILED');clip=s;}});
@@ -24,7 +25,6 @@ function fixture(options){
   return {buffer,receiver,host,status,copy,invoke,send,delivery,clip:()=>clip,setClip:s=>clip=s,
     fail:()=>failCopy=true,permit:v=>allowed=v};
 }
-const noStart=code=>({title:'test',async insert(){throw {actionState:'not_started',code};}});
 test('authorized 100 segments, duplicate, counts and exact copy, no implicit copy',async()=>{
   const f=fixture(),chunks=[];
   for(let i=1;i<=100;i++){const d=f.delivery(i,'# '+i+' 中文 🕊\r\n');chunks.push(d.payload);
@@ -36,22 +36,26 @@ test('authorized 100 segments, duplicate, counts and exact copy, no implicit cop
   f.setClip('other');assert.equal(f.copy().count,100);assert.equal(f.clip(),chunks.join(''));
   f.fail();assert.throws(()=>f.copy());assert.equal(f.status().count,100);
 });
-test('known not-started gets receipt; applied, unknown, paused and other binding never mix',async()=>{
-  const f=fixture();f.receiver.bind(noStart('ELEMENT_DISABLED'));
+test('only eligible not-started deliveries enter the current connection buffer',async()=>{
+  let outcome=noStart('ELEMENT_DISABLED');
+  const f=fixture(undefined,()=>outcome);
   const d=f.delivery(1);assert.equal((await f.send(d)).body.state,'RECEIVED');
   assert.equal((await f.send(d)).body.state,'RECEIVED');assert.equal(f.status().count,1);
   f.receiver.togglePause();assert.equal((await f.send(f.delivery(2))).body.error.code,'PAUSED');
-  f.receiver.togglePause();f.receiver.bind(noStart('ELEMENT_DISABLED'));
-  assert.equal((await f.send(f.delivery(2))).body.error.code,'SCOPE_MISMATCH');
-  assert.equal(f.status().count,1);f.buffer.clear();
-  f.receiver.bind({title:'ok',async insert(){}});assert.equal((await f.send(f.delivery(2))).body.state,'APPLIED');
-  f.receiver.bind({title:'unknown',async insert(){throw Error('unknown');}});
-  assert.equal((await f.send(f.delivery(3))).body.state,'UNKNOWN');assert.equal(f.status().count,0);
+  f.receiver.togglePause();
+  outcome={actionState:'acknowledged'};
+  assert.equal((await f.send(f.delivery(2))).body.state,'APPLIED');
+  outcome={actionState:'unknown'};
+  assert.equal((await f.send(f.delivery(3))).body.state,'UNKNOWN');
+  assert.equal(f.status().count,1);assert.equal(f.copy().count,1);assert.equal(f.clip(),d.payload);
 });
 test('revoke or pause during not-started async result cannot restore old data',async()=>{
   for(const action of ['revoke','togglePause']){
-    const f=fixture();let finish;
-    f.receiver.bind({title:'x',async insert(){await new Promise(resolve=>finish=resolve);throw {actionState:'not_started',code:'ELEMENT_DISABLED'};}});
+    let finish;
+    const f=fixture(undefined,async()=>{
+      await new Promise(resolve=>finish=resolve);
+      return noStart('ELEMENT_DISABLED');
+    });
     const pending=f.send(f.delivery(1));f.receiver[action]();finish();
     assert.equal((await pending).body.error.code,'REQUEST_STOPPED');assert.equal(f.status().count,0);
   }

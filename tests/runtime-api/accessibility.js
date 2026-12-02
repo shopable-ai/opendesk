@@ -52,14 +52,14 @@ if (accessibilityStandalone) {
   }
 
   test({
-    name: 'Accessibility exposes only its six public methods and a truthful non-prompting capability summary',
+    name: 'Accessibility exposes its public methods and a truthful non-prompting capability summary',
     tier: 'unit',
     covers: [
       'Accessibility.getCapabilities', 'Accessibility.snapshot', 'Accessibility.find',
-      'Accessibility.read', 'Accessibility.perform', 'Accessibility.release',
+      'Accessibility.read', 'Accessibility.perform', 'Accessibility.insertTextAtFocus', 'Accessibility.release',
     ],
   }, async () => {
-    const expectedMethods = ['find', 'getCapabilities', 'perform', 'read', 'release', 'snapshot'];
+    const expectedMethods = ['find', 'getCapabilities', 'insertTextAtFocus', 'perform', 'read', 'release', 'snapshot'];
     equal(JSON.stringify(Object.keys(Accessibility).sort()), JSON.stringify(expectedMethods), 'Accessibility public method set');
     assert(globalThis.AccessibilityRuntime === undefined, 'internal AccessibilityRuntime must not be public');
     assert(globalThis.MenuRuntime === undefined, 'a parallel MenuRuntime must not be public');
@@ -79,6 +79,8 @@ if (accessibilityStandalone) {
     }
     equal(capabilities.implementation.actions.insertText, capabilities.platform === 'darwin',
       'TextEdit insertion implementation availability');
+    equal(capabilities.implementation.actions.insertTextAtFocus, capabilities.platform === 'darwin',
+      'foreground insertion implementation availability');
     equal(capabilities.implementation.actions.prepareTextAppend, false,
       'unqualified composition providers must not advertise append preparation');
     assert(typeof capabilities.permission.required === 'boolean', 'permission required');
@@ -245,6 +247,23 @@ if (accessibilityStandalone) {
     );
     await expectRejection(() => Accessibility.release(forgedRef), 'INVALID_ARGUMENT', 'Accessibility.release');
     await expectRejection(() => Accessibility.release(forgedRef, forgedRef), 'INVALID_ARGUMENT', 'Accessibility.release');
+  });
+  test({
+    name: 'Accessibility foreground insertion validates payloads before observing desktop focus',
+    tier: 'unit',
+    covers: ['Accessibility.insertTextAtFocus'],
+  }, async () => {
+    const method = 'Accessibility.insertTextAtFocus';
+    for (const invalid of ['', 'text\0suffix', '字'.repeat(22000), {}, 42]) {
+      await expectRejection(() => Accessibility.insertTextAtFocus(invalid), 'INVALID_ARGUMENT', method);
+    }
+    await expectRejection(() => Accessibility.insertTextAtFocus('example', { window: 'forged' }), 'INVALID_ARGUMENT', method);
+    await expectRejection(() => Accessibility.insertTextAtFocus('example', { timeout: 0 }), 'INVALID_ARGUMENT', method);
+    await expectRejection(() => Accessibility.insertTextAtFocus('example', { signal: {} }), 'INVALID_ARGUMENT', method);
+    const stopped = new AbortController();
+    stopped.abort();
+    const error = await expectRejection(() => Accessibility.insertTextAtFocus('example', { signal: stopped.signal }), 'CANCELED', method);
+    equal(error.actionState, 'not_started', 'foreground cancellation before observing the desktop');
   });
   test({
     name: 'Accessibility does not trust empty-name AXTextArea metadata as text append authority',

@@ -6,6 +6,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -15,6 +16,7 @@ import (
 const (
 	accessibilityMaximumSelectorRunes = 1024
 	accessibilityMaximumValueBytes    = 1024 * 1024
+	accessibilityMaximumInsertBytes   = 64 * 1024
 )
 
 var accessibilityPropertySet = map[string]bool{
@@ -44,12 +46,13 @@ func registerAccessibility(runtimeValue *goja.Runtime, opts InitJSOptions, app *
 	manager := newAccessibilityRuntime(runtimeValue, opts, app, windows)
 	object := runtimeValue.NewObject()
 	methods := map[string]func(goja.FunctionCall) goja.Value{
-		"getCapabilities": manager.getCapabilities,
-		"snapshot":        manager.snapshot,
-		"find":            manager.find,
-		"read":            manager.read,
-		"perform":         manager.perform,
-		"release":         manager.release,
+		"getCapabilities":   manager.getCapabilities,
+		"snapshot":          manager.snapshot,
+		"find":              manager.find,
+		"read":              manager.read,
+		"perform":           manager.perform,
+		"insertTextAtFocus": manager.insertTextAtFocus,
+		"release":           manager.release,
 	}
 	for name, method := range methods {
 		if err := object.Set(name, method); err != nil {
@@ -360,6 +363,129 @@ func (a *AccessibilityRuntime) perform(call goja.FunctionCall) goja.Value {
 	}, nil, nil)
 }
 
+type accessibilityFocusInserter interface {
+	insertTextAtFocus(context.Context, string, func() bool) (AccessibilityActionData, error)
+}
+
+const (
+	accessibilityFocusPending uint32 = iota
+	accessibilityFocusStopped
+	accessibilityFocusSubmitted
+)
+
+// A signal, a deadline and the native commit compete for the same boundary.
+type accessibilityFocusSubmission struct {
+	state atomic.Uint32
+}
+
+func (s *accessibilityFocusSubmission) stop() bool {
+	return s.state.CompareAndSwap(accessibilityFocusPending, accessibilityFocusStopped) || s.state.Load() == accessibilityFocusStopped
+}
+
+func (s *accessibilityFocusSubmission) submit() bool {
+	return s.state.CompareAndSwap(accessibilityFocusPending, accessibilityFocusSubmitted)
+}
+
+func (a *AccessibilityRuntime) insertTextAtFocus(call goja.FunctionCall) goja.Value {
+	const operation = "Accessibility.insertTextAtFocus"
+	if !a.enabled || a.policy.ReadOnly || a.policy.DenyValue || strings.TrimSpace(a.policy.AllowedWindowID) != "" {
+		return a.rejected(operation, accessibilityError(AccessibilityCapabilityDisabled, "authorization", "foreground text insertion is disabled for this execution", nil))
+	}
+	if len(call.Arguments) < 1 || len(call.Arguments) > 2 {
+		return a.rejected(operation, accessibilityError(AccessibilityInvalidArgument, "arguments", "insertTextAtFocus accepts text and optional options", nil))
+	}
+	value, ok := accessibilityString(call.Argument(0))
+	if !ok || !accessibilityValidInsertText(value) {
+		return a.rejected(operation, accessibilityError(AccessibilityInvalidArgument, "arguments", "insertTextAtFocus requires non-empty NUL-free UTF-8 text up to 64 KiB", nil))
+	}
+	timeout, signal, err := parseAccessibilityFocusOptions(call.Argument(1))
+	if err != nil {
+		return a.rejected(operation, err)
+	}
+	submission := &accessibilityFocusSubmission{}
+	var cleanup func()
+	if !goja.IsUndefined(signal) {
+		var alreadyAborted bool
+		cleanup, alreadyAborted, err = bindRuntimeAbortSignal(a.runtime, signal, func() { submission.stop() })
+		if err != nil {
+			return a.rejected(operation, accessibilityError(AccessibilityInvalidArgument, "arguments", err.Error(), err))
+		}
+		if alreadyAborted {
+			return a.rejected(operation, accessibilityContextFailure(context.Canceled, true, AccessibilityActionNotStarted))
+		}
+	}
+	progress := newAccessibilityProgress(false)
+	progress.focusSubmission = submission
+	result := a.start(operation, timeout, progress, func(ctx context.Context, backend AccessibilityBackend) (interface{}, error) {
+		if submission.state.Load() == accessibilityFocusStopped {
+			return nil, accessibilityContextFailure(context.Canceled, true, AccessibilityActionNotStarted)
+		}
+		provider, ok := backend.(accessibilityFocusInserter)
+		if !ok {
+			return nil, accessibilityError(AccessibilityNotSupported, "backend", "the platform does not implement foreground text insertion", nil)
+		}
+		data, err := provider.insertTextAtFocus(ctx, value, submission.submit)
+		if err != nil {
+			if state, explicit := accessibilityExplicitActionState(err); explicit {
+				progress.update(func(p *accessibilityProgress) { p.actionState = state })
+			}
+			return nil, err
+		}
+		if data.State != AccessibilityActionAcknowledged {
+			if submission.state.Load() == accessibilityFocusSubmitted {
+				progress.update(func(p *accessibilityProgress) { p.actionState = AccessibilityActionUnknown })
+			}
+			return nil, accessibilityError(AccessibilityBackendFailed, "insert_text", "native foreground text insertion returned an invalid action state", nil)
+		}
+		progress.update(func(p *accessibilityProgress) { p.actionState = data.State })
+		return data, nil
+	}, func(_ interface{}, requestID string) (interface{}, error) {
+		return map[string]interface{}{
+			"requestId": requestID, "operation": operation, "backend": a.backendName(),
+			"actionState": string(AccessibilityActionAcknowledged),
+		}, nil
+	}, nil, nil)
+	if cleanup != nil {
+		// The signal governs submission. Keep the operation running after a
+		// late abort so the original caller can receive the observed result.
+		promise := result.ToObject(a.runtime)
+		if then, ok := goja.AssertFunction(promise.Get("then")); ok {
+			settled := a.runtime.ToValue(func(goja.FunctionCall) goja.Value {
+				cleanup()
+				return goja.Undefined()
+			})
+			_, _ = then(promise, settled, settled)
+		}
+	}
+	return result
+}
+
+func parseAccessibilityFocusOptions(value goja.Value) (time.Duration, goja.Value, error) {
+	if goja.IsUndefined(value) {
+		return accessibilityDefaultTimeout, goja.Undefined(), nil
+	}
+	object, err := accessibilityPlainObject(value, "options")
+	if err != nil {
+		return 0, nil, err
+	}
+	if err := accessibilityRejectUnknown(object, []string{"timeout", "signal"}, "options"); err != nil {
+		return 0, nil, err
+	}
+	timeout := accessibilityDefaultTimeout
+	if accessibilityHasOwn(object, "timeout") {
+		timeout, err = accessibilityDuration(object.Get("timeout"), "options.timeout")
+	}
+	signal := goja.Undefined()
+	if accessibilityHasOwn(object, "signal") {
+		signal = object.Get("signal")
+	}
+	return timeout, signal, err
+}
+
+func accessibilityValidInsertText(value string) bool {
+	return len(value) > 0 && len(value) <= accessibilityMaximumInsertBytes && utf8.ValidString(value) && !strings.ContainsRune(value, 0)
+}
+
 func (a *AccessibilityRuntime) authorizeProperties(operation string, properties []string) error {
 	if !a.policy.DenyValue {
 		return nil
@@ -643,7 +769,7 @@ func parseAccessibilityAction(value goja.Value, operation string, menuFinal bool
 		if len([]byte(text)) > accessibilityMaximumValueBytes {
 			return action, accessibilityError(AccessibilityInvalidArgument, "action", "action.value exceeds the size limit", nil)
 		}
-		if name == "insertText" && (len(text) == 0 || len(text) > 65536 || strings.ContainsRune(text, 0)) {
+		if name == "insertText" && !accessibilityValidInsertText(text) {
 			return action, accessibilityError(AccessibilityInvalidArgument, "action", "insertText requires non-empty NUL-free UTF-8 text up to 64 KiB", nil)
 		}
 		action.Value = text

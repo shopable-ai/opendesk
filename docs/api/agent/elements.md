@@ -70,6 +70,7 @@ Experimental/可信本地授权；AX/UIA、ref 生命周期与坐标映射限制
 | --- | --- | --- | --- |
 | `Accessibility.find(selector: OpenDeskAccessibilitySelector, options: OpenDeskAccessibilityFindOptions): Promise<OpenDeskAccessibilityElementRef \| null>;` | 在完整有界搜索中返回唯一受管元素引用。 | 观察/查询；可能读取敏感数据，不等于业务完成；继承本节限制 | [Accessibility.find](../accessibility.md#accessibilityfindselector-options)；`read accessibility Accessibility.find` |
 | `Accessibility.getCapabilities(): OpenDeskAccessibilityCapabilities;` | 同步读取 backend、授权、权限、限制与动作能力摘要。 | 观察/查询；可能读取敏感数据，不等于业务完成；继承本节限制 | [Accessibility.getCapabilities](../accessibility.md#accessibilitygetcapabilities)；`read accessibility Accessibility.getCapabilities` |
+| `Accessibility.insertTextAtFocus(text: string, options?: OpenDeskAccessibilityInsertTextAtFocusOptions): Promise<OpenDeskAccessibilityInsertTextAtFocusResult>;` | 向 macOS 前台编辑控件的当前插入光标投递一次文本。 | 需核对正文；不能假定无副作用；继承本节限制 | [Accessibility.insertTextAtFocus](../accessibility.md#accessibilityinserttextatfocustext-options)；`read accessibility Accessibility.insertTextAtFocus` |
 | `Accessibility.perform(ref: OpenDeskAccessibilityElementRef, action: OpenDeskAccessibilityAction, options?: OpenDeskAccessibilityPerformOptions): Promise<OpenDeskAccessibilityPerformResult>;` | 对受管引用最多提交一次原生动作。 | 有：输入/应用或系统状态改变；继承本节限制 | [Accessibility.perform](../accessibility.md#accessibilityperformref-action-options)；`read accessibility Accessibility.perform` |
 | `Accessibility.read(ref: OpenDeskAccessibilityElementRef, options?: OpenDeskAccessibilityReadOptions): Promise<OpenDeskAccessibilityReadResult>;` | 读取受管引用的白名单属性。 | 观察/查询；可能读取敏感数据，不等于业务完成；继承本节限制 | [Accessibility.read](../accessibility.md#accessibilityreadref-options)；`read accessibility Accessibility.read` |
 | `Accessibility.release(ref: OpenDeskAccessibilityElementRef): Promise<boolean>;` | 释放当前 execution 创建的元素引用。 | 需核对正文；不能假定无副作用；继承本节限制 | [Accessibility.release](../accessibility.md#accessibilityreleaseref)；`read accessibility Accessibility.release` |
@@ -85,6 +86,6 @@ Experimental/可信本地授权；AX/UIA、ref 生命周期与坐标映射限制
 
 - `types/UI.d.ts` SHA-256 `63d0fc774cdd69de49f5c316b6f981c9294d87dafef8572e4eeb0b9ff154f5d2`
 
-- `docs/api/accessibility.md` SHA-256 `eb54b5554d906c74f4cd1bc2a445cc0b552910f25b6a49ca93069b3aa94c587a`
+- `docs/api/accessibility.md` SHA-256 `f2cabb087f30a7d54b7f2d555606c2500137fb82ed637926062272842a6ba126`
 
-- `types/Accessibility.d.ts` SHA-256 `e13173a1264b0be7920111d80a3850f3bd67f0e53ce183efa4dc366912d2f855`
+- `types/Accessibility.d.ts` SHA-256 `7b6efbb7909f6c1a041ccef3d13cc77ee9b4ac8060bd626b1b3e6eb28ba12919`

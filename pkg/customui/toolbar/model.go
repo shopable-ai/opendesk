@@ -317,7 +317,8 @@ type ToolbarSpec struct {
 	Orientation   string `json:"orientation"`
 	// Empty preserves omission (auto on macOS, native WinForms on Windows).
 	// Explicit values, including auto, are unsupported on Windows.
-	TooltipPosition string `json:"tooltipPosition,omitempty"`
+	TooltipPosition    string `json:"tooltipPosition,omitempty"`
+	KeyboardNavigation bool   `json:"keyboardNavigation,omitempty"`
 	// MaxColumns is the EventLoop-derived per-row cap for content items.
 	// It is not a caller-selected frame or arbitrary layout primitive.
 	MaxColumns int `json:"maxColumns,omitempty"`
@@ -404,6 +405,9 @@ func Plan(spec ToolbarSpec) (LayoutPlan, error) {
 	}
 	if len(spec.Items) == 0 {
 		return LayoutPlan{}, fmt.Errorf("toolbar requires at least one item")
+	}
+	if spec.KeyboardNavigation && (spec.ButtonCount() == 0 || spec.ControlCount() != 0) {
+		return LayoutPlan{}, fmt.Errorf("keyboardNavigation requires buttons and supports only buttons, labels, separators, and spacers")
 	}
 	if spec.MaxColumns == 0 {
 		spec.MaxColumns = MaxColumns

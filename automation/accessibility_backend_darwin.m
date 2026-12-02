@@ -3,6 +3,8 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/Foundation.h>
 #import <AppKit/NSAccessibilityConstants.h>
+#import <Carbon/Carbon.h>
+#import <dispatch/dispatch.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -234,6 +236,16 @@ static int32_t opendesk_ax_is_secure(AXUIElementRef element, int32_t *secure) {
     *secure = present && CFEqual(subrole, kAXSecureTextFieldSubrole) ? 1 : 0;
     if (subrole != NULL) CFRelease(subrole);
     return kAXErrorSuccess;
+}
+
+static int32_t opendesk_ax_focus_is_protected(AXUIElementRef editor) {
+    int32_t secure = 0, present = 0;
+    if (IsSecureEventInputEnabled()) return OPENDESK_AX_STATUS_PROTECTED_VALUE;
+    int32_t status = opendesk_ax_is_secure(editor, &secure);
+    if (status != kAXErrorSuccess || secure) return secure ? OPENDESK_AX_STATUS_PROTECTED_VALUE : status;
+    status = opendesk_ax_copy_optional_bool(editor, CFSTR("AXContainsProtectedContent"), &secure, &present);
+    if (status == kAXErrorSuccess && present && secure) return OPENDESK_AX_STATUS_PROTECTED_VALUE;
+    return status;
 }
 
 static id opendesk_ax_json_scalar(CFTypeRef value) {
@@ -969,6 +981,357 @@ done:
     if (text != NULL) CFRelease(text);
     if (after != NULL) CFRelease(after);
     if (before != NULL) CFRelease(before);
+    return status;
+}
+
+typedef struct {
+    AXUIElementRef app;
+    AXUIElementRef window;
+    AXUIElementRef editor;
+} opendesk_ax_focus;
+
+static void opendesk_ax_release_focus(opendesk_ax_focus *focus) {
+    if (focus->editor != NULL) CFRelease(focus->editor);
+    if (focus->window != NULL) CFRelease(focus->window);
+    if (focus->app != NULL) CFRelease(focus->app);
+}
+
+static int32_t opendesk_ax_copy_focus_element(
+    AXUIElementRef root, CFStringRef attribute, pid_t owner, AXUIElementRef *result) {
+    CFTypeRef raw = NULL;
+    int32_t present = 0;
+    int32_t status = opendesk_ax_copy_optional(root, attribute, &raw, &present);
+    if (status == kAXErrorSuccess) {
+        pid_t pid = 0;
+        if (!present || CFGetTypeID(raw) != AXUIElementGetTypeID() ||
+            AXUIElementGetPid((AXUIElementRef)raw, &pid) != kAXErrorSuccess ||
+            pid <= 0 || (owner != 0 && pid != owner)) {
+            status = OPENDESK_AX_STATUS_TARGET_NOT_FOUND;
+        } else {
+            *result = (AXUIElementRef)raw;
+            return kAXErrorSuccess;
+        }
+    }
+    if (raw != NULL) CFRelease(raw);
+    return status;
+}
+
+static int32_t opendesk_ax_read_focus(AXUIElementRef system, opendesk_ax_focus *focus) {
+    int32_t status = opendesk_ax_copy_focus_element(system, kAXFocusedApplicationAttribute, 0, &focus->app);
+    if (status != kAXErrorSuccess) return status;
+    pid_t pid = 0;
+    if (AXUIElementGetPid(focus->app, &pid) != kAXErrorSuccess || pid <= 0)
+        return OPENDESK_AX_STATUS_TARGET_NOT_FOUND;
+    status = opendesk_ax_copy_focus_element(focus->app, kAXFocusedWindowAttribute, pid, &focus->window);
+    if (status != kAXErrorSuccess) return status;
+    status = opendesk_ax_copy_focus_element(focus->app, kAXFocusedUIElementAttribute, pid, &focus->editor);
+    if (status != kAXErrorSuccess) return status;
+    AXUIElementRef owner = NULL;
+    status = opendesk_ax_copy_focus_element(focus->editor, kAXWindowAttribute, pid, &owner);
+    if (status == kAXErrorSuccess && !CFEqual(owner, focus->window))
+        status = OPENDESK_AX_STATUS_TARGET_NOT_FOUND;
+    if (owner != NULL) CFRelease(owner);
+    if (status != kAXErrorSuccess) return status;
+    int32_t focused = 0, present = 0;
+    status = opendesk_ax_copy_optional_bool(focus->editor, kAXFocusedAttribute, &focused, &present);
+    if (status == kAXErrorSuccess && (!present || !focused)) return OPENDESK_AX_STATUS_TARGET_NOT_FOUND;
+    return status;
+}
+
+static int32_t opendesk_ax_same_focus(AXUIElementRef system, const opendesk_ax_focus *expected) {
+    opendesk_ax_focus current = {0};
+    int32_t status = opendesk_ax_read_focus(system, &current);
+    if (status == OPENDESK_AX_STATUS_TARGET_NOT_FOUND ||
+        (status == kAXErrorSuccess && (!CFEqual(expected->app, current.app) ||
+         !CFEqual(expected->window, current.window) || !CFEqual(expected->editor, current.editor)))) {
+        status = OPENDESK_AX_STATUS_FOCUS_CHANGED;
+    }
+    opendesk_ax_release_focus(&current);
+    return status;
+}
+
+static int32_t opendesk_ax_confirm_system_editor(AXUIElementRef system, AXUIElementRef expected) {
+    AXUIElementRef editor = NULL;
+    int32_t status = opendesk_ax_copy_focus_element(system, kAXFocusedUIElementAttribute, 0, &editor);
+    if (status == OPENDESK_AX_STATUS_TARGET_NOT_FOUND ||
+        (status == kAXErrorSuccess && !CFEqual(editor, expected))) status = OPENDESK_AX_STATUS_FOCUS_CHANGED;
+    if (editor != NULL) CFRelease(editor);
+    return status;
+}
+
+static int opendesk_ax_query_plain_keyboard_layout(void) {
+    TISInputSourceRef source = TISCopyCurrentKeyboardInputSource();
+    if (source == NULL) return 0;
+    CFTypeRef type = TISGetInputSourceProperty(source, kTISPropertyInputSourceType);
+    int plain = type != NULL && CFEqual(type, kTISTypeKeyboardLayout);
+    CFRelease(source);
+    return plain;
+}
+
+static int opendesk_ax_plain_keyboard_layout(void) {
+    if (NSThread.isMainThread) return opendesk_ax_query_plain_keyboard_layout();
+    double remaining = opendesk_ax_deadline_seconds - opendesk_ax_monotonic_seconds();
+    if (remaining <= 0.0) return 0;
+    dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+    if (ready == NULL) return 0;
+    __block int plain = 0;
+#if !__has_feature(objc_arc)
+    dispatch_retain(ready);
+#endif
+    dispatch_async(dispatch_get_main_queue(), ^{
+        plain = opendesk_ax_query_plain_keyboard_layout();
+        dispatch_semaphore_signal(ready);
+#if !__has_feature(objc_arc)
+        dispatch_release(ready);
+#endif
+    });
+    // Executions without a running AppKit queue fail closed, within the AX budget.
+    int64_t wait = (int64_t)(fmin(remaining, 0.150) * NSEC_PER_SEC);
+    int result = dispatch_semaphore_wait(ready, dispatch_time(DISPATCH_TIME_NOW, wait)) == 0 && plain;
+#if !__has_feature(objc_arc)
+    dispatch_release(ready);
+#endif
+    return result;
+}
+
+static int32_t opendesk_ax_focus_caret(AXUIElementRef editor, int32_t stock_textedit,
+    CFIndex length, CFIndex *caret) {
+    opendesk_ax_text_input_state state;
+    int32_t status = opendesk_ax_text_input_state_impl(editor, &state);
+    if (status != kAXErrorSuccess) return status;
+    if (!state.available || !state.selection_present || state.length != 0 || state.location > length)
+        return OPENDESK_AX_STATUS_STATE_UNKNOWN;
+    if (state.marked_present) {
+        if (state.marked_length != 0 || state.marked_location < (stock_textedit ? 0 : -1) ||
+            state.marked_location > length + 1) return OPENDESK_AX_STATUS_STATE_UNKNOWN;
+    } else if (stock_textedit || (state.composition_reason != 1 && state.composition_reason != 2) ||
+               !opendesk_ax_plain_keyboard_layout()) {
+        return OPENDESK_AX_STATUS_STATE_UNKNOWN;
+    }
+    *caret = (CFIndex)state.location;
+    return kAXErrorSuccess;
+}
+
+static int32_t opendesk_ax_confirm_focused_caret(AXUIElementRef editor, CFIndex caret) {
+    const void *names[] = {kAXFocusedAttribute, kAXSelectedTextRangeAttribute};
+    CFArrayRef attributes = CFArrayCreate(kCFAllocatorDefault, names, 2, &kCFTypeArrayCallBacks);
+    if (attributes == NULL) return kAXErrorFailure;
+    CFArrayRef values = NULL;
+    int32_t status = opendesk_ax_refresh_timeout(editor);
+    if (status == kAXErrorSuccess)
+        status = (int32_t)AXUIElementCopyMultipleAttributeValues(editor, attributes,
+            kAXCopyMultipleAttributeOptionStopOnError, &values);
+    CFRelease(attributes);
+    if (status == kAXErrorSuccess) {
+        CFRange selection;
+        if (values == NULL || CFArrayGetCount(values) != 2) status = OPENDESK_AX_STATUS_STATE_UNKNOWN;
+        else if (!CFEqual(CFArrayGetValueAtIndex(values, 0), kCFBooleanTrue))
+            status = OPENDESK_AX_STATUS_FOCUS_CHANGED;
+        else if (!opendesk_ax_get_range(CFArrayGetValueAtIndex(values, 1), &selection) ||
+                 selection.location != caret || selection.length != 0)
+            status = OPENDESK_AX_STATUS_STATE_UNKNOWN;
+    }
+    if (values != NULL) CFRelease(values);
+    return status;
+}
+
+// Some web editors implement the native text-range replacement operation, but
+// expose AXSelectedText as read-only. Require both a writable editor and an
+// advertised operation before obtaining its collapsed, provider-owned marker.
+static int32_t opendesk_ax_focus_marker(AXUIElementRef editor, CFTypeRef *marker) {
+    int32_t writable = 0, present = 0;
+    int32_t status = opendesk_ax_is_settable(editor, kAXValueAttribute, &writable);
+    if (status != kAXErrorSuccess) return status;
+    if (!writable) return OPENDESK_AX_STATUS_ACTION_UNSUPPORTED;
+    status = opendesk_ax_refresh_timeout(editor);
+    if (status != kAXErrorSuccess) return status;
+    CFArrayRef names = NULL;
+    status = (int32_t)AXUIElementCopyParameterizedAttributeNames(editor, &names);
+    int supported = status == kAXErrorSuccess && names != NULL &&
+        CFArrayContainsValue(names, CFRangeMake(0, CFArrayGetCount(names)), CFSTR("AXTextOperation"));
+    if (names != NULL) CFRelease(names);
+    if (status != kAXErrorSuccess) return status;
+    if (!supported) return OPENDESK_AX_STATUS_ACTION_UNSUPPORTED;
+    status = opendesk_ax_copy_optional(editor, CFSTR("AXSelectedTextMarkerRange"), marker, &present);
+    if (status != kAXErrorSuccess) return status;
+    if (!present) return OPENDESK_AX_STATUS_STATE_UNKNOWN;
+    status = opendesk_ax_refresh_timeout(editor);
+    if (status != kAXErrorSuccess) return status;
+    CFTypeRef selected = NULL;
+    status = (int32_t)AXUIElementCopyParameterizedAttributeValue(editor,
+        CFSTR("AXStringForTextMarkerRange"), *marker, &selected);
+    if (status == kAXErrorSuccess && (selected == NULL || CFGetTypeID(selected) != CFStringGetTypeID() ||
+        CFStringGetLength((CFStringRef)selected) != 0)) status = OPENDESK_AX_STATUS_STATE_UNKNOWN;
+    if (selected != NULL) CFRelease(selected);
+    return status;
+}
+
+static int32_t opendesk_ax_confirm_marker_caret(AXUIElementRef editor, CFTypeRef range, CFIndex caret) {
+    const CFStringRef endpoints[] = {CFSTR("AXStartTextMarkerForTextMarkerRange"),
+        CFSTR("AXEndTextMarkerForTextMarkerRange")};
+    for (size_t i = 0; i < sizeof(endpoints) / sizeof(endpoints[0]); i++) {
+        CFTypeRef marker = NULL, offset = NULL;
+        int32_t status = opendesk_ax_refresh_timeout(editor);
+        if (status == kAXErrorSuccess)
+            status = (int32_t)AXUIElementCopyParameterizedAttributeValue(editor, endpoints[i], range, &marker);
+        if (status == kAXErrorSuccess && marker == NULL) status = OPENDESK_AX_STATUS_STATE_UNKNOWN;
+        if (status == kAXErrorSuccess) status = opendesk_ax_refresh_timeout(editor);
+        if (status == kAXErrorSuccess)
+            status = (int32_t)AXUIElementCopyParameterizedAttributeValue(editor, CFSTR("AXIndexForTextMarker"), marker, &offset);
+        CFIndex location = -1;
+        if (status == kAXErrorSuccess && (offset == NULL || CFGetTypeID(offset) != CFNumberGetTypeID() ||
+            !CFNumberGetValue((CFNumberRef)offset, kCFNumberCFIndexType, &location) || location != caret))
+            status = OPENDESK_AX_STATUS_STATE_UNKNOWN;
+        if (offset != NULL) CFRelease(offset);
+        if (marker != NULL) CFRelease(marker);
+        if (status != kAXErrorSuccess) return status;
+    }
+    return kAXErrorSuccess;
+}
+
+static int opendesk_ax_exact_string(CFStringRef a, CFStringRef b) {
+    CFIndex length = CFStringGetLength(a);
+    if (length != CFStringGetLength(b)) return 0;
+    UniChar left[256], right[256];
+    for (CFIndex start = 0; start < length; start += 256) {
+        CFIndex count = length - start < 256 ? length - start : 256;
+        CFStringGetCharacters(a, CFRangeMake(start, count), left);
+        CFStringGetCharacters(b, CFRangeMake(start, count), right);
+        if (memcmp(left, right, (size_t)count * sizeof(UniChar)) != 0) return 0;
+    }
+    return 1;
+}
+
+int32_t opendesk_ax_insert_text_at_focus(
+    double timeout_seconds, const char *value, int64_t value_length,
+    opendesk_ax_focus_commit_callback may_submit, uintptr_t commit, int32_t *attempted) {
+    if (value == NULL || value_length <= 0 || may_submit == NULL || attempted == NULL) return kAXErrorIllegalArgument;
+    *attempted = 0;
+    AXUIElementRef system = AXUIElementCreateSystemWide();
+    if (system == NULL) return kAXErrorFailure;
+    opendesk_ax_focus focus = {0};
+    CFStringRef before = NULL, checked = NULL, after = NULL, text = NULL;
+    CFMutableStringRef expected = NULL;
+    CFTypeRef marker = NULL;
+    CFDictionaryRef operation = NULL;
+    int32_t present = 0, is_text = 0, writable = 0;
+    CFIndex caret = 0, current_caret = 0, length = 0;
+    int32_t status = opendesk_ax_set_timeout(system, timeout_seconds);
+    if (status != kAXErrorSuccess) goto done;
+    if (IsSecureEventInputEnabled()) { status = OPENDESK_AX_STATUS_PROTECTED_VALUE; goto done; }
+    status = opendesk_ax_read_focus(system, &focus);
+    if (status != kAXErrorSuccess) goto done;
+    status = opendesk_ax_focus_is_protected(focus.editor);
+    if (status != kAXErrorSuccess) goto done;
+    status = opendesk_ax_text_role(focus.editor, &is_text);
+    if (status != kAXErrorSuccess) goto done;
+    if (!is_text) { status = OPENDESK_AX_STATUS_ACTION_UNSUPPORTED; goto done; }
+    status = opendesk_ax_check_not_disabled(focus.editor);
+    if (status != kAXErrorSuccess) goto done;
+    status = opendesk_ax_is_settable(focus.editor, kAXSelectedTextAttribute, &writable);
+    if (status != kAXErrorSuccess) goto done;
+    if (!writable) {
+        status = opendesk_ax_focus_marker(focus.editor, &marker);
+        if (status != kAXErrorSuccess) goto done;
+    }
+
+    pid_t pid = 0;
+    char executable[PROC_PIDPATHINFO_MAXSIZE];
+    int32_t stock_textedit = AXUIElementGetPid(focus.editor, &pid) == kAXErrorSuccess &&
+        proc_pidpath(pid, executable, sizeof(executable)) > 0 &&
+        strcmp(executable, "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit") == 0;
+    status = opendesk_ax_copy_optional_string(focus.editor, kAXValueAttribute, &before, &present);
+    if (status != kAXErrorSuccess) goto done;
+    if (!present || (length = CFStringGetLength(before)) > 1024 * 1024) {
+        status = OPENDESK_AX_STATUS_STATE_UNKNOWN;
+        goto done;
+    }
+    status = opendesk_ax_focus_caret(focus.editor, stock_textedit, length, &caret);
+    if (status != kAXErrorSuccess) goto done;
+    text = CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8 *)value,
+        (CFIndex)value_length, kCFStringEncodingUTF8, false);
+    expected = CFStringCreateMutableCopy(kCFAllocatorDefault, 0, before);
+    if (text == NULL || expected == NULL) { status = kAXErrorFailure; goto done; }
+    // Refuse a native range pointing between the two code units of a surrogate pair.
+    if (caret > 0 && caret < length && CFStringIsSurrogateHighCharacter(CFStringGetCharacterAtIndex(before, caret - 1)) &&
+        CFStringIsSurrogateLowCharacter(CFStringGetCharacterAtIndex(before, caret))) {
+        status = OPENDESK_AX_STATUS_STATE_UNKNOWN;
+        goto done;
+    }
+    CFStringInsert(expected, caret, text);
+
+    status = opendesk_ax_copy_optional_string(focus.editor, kAXValueAttribute, &checked, &present);
+    if (status != kAXErrorSuccess) goto done;
+    if (!present || !opendesk_ax_exact_string(checked, before)) { status = OPENDESK_AX_STATUS_STATE_UNKNOWN; goto done; }
+    status = opendesk_ax_same_focus(system, &focus);
+    if (status != kAXErrorSuccess) goto done;
+    status = opendesk_ax_focus_caret(focus.editor, stock_textedit, length, &current_caret);
+    if (status != kAXErrorSuccess) goto done;
+    if (current_caret != caret) { status = OPENDESK_AX_STATUS_STATE_UNKNOWN; goto done; }
+    if (marker != NULL) {
+        CFTypeRef current_marker = NULL;
+        status = opendesk_ax_copy_optional(focus.editor, CFSTR("AXSelectedTextMarkerRange"), &current_marker, &present);
+        if (status == kAXErrorSuccess && (!present || !CFEqual(current_marker, marker)))
+            status = OPENDESK_AX_STATUS_STATE_UNKNOWN;
+        if (current_marker != NULL) CFRelease(current_marker);
+        if (status != kAXErrorSuccess) goto done;
+        status = opendesk_ax_confirm_marker_caret(focus.editor, marker, caret);
+        if (status != kAXErrorSuccess) goto done;
+        CFArrayRef ranges = CFArrayCreate(kCFAllocatorDefault, &marker, 1, &kCFTypeArrayCallBacks);
+        if (ranges == NULL) { status = kAXErrorFailure; goto done; }
+        const void *keys[] = {CFSTR("AXTextOperationType"), CFSTR("AXTextOperationMarkerRanges"),
+            CFSTR("AXTextOperationReplacementString")};
+        const void *values[] = {CFSTR("TextOperationReplacePreserveCase"), ranges, text};
+        operation = CFDictionaryCreate(kCFAllocatorDefault, keys, values, 3,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        CFRelease(ranges);
+        if (operation == NULL) { status = kAXErrorFailure; goto done; }
+    }
+    status = opendesk_ax_focus_is_protected(focus.editor);
+    if (status != kAXErrorSuccess) goto done;
+    status = opendesk_ax_confirm_system_editor(system, focus.editor);
+    if (status != kAXErrorSuccess) goto done;
+    status = opendesk_ax_confirm_focused_caret(focus.editor, caret);
+    if (status != kAXErrorSuccess) goto done;
+    if (IsSecureEventInputEnabled()) { status = OPENDESK_AX_STATUS_PROTECTED_VALUE; goto done; }
+    status = opendesk_ax_refresh_timeout(focus.editor);
+    if (status != kAXErrorSuccess) goto done;
+    if (!may_submit(commit)) { status = OPENDESK_AX_STATUS_SUBMISSION_STOPPED; goto done; }
+    *attempted = 1;
+    if (operation != NULL) {
+        CFTypeRef response = NULL;
+        status = (int32_t)AXUIElementCopyParameterizedAttributeValue(focus.editor,
+            CFSTR("AXTextOperation"), operation, &response);
+        if (response != NULL) CFRelease(response);
+    } else {
+        status = (int32_t)AXUIElementSetAttributeValue(focus.editor, kAXSelectedTextAttribute, text);
+    }
+    if (status != kAXErrorSuccess) goto done;
+    // A browser can acknowledge the IPC before its renderer publishes AXValue.
+    const double readback_deadline = opendesk_ax_monotonic_seconds() + 0.250;
+    for (;;) {
+        status = opendesk_ax_copy_optional_string(focus.editor, kAXValueAttribute, &after, &present);
+        if (status != kAXErrorSuccess || (present && opendesk_ax_exact_string(after, expected))) break;
+        if (operation == NULL || !present || !opendesk_ax_exact_string(after, before) ||
+            opendesk_ax_monotonic_seconds() >= readback_deadline) {
+            status = OPENDESK_AX_STATUS_STATE_UNKNOWN;
+            break;
+        }
+        CFRelease(after);
+        after = NULL;
+        nanosleep(&(struct timespec){.tv_nsec = 10 * 1000 * 1000}, NULL);
+    }
+
+done:
+    if (operation != NULL) CFRelease(operation);
+    if (marker != NULL) CFRelease(marker);
+    if (expected != NULL) CFRelease(expected);
+    if (text != NULL) CFRelease(text);
+    if (after != NULL) CFRelease(after);
+    if (checked != NULL) CFRelease(checked);
+    if (before != NULL) CFRelease(before);
+    opendesk_ax_release_focus(&focus);
+    CFRelease(system);
     return status;
 }
 

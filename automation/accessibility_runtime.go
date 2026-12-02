@@ -58,6 +58,7 @@ type accessibilityProgress struct {
 	expansionOccurred bool
 	failedLevel       int
 	isMenu            bool
+	focusSubmission   *accessibilityFocusSubmission
 }
 
 func newAccessibilityProgress(menu bool) *accessibilityProgress {
@@ -103,7 +104,15 @@ const (
 )
 
 type accessibilityJobState struct {
-	phase atomic.Uint32
+	phase           atomic.Uint32
+	focusSubmission *accessibilityFocusSubmission
+}
+
+func (s *accessibilityJobState) expireAction(fallback AccessibilityActionState) AccessibilityActionState {
+	if s.focusSubmission != nil && s.focusSubmission.stop() {
+		return AccessibilityActionNotStarted
+	}
+	return fallback
 }
 
 type accessibilityJob struct {
@@ -252,6 +261,9 @@ func (a *AccessibilityRuntime) start(
 	a.mu.Unlock()
 
 	state := &accessibilityJobState{}
+	if progress != nil {
+		state.focusSubmission = progress.focusSubmission
+	}
 	stopContext := context.AfterFunc(ctx, func() { a.settleContextDone(id, ctx, state) })
 	pending.stopContext = stopContext
 	a.mu.Lock()
@@ -412,7 +424,7 @@ func (a *AccessibilityRuntime) settleContextDone(id uint64, ctx context.Context,
 				beforeNative = false
 			case accessibilityJobRunning:
 				beforeNative = false
-				actionState = AccessibilityActionUnknown
+				actionState = state.expireAction(AccessibilityActionUnknown)
 			case accessibilityJobCompleted, accessibilityJobExpired:
 				return
 			default:
@@ -449,7 +461,7 @@ func (a *AccessibilityRuntime) finishActiveJob(job accessibilityJob, value inter
 	if ctxErr == nil {
 		ctxErr = context.Canceled
 	}
-	a.completeWorkerJob(job, value, accessibilityContextFailure(ctxErr, false, expiredActionState))
+	a.completeWorkerJob(job, value, accessibilityContextFailure(ctxErr, false, job.state.expireAction(expiredActionState)))
 }
 
 func stopAccessibilityPending(pending accessibilityPending) {
@@ -861,6 +873,13 @@ func (a *AccessibilityRuntime) Close() {
 	for _, item := range pending {
 		stopAccessibilityPending(item)
 		state, completed, expanded, failed, menu := item.progress.snapshot()
+		if item.progress != nil && item.progress.focusSubmission != nil {
+			if item.progress.focusSubmission.stop() {
+				state = AccessibilityActionNotStarted
+			} else if state != AccessibilityActionAcknowledged {
+				state = AccessibilityActionUnknown
+			}
+		}
 		failure := &AccessibilityError{
 			Code: AccessibilityCanceled, Operation: item.operation, Backend: a.backendName(), Phase: "cleanup",
 			RequestID: item.requestID, ActionState: state, Message: "accessibility request canceled during execution teardown",

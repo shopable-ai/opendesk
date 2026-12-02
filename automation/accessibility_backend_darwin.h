@@ -15,7 +15,9 @@ enum {
     OPENDESK_AX_STATUS_VALUE_UNSUPPORTED = 71005,
     OPENDESK_AX_STATUS_ACTION_UNSUPPORTED = 71006,
     OPENDESK_AX_STATUS_ELEMENT_DISABLED = 71007,
-    OPENDESK_AX_STATUS_STATE_UNKNOWN = 71008
+    OPENDESK_AX_STATUS_STATE_UNKNOWN = 71008,
+    OPENDESK_AX_STATUS_FOCUS_CHANGED = 71009,
+    OPENDESK_AX_STATUS_SUBMISSION_STOPPED = 71010
 };
 
 enum {
@@ -123,6 +125,11 @@ int32_t opendesk_ax_prepare_text_append(
 int32_t opendesk_ax_insert_textedit_text(
     uintptr_t element, double timeout_seconds, const char *value,
     int64_t value_length, int32_t *attempted);
+
+typedef int32_t (*opendesk_ax_focus_commit_callback)(uintptr_t);
+int32_t opendesk_ax_insert_text_at_focus(
+    double timeout_seconds, const char *value, int64_t value_length,
+    opendesk_ax_focus_commit_callback may_submit, uintptr_t commit, int32_t *attempted);
 
 int32_t opendesk_ax_set_string_value(
     uintptr_t element,

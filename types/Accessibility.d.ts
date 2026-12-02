@@ -237,6 +237,17 @@ declare global {
     actionState: OpenDeskAccessibilityActionState;
   }
 
+  interface OpenDeskAccessibilityInsertTextAtFocusOptions extends OpenDeskAccessibilityPerformOptions {
+    signal?: AbortSignal | null;
+  }
+
+  interface OpenDeskAccessibilityInsertTextAtFocusResult {
+    requestId: string;
+    operation: "Accessibility.insertTextAtFocus";
+    backend: string;
+    actionState: "acknowledged";
+  }
+
   interface OpenDeskAccessibilityCapabilities {
     schemaVersion: 1;
     platform: string;
@@ -297,6 +308,7 @@ declare global {
     find(selector: OpenDeskAccessibilitySelector, options: OpenDeskAccessibilityFindOptions): Promise<OpenDeskAccessibilityElementRef | null>;
     read(ref: OpenDeskAccessibilityElementRef, options?: OpenDeskAccessibilityReadOptions): Promise<OpenDeskAccessibilityReadResult>;
     perform(ref: OpenDeskAccessibilityElementRef, action: OpenDeskAccessibilityAction, options?: OpenDeskAccessibilityPerformOptions): Promise<OpenDeskAccessibilityPerformResult>;
+    insertTextAtFocus(text: string, options?: OpenDeskAccessibilityInsertTextAtFocusOptions): Promise<OpenDeskAccessibilityInsertTextAtFocusResult>;
     release(ref: OpenDeskAccessibilityElementRef): Promise<boolean>;
   }
 

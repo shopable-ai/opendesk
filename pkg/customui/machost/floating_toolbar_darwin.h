@@ -29,6 +29,8 @@ BOOL CDIsTrustedToolbarSymbol(NSString *symbol);
 - (NSDictionary *)applyLabelSpec:(NSDictionary *)spec window:(NSWindow *)window error:(NSError **)error;
 - (NSDictionary *)stateForControlID:(NSString *)targetID window:(NSWindow *)window;
 - (NSDictionary *)applyControlSpec:(NSDictionary *)spec window:(NSWindow *)window error:(NSError **)error;
+- (BOOL)handleNavigationKey:(NSEvent *)event;
+- (void)redrawKeyboardFocus;
 - (void)setAnimationsActive:(BOOL)active;
 - (void)invalidateTooltips;
 - (void)releaseResources;

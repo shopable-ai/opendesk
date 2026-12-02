@@ -110,6 +110,8 @@ def uses_web_runtime(command):
 
 
 def capture(helper, request, directory, seconds=10):
+    if not 0 < seconds <= 300:
+        raise ValueError('Test capture duration must be positive and at most 300 seconds')
     events = []
     messages = queue.Queue()
     started = stop_sent = False

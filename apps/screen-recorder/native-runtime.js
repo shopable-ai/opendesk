@@ -27,11 +27,13 @@ function createNativeRecorder(visible, {engine = 'openscreen'} = {}) {
   }
   function capabilities() {
     const native = Screen.getCaptureCapabilities();
-    if (selectedEngine === 'opendesk-native') return {...native, engine: selectedEngine};
+    const regionAvailable = native.selector?.supported === true && native.recording?.supported === true &&
+      native.recording.targets?.region === true;
+    if (selectedEngine === 'opendesk-native') return {...native, engine: selectedEngine, regionAvailable};
     const recording = openScreen.recordingCapabilities();
     const command = Command.getCapabilities();
     const supportsCommand = platform === 'darwin' && command.enabled && command.supported;
-    return {...native, engine: selectedEngine, recording: {
+    return {...native, engine: selectedEngine, regionAvailable, recording: {
       ...recording,
       supported: Boolean(supportsCommand && recording.supported),
       reason: supportsCommand ? recording.reason : '当前宿主无法启动 OpenScreen Helper',

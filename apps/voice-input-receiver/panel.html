@@ -1,0 +1,56 @@
+<main lang="zh-CN">
+  <header>
+    <p class="title" role="heading" aria-level="1">语音输入接收器</p>
+    <p class="lead">确认发送来源，选择接收文稿，再运行一次输入自测。</p>
+  </header>
+  <section class="card">
+    <div class="section-head">
+      <p class="section-title" role="heading" aria-level="2">连接</p>
+      <span class="status" id="status" role="status">正在启用本机连接</span>
+    </div>
+    <p class="description" id="connection-detail">连接配置仅提供给同机可信客户端。手机配对暂不可用。</p>
+    <div class="actions">
+      <button id="config" type="button" disabled>复制本机配置</button>
+      <button id="pause" type="button" disabled>暂停接收</button>
+      <button id="revoke" type="button" disabled>撤销本机连接</button>
+      <button class="primary" id="enable" type="button" hidden>开启本机连接</button>
+    </div>
+  </section>
+  <section class="card">
+    <div class="section-head">
+      <p class="section-title" role="heading" aria-level="2">接收目标</p>
+      <span class="status" id="target-status" role="status">未绑定</span>
+    </div>
+    <p class="description" id="target-detail">在本面板确认目标。未绑定时，已授权的投递只进入缓存。</p>
+    <div class="actions">
+      <button class="primary" id="bind-draft" type="button">绑定面板文稿</button>
+      <button id="find-external" type="button">选择 TextEdit 文稿</button>
+      <button id="capture-external" type="button">识别前台文稿</button>
+      <button id="unbind" type="button" hidden>解除绑定</button>
+    </div>
+    <div class="candidate" id="external-chooser" hidden>
+      <label for="external-window">TextEdit 文稿</label>
+      <select id="external-window" aria-label="TextEdit 文稿"><option value="">选择文稿</option></select>
+      <button class="primary" id="bind-external" type="button" hidden disabled>确认绑定</button>
+    </div>
+  </section>
+  <section class="card">
+    <div class="section-head">
+      <p class="section-title" role="heading" aria-level="2">输入自测</p>
+      <button id="run-test" type="button" disabled>运行自测</button>
+    </div>
+    <p class="description" id="test-status" role="status">绑定后可向该文稿插入一段测试文字，并核对写入结果。</p>
+    <label class="draft-label" for="draft">面板文稿</label>
+    <textarea id="draft" aria-label="面板文稿" rows="3" readonly spellcheck="false" placeholder="已写入面板的文字在这里显示"></textarea>
+  </section>
+  <footer>
+    <p class="notice" id="notice" role="status"></p>
+    <p class="notice" id="delivery-status" role="status"></p>
+    <p class="notice" id="unconfirmed" role="status"></p>
+    <div class="actions">
+      <button id="buffer" type="button" disabled>复制语音缓存 (0)</button>
+      <button id="clear" type="button" disabled>清空缓存</button>
+      <button class="quit" id="quit" type="button">退出</button>
+    </div>
+  </footer>
+</main>

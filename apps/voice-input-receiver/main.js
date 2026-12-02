@@ -5,19 +5,26 @@ const caps = app.getCapabilities();
 if (!caps.available || caps.packageId !== 'com.opendesk.voice-input-receiver') {
   throw Error('Use OpenDesk -app with this package');
 }
-for (const name of ['core.js', 'voice-buffer.js', 'service.js', 'external-target.js', 'buffer-automation.js']) {
+for (const name of ['core.js', 'voice-buffer.js', 'service.js', 'external-target.js', 'controlled-draft.js', 'buffer-automation.js']) {
   (0, eval)(File.read(File.join(Execution.scriptDir, name)) + '\n//# sourceURL=' + name);
 }
 const buffer = VoiceReceiverBuffer();
-const receiver = VoiceReceiverService(VoiceReceiverCore, () => crypto.randomUUID(), buffer);
+const receiver = VoiceReceiverService(VoiceReceiverCore, () => crypto.randomUUID(), buffer, writeToTarget);
 let hook = null;
-let bound = null;
 let quitting = false;
-let binding = false;
-let bindingGeneration = 0;
+let connectionFailed = false;
+let deliveryStatus = '';
+let target = null;
+let writing = false;
+let selfTesting = false;
+let choosing = false;
+let findingTarget = false;
+let choices = [];
+let targetIssue = '';
+let testStatus = '';
 
-// Stable authorization identity only; no body, receipt or buffer is saved.
-// Registration failure must not disable the independent receiver.
+// The prompt shortcuts app reads buffer metadata and requests copies through
+// the receiver's existing App Automation authorization.
 try {
   if (app.automation?.available) {
     const home = System.getEnv('HOME');
@@ -29,46 +36,140 @@ try {
   }
 } catch (_) { console.log('VOICE_BUFFER_AUTOMATION_UNAVAILABLE'); }
 
-const html = '<main><p class="title" role="heading" aria-level="2">语音输入接收器</p><p id="status">初始化</p>' +
-  '<label for="target">TextEdit 窗口标题</label><input id="target" type="text" placeholder="例如 草稿.txt">' +
-  '<div><button id="bind">绑定窗口</button><button id="enable">启用本机连接</button><button id="config">复制连接配置</button></div>' +
-  '<div><button id="pause">暂停或继续</button><button id="revoke">撤销连接</button><button id="buffer">复制语音缓存</button><button id="quit">退出</button></div>' +
-  '<p class="hint">在 TextEdit 中保留插入光标。接收器关闭窗口后仍可接收。连接配置仅提供给同机可信客户端。</p>' +
-  '<p id="notice"></p></main>';
-const css = 'body{font:14px system-ui;margin:0;background:#f7f8fa;color:#20252e}' +
-  'main{padding:18px;display:grid;gap:10px}p{margin:0;overflow-wrap:anywhere}.title{font-size:19px;font-weight:700}' +
-  'label{font-weight:600}input,button{box-sizing:border-box;border:1px solid #c9ced7;border-radius:7px;padding:7px 10px;background:white;color:#20252e}' +
-  'button{margin:0 5px 3px 0}.hint{font-size:12px;color:#596272}';
 const panel = await ui.createWindow({id: caps.mainWindowId, title: 'Voice Input Receiver',
-  position: {mode: 'anchor', size: {width: 495, height: 300}, horizontal: 'center', vertical: 'center', display: 'primary'},
-  content: {html, css}});
+  position: {mode: 'anchor', size: {width: 640, height: 580}, horizontal: 'center', vertical: 'center', display: 'primary'},
+  content: {file: 'panel.html', cssFile: 'panel.css'}});
+const draft = VoiceReceiverControlledDraft(panel.control('draft'), value => VoiceReceiverCore.utf8(value).length);
+const external = VoiceReceiverExternalTarget();
+const sample = '# 输入自测 Voice input 🧪\n- 中文和 English\n> **Markdown 原文** ✅\n';
+
+function resultMessage(outcome) {
+  if (outcome?.actionState === 'acknowledged') return '自测成功 · 已读回确认。';
+  if (outcome?.actionState !== 'not_started') return '自测结果待核对 · 请检查原文稿后再操作。';
+  switch (outcome.code) {
+    case 'PERMISSION_DENIED': return '自测失败 · 请在「系统设置 → 隐私与安全性 → 辅助功能」授权 OpenDesk。';
+    case 'STALE_TARGET': return '自测失败 · 文稿已改变或关闭，请重新选择并确认绑定。';
+    case 'TARGET_NOT_FOUND': return '自测失败 · 请让已绑定的 TextEdit 文稿取得焦点，再重试。';
+    case 'ELEMENT_DISABLED':
+    case 'STATE_UNKNOWN':
+    case 'ACTION_NOT_SUPPORTED': return '自测失败 · 请在目标文稿中放置单个光标并结束输入法组合，再重试。';
+    case 'DRAFT_FULL': return '自测失败 · 面板文稿已满，请复制并保留已有文字。';
+    case 'CAPABILITY_DISABLED':
+    case 'NOT_SUPPORTED': return '自测失败 · 当前系统或 OpenDesk 版本暂不支持该目标。';
+    default: return '自测未写入 · 请检查目标状态后重试。';
+  }
+}
+
+async function writeToTarget(text, signal) {
+  const destination = target;
+  if (!destination || targetIssue) return {actionState: 'not_started', code: 'TARGET_NOT_FOUND'};
+  if (writing) return {actionState: 'not_started', code: 'WRITE_IN_PROGRESS'};
+  writing = true;
+  try {
+    const result = await destination.insert(text, signal);
+    if (destination !== target) return result;
+    if (result?.actionState === 'unknown') targetIssue = '请先在原文稿核对内容，再解除并重新绑定。';
+    else if (destination !== draftTarget && ['STALE_TARGET', 'PERMISSION_DENIED'].includes(result?.code)) {
+      targetIssue = resultMessage(result).replace('自测失败 · ', '');
+    }
+    return result;
+  } finally {
+    writing = false;
+  }
+}
+
+const draftTarget = {label: '面板文稿', insert: draft.insert};
+
+function selectTarget(destination) {
+  if (writing) return '有一条写入正在处理，请稍后重试。';
+  const previous = target;
+  target = destination;
+  if (previous && previous !== target && previous.release) previous.release().catch(() => {});
+  targetIssue = '';
+  choosing = false;
+  choices = [];
+  testStatus = '';
+  return destination ? '已绑定。可运行自测或发送新内容。' : '已解除绑定。';
+}
 
 async function render() {
   if (quitting) return;
   const s = receiver.state();
-  const status = s.target ? (s.applyReady ? '正在接收 · ' : '已绑定 · ') + s.target : '尚未绑定窗口';
-  await panel.control('status').update({text: status + (s.enabled ? (s.paused && s.target ? ' · 已暂停' : '') : ' · 本机连接未启用')});
-  await panel.control('buffer').update({text: '复制语音缓存 (' + s.buffer.count + ')', disabled: !s.buffer.count});
+  const status = s.enabled ? (s.paused ? '本机已连接 · 已暂停' : '本机已连接 · 接收中') :
+    (connectionFailed ? '本机连接启动失败' : '本机连接已关闭');
+  await Promise.all([
+    panel.control('status').update({text: status}),
+    panel.control('config').update({disabled: !s.enabled}),
+    panel.control('pause').update({text: s.paused ? '恢复接收' : '暂停接收', disabled: !s.enabled}),
+    panel.control('revoke').update({disabled: !s.enabled}),
+    panel.control('enable').update({visible: !s.enabled}),
+    panel.control('buffer').update({text: '复制语音缓存 (' + s.buffer.count + ')', disabled: !s.buffer.count}),
+    panel.control('clear').update({disabled: !s.buffer.count}),
+    panel.control('target-status').update({text: targetIssue ? '需要重新绑定' : target ? '已绑定' : '未绑定'}),
+    panel.control('target-detail').update({text: targetIssue || (target ? target.label :
+      '在本面板确认目标。未绑定时，已授权的投递只进入缓存。')}),
+    panel.control('find-external').update({disabled: writing || findingTarget}),
+    panel.control('capture-external').update({disabled: writing || findingTarget}),
+    panel.control('external-chooser').update({visible: choosing}),
+    panel.control('bind-external').update({visible: choosing, disabled: !choosing || writing}),
+    panel.control('unbind').update({visible: !!target, disabled: writing}),
+    panel.control('run-test').update({disabled: !target || writing || selfTesting || !!targetIssue}),
+    panel.control('test-status').update({text: testStatus ||
+      '绑定后可向该文稿插入一段测试文字，并核对写入结果。'}),
+    panel.control('delivery-status').update({text: deliveryStatus}),
+    panel.control('unconfirmed').update({text: s.latestUnconfirmed ?
+      '写入结果未知，请核对正文，勿重发。最近一条投递 ID ' + s.latestUnconfirmed : ''}),
+  ]);
 }
 
-async function releaseBound() {
-  const prior = bound;
-  bound = null;
-  if (prior) await prior.release().catch(() => {});
+function openConnection() {
+  if (hook) return '';
+  try {
+    const listener = Webhook.listen('voice-input-receiver', async request => {
+      const result = await receiver.route(request);
+      if (hook === listener) {
+        if (result.status === 202 && result.body.state === 'RECEIVED') {
+          deliveryStatus = '最近一条已缓存，未写入。';
+        } else if (result.status === 202 && result.body.state === 'APPLIED') {
+          deliveryStatus = '最近一条已写入。';
+        } else if (result.status === 503 && result.body.state === 'UNKNOWN') {
+          deliveryStatus = '';
+        } else if (result.body.error && result.body.error.code === 'BUFFER_FULL') {
+          deliveryStatus = '缓存已满，最近一条未写入或保存。';
+        } else {
+          return result;
+        }
+        render().catch(() => {});
+      } else if (result.body.state === 'UNKNOWN') render().catch(() => {});
+      return result;
+    }, {maxRequestBytes: 262144, maxResponseBytes: 4096, maxQueuedRequests: 32, maxQueuedBytes: 2097152, handlerTimeoutMs: 10000});
+    hook = listener;
+    receiver.enable();
+    connectionFailed = false;
+    return '';
+  } catch (_) {
+    revoke();
+    connectionFailed = true;
+    return '无法开启本机连接。可在面板中重试。';
+  }
 }
 
 function revoke() {
-  bindingGeneration++;
   receiver.revoke();
-  if (hook) hook.close();
+  deliveryStatus = '';
+  const listener = hook;
   hook = null;
+  if (listener) listener.close();
 }
 
 async function quit() {
   if (quitting) return;
   quitting = true;
-  revoke();
-  await app.quit();
+  try {
+    revoke();
+  } finally {
+    await app.quit();
+  }
 }
 
 function click(id, action) {
@@ -78,73 +179,117 @@ function click(id, action) {
       const notice = await action();
       if (!quitting) await panel.control('notice').update({text: notice || ''});
       await render();
-    } catch (error) {
-      if (!quitting) await panel.control('notice').update({text: error.message || '本地操作失败'});
+    } catch (_) {
+      if (!quitting) await panel.control('notice').update({text: '本地操作失败。'});
     }
   });
 }
 
-click('bind', async () => {
-  if (binding) return;
-  binding = true;
-  const generation = ++bindingGeneration;
-  receiver.bind(null);
+function clearBuffer() {
+  return buffer.clear() ? '已清空缓存。' : '缓存为空。';
+}
+
+click('bind-draft', () => selectTarget(draftTarget));
+click('unbind', () => selectTarget(null));
+async function chooseTextEdit(capture) {
+  if (writing || findingTarget) return '尚有操作正在处理，请稍后重试。';
+  findingTarget = true;
+  choosing = false;
+  choices = [];
   try {
-    await releaseBound();
-    const {value} = await panel.control('target').getState();
-    if (!value.trim()) return '请输入完整的 TextEdit 窗口标题。';
-    const next = await VoiceReceiverBindTextEditWindow(value);
-    if (generation !== bindingGeneration) {
-      await next.release();
-      return;
+    if (capture) {
+      await panel.control('notice').update({text: '请在 5 秒内切到目标 TextEdit 文稿。随后回到面板确认。'});
+      await render();
+      await new Promise(resolve => setTimeout(resolve, 5000));
+      if (quitting) return '';
     }
-    bound = next;
-    receiver.bind(next);
-    return '已绑定此窗口的编辑区。';
+    const found = await (capture ? external.captureForeground() : external.list());
+    if (!found.length) return capture ? '没有捕获到前台 TextEdit 文稿。请打开文稿并重试。' :
+      '没有可选的 TextEdit 文稿。打开文稿后可用「识别前台文稿」。';
+    const select = panel.control('external-window');
+    await select.update({options: [{value: '', label: '选择文稿'},
+      ...found.map(({id, label}) => ({value: id, label}))]});
+    await select.update({value: capture ? found[0].id : ''});
+    choices = found;
+    choosing = true;
+    return capture ? '已找到一个文稿。请核对名称和编号，再确认绑定。' :
+      '请选择确切文稿，把光标放在输入位置后再确认。';
+  } catch (error) {
+    return resultMessage({actionState: 'not_started', code: error?.code}).replace('自测失败 · ', '');
   } finally {
-    binding = false;
-    await render();
+    findingTarget = false;
+  }
+}
+
+click('find-external', () => chooseTextEdit(false));
+click('capture-external', () => chooseTextEdit(true));
+click('bind-external', async () => {
+  if (writing) return '有一条写入正在处理，请稍后重试。';
+  const {value} = await panel.control('external-window').getState();
+  const choice = choices.find(item => item.id === value);
+  if (!choice || !choosing) return '请先选择 TextEdit 文稿。';
+  try {
+    const destination = await external.bind(choice.id);
+    const choiceIsCurrent = !quitting && choosing && choices.includes(choice);
+    if (!choiceIsCurrent || writing) {
+      await destination.release();
+      return choiceIsCurrent ? '有一条写入正在处理，请稍后重试。' : '目标列表已刷新，请重新选择。';
+    }
+    return selectTarget(destination);
+  } catch (error) {
+    return resultMessage({actionState: 'not_started', code: error?.code}).replace('自测失败 · ', '');
   }
 });
-click('enable', () => {
-  if (hook) return '本机连接已启用。';
-  hook = Webhook.listen('voice-input-receiver', async request => {
-    const result = await receiver.route(request);
-    if (bound && !receiver.state().target && !binding) {
-      releaseBound().catch(() => {});
-      render().catch(() => {});
+click('run-test', async () => {
+  if (!target || targetIssue || writing || selfTesting) return '请在目标可用时运行自测。';
+  const destination = target;
+  selfTesting = true;
+  try {
+    if (destination !== draftTarget) {
+      testStatus = '请在 5 秒内切回已绑定的 TextEdit 文稿，并放置单个光标。';
+      await render();
+      await new Promise(resolve => setTimeout(resolve, 5000));
     }
-    // Also project capacity/scope rejection warnings and not-started holds.
+    if (quitting || destination !== target) return '目标已改变，请重新发起自测。';
+    testStatus = '正在验证写入…';
     render().catch(() => {});
-    return result;
-  }, {maxRequestBytes: 262144, maxResponseBytes: 4096, maxQueuedRequests: 32, maxQueuedBytes: 2097152, handlerTimeoutMs: 10000});
-  receiver.enable();
-  return '已启用本机 HTTP 连接。';
+    testStatus = resultMessage(await writeToTarget(sample));
+  } catch (_) {
+    testStatus = '自测结果待核对 · 请检查原文稿后再操作。';
+  } finally {
+    selfTesting = false;
+  }
+  return '';
 });
+
+click('enable', openConnection);
 click('config', () => {
-  if (!hook) return '请先启用本机连接。';
+  if (!hook) return '请先开启本机连接。';
   clipboard.copy(JSON.stringify({transport: 'loopback-webhook', url: hook.url, headers: hook.requestHeaders(), ...receiver.configuration()}));
   return '已复制临时连接配置。';
 });
 click('pause', () => receiver.togglePause());
-click('buffer', () => buffer.copy(text => clipboard.copy(text)) ? '已复制缓存。' : '缓存为空。');
-click('revoke', async () => {
+click('buffer', () => buffer.copy(value => clipboard.copy(value)) ? '已复制缓存。' : '缓存为空。');
+click('clear', clearBuffer);
+click('revoke', () => {
   revoke();
-  await releaseBound();
-  return '连接和窗口绑定已解除。';
+  return '已撤销连接并清空缓存。旧配置已失效。';
 });
 click('quit', quit);
 app.onAction(async event => {
   if (event.id === 'app.quit-requested') await quit();
   else if (event.id === 'voice-buffer.clear' && !quitting) {
-    buffer.clear();
+    const notice = clearBuffer();
+    await panel.control('notice').update({text: notice});
     await render();
-  }
-  else if (event.id === 'opendesk.open' && !quitting) {
+  } else if (event.id === 'opendesk.open' && !quitting) {
     await render();
     await panel.show();
   }
 }, {guardQuit: true});
+
+const startupNotice = openConnection();
+if (startupNotice) await panel.control('notice').update({text: startupNotice});
 await render();
 await panel.show();
 console.log('VOICE_RECEIVER_DIRECT_APP_LOADED');

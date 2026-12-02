@@ -1190,6 +1190,7 @@ new FloatingWindow(options?: FloatingWindowOptions): FloatingWindow
 | `title` | `Toolbar` | native title。 |
 | `alwaysOnTop` | `true` | native 置顶。 |
 | `draggable` | `true` | 是否允许 native dragging。 |
+| `keyboardNavigation` | `false` | macOS 原生按钮工具栏键盘导航。 |
 | `orientation` | `horizontal` | horizontal 最多 32 个 content item；vertical 最多 82 个。 |
 | `tooltipPosition` | `auto`（省略） | 不可变窗口选项：`'auto' \| 'right' \| 'left' \| 'top' \| 'bottom'`；macOS tooltip 首选方向。Windows 不接受显式字段，包括 `'auto'`。 |
 | `toolbar.maxWidth` | `960` | horizontal 最大 outer width，60–960。 |
@@ -1203,6 +1204,8 @@ new FloatingWindow(options?: FloatingWindowOptions): FloatingWindow
 **行为与错误**
 
 Button/Label/control 固定 40pt 高，结构项不占 content quota；布局超限或冲突 position 返回 `INVALID_SPEC`。显示前声明结构，显示后只允许非结构状态更新。
+
+`keyboardNavigation: true` 允许通过窗口标题栏取得键盘焦点。Tab 和 Shift-Tab 循环访问可用按钮，空格或回车触发聚焦的按钮。工具栏须包含至少一个按钮，可搭配标签、分隔线和间隔。含输入框、下拉框等其他原生控件时，显示返回 `INVALID_SPEC`。Windows 启用此选项返回 `UNSUPPORTED_CAPABILITY`。
 
 vertical 保持单列，最多 82 个 content item、163 个总 item；按完整内容自然增加高度，保持 40pt 目标、8pt 间距和原生标题栏，不滚动、不截断、不分页。vertical 不能设置 `maxWidth/maxColumns/maxRows`。需要锚点定位时仍受现有屏幕可用空间约束。
 

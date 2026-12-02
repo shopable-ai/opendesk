@@ -3,10 +3,11 @@
 package automation
 
 /*
-#cgo LDFLAGS: -framework ApplicationServices -framework CoreGraphics -framework CoreFoundation -framework Foundation -framework AppKit
+#cgo LDFLAGS: -framework ApplicationServices -framework CoreGraphics -framework CoreFoundation -framework Foundation -framework AppKit -framework Carbon
 #include <ApplicationServices/ApplicationServices.h>
 #include <stdlib.h>
 #include "accessibility_backend_darwin.h"
+extern int32_t opendeskAXMaySubmitFocusedText(uintptr_t);
 */
 import "C"
 
@@ -15,6 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"runtime/cgo"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -114,7 +116,7 @@ func (b *darwinAccessibilityBackend) Capabilities() AccessibilityBackendCapabili
 		Status:      status,
 		Menus:       true,
 		Actions: map[string]bool{
-			"invoke": true, "setValue": true, "prepareTextAppend": false, "insertText": true, "expand": true,
+			"invoke": true, "setValue": true, "prepareTextAppend": false, "insertText": true, "insertTextAtFocus": true, "expand": true,
 			"collapse": true, "select": true, "setChecked": true,
 		},
 		Permission: AccessibilityPermissionStatus{
@@ -1449,6 +1451,42 @@ func (b *darwinAccessibilityBackend) finishMutation(ctx context.Context, status 
 		return AccessibilityActionData{State: AccessibilityActionAcknowledged}, nil
 	}
 	return AccessibilityActionData{}, darwinAXTypedError(AccessibilityBackendFailed, phase, "native accessibility mutation returned without a state", nil, AccessibilityActionNotStarted)
+}
+
+func (b *darwinAccessibilityBackend) insertTextAtFocus(ctx context.Context, value string, submit func() bool) (AccessibilityActionData, error) {
+	const phase = "insert_text_at_focus"
+	if C.opendesk_ax_is_process_trusted() == 0 {
+		return AccessibilityActionData{}, darwinAXTypedError(AccessibilityPermissionDenied, phase, "macOS Accessibility permission is required", nil, AccessibilityActionNotStarted)
+	}
+	timeout, err := darwinAXRemainingTimeout(ctx)
+	if err != nil {
+		return AccessibilityActionData{}, err
+	}
+	text := C.CString(value)
+	defer C.free(unsafe.Pointer(text))
+	commit := cgo.NewHandle(func() bool { return ctx.Err() == nil && submit() })
+	defer commit.Delete()
+	var attempted C.int32_t
+	status := C.opendesk_ax_insert_text_at_focus(timeout, text, C.int64_t(len(value)),
+		C.opendesk_ax_focus_commit_callback(C.opendeskAXMaySubmitFocusedText), C.uintptr_t(commit), &attempted)
+	if status == C.OPENDESK_AX_STATUS_FOCUS_CHANGED {
+		return AccessibilityActionData{}, darwinAXTypedError(AccessibilityStaleTarget, "focus_recheck", "the foreground application, window, or editor changed before submission", nil, AccessibilityActionNotStarted)
+	}
+	if status == C.OPENDESK_AX_STATUS_SUBMISSION_STOPPED {
+		if err := ctx.Err(); err != nil {
+			return AccessibilityActionData{}, accessibilityContextFailure(err, false, AccessibilityActionNotStarted)
+		}
+		return AccessibilityActionData{}, accessibilityContextFailure(context.Canceled, false, AccessibilityActionNotStarted)
+	}
+	return b.finishMutation(ctx, status, attempted, 0, phase)
+}
+
+//export opendeskAXMaySubmitFocusedText
+func opendeskAXMaySubmitFocusedText(handle C.uintptr_t) C.int32_t {
+	if cgo.Handle(handle).Value().(func() bool)() {
+		return 1
+	}
+	return 0
 }
 
 func (b *darwinAccessibilityBackend) setStringValue(ctx context.Context, element C.uintptr_t, value string) (AccessibilityActionData, error) {

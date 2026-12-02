@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenDesk 语音接收器手测</title>
+  <style>
+    :root { color-scheme: light; font: 100%/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif; color: #192833; background: #edf3f4; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; }
+    main { width: min(100% - 2rem, 44rem); margin: clamp(1.25rem, 5vw, 3rem) auto; }
+    h1 { margin: 0 0 .35rem; font-size: clamp(1.45rem, 5vw, 2.2rem); line-height: 1.25; }
+    p { margin: .35rem 0; }
+    .surface { background: white; border: 1px solid #cbdadd; border-radius: 1rem; padding: clamp(1rem, 4vw, 2rem); margin-top: 1.4rem; }
+    .muted { color: #4c616a; }
+    label { display: block; font-weight: 650; margin-bottom: .45rem; }
+    input, textarea, button { font: inherit; }
+    input, textarea { display: block; width: 100%; padding: .7rem .85rem; color: inherit; border: 1px solid #81979d; border-radius: .5rem; background: #fff; }
+    textarea { min-height: 8rem; resize: vertical; }
+    button { min-height: 2.75rem; padding: .45rem .9rem; color: #153d3b; background: #fff; border: 1px solid #72918f; border-radius: .5rem; cursor: pointer; }
+    button.primary { background: #005c55; color: #fff; border-color: #005c55; font-weight: 700; }
+    button:disabled { opacity: .5; cursor: default; }
+    button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px solid #1c77a4; outline-offset: 3px; }
+    .row { display: flex; flex-wrap: wrap; gap: .65rem; align-items: center; margin-top: .8rem; }
+    .connection { display: flex; justify-content: space-between; align-items: center; gap: .5rem 1rem; flex-wrap: wrap; margin-bottom: 1.2rem; }
+    .connection p { font-weight: 650; }
+    .result { background: #edf3f4; border-left: .32rem solid #829a9c; border-radius: .5rem; padding: .7rem .85rem; margin-top: 1.3rem; overflow-wrap: anywhere; }
+    .result[data-state="applied"] { background: #e9f5ed; border-color: #338251; }
+    .result[data-state="cached"], .result[data-state="unknown"] { background: #fff4df; border-color: #a56900; }
+    .result[data-state="rejected"] { background: #fceeed; border-color: #a24640; }
+    .result p:first-child { font-weight: 700; }
+    .detail { font-size: .88rem; }
+    .error { color: #8b2620; }
+  </style>
+  <script defer src="/page.js"></script>
+</head>
+<body>
+  <main>
+    <h1>OpenDesk 语音接收器手测</h1>
+    <p class="muted">把一段合成文本发送给 Mac，再到当时聚焦的编辑区核对。</p>
+    <section id="unlock-panel" class="surface" aria-label="解锁发送" hidden>
+      <form id="unlock-form" autocomplete="off">
+        <label for="access-code">本轮网页访问码</label>
+        <input id="access-code" type="password" required spellcheck="false" autocapitalize="off" aria-describedby="code-hint">
+        <p id="code-hint" class="muted">从启动手测页的 Mac 终端复制访问码。</p>
+        <div class="row"><button id="unlock-button" class="primary" type="submit">解锁页面</button></div>
+        <p id="unlock-error" class="error" role="status"></p>
+      </form>
+    </section>
+    <section id="test-panel" class="surface" aria-label="测试投递" hidden>
+      <div class="connection">
+        <p id="connection" role="status">正在检查连接…</p>
+        <button id="refresh" type="button">刷新连接状态</button>
+      </div>
+      <form id="send-form" autocomplete="off">
+        <label for="payload">测试文字</label>
+        <textarea id="payload" rows="5" required spellcheck="false" aria-describedby="text-hint" placeholder="在此输入或粘贴文字"></textarea>
+        <p id="text-hint" class="muted detail">支持中英文、Emoji、换行和 Markdown 原文。每次最多 64 KiB。</p>
+        <div class="row"><button id="send" class="primary" type="submit" disabled>发送</button></div>
+      </form>
+      <div class="result" id="result" role="status" aria-atomic="true">
+        <p id="result-title">尚未发送</p>
+        <p id="result-hint">在 Mac 的目标编辑区点出插入光标，再从发送端点击发送。</p>
+        <p id="result-meta" class="detail muted" hidden></p>
+      </div>
+      <div class="row" id="receipt-actions" hidden>
+        <button id="lookup" type="button">查询回执</button>
+        <button id="retry" type="button" hidden>重试同一投递</button>
+      </div>
+      <p id="notice" class="muted detail" role="status"></p>
+    </section>
+    <noscript><p>请启用 JavaScript 以使用手测页。</p></noscript>
+  </main>
+</body>
+</html>

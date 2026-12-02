@@ -1,22 +1,23 @@
 'use strict';
 
-function createService(core, randomUUID, buffer) {
+function createService(core, randomUUID, buffer, insertTextAtFocus) {
   const segments = '/v1/voice-input/segments';
+  const unconfirmedPath = '/v1/voice-input/unconfirmed/';
+  const bufferable = new Set(['TARGET_NOT_FOUND', 'STALE_TARGET', 'ELEMENT_DISABLED', 'ACTION_NOT_SUPPORTED',
+    'NOT_SUPPORTED', 'CAPABILITY_DISABLED', 'PERMISSION_DENIED', 'STATE_UNKNOWN']);
   let peer = null;
-  let target = null;
-  let paused = true;
-  let busy = false;
-  let generation = 0;
-  // A conservative scope per explicit binding; the unbound inbox is separate.
-  let targetScope = 'unbound';
+  let paused = false;
+  let activeDelivery = null;
   let lastSequence = 0;
+  const unconfirmed = new Set();
+  let latestUnconfirmed = null;
   const results = new Map();
   const capacity = 4096;
   const response = (status, body) => ({status, body});
+  const failure = (status, code) => response(status, {version: 1, error: {code, retryable: status === 429}});
 
   function enable() {
-    if (peer) return configuration();
-    peer = {senderId: randomUUID(), targetDeviceId: randomUUID(), pairingEpoch: randomUUID()};
+    if (!peer) peer = {senderId: randomUUID(), targetDeviceId: randomUUID(), pairingEpoch: randomUUID()};
     return configuration();
   }
 
@@ -24,21 +25,15 @@ function createService(core, randomUUID, buffer) {
     return {peer, nextSequence: lastSequence + 1};
   }
 
-  function bind(next) {
-    generation++;
-    target = next;
-    targetScope = next ? randomUUID() : 'unbound';
-    paused = !next;
-  }
-
   function togglePause() {
-    if (!target) return;
-    generation++;
+    if (!peer) return;
     paused = !paused;
+    if (paused && activeDelivery) activeDelivery.abort();
   }
 
   function revoke() {
-    bind(null);
+    if (activeDelivery) activeDelivery.abort();
+    paused = false;
     peer = null;
     lastSequence = 0;
     results.clear();
@@ -46,8 +41,8 @@ function createService(core, randomUUID, buffer) {
   }
 
   function state() {
-    return {enabled: !!peer, target: target && target.title, paused, applyReady: !!peer && !!target && !paused,
-      buffer: buffer.summary()};
+    return {enabled: !!peer, paused, applyReady: !!peer && !paused, buffer: buffer.summary(),
+      latestUnconfirmed};
   }
 
   async function route(request) {
@@ -62,12 +57,17 @@ function createService(core, randomUUID, buffer) {
         core.fail(400, 'INVALID_REQUEST');
       }
       if (query.method === 'GET' && query.path === '/v1/health') {
+        const ready = state().applyReady;
         return response(200, {version: 1, ...session, deviceId: session.targetDeviceId,
-          receiveReady: state().applyReady, applyReady: state().applyReady, capabilities: ['direct-textedit']});
+          receiveReady: ready, applyReady: ready, capabilities: ['bound-textedit', 'controlled-draft']});
       }
       if (query.method === 'GET' && query.path.startsWith(segments + '/')) {
         const previous = results.get(query.path.slice(segments.length + 1));
         if (previous) return response(200, previous.receipt);
+      }
+      if (query.method === 'GET' && query.path.startsWith(unconfirmedPath)) {
+        const deliveryId = query.path.slice(unconfirmedPath.length);
+        if (unconfirmed.has(deliveryId)) return response(200, {version: 1, deliveryId, state: 'UNKNOWN'});
       }
       if (query.method !== 'POST' || query.path !== segments) core.fail(404, 'NOT_FOUND');
 
@@ -77,67 +77,69 @@ function createService(core, randomUUID, buffer) {
       const prior = results.get(delivery.deliveryId);
       if (prior) {
         if (prior.fingerprint !== fingerprint) core.fail(409, 'ID_CONFLICT');
-        return response(prior.receipt.state === 'UNKNOWN' ? 503 : 200, prior.receipt);
+        return prior.rejection || response(prior.receipt.state === 'UNKNOWN' ? 503 : 200, prior.receipt);
       }
+      if (unconfirmed.has(delivery.deliveryId)) core.fail(409, 'DELIVERY_UNCONFIRMED');
       core.accept(delivery, null, lastSequence);
       if (delivery.kind !== 'segment') core.fail(422, 'ONLY_SEGMENTS_SUPPORTED');
-      if (target && paused) core.fail(503, 'PAUSED');
-      if (busy) core.fail(429, 'BUSY');
+      if (paused) core.fail(503, 'PAUSED');
+      if (activeDelivery) core.fail(429, 'BUSY');
       if (results.size >= capacity) core.fail(507, 'SESSION_FULL');
-      if (request.signal && request.signal.aborted) core.fail(503, 'REQUEST_STOPPED');
-
+      if (unconfirmed.size >= capacity) core.fail(507, 'UNCONFIRMED_LIMIT');
       let receipt = core.receipt(delivery, randomUUID());
-      const recoveryScope = JSON.stringify([session.senderId, session.targetDeviceId, session.pairingEpoch, targetScope]);
-      function hold() {
-        if (!buffer.append(delivery.deliveryId, delivery.payload, bytes, recoveryScope)) {
-          const warning = buffer.summary().warning;
-          core.fail(warning === 'SCOPE_MISMATCH' ? 409 : 507, warning === 'SCOPE_MISMATCH' ? warning : 'BUFFER_FULL');
-        }
-        results.set(delivery.deliveryId, {fingerprint, receipt});
-        lastSequence = delivery.sequence;
-        return response(202, receipt);
-      }
-      if (!target) return hold();
-
-      const bound = target;
-      const startedGeneration = generation;
-      const allowed = () => generation === startedGeneration && !(request.signal && request.signal.aborted);
-      busy = true;
+      let rejection;
+      const controller = new AbortController();
+      const stop = () => controller.abort();
+      const requestSignal = request.signal;
+      activeDelivery = controller;
       try {
-        try {
-          await bound.insert(delivery.payload, allowed);
-          receipt = core.changed(receipt, 'APPLIED', 'PROVED');
-        } catch (error) {
-          if (error.status) throw error;
-          if (error.actionState === 'not_started') {
-            // Never accept after pause/rebind/revoke/cancel, even with a native
-            // not-started result. Only the still-authorized delivery may be held.
-            if (peer !== session || !allowed()) core.fail(503, 'REQUEST_STOPPED');
-            if (!['STATE_UNKNOWN', 'ELEMENT_DISABLED', 'ACTION_NOT_SUPPORTED'].includes(error.code) && target === bound) {
-              bind(null);
-            }
-            return hold();
-          }
-          if (target === bound) bind(null);
-          receipt = core.changed(receipt, 'UNKNOWN', 'UNCONFIRMED');
+        if (requestSignal) {
+          requestSignal.addEventListener('abort', stop);
+          if (requestSignal.aborted) stop();
         }
-        // A revoked session can finish an already submitted action, but it
-        // cannot repopulate deduplication state for the replacement session.
+        let outcome;
+        if (controller.signal.aborted) {
+          outcome = {actionState: 'not_started', code: 'CANCELED'};
+        } else {
+          try {
+            outcome = await insertTextAtFocus(delivery.payload, controller.signal);
+          } catch (error) {
+            outcome = error;
+          }
+        }
+        if (outcome && outcome.actionState === 'acknowledged') {
+          receipt = core.changed(receipt, 'APPLIED', 'PROVED');
+        } else if (outcome && outcome.actionState === 'not_started') {
+          if (controller.signal.aborted || outcome.code === 'CANCELED') {
+            rejection = failure(503, 'REQUEST_STOPPED');
+          } else if (!bufferable.has(outcome.code)) {
+            rejection = failure(409, 'EDITOR_NOT_READY');
+          } else if (!buffer.append(delivery.deliveryId, delivery.payload, bytes, session.pairingEpoch)) {
+            rejection = failure(507, 'BUFFER_FULL');
+          }
+          if (rejection) receipt = core.changed(receipt, 'CANCELLED', 'CANCELLED');
+        } else {
+          receipt = core.changed(receipt, 'UNKNOWN', 'UNCONFIRMED');
+          unconfirmed.add(delivery.deliveryId);
+          latestUnconfirmed = delivery.deliveryId;
+        }
+        // The original request gets its completion even during revocation.
+        // Its credentials are already invalid, and no receipt enters a new session.
         if (peer === session) {
-          results.set(delivery.deliveryId, {fingerprint, receipt});
+          results.set(delivery.deliveryId, {fingerprint, receipt, rejection});
           lastSequence = delivery.sequence;
         }
-        return response(receipt.state === 'APPLIED' ? 202 : 503, receipt);
+        return rejection || response(receipt.state === 'UNKNOWN' ? 503 : 202, receipt);
       } finally {
-        busy = false;
+        if (requestSignal) requestSignal.removeEventListener('abort', stop);
+        activeDelivery = null;
       }
     } catch (error) {
-      const status = error.status || 503;
-      return response(status, {version: 1, error: {code: error.code || 'NOT_READY', retryable: status === 429}});
+      return failure(error.status || 503, error.code || 'NOT_READY');
     }
   }
 
-  return {bind, configuration, enable, revoke, route, state, togglePause};
+  return {configuration, enable, revoke, route, state, togglePause};
 }
 
 if (typeof module === 'object' && module.exports) module.exports = createService;

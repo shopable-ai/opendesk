@@ -593,6 +593,42 @@ func TestAccessibilityDeadlineOverridesLateBackendErrorBeforeLoopSettlement(t *t
 	assertAccessibilityRuntimeDrained(t, manager, backend)
 }
 
+func TestAccessibilityCloseUsesFocusedTextSubmissionBoundary(t *testing.T) {
+	for _, scenario := range []struct {
+		name      string
+		submitted bool
+		want      AccessibilityActionState
+	}{
+		{name: "before submission", want: AccessibilityActionNotStarted},
+		{name: "after submission before readback", submitted: true, want: AccessibilityActionUnknown},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			manager := newAccessibilityRuntime(goja.New(), InitJSOptions{}, nil, nil)
+			progress := newAccessibilityProgress(false)
+			submission := &accessibilityFocusSubmission{}
+			progress.focusSubmission = submission
+			if scenario.submitted && !submission.submit() {
+				t.Fatal("initial native submission was not admitted")
+			}
+			var result error
+			manager.pending[1] = accessibilityPending{
+				operation: "Accessibility.insertTextAtFocus", progress: progress,
+				cancel: func() {}, reject: func(interface{}) error { return nil },
+				finish: func(_ interface{}, err error) { result = err },
+			}
+			manager.Close()
+			assertAccessibilityTestFailure(t, result, AccessibilityCanceled, "cleanup")
+			var failure *AccessibilityError
+			if !errors.As(result, &failure) || failure.ActionState != scenario.want {
+				t.Fatalf("close failure = %+v, want actionState %s", failure, scenario.want)
+			}
+			if submission.submit() {
+				t.Fatal("teardown admitted a new submission")
+			}
+		})
+	}
+}
+
 func TestAccessibilityCloseAndLateResultSettleExactlyOnce(t *testing.T) {
 	loop := eventloop.NewEventLoop(eventloop.EnableConsole(false))
 	loop.Start()

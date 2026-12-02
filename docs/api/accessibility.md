@@ -20,6 +20,7 @@ order: 100
 | `Accessibility.find(selector, options)` | 在完整有界搜索中返回唯一受管元素引用。 |
 | `Accessibility.read(ref, options?)` | 读取受管引用的白名单属性。 |
 | `Accessibility.perform(ref, action, options?)` | 对受管引用最多提交一次原生动作。 |
+| `Accessibility.insertTextAtFocus(text, options?)` | 向 macOS 前台编辑控件的当前插入光标投递一次文本。 |
 | `Accessibility.release(ref)` | 释放当前 execution 创建的元素引用。 |
 
 ## 公共约定
@@ -351,6 +352,44 @@ Accessibility.perform(
 
 ```js
 const result = await Accessibility.perform(button, { action: 'invoke' });
+console.log(result.actionState);
+```
+
+## Accessibility.insertTextAtFocus(text, options?)
+
+向 macOS 前台编辑控件的当前插入光标投递一次纯文本。
+
+**签名**
+
+```ts
+Accessibility.insertTextAtFocus(text: string, options?: OpenDeskAccessibilityInsertTextAtFocusOptions): Promise<OpenDeskAccessibilityInsertTextAtFocusResult>;
+```
+
+**参数**
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `text` | `string` | 是 | 无 | 非空、无 NUL 的 UTF-8 文本，上限 64 KiB。 |
+| `options` | `OpenDeskAccessibilityInsertTextAtFocusOptions` | 否 | `{}` | 投递选项。 |
+| `options.timeout` | `number` | 否 | 3000 ms | 包含排队和原生工作的总 deadline。 |
+| `options.signal` | `AbortSignal | null` | 否 | 无 | 提交前取消返回 `CANCELED` 和 `not_started`。提交已经开始时继续核对并返回实际结果。 |
+
+**返回值**
+
+Promise 仅在同一原生元素的全文逐 UTF-16 单元核对成功后 resolve。结果包含 `requestId`、`operation`、`backend` 与 `actionState: 'acknowledged'`，不包含目标正文或窗口信息。
+
+**行为与错误**
+
+需要 macOS 辅助功能授权和允许访问正文及修改任意前台窗口的 execution。只观察系统当前聚焦的应用、窗口及控件。控件须提供可读文本、单一零长度选区和原生插入能力。密码字段、声明受保护的控件、系统安全输入、非空选区及已识别的输入法组合均拒绝。TextEdit 必须提供空标记范围。其他控件缺少标记能力时，只在能从 macOS 主线程确认普通键盘布局的执行入口允许提交。
+
+提交使用可写的 `AXSelectedText`，或提供方支持的、作用于同一控件折叠光标范围的原生替换。全程最多提交一次，无应用激活、键盘事件、剪贴板或全文覆盖。提交前重新核对正文、选区和焦点。观察到焦点改变时以 `STALE_TARGET`（`focus_recheck`）拒绝。macOS AX 查询与提交之间没有事务锁，用户同时改变输入状态可能导致结果未知。已提交后无法证明精确写入，或请求超时而无法证明尚未提交时，返回 `actionState: 'unknown'`；调用方应保留回执并停止重试。明确没有提交时为 `not_started`。其他平台返回 `NOT_SUPPORTED`。
+
+**示例**
+
+先在外部应用的普通文本编辑区放置插入光标，再从仓库根目录的后台终端运行脚本，保持文稿在前台。
+
+```js
+const result = await Accessibility.insertTextAtFocus('语音转写草稿 🙂');
 console.log(result.actionState);
 ```
 

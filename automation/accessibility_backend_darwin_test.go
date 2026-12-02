@@ -76,7 +76,8 @@ func TestDarwinAXOptionalButtonSubroleNativeSeam(t *testing.T) {
 	binary := filepath.Join(dir, "seam")
 	include := "-DOPENDESK_AX_SOURCE=" + `"` + filepath.Join(root, "automation", "accessibility_backend_darwin.m") + `"`
 	cmd := exec.CommandContext(ctx, "xcrun", "clang", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", include,
-		"-framework", "ApplicationServices", "-framework", "Foundation", source, "-o", binary)
+		"-framework", "ApplicationServices", "-framework", "Foundation", "-framework", "AppKit",
+		"-framework", "Carbon", source, "-o", binary)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("compile native seam: %v\n%s", err, output)
 	}

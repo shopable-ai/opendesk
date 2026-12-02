@@ -921,6 +921,10 @@ func (a *AppShellRuntime) finishAsync(runtime *goja.Runtime, id uint64, value an
 }
 
 func (a *AppShellRuntime) bindAbortSignal(value goja.Value, cancel context.CancelFunc) (func(), bool, error) {
+	return bindRuntimeAbortSignal(a.runtime, value, cancel)
+}
+
+func bindRuntimeAbortSignal(runtimeValue *goja.Runtime, value goja.Value, cancel func()) (func(), bool, error) {
 	if value == nil || goja.IsUndefined(value) || goja.IsNull(value) {
 		return func() {}, false, nil
 	}
@@ -928,7 +932,11 @@ func (a *AppShellRuntime) bindAbortSignal(value goja.Value, cancel context.Cance
 	if !ok {
 		return nil, false, errors.New("options.signal must be an AbortSignal")
 	}
-	aborted, ok := signal.Get("aborted").Export().(bool)
+	state := signal.Get("aborted")
+	if state == nil {
+		return nil, false, errors.New("options.signal must be an AbortSignal")
+	}
+	aborted, ok := state.Export().(bool)
 	if !ok {
 		return nil, false, errors.New("options.signal must be an AbortSignal")
 	}
@@ -940,16 +948,16 @@ func (a *AppShellRuntime) bindAbortSignal(value goja.Value, cancel context.Cance
 	if aborted {
 		return func() {}, true, nil
 	}
-	listener := a.runtime.ToValue(func(goja.FunctionCall) goja.Value {
+	listener := runtimeValue.ToValue(func(goja.FunctionCall) goja.Value {
 		cancel()
 		return goja.Undefined()
 	})
-	if _, err := add(signal, a.runtime.ToValue("abort"), listener); err != nil {
+	if _, err := add(signal, runtimeValue.ToValue("abort"), listener); err != nil {
 		return nil, false, fmt.Errorf("options.signal must be an AbortSignal: %w", err)
 	}
 	return func() {
 		defer func() { _ = recover() }()
-		_, _ = remove(signal, a.runtime.ToValue("abort"), listener)
+		_, _ = remove(signal, runtimeValue.ToValue("abort"), listener)
 	}, false, nil
 }
 

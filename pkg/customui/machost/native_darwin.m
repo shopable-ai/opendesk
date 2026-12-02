@@ -798,6 +798,19 @@ static NSArray *CDVisibleAccessibilityChildren(NSArray<NSView *> *children) {
 - (BOOL)canBecomeMainWindow { return NO; }
 @end
 
+@interface CDKeyboardToolbarPanel : NSPanel
+@end
+
+@implementation CDKeyboardToolbarPanel
+- (BOOL)canBecomeKeyWindow { return YES; }
+
+- (void)sendEvent:(NSEvent *)event {
+	if (event.type == NSEventTypeKeyDown && self.keyWindow && [self.contentView isKindOfClass:CDToolbarView.class] &&
+		[(CDToolbarView *)self.contentView handleNavigationKey:event]) return;
+	[super sendEvent:event];
+}
+@end
+
 // Reference selection must visually preserve the candidate window. A WKWebView
 // may report a transparent document while still composing an opaque backing
 // layer, so this small host-owned view paints directly in AppKit instead.
@@ -1541,6 +1554,7 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 }
 
 - (void)windowDidResignKey:(NSNotification *)notification {
+	[self.floatingToolbarView redrawKeyboardFocus];
 	if (self.closed || !self.interactionGroup.length || !self.window.visible) return;
 	dispatch_async(dispatch_get_main_queue(), ^{
 		if (self.closed || self.window.isKeyWindow || !self.window.visible) return;
@@ -1552,6 +1566,7 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 
 - (void)windowDidBecomeKey:(NSNotification *)notification {
 	self.presentationOrder = ++CDPresentationSequence;
+	[self.floatingToolbarView redrawKeyboardFocus];
 }
 
 - (void)windowWillMiniaturize:(NSNotification *)notification {
@@ -2075,6 +2090,7 @@ static void CDHandleCreate(NSDictionary *request, NSString *requestID) {
 	NSDictionary *toolbarSpec = [spec[@"toolbar"] isKindOfClass:NSDictionary.class] ? spec[@"toolbar"] : nil;
 	BOOL isNativeToolbar = toolbarSpec != nil;
 	BOOL toolbarNeedsKeyboard = isNativeToolbar && [CDToolbarView requiresKeyboardActivationForSpec:toolbarSpec];
+	BOOL keyboardNavigation = [toolbarSpec[@"keyboardNavigation"] boolValue];
 	if (isNativeToolbar) bounds = [CDToolbarView contentBoundsForSpec:toolbarSpec position:bounds];
     NSString *kind = spec[@"kind"] ?: @"normal";
 	// Host-owned Dialog frames deliberately keep the compact, non-resizable
@@ -2119,11 +2135,12 @@ static void CDHandleCreate(NSDictionary *request, NSString *requestID) {
 	} else if ([kind isEqualToString:@"floating"]) {
 		NSWindowStyleMask panelStyle = frameless
 			? (NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
-			: (toolbarNeedsKeyboard ? style : (style | NSWindowStyleMaskNonactivatingPanel));
-		NSPanel *panel = [[NSPanel alloc] initWithContentRect:frame styleMask:panelStyle backing:NSBackingStoreBuffered defer:NO];
+			: ((toolbarNeedsKeyboard || keyboardNavigation) ? style : (style | NSWindowStyleMaskNonactivatingPanel));
+		Class panelClass = keyboardNavigation ? CDKeyboardToolbarPanel.class : NSPanel.class;
+		NSPanel *panel = [[panelClass alloc] initWithContentRect:frame styleMask:panelStyle backing:NSBackingStoreBuffered defer:NO];
         panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
 		panel.floatingPanel = YES;
-		panel.becomesKeyOnlyIfNeeded = YES;
+		panel.becomesKeyOnlyIfNeeded = !keyboardNavigation;
 		panel.hidesOnDeactivate = NO;
 		if (frameless) {
 			panel.titleVisibility = NSWindowTitleHidden;

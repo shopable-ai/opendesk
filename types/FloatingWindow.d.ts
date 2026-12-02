@@ -58,6 +58,8 @@ declare global {
     title?: string;
     alwaysOnTop?: boolean;
     draggable?: boolean;
+    /** macOS only. Enables Tab, Shift-Tab, Space, and Return for button toolbars. */
+    keyboardNavigation?: boolean;
 	/** Execution-scoped group used by related HTML panels to suppress outside interaction events. */
 	interactionGroup?: string;
     /** Defaults to horizontal. Vertical toolbars accept at most 82 native content items. */

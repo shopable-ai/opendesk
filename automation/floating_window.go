@@ -84,19 +84,20 @@ type floatingLifecycleListener struct {
 }
 
 type floatingWindowOptionsDeclaration struct {
-	ID               string                             `json:"id,omitempty"`
-	X                *float64                           `json:"x,omitempty"`
-	Y                *float64                           `json:"y,omitempty"`
-	Position         *floatingWindowPositionDeclaration `json:"position,omitempty"`
-	Theme            string                             `json:"theme,omitempty"`
-	Title            string                             `json:"title,omitempty"`
-	AlwaysOnTop      *bool                              `json:"alwaysOnTop,omitempty"`
-	Draggable        *bool                              `json:"draggable,omitempty"`
-	InteractionGroup string                             `json:"interactionGroup,omitempty"`
-	Placement        *customui.WindowPlacement          `json:"placement,omitempty"`
-	Orientation      string                             `json:"orientation,omitempty"`
-	TooltipPosition  string                             `json:"tooltipPosition,omitempty"`
-	Toolbar          *floatingToolbarOptionsDeclaration `json:"toolbar,omitempty"`
+	ID                 string                             `json:"id,omitempty"`
+	X                  *float64                           `json:"x,omitempty"`
+	Y                  *float64                           `json:"y,omitempty"`
+	Position           *floatingWindowPositionDeclaration `json:"position,omitempty"`
+	Theme              string                             `json:"theme,omitempty"`
+	Title              string                             `json:"title,omitempty"`
+	AlwaysOnTop        *bool                              `json:"alwaysOnTop,omitempty"`
+	Draggable          *bool                              `json:"draggable,omitempty"`
+	KeyboardNavigation bool                               `json:"keyboardNavigation,omitempty"`
+	InteractionGroup   string                             `json:"interactionGroup,omitempty"`
+	Placement          *customui.WindowPlacement          `json:"placement,omitempty"`
+	Orientation        string                             `json:"orientation,omitempty"`
+	TooltipPosition    string                             `json:"tooltipPosition,omitempty"`
+	Toolbar            *floatingToolbarOptionsDeclaration `json:"toolbar,omitempty"`
 }
 
 // floatingWindowPositionDeclaration deliberately gives the two initial modes
@@ -171,6 +172,7 @@ type floatingWindow struct {
 	title                 string
 	alwaysOnTop           bool
 	draggable             bool
+	keyboardNavigation    bool
 	interactionGroup      string
 	placement             *customui.WindowPlacement
 	orientation           string
@@ -227,6 +229,7 @@ func newFloatingToolbar(ui *CustomUIRuntime, windowID string, options floatingWi
 		value.draggable = *options.Draggable
 	}
 	value.interactionGroup = options.InteractionGroup
+	value.keyboardNavigation = options.KeyboardNavigation
 	value.tooltipPosition = options.TooltipPosition
 	if options.Orientation != "" {
 		value.orientation = options.Orientation
@@ -304,6 +307,9 @@ func (u *CustomUIRuntime) parseFloatingWindowOptions(value goja.Value) (floating
 		if runtime.GOOS == "windows" {
 			return options, &customui.Error{Code: customui.CodeUnsupportedCapability, Operation: "FloatingWindow.constructor", Capability: "tooltipPosition", Message: "explicit tooltipPosition is not supported on Windows; omit it to use native WinForms tooltips"}
 		}
+	}
+	if options.KeyboardNavigation && runtime.GOOS == "windows" {
+		return options, &customui.Error{Code: customui.CodeUnsupportedCapability, Operation: "FloatingWindow.constructor", Capability: "keyboardNavigation", Message: "keyboardNavigation is supported on macOS"}
 	}
 	options.ID = strings.TrimSpace(options.ID)
 	if options.ID != "" && !floatingButtonIDPattern.MatchString(options.ID) {
@@ -974,8 +980,9 @@ func (f *floatingWindow) toolbarSpecForItems(declaredItems []floatingToolbarItem
 	}
 	return toolbar.ToolbarSpec{
 		SchemaVersion: toolbar.SchemaVersion, Revision: f.revision, Orientation: orientation,
-		TooltipPosition: f.tooltipPosition,
-		MaxColumns:      columns, MaxRows: f.layout.maxRows, MaxWidth: f.layout.maxWidth, Items: items,
+		TooltipPosition:    f.tooltipPosition,
+		KeyboardNavigation: f.keyboardNavigation,
+		MaxColumns:         columns, MaxRows: f.layout.maxRows, MaxWidth: f.layout.maxWidth, Items: items,
 	}
 }
 

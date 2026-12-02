@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "id": "com.opendesk.voice-input-receiver",
   "name": "Voice Input Receiver",
-  "version": "0.4.1",
+  "version": "0.6.0",
   "runtime": {
-    "minVersion": "2.4.0"
+    "minVersion": "2.7.0"
   },
   "entry": "main.js",
   "singleInstance": true,

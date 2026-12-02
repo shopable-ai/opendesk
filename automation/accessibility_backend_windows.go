@@ -54,7 +54,7 @@ func (b *windowsAccessibilityBackend) Capabilities() AccessibilityBackendCapabil
 		Status:      "experimental",
 		Menus:       true,
 		Actions: map[string]bool{
-			"invoke": true, "setValue": true, "prepareTextAppend": false, "insertText": false, "expand": true,
+			"invoke": true, "setValue": true, "prepareTextAppend": false, "insertText": false, "insertTextAtFocus": false, "expand": true,
 			"collapse": true, "select": true, "setChecked": true,
 		},
 		Permission: AccessibilityPermissionStatus{

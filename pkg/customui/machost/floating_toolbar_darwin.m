@@ -252,6 +252,7 @@ static NSScreen *CDToolbarTooltipScreen(NSRect anchor) {
 @property(nonatomic) BOOL toolbarBusy;
 @property(nonatomic) BOOL pointerInside;
 @property(nonatomic) BOOL toolbarPressed;
+@property(nonatomic) BOOL keyboardNavigation;
 @property(nonatomic) BOOL verticalToolbar;
 @property(nonatomic, copy) NSString *tooltipPosition;
 @property(nonatomic) uint64_t revision;
@@ -262,6 +263,8 @@ static NSScreen *CDToolbarTooltipScreen(NSRect anchor) {
 @property(nonatomic) NSUInteger tooltipGeneration;
 - (void)invalidateTooltip;
 - (void)layoutBadge;
+- (BOOL)isAvailableForKeyboardNavigation;
+- (void)drawButtonContent;
 @end
 
 @implementation CDToolbarButton
@@ -448,6 +451,31 @@ static NSScreen *CDToolbarTooltipScreen(NSRect anchor) {
 	[self setNeedsDisplay:YES];
 }
 
+- (BOOL)isAvailableForKeyboardNavigation {
+	return self.enabled && !self.toolbarBusy && !self.toolbarDisabled;
+}
+
+- (BOOL)acceptsFirstResponder {
+	if (self.keyboardNavigation) return [self isAvailableForKeyboardNavigation];
+	return [super acceptsFirstResponder];
+}
+
+- (BOOL)becomeFirstResponder {
+	if (!self.keyboardNavigation) return [super becomeFirstResponder];
+	[self setNeedsDisplay:YES];
+	return [self isAvailableForKeyboardNavigation];
+}
+
+- (BOOL)resignFirstResponder {
+	[self setNeedsDisplay:YES];
+	return [super resignFirstResponder];
+}
+
+- (BOOL)isAccessibilityFocused {
+	if (!self.keyboardNavigation) return [super isAccessibilityFocused];
+	return self.window.keyWindow && self.window.firstResponder == self && [self isAvailableForKeyboardNavigation];
+}
+
 - (BOOL)accessibilityPerformPress {
 	if (!self.enabled || self.toolbarBusy || self.toolbarDisabled) return NO;
 	[self performClick:nil];
@@ -519,10 +547,15 @@ static NSScreen *CDToolbarTooltipScreen(NSRect anchor) {
 	}
 	[background setFill]; [path fill];
 	[border setStroke]; path.lineWidth = 1.0; [path stroke];
-	if (self.window.firstResponder == self) {
+	if (self.keyboardNavigation) [self drawButtonContent];
+	if (self.keyboardNavigation ? self.isAccessibilityFocused : self.window.firstResponder == self) {
 		NSBezierPath *focus = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 2, 2) xRadius:6 yRadius:6];
 		[NSColor.keyboardFocusIndicatorColor setStroke]; focus.lineWidth = 2; [focus stroke];
 	}
+	if (!self.keyboardNavigation) [self drawButtonContent];
+}
+
+- (void)drawButtonContent {
 	if (self.toolbarBusy) return;
 	if (self.buttonText.length) {
 		NSString *text = self.buttonText;
@@ -1363,6 +1396,7 @@ static NSDictionary *CDToolbarLayoutForSpec(NSDictionary *spec, NSString **messa
 @property(nonatomic, strong) NSMutableDictionary<NSString *, CDToolbarLabel *> *labelsByID;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, CDToolbarControlView *> *controlsByID;
 @property(nonatomic, copy) NSArray<CDToolbarButton *> *orderedButtons;
+@property(nonatomic, weak) CDToolbarButton *suspendedKeyboardFocus;
 @property(nonatomic, copy) NSArray<NSView *> *orderedAccessibilityItems;
 @property(nonatomic, strong) NSStackView *columnStack;
 @property(nonatomic, copy) NSArray<NSStackView *> *rowStacks;
@@ -1503,6 +1537,7 @@ static NSDictionary *CDToolbarLayoutForSpec(NSDictionary *spec, NSString **messa
 					return nil;
 				}
 				CDToolbarButton *button = [[CDToolbarButton alloc] initWithFrame:NSZeroRect];
+				button.keyboardNavigation = [spec[@"keyboardNavigation"] boolValue];
 				button.verticalToolbar = vertical;
 				button.tooltipPosition = tooltipPosition;
 				button.target = self;
@@ -1577,6 +1612,48 @@ static NSDictionary *CDToolbarLayoutForSpec(NSDictionary *spec, NSString **messa
 }
 
 - (NSArray *)accessibilityChildren { return self.orderedAccessibilityItems; }
+
+- (BOOL)handleNavigationKey:(NSEvent *)event {
+	NSEventModifierFlags modifiers = event.modifierFlags;
+	if (modifiers & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)) return NO;
+	NSString *characters = event.charactersIgnoringModifiers;
+	if (characters.length != 1) return NO;
+	unichar key = [characters characterAtIndex:0];
+	NSArray<CDToolbarButton *> *buttons = self.orderedButtons;
+	NSResponder *responder = self.window.firstResponder;
+	NSInteger count = (NSInteger)buttons.count;
+	NSUInteger current = [buttons indexOfObjectIdenticalTo:(id)responder];
+	if (key == NSTabCharacter || key == NSBackTabCharacter) {
+		BOOL backward = key == NSBackTabCharacter || (modifiers & NSEventModifierFlagShift);
+		NSInteger step = backward ? -1 : 1;
+		NSInteger index = current == NSNotFound ? (backward ? 0 : -1) : (NSInteger)current;
+		for (NSInteger remaining = count; remaining > 0; remaining--) {
+			index = (index + step + count) % count;
+			CDToolbarButton *button = buttons[index];
+			if (![button isAvailableForKeyboardNavigation]) continue;
+			[self.window makeFirstResponder:button];
+			if (self.window.firstResponder == button) {
+				self.suspendedKeyboardFocus = nil;
+				[self redrawKeyboardFocus];
+				break;
+			}
+		}
+		return YES;
+	}
+	if ((modifiers & NSEventModifierFlagShift) || (key != ' ' && key != NSCarriageReturnCharacter && key != NSEnterCharacter)) return NO;
+	if (!event.isARepeat && current != NSNotFound && [buttons[current] isAvailableForKeyboardNavigation]) {
+		[buttons[current] performClick:nil];
+	}
+	return YES;
+}
+
+- (void)redrawKeyboardFocus {
+	NSResponder *responder = self.window.firstResponder;
+	if (![responder isKindOfClass:CDToolbarButton.class]) return;
+	CDToolbarButton *button = (CDToolbarButton *)responder;
+	[button setNeedsDisplay:YES];
+	if (button.keyboardNavigation) NSAccessibilityPostNotification(button, NSAccessibilityFocusedUIElementChangedNotification);
+}
 
 - (void)buttonActivated:(CDToolbarButton *)sender {
 	if (!sender.enabled || sender.toolbarBusy || sender.toolbarDisabled || !sender.targetID.length) return;
@@ -1662,7 +1739,22 @@ static NSDictionary *CDToolbarLayoutForSpec(NSDictionary *spec, NSString **messa
 		if (error) *error = [NSError errorWithDomain:@"OpenDeskToolbar" code:3 userInfo:@{NSLocalizedDescriptionKey: reason}];
 		return nil;
 	}
-	if (revision > button.revision) [button applySpec:spec presentation:presentation customImage:customImage customImageBytes:customImageBytes];
+	if (revision > button.revision) {
+		BOOL wasFocused = button.keyboardNavigation && window.firstResponder == button && [button isAvailableForKeyboardNavigation];
+		[button applySpec:spec presentation:presentation customImage:customImage customImageBytes:customImageBytes];
+		if (wasFocused && ![button isAvailableForKeyboardNavigation]) {
+			// Preserve the action across temporary busy states such as Record → Stop.
+			self.suspendedKeyboardFocus = button;
+			NSAccessibilityPostNotification(button, NSAccessibilityFocusedUIElementChangedNotification);
+		} else if (self.suspendedKeyboardFocus == button && [button isAvailableForKeyboardNavigation]) {
+			self.suspendedKeyboardFocus = nil;
+			NSResponder *responder = window.firstResponder;
+			if (responder == window || responder == self || responder == button) {
+				[window makeFirstResponder:button];
+				[self redrawKeyboardFocus];
+			}
+		}
+	}
 	return [self stateForButtonID:targetID window:window];
 }
 
