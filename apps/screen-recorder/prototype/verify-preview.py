@@ -94,7 +94,7 @@ with sync_playwright() as p:
         open_tool('text');press('#toolEnabled',True);fill('#promptText','第一行\n第二行\n第三行\n第四行\n第五行\n第六行\n第七行');click('#promptRun');tick(1200);check('prompt scrolls',page.locator('#promptPreview').evaluate('e=>e.scrollTop')>0);shot('13-teleprompter');click('#promptPause');y=page.locator('#promptPreview').evaluate('e=>e.scrollTop');tick(600);check('prompt pause',page.locator('#promptPreview').evaluate('e=>e.scrollTop')==y);save_tool('text');tool('text');check('prompt reopens stopped',page.locator('#promptRun').is_enabled());close();dialog_closed()
         open_tool('keys');click('[data-key="⌘ + S"]');sel('#keyStyle','浅色');check('example key preview',txt('#keyCap')=='⌘ + S');shot('14-keys');save_tool('keys')
         open_tool('timer');shot('15b-scheduler-empty');click('#newTask');fill('#taskName','晨间演示');fill('#taskWhen','2099-01-01T09:00');fill('#taskDuration',15);sel('#taskRepeat','每天');shot('15c-scheduler-edit');apply();check('scheduler draft row',count('[data-edit]')==1);click('#newTask');fill('#taskWhen','2099-01-01T09:05');apply();check('scheduler rejects conflict','冲突' in txt('#toolError'));shot('15d-scheduler-conflict');page.keyboard.press('Escape');check('scheduler cancel edit',count('[data-edit]')==1);shot('15-scheduler');apply();dialog_closed();tool('timer');check('scheduler persisted',count('[data-edit]')==1);click('[data-toggle="0"]');check('scheduler disable draft','已停用' in txt('[data-toggle="0"]'));close();dialog_closed();tool('timer');check('scheduler outer cancel','已启用' in txt('[data-toggle="0"]'));close();dialog_closed()
-        click('#settings');sel('#prefFps','60');sel('#prefFormat','MOV');sel('#prefCountdown','3');shot('16-settings');apply();dialog_closed();check('settings synchronization',value('#fps')=='60');click('#settings');check('settings persist format',value('#prefFormat')=='MOV');close();dialog_closed()
+        click('#settings');sel('#prefFps','60');sel('#prefCountdown','3');shot('16-settings');click('#prefs-tab-storage');sel('#prefFormat','MOV');check('save folder uses the full row',page.locator('#prefFolder').evaluate('e=>e.getBoundingClientRect().width>=e.parentElement.clientWidth-1'));shot('16b-storage');apply();dialog_closed();check('settings synchronization',value('#fps')=='60');click('#settings');click('#prefs-tab-storage');check('settings persist format',value('#prefFormat')=='MOV');close();dialog_closed()
         click('#library');check('example library has three separately marked samples', count('.library-row')==3 and '示例视频' in txt('#libraryContext') and count('[data-delete]')==0);shot('17a-library-examples')
         page.set_viewport_size({'width':320,'height':550});check('sample list fits narrow',page.locator('#dialog').evaluate('e=>e.scrollWidth<=e.clientWidth+1'));shot('29-library-narrow');page.set_viewport_size({'width':1000,'height':760})
         click('[data-preview="-2"]');check('sample can open preview',vis('#videoPreview'));page.keyboard.press('Escape');check('sample preview back keeps samples',count('.library-row')==3)
@@ -176,17 +176,43 @@ with sync_playwright() as p:
         click('#dismiss');click('#settings');sel('#prefCountdown','0');apply();dialog_closed()
         click('#start');check('immediate start focuses Stop',txt('#liveState')=='录制中' and focus_id()=='stop');click('#stop');tick(850)
         click('#dismiss');page.set_viewport_size({'width':480,'height':380});click('#settings')
-        for control in ('prefFps','prefQuality','prefResolution','prefFormat','prefFolder','pointer','prefCountdown','prefHotkey'):
-            page.keyboard.press('Tab')
-            check('settings focus unobscured '+control,focus_id()==control and page.evaluate('''() => {
-                const field = document.activeElement.getBoundingClientRect();
-                const body = document.querySelector('#dialogBody').getBoundingClientRect();
-                const actions = document.querySelector('#dialogActions').getBoundingClientRect();
-                return field.top >= body.top && field.bottom <= body.bottom && field.bottom < actions.top;
-            }'''))
-            if control=='prefFolder':
-                shot('23-settings-keyboard-480')
+        for kind,controls in [('recording',('prefFps','prefQuality','prefResolution','pointer','prefCountdown')),('storage',('prefFormat','prefFolder')),('shortcuts',('prefHotkey',))]:
+            click('#prefs-tab-'+kind)
+            for control in controls:
+                page.keyboard.press('Tab')
+                check('settings focus unobscured '+control,focus_id()==control and page.evaluate("""() => {
+                    const field = document.activeElement.getBoundingClientRect();
+                    const body = document.querySelector('#dialogBody').getBoundingClientRect();
+                    const actions = document.querySelector('#dialogActions').getBoundingClientRect();
+                    return field.top >= body.top && field.bottom <= body.bottom && field.bottom < actions.top;
+                }"""))
+                if control=='prefFolder':
+                    shot('23-settings-keyboard-480')
         page.keyboard.press('Escape');dialog_closed();check('settings returns keyboard focus',focus_id()=='settings')
+        page.set_viewport_size({'width':320,'height':550})
+        click('#settings');click('#prefs-tab-recording');page.keyboard.press('ArrowRight')
+        check('keyboard switches settings tabs',focus_id()=='prefs-tab-storage' and vis('#prefs-panel-storage') and not vis('#prefs-panel-recording'))
+        fill('#prefFolder','');click('#prefs-tab-shortcuts');apply()
+        check('invalid folder sends focus to storage',focus_id()=='prefFolder' and txt('#settingsError')=='请输入保存目录。');fill('#prefFolder','影片 / OpenDesk')
+        click('#prefs-tab-shortcuts');check('shortcut editor fits 320px',page.locator('#dialog').evaluate('e=>e.scrollWidth<=e.clientWidth+1'));shot('16c-shortcuts-narrow')
+        click('#prefHotkey');page.keyboard.press('Control+Shift+r')
+        check('browser reload binding rejected','浏览器组合' in txt('#shortcutMessage') and vis('#dialog'));shot('16d-shortcut-conflict')
+        page.keyboard.press('Control+Alt+p');check('duplicate binding rejected','暂停 / 继续' in txt('#shortcutMessage'))
+        page.keyboard.press('Escape');check('first Escape only cancels capture',vis('#dialog') and txt('#prefHotkey')=='Ctrl+Alt+R')
+        click('#prefHotkey');page.keyboard.press('Control+Alt+k');check('capture records staged chord',txt('#prefHotkey')=='Ctrl+Alt+K')
+        close();dialog_closed()
+        click('#settings');click('#prefs-tab-shortcuts');check('Cancel discards shortcut draft',txt('#prefHotkey')=='Ctrl+Alt+R')
+        click('#prefHotkey');page.keyboard.press('Control+Alt+k');apply();dialog_closed()
+        check('applied shortcut updates tooltip semantics',page.locator('#start').get_attribute('aria-keyshortcuts')=='Control+Alt+K')
+        page.keyboard.press('Control+Alt+k');check('custom shortcut starts',txt('#liveState')=='录制中')
+        page.keyboard.press('Control+Alt+p');check('shortcut pauses',txt('#liveState')=='已暂停');page.keyboard.press('Control+Alt+p');check('same shortcut resumes',txt('#liveState')=='录制中')
+        page.keyboard.press('Control+Alt+i');check('shortcut opens screenshot in recording',vis('#shotPreview'));close();dialog_closed()
+        page.keyboard.press('Control+Alt+k');check('same shortcut stops',txt('#liveState')=='保存中…');tick(850);click('#dismiss')
+        click('#settings');click('#prefs-tab-shortcuts');click('[data-clear-shortcut="record"]');apply();dialog_closed()
+        page.keyboard.press('Control+Alt+k');check('clear stops binding',not vis('#live') and page.locator('#start').get_attribute('aria-keyshortcuts') is None)
+        click('#settings');click('#prefs-tab-shortcuts');click('#resetShortcuts');apply();dialog_closed()
+        check('reset restores defaults',page.locator('#start').get_attribute('aria-keyshortcuts')=='Control+Alt+R')
+        click('#library');fill('#videoSearch','测试');page.keyboard.press('Control+Alt+r');check('active modal prevents recorder shortcut',not vis('#live') and vis('#videoSearch'));close();dialog_closed()
         check('keyboard regressions have no JS errors',not errors)
         all_passed=True
     finally:

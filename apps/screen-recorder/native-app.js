@@ -11,7 +11,7 @@ function loadRecordingModule(name, dependencies = {}) {
   eval(File.read(path) + '\n//# sourceURL=' + path);
   return module.exports;
 }
-const {createNativeRecorder, openLocalRecordingPath} = loadRecordingModule('native-runtime.js', {
+const {createNativeRecorder, openLocalRecordingPath, createRecordingProfileStore} = loadRecordingModule('native-runtime.js', {
   './native-core.js': loadRecordingModule('native-core.js'),
   './openscreen-runtime.js': loadRecordingModule('openscreen-runtime.js'),
 });
@@ -36,8 +36,10 @@ const recorder = createNativeRecorder(() => !closed && toolbar.getState(), {
     void render().catch(() => {});
   },
 });
-let selected = null, displays = [], showCursor = true, permissionOK = false, capabilities;
-let feedback = null, autoStopSeconds = 0;
+const profileStore = createRecordingProfileStore();
+let profile = profileStore.defaults();
+let selected = null, displays = [], permissionOK = false, capabilities;
+let feedback = null;
 let closed = false, quitting = false, operation = null, timer = null, ticking = false;
 let windowPicker = null;
 let controls, controlsVisible = false, controlsExpanded = true, startingCapture = false, transportHeight;
@@ -102,6 +104,7 @@ function render() {
   const next = renderTail.then(async () => {
     if (closed || quitting) return;
     const state = recorder.status();
+    const {showCursor, autoStopSeconds} = profile;
     const native = capabilities?.engine === 'opendesk-native';
     const available = capabilities?.recording.supported === true;
     const ready = shell.guardQuit === true && available && permissionOK;
@@ -140,6 +143,7 @@ function render() {
       settings: {label: permissionOK ? '复查屏幕录制权限' : '打开设置并复查屏幕录制权限', disabled: !canEdit || !macOS},
       video: {disabled: !result},
       folder: {disabled: !result},
+      shortcuts: {disabled: !canEdit},
       advanced: {disabled: !canEdit},
     };
     const status = starting ? {text: '正在启动录制…', tone: 'warning'} : statusLabel(state, native, available);
@@ -234,6 +238,7 @@ toolbar.addButton('record', '开始录制屏幕', textIcon('录制'), () => {
     startingCapture = true;
     try {
       await render();
+      const {showCursor, autoStopSeconds} = profile;
       if (!closed && !quitting) await recorder.start({confirmed: true, target: selected, showCursor, ...(autoStopSeconds ? {autoStopSeconds} : {})});
     } finally { startingCapture = false; }
   }, '未能开始录制，请重试', {invalidateSource: true});
@@ -243,6 +248,13 @@ toolbar.addSeparator('transportTools');
 toolbar.addButton('tools', '收起录屏控制台', textIcon('收起'), () => run(() => {
   if (!recorder.status().busy) controlsExpanded = !controlsExpanded;
 }, '无法切换控制台'));
+
+async function applyProfile(patch) {
+  if (closed || quitting || recorder.status().busy) return;
+  const next = {...profile, ...patch};
+  if (profileStore.available) await profileStore.save(next);
+  profile = next;
+}
 
 function createControls() {
   const panel = new FloatingWindow({
@@ -281,7 +293,7 @@ function createControls() {
     pickDisplay();
     await refreshPermissions();
   }, '无法切换录制引擎'));
-  panel.addButton('cursor', '隐藏录制中的指针', textIcon('指针'), () => run(() => { showCursor = !showCursor; }, '无法切换指针设置'));
+  panel.addButton('cursor', '隐藏录制中的指针', textIcon('指针'), () => run(() => applyProfile({showCursor: !profile.showCursor}), '指针设置未保存，已保留原设置'));
   panel.addButton('settings', '复查屏幕录制权限', textIcon('权限'), () => run(async () => {
     await refreshPermissions();
     if (!permissionOK) {
@@ -300,8 +312,9 @@ function createControls() {
     if (recorder.status().busy || capabilities?.recording.supported !== true) return;
     const input = await Dialog.prompt({
       title: '自动停止',
-      message: '设置本次应用会话中每次录制的时限。录制实际启动后开始计时。输入 1–86400 秒，0 为关闭。',
-      defaultValue: String(autoStopSeconds),
+      message: (profileStore.available ? '保存为本机设置。' : '仅在当前应用会话生效。') +
+        '录制实际启动后开始计时。输入 1–86400 秒，0 为关闭。',
+      defaultValue: String(profile.autoStopSeconds),
       confirmText: '应用', cancelText: '取消',
     });
     if (input === null || closed || quitting) return;
@@ -310,8 +323,13 @@ function createControls() {
       feedback = {text: '请输入 0–86400 的整数秒', tone: 'error'};
       return;
     }
-    autoStopSeconds = Number(value);
-  }, '无法设置自动停止'));
+    await applyProfile({autoStopSeconds: Number(value)});
+  }, '计时设置未保存，已保留原设置'));
+  panel.addButton('shortcuts', '查看快捷键帮助', textIcon('键盘'), () => run(() => Dialog.alert({
+    title: '快捷键帮助',
+    message: macOS ? '点击工具栏标题栏聚焦。\nTab / Shift+Tab：在可用按钮间移动。\n空格 / Return：执行聚焦按钮。\n这些按键仅在工具栏聚焦时生效；没有全局或可自定义快捷键。'
+      : '当前平台没有录屏工具栏键盘导航，也没有全局或可自定义快捷键。',
+  }), '无法打开快捷键帮助'));
   panel.addButton('advanced', '查看高级功能支持情况', textIcon('高级'), () => run(() => Dialog.alert({
     title: '高级功能支持情况',
     message: '当前应用尚未提供截图、聚光灯、屏幕涂鸦、排除窗口、添加水印、提词器、按键显示、定时录制。\n\n暂停、系统声音、麦克风和摄像头也暂不可用。',
@@ -339,6 +357,11 @@ automation.app.onAction(event => {
 
 await refreshPermissions();
 pickDisplay();
+try { profile = await profileStore.load(); }
+catch (error) {
+  console.log('SCREEN_RECORDER_PROFILE_LOAD_ERROR=' + errorMessage(error));
+  feedback = {text: '无法读取录屏设置，已使用默认值', tone: 'warning'};
+}
 await render();
 const shown = await toolbar.show();
 transportHeight = shown.bounds.height;

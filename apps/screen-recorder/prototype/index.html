@@ -73,11 +73,27 @@ dialog.scroll-dialog[open]{display:flex;flex-direction:column;overflow:hidden}
 .recordings-dialog .library-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:8px 0}.recordings-dialog .library-row>div:first-child{min-width:0}.recordings-dialog .library-row small{line-height:1.45}
 .recordings-dialog .tiles .library-row{grid-template-columns:1fr}.recordings-dialog .library-row button{padding:4px 7px}.recordings-dialog .library-row button[data-preview]{background:#363a41}.recordings-dialog .empty{padding:20px 0}
 @media(max-width:550px){.workbench-dialog #dialogBody{gap:8px}.prompt-options{grid-template-columns:1fr;gap:4px}.prompt-editor textarea{min-height:96px}.prompt-options .field{min-height:34px}.prompt-reading .promptbox{height:110px}.recordings-tools{grid-template-columns:1fr}.recordings-dialog .library-row{grid-template-columns:1fr}.draw-controls{gap:8px}.workbench-dialog,.recordings-dialog{padding:12px}}
+/* Settings: one short page per task; controls and conflict messages stay in their context. */
+.settings-dialog{width:min(540px,calc(100% - 24px));padding:16px}
+.settings-dialog .dialog-head{padding-bottom:8px;margin-bottom:8px}.settings-dialog .dialog-actions{margin-top:8px;padding-top:8px}
+.settings-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:2px 0 12px;padding:4px;background:#202226;border-radius:8px}
+.settings-tabs button{font-size:13px;padding:5px;min-width:0}.settings-tabs [aria-selected=true]{background:#393d46;color:#f3f4f5;font-weight:650}
+.settings-page>.field{min-height:43px;padding:5px 0}.settings-page>.field:last-of-type{border-bottom:0}
+.settings-page .folder-preview{display:grid;grid-template-columns:minmax(0,1fr);justify-content:stretch;gap:8px;margin:0 0 8px}.settings-page .folder-preview input{max-width:none;width:100%}
+.settings-page>.dialog-note{margin:8px 0}.shortcut-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center;min-height:49px;padding:5px 0;border-bottom:1px solid var(--line)}
+.shortcut-row button,.reset-shortcuts{background:#363a41;border:1px solid #51555f;padding:4px 8px}.shortcut-row button[aria-pressed=true]{outline:2px solid var(--on);outline-offset:-2px}
+.shortcut-row strong{font-size:13px;overflow-wrap:anywhere}.shortcut-key{font-variant-numeric:tabular-nums;min-width:126px;text-align:center}
+#shortcutMessage:empty,#settingsError:empty{display:none}#shortcutMessage,#settingsError{margin:8px 0;line-height:1.5}
+.reset-shortcuts{margin-top:10px}.settings-page [aria-invalid=true]{border-color:#ffb5ba}
+@media(max-width:390px){.settings-dialog{padding:12px}.shortcut-row{gap:5px}.shortcut-key{min-width:105px}.shortcut-row button{padding:4px 5px}}
 </style></head><body><div class="stage"><div class="demo"><span><b>交互原型 · 模拟</b>　不采集屏幕 / 声音 / 摄像头</span><label>保存测试 <select id="outcome"><option value="ok">成功路径</option><option value="fail">失败路径</option></select></label></div><section class="panel" aria-label="录屏控制台"><div id="setup"><header class="top"><div class="brand"><span class="mark"></span>OpenDesk 录屏</div><div class="status"><span id="ready">待命</span><button id="settings" title="录制设置" aria-label="录制设置" data-icon="gear"></button></div></header><div class="body"><div class="sources"><button class="tool" id="source" data-icon="screen"><strong id="sourceText">全屏 ⌄</strong><small id="sourceSub">模拟显示器 1</small></button><button class="tool" id="region" data-icon="region"><strong>选择区域</strong><small id="regionSub">未选择</small></button><button class="tool" id="audio" data-icon="audio" aria-label="声音" aria-describedby="audioSub" aria-haspopup="menu" aria-expanded="false" aria-controls="audioMenu"><strong>声音 ⌄</strong><small id="audioSub">系统 + 麦克风</small></button><div id="audioMenu" role="menu" aria-labelledby="audio" hidden></div><button class="tool" id="camera" data-icon="camera" aria-label="摄像头" aria-describedby="cameraSub" aria-haspopup="dialog" aria-pressed="false"><strong>摄像头</strong><small id="cameraSub">关闭</small></button></div><div class="transport"><button class="record" id="start" data-icon="record">开始</button><span class="hint">3 秒准备</span></div></div><footer class="footer"><button id="auto" data-icon="timer">自动停止：关</button><div class="actions"><button id="capture" data-icon="shot">截图</button><button id="expand" data-icon="tools" aria-expanded="false" aria-controls="advanced">更多工具</button><button id="library" data-icon="library">视频列表</button></div></footer><section id="advanced" class="advanced" hidden><div class="advanced-head"><b>工具箱</b><span class="muted">模拟配置 · 不调用引擎</span></div><div class="grid" id="toolGrid"></div><div class="preferences"><label>帧率<select id="fps"><option>30</option><option>60</option></select> FPS</label><label>画质<select id="quality"><option>标准</option><option selected>高清</option><option>无损</option></select></label></div></section></div><div id="live" class="live" hidden><span class="dot"></span><strong id="liveState" tabindex="-1">准备</strong><span class="clock" id="clock">00:00</span><span class="source" id="liveSource"></span><span class="sep" aria-hidden="true"></span><button id="liveCapture" data-icon="shot" title="模拟截图" aria-label="模拟截图"></button><button id="pause" data-icon="pause">暂停</button><button id="stop" class="danger" data-icon="stop">停止</button></div><div id="result" class="result" hidden><strong id="resultText"></strong><button id="resultAction">视频列表</button><button id="dismiss">关闭提示</button></div></section><div id="message" class="message" role="status" aria-live="polite">选择录制来源后开始模拟。</div></div><dialog id="dialog" aria-labelledby="dialogTitle"><div class="dialog-head"><h2 id="dialogTitle"></h2><button id="closeDialog" aria-label="关闭弹窗">×</button></div><div id="dialogBody"></div><div id="dialogActions" class="dialog-actions"></div></dialog>
 <script>
 'use strict';const $=id=>document.getElementById(id),paths={screen:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8m-4-4v4"/>',region:'<path d="M6 2v15a1 1 0 0 0 1 1h15M2 6h15a1 1 0 0 1 1 1v15"/>',audio:'<path d="M3 10v4m4-7v10m5-13v16m5-13v10m4-7v4"/>',camera:'<rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/>',record:'<circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/>',timer:'<circle cx="12" cy="13" r="8"/><path d="M12 8v5l3 2M9 2h6"/>',shot:'<path d="M3 8V5h4m10 0h4v3M3 16v3h4m10 0h4v-3"/><rect x="7" y="8" width="10" height="8" rx="2"/><circle cx="12" cy="12" r="2"/>',tools:'<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',library:'<rect x="3" y="5" width="6" height="5" rx="1"/><rect x="3" y="14" width="6" height="5" rx="1"/><path d="M12 7h9m-9 9h9"/>',gear:'<circle cx="12" cy="12" r="3"/><path d="m9 3-1 3-3 1-2 3 2 2-1 3 2 3 3-1 3 3 3-1 1-3 3-1 2-3-2-2 1-3-2-3-3 1-3-3z"/>',pause:'<path stroke-width="3" d="M9 5v14m6-14v14"/>',play:'<path d="m8 5 12 7-12 7z" fill="currentColor"/>',stop:'<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>',spot:'<circle cx="12" cy="12" r="5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2"/>',pen:'<path d="m4 20 4-1L20 7l-4-4L4 15zM13 6l5 5"/>',exclude:'<rect x="3" y="3" width="14" height="14" rx="2"/><path d="M8 21h11a2 2 0 0 0 2-2V8m-12 0 5 5m0-5-5 5"/>',water:'<path d="M12 3C9 8 5 12 5 16a7 7 0 0 0 14 0c0-4-4-8-7-13z"/>',text:'<path d="M4 5h16M4 10h11M4 15h16M4 20h9"/>',keys:'<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h1m4 0h1m4 0h1M6 13h1m4 0h1m4 0h1m-10 3h10"/>'};function icon(name){return '<svg aria-hidden="true" viewBox="0 0 24 24">'+paths[name]+'</svg>'}function label(el,name,txt){el.innerHTML=icon(name)+'<span>'+txt+'</span>'}document.querySelectorAll('[data-icon]').forEach(el=>el.insertAdjacentHTML('afterbegin',icon(el.dataset.icon)));
 // UI-only model. No capture, device enumeration, global keys, filesystem writes or real scheduler.
-const model={source:'全屏',target:'显示器 1',region:null,system:true,mic:true,camera:false,auto:0,advanced:false,tools:{},fps:30,quality:'高清',pointer:true,phase:'idle',entries:[],audio:{sysDevice:'默认输出',micDevice:'内置麦克风',sysVolume:70,micVolume:80},cam:{device:'内置摄像头',pos:'右下',size:28},settings:{resolution:'原始尺寸',format:'MP4',folder:'影片 / OpenDesk（模拟）',countdown:3,hotkey:'Ctrl+Shift+R'},tasks:[]};
+const shortcutDefaults=Object.freeze({record:'Ctrl+Alt+R',pause:'Ctrl+Alt+P',shot:'Ctrl+Alt+I'});
+const shortcutNames={record:'开始 / 停止',pause:'暂停 / 继续',shot:'截图'};
+const shortcutIDs={record:'prefHotkey',pause:'pauseHotkey',shot:'shotHotkey'};
+const model={source:'全屏',target:'显示器 1',region:null,system:true,mic:true,camera:false,auto:0,advanced:false,tools:{},fps:30,quality:'高清',pointer:true,phase:'idle',entries:[],audio:{sysDevice:'默认输出',micDevice:'内置麦克风',sysVolume:70,micVolume:80},cam:{device:'内置摄像头',pos:'右下',size:28},settings:{resolution:'原始尺寸',format:'MP4',folder:'影片 / OpenDesk（模拟）',countdown:3,shortcuts:{...shortcutDefaults}},tasks:[]};
 let startAt=0,elapsed=0,deadline=0,timer=null,saveTimer=null,returnFocus=null,sessionOutcome='ok',dialogCleanup=null,dialogBack=null,sequence=0;
 const note=t=>{$('message').textContent=t};const clock=ms=>{let s=Math.max(0,Math.floor(ms/1000));return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,'0')).join(':')};const active=()=>['recording','paused'].includes(model.phase);const ms=()=>elapsed+(model.phase==='recording'?performance.now()-startAt:0);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -90,7 +106,12 @@ $('dialog').addEventListener('keydown',event=>{
  if(event.key!=='Escape'||!event.target.matches('input[type=search]'))return;
  event.preventDefault();
  if(dialogBack)dialogBack();else $('dialog').close();
-});$('dialog').addEventListener('cancel',e=>{if(dialogBack){e.preventDefault();dialogBack()}});$('dialog').addEventListener('close',()=>{dialogBack=null;if(dialogCleanup){dialogCleanup();dialogCleanup=null}if(returnFocus?.isConnected&&!returnFocus.disabled&&!returnFocus.closest('[hidden]'))returnFocus.focus();else if(active())$('stop').focus();else if(model.phase==='idle')$('start').focus();returnFocus=null});
+});$('dialog').addEventListener('cancel',e=>{if(dialogBack){e.preventDefault();dialogBack()}});$('dialog').addEventListener('close',()=>{dialogBack=null;if(dialogCleanup){dialogCleanup();dialogCleanup=null}const focused=document.activeElement, dialog=$('dialog');
+ if(!focused||focused===document.body||dialog.contains(focused)||focused===returnFocus){
+   if(returnFocus?.isConnected&&!returnFocus.disabled&&!returnFocus.closest('[hidden]'))returnFocus.focus();
+   else if(active())$('stop').focus();else if(model.phase==='idle')$('start').focus();
+ }
+ returnFocus=null});
 const windows=['示例编辑器','示例浏览器','模拟聊天窗口','模拟录屏控制台'];const displays=['显示器 1','显示器 2'];
 function choices(){let mode=model.source==='窗口'?'窗口':model.source==='区域'?'全屏':model.source,target=model.target;open('录制来源','<div class="inline" id="sourceModes">'+['全屏','显示器','窗口'].map(x=>'<button data-mode="'+x+'">'+x+'</button>').join('')+'<button id="regionChoice">自定义区域</button></div><p class="dialog-note">模拟来源，不读取真实窗口。</p><input class="search" id="sourceSearch" aria-label="搜索窗口" placeholder="搜索窗口" type="search" hidden><div id="sourceChoices" class="source-grid"></div>',()=>{if(!target)return fail('请选择来源');model.source=mode;model.target=target;sync()},'确认来源','source-picker scroll-dialog');$('dialogBody').insertAdjacentHTML('beforeend',error);function render(){qsa('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===mode));$('sourceSearch').hidden=mode!=='窗口';let list=mode==='窗口'?windows.filter(w=>w.includes(val('sourceSearch'))):displays;$('sourceChoices').innerHTML=list.length?list.map((w,i)=>'<button class="source-card" data-source="'+esc(w)+'" aria-pressed="'+(w===target)+'"><span class="source-marker" aria-hidden="true">✓</span><span class="source-meta"><b>'+esc(w)+'</b>'+(mode==='窗口'?'':'<small>'+(w===displays[0]?'1920 × 1080 · 主显示器':'2560 × 1440')+'</small>')+'</span></button>').join(''):'<div class="empty">未找到匹配窗口</div>';qsa('[data-source]').forEach(b=>b.onclick=()=>{target=b.dataset.source;qsa('[data-source]').forEach(c=>c.setAttribute('aria-pressed',c===b));$('applyDialog').disabled=false});$('applyDialog').disabled=!target||!list.includes(target)}qsa('[data-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;target=mode==='窗口'?windows[0]:displays[0];$('sourceSearch').value='';render()});input('sourceSearch',render);click('regionChoice',regionDialog);if(![...windows,...displays].includes(target))target=displays[0];render()}
 function regionDialog(){
@@ -212,7 +233,97 @@ function watermark(){const t=model.tools.water||{};let image=t.image||'';configT
 function teleprompter(){const t=model.tools.text||{};let scrollTimer=null;configTool('text','提词器','<label class="prompt-editor"><span>提词正文</span><textarea id="promptText" maxlength="3000" rows="4">'+esc(t.text??'欢迎使用 OpenDesk。\n今天我们演示如何选择录制区域。\n准备完成后，点击开始录制。')+'</textarea></label><div class="prompt-options">'+range('promptSize','字号',t.size||24,16,40)+range('promptSpeed','滚动速度',t.speed||30,10,90)+'</div><section class="prompt-reading" aria-label="滚动预览"><span>滚动预览</span><div class="promptbox" id="promptPreview" tabindex="0"></div><div class="inline"><button id="promptRun">开始</button><button id="promptPause" disabled>暂停</button><button id="promptReset">回到顶部</button></div></section>',()=>{if(checked('toolEnabled')&&!val('promptText').trim())return fail('请输入提词内容。');return {text:val('promptText'),size:num('promptSize'),speed:num('promptSpeed')}},()=>{const box=$('promptPreview');function render(){box.textContent=val('promptText');box.style.fontSize=val('promptSize')+'px'}function stop(){clearInterval(scrollTimer);scrollTimer=null;if($('promptRun')){$('promptRun').disabled=false;$('promptPause').disabled=true}}input('promptText',render);bindRange('promptSize',render);bindRange('promptSpeed');click('promptRun',()=>{if(scrollTimer)return;$('promptRun').disabled=true;$('promptPause').disabled=false;scrollTimer=setInterval(()=>{box.scrollTop+=Math.max(1,num('promptSpeed')/10);if(box.scrollTop+box.clientHeight>=box.scrollHeight-1)stop()},100)});click('promptPause',stop);click('promptReset',()=>{stop();box.scrollTop=0});dialogCleanup=stop;render()},'wide workbench-dialog scroll-dialog')}
 function keyDisplay(){const t=model.tools.keys||{};configTool('keys','按键显示','<div class="split"><div>'+select('keyPos','位置',positions,t.pos||'左下')+range('keySize','字号',t.size||18,12,30)+select('keyStyle','样式',['深色','浅色'],t.style||'深色')+'<div class="inline"><button data-key="⌘ + S">⌘ + S</button><button data-key="Ctrl + Z">Ctrl + Z</button></div><p class="dialog-note">仅点击示例按键，不监听真实键盘输入。</p></div>'+preview('keyPreview','<div id="keyCap" class="keycap">Ctrl + Z</div>')+'</div>',()=>({pos:val('keyPos'),size:num('keySize'),style:val('keyStyle')}),()=>{function render(){let k=$('keyCap');k.hidden=!checked('toolEnabled');k.style.fontSize=val('keySize')+'px';k.style.background=val('keyStyle')==='浅色'?'#eff2f5':'#12151ce6';k.style.color=val('keyStyle')==='浅色'?'#17202a':'white';posStyle(k,val('keyPos'))}for(const id of ['toolEnabled','keyPos','keyStyle'])input(id,render);bindRange('keySize',render);qsa('[data-key]').forEach(b=>b.onclick=()=>{$('keyCap').textContent=b.dataset.key;$('toolEnabled').checked=true;render()});render()})}
 function scheduler(){let tasks=model.tasks.map(t=>({...t}));function show(){open('定时录制','<div class="inline"><button id="newTask">＋ 新建任务</button><small>仅内存计划，不触发系统任务</small></div><div id="tasks"></div>',()=>{model.tasks=tasks;sync()},'保存计划','wide');draw();click('newTask',()=>edit(null))}function overlap(a,b){if(!a.enabled||!b.enabled)return false;let startA=new Date(a.when).getTime(),startB=new Date(b.when).getTime(),endA=startA+a.duration*60000,endB=startB+b.duration*60000;if(startA<endB&&startB<endA)return true;if(a.repeat==='每天'&&b.repeat==='每天'){let day=86400000,delta=((startB-startA)%day+day)%day;return delta<a.duration*60000||day-delta<b.duration*60000}if(a.repeat==='每天'||b.repeat==='每天'){let recurring=a.repeat==='每天'?a:b,single=recurring===a?b:a,first=new Date(recurring.when),one=new Date(single.when);if(one.getTime()+single.duration*60000<=first.getTime())return false;for(let offset of [-1,0,1]){let day=new Date(one);day.setDate(day.getDate()+offset);day.setHours(first.getHours(),first.getMinutes(),0,0);if(day>=first&&day.getTime()<one.getTime()+single.duration*60000&&one.getTime()<day.getTime()+recurring.duration*60000)return true}}return false}function draw(){$('tasks').innerHTML=tasks.length?tasks.map((t,i)=>'<div class="library-row"><div><b>'+esc(t.name)+'</b><small>'+esc(t.when.replace('T',' '))+' · '+t.duration+' 分钟 · '+esc(t.repeat)+'</small></div><button data-toggle="'+i+'" aria-pressed="'+t.enabled+'">'+(t.enabled?'已启用':'已停用')+'</button><button data-edit="'+i+'">编辑</button><button data-remove="'+i+'">移除</button></div>').join(''):'<div class="empty">暂无定时录制任务</div>';$('tasks').insertAdjacentHTML('beforeend',error);qsa('[data-toggle]').forEach(b=>b.onclick=()=>{const t=tasks[+b.dataset.toggle],candidate={...t,enabled:!t.enabled};if(candidate.enabled&&(new Date(candidate.when).getTime()<=Date.now()||tasks.some(v=>v!==t&&overlap(candidate,v))))return fail('任务已过期或与其他任务冲突。');t.enabled=candidate.enabled;draw()});qsa('[data-edit]').forEach(b=>b.onclick=()=>edit(+b.dataset.edit));qsa('[data-remove]').forEach(b=>b.onclick=()=>{tasks.splice(+b.dataset.remove,1);draw()})}function edit(i){const t=i===null?{name:'录制任务',when:'',duration:10,repeat:'仅一次',enabled:true}:tasks[i];open(i===null?'新建定时录制':'编辑定时录制',textField('taskName','名称',t.name,'maxlength="40"')+field('开始时间','<input type="datetime-local" id="taskWhen" value="'+esc(t.when)+'">')+field('时长（分钟）','<input id="taskDuration" type="number" min="1" max="720" value="'+t.duration+'">')+select('taskRepeat','重复',['仅一次','每天'],t.repeat)+check('taskEnabled','启用',t.enabled)+error,()=>false,'确认','compact');dialogBack=show;click('cancelDialog',show);click('applyDialog',()=>{let a={name:val('taskName').trim(),when:val('taskWhen'),duration:num('taskDuration'),repeat:val('taskRepeat'),enabled:checked('taskEnabled')};if(!a.name||!Number.isFinite(new Date(a.when).getTime())||new Date(a.when).getTime()<=Date.now()||!Number.isInteger(a.duration)||a.duration<1||a.duration>720)return fail('请填写名称、未来时间和 1–720 分钟。');if(tasks.some((t,j)=>j!==i&&overlap(a,t)))return fail('与已启用的录制任务时间冲突。');if(i===null)tasks.push(a);else tasks[i]=a;show()})}show()}
-function settingsDialog(){const s=model.settings;open('录制设置','<div class="split"><section class="block"><h3>基础设置</h3>'+select('prefFps','帧率',['30','60'],model.fps)+select('prefQuality','画质',['标准','高清','无损'],model.quality)+select('prefResolution','分辨率',['原始尺寸','1080p','720p'],s.resolution)+select('prefFormat','格式',['MP4','MOV'],s.format)+textField('prefFolder','保存目录',s.folder,'maxlength="120"')+'</section><section class="block"><h3>高级设置</h3>'+check('pointer','显示鼠标指针',model.pointer)+select('prefCountdown','倒计时（秒）',['0','3','5'],s.countdown)+textField('prefHotkey','开始 / 停止快捷键',s.hotkey,'maxlength="40"')+'<p class="dialog-note">均为候选参数；引擎支持情况及全局快捷键待原生验收。</p></section></div>'+error,()=>{if(!val('prefFolder').trim()||!val('prefHotkey').trim())return fail('保存目录和快捷键不能为空。');model.pointer=checked('pointer');model.fps=num('prefFps');model.quality=val('prefQuality');model.settings={resolution:val('prefResolution'),format:val('prefFormat'),folder:val('prefFolder'),countdown:num('prefCountdown'),hotkey:val('prefHotkey')};sync()},'应用','wide scroll-dialog')}
+function shortcutChord(event){
+ if(event.getModifierState?.('AltGraph')||event.isComposing)return null;
+ const match=/^(Key([A-Z])|Digit([0-9]))$/.exec(event.code);
+ if(!match||!(event.ctrlKey||event.metaKey||event.altKey))return null;
+ return [event.ctrlKey?'Ctrl':'',event.altKey?'Alt':'',event.shiftKey?'Shift':'',event.metaKey?'Cmd':'',match[2]||match[3]].filter(Boolean).join('+');
+}
+const reservedShortcut=new Set([
+ ...['R','L','T','N','W','Q','S','F','P','H','J','D','U','O','A','C','V','X','Z','Y','K','G','B'].flatMap(k=>['Ctrl+'+k,'Cmd+'+k]),
+ ...['R','T','N','I','J','C','W','B','D','S','P','F'].flatMap(k=>['Ctrl+Shift+'+k,'Shift+Cmd+'+k]),
+ ...Array.from({length:10},(_,i)=>i).flatMap(k=>['Ctrl+'+k,'Cmd+'+k]),
+ 'Alt+D','Alt+F','Alt+E','Alt+Shift+I','Alt+Cmd+I','Alt+Cmd+J','Alt+Cmd+C'
+]);
+function settingsDialog(initial){
+ const previous=model.settings, draft={...previous.shortcuts};
+ const panels=['recording','storage','shortcuts'], labels=['录制','保存','快捷键'];
+ let switching=null;
+ const shortcuts=Object.entries(shortcutNames).map(([id,name])=>'<div class="shortcut-row"><strong id="shortcut-label-'+id+'">'+name+'</strong><button type="button" class="shortcut-key" id="'+shortcutIDs[id]+'" aria-labelledby="shortcut-label-'+id+' '+shortcutIDs[id]+'" aria-pressed="false"></button><button type="button" data-clear-shortcut="'+id+'" aria-label="清除'+name+'快捷键">清除</button></div>').join('');
+ open('录制设置','<div class="settings-tabs" role="tablist" aria-label="设置分类">'+panels.map((id,i)=>'<button type="button" role="tab" id="prefs-tab-'+id+'" aria-controls="prefs-panel-'+id+'">'+labels[i]+'</button>').join('')+'</div>'
+ +'<section class="settings-page" id="prefs-panel-recording" role="tabpanel" aria-labelledby="prefs-tab-recording">'+select('prefFps','帧率',['30','60'],model.fps)+select('prefQuality','画质',['标准','高清','无损'],model.quality)+select('prefResolution','分辨率',['原始尺寸','1080p','720p'],previous.resolution)+check('pointer','显示鼠标指针',model.pointer)+select('prefCountdown','倒计时（秒）',['0','3','5'],previous.countdown)+'</section>'
+ +'<section class="settings-page" id="prefs-panel-storage" role="tabpanel" aria-labelledby="prefs-tab-storage">'+select('prefFormat','格式',['MP4','MOV'],previous.format)+'<label class="field folder-preview"><span>保存目录</span><input id="prefFolder" type="text" maxlength="120" aria-describedby="settingsError" value="'+esc(previous.folder)+'"></label><p class="dialog-note">预览不会访问或创建目录。</p></section>'
+ +'<section class="settings-page" id="prefs-panel-shortcuts" role="tabpanel" aria-labelledby="prefs-tab-shortcuts"><p class="dialog-note">点击组合键后按新键。仅本预览获取焦点时生效，不注册系统快捷键。</p>'+shortcuts+'<p id="shortcutMessage" class="dialog-note" role="status"></p><button type="button" id="resetShortcuts" class="reset-shortcuts">恢复默认快捷键</button></section>'
+ +'<p id="settingsError" class="error-text" role="alert"></p>',()=>{
+   const folder=$('prefFolder');if(!folder.value.trim()){showPage('storage');$('settingsError').textContent='请输入保存目录。';folder.setAttribute('aria-invalid','true');folder.focus();return false}
+   if(switching){$('shortcutMessage').textContent='请先完成或取消按键录入。';$(shortcutIDs[switching]).focus();return false}
+   model.pointer=checked('pointer');model.fps=num('prefFps');model.quality=val('prefQuality');
+   model.settings={resolution:val('prefResolution'),format:val('prefFormat'),folder:folder.value.trim(),countdown:num('prefCountdown'),shortcuts:{...draft}};
+   sync();syncShortcutHints();
+ },'应用','settings-dialog scroll-dialog');
+ function hint(message=''){$('shortcutMessage').textContent=message}
+ function redraw(){for(const id in draft){
+   const button=$(shortcutIDs[id]);
+   button.textContent=switching===id?'请按组合键':draft[id]||'未设置';
+   button.setAttribute('aria-pressed',switching===id);
+ }}
+ function showPage(current,focusTab=false){
+   switching=null;hint();redraw();$('settingsError').textContent='';
+   for(const id of panels){
+     const active=id===current, tab=$('prefs-tab-'+id);
+     tab.setAttribute('aria-selected',active);tab.tabIndex=active?0:-1;
+     $('prefs-panel-'+id).hidden=!active;
+   }
+   if(focusTab)$('prefs-tab-'+current).focus();
+ }
+ for(const [i,id] of panels.entries()){
+   const tab=$('prefs-tab-'+id);
+   tab.onclick=()=>showPage(id,true);
+   tab.onkeydown=e=>{
+     const offset={ArrowLeft:(i+2)%3,ArrowRight:(i+1)%3,Home:0,End:2}[e.key];
+     if(offset===undefined)return;
+     e.preventDefault();showPage(panels[offset],true);
+   };
+ }
+ for(const id in draft){
+   const button=$(shortcutIDs[id]);
+   button.onclick=()=>{switching=switching===id?null:id;redraw();hint(switching?'同时按组合键，或按 Esc 取消录入。':'已取消录入。')};
+   button.addEventListener('keydown',event=>{
+     if(switching!==id)return;
+     if(event.key==='Tab'){switching=null;redraw();hint();return}
+     event.preventDefault();event.stopPropagation();
+     if(event.key==='Escape'){switching=null;redraw();hint('已取消录入。');return}
+     if(event.repeat||event.isComposing||['Control','Meta','Shift','Alt'].includes(event.key))return;
+     const chord=shortcutChord(event);
+     if(!chord){hint('请使用 Ctrl、Alt 或 Command 加字母或数字。');return}
+     if(reservedShortcut.has(chord)){hint(chord+' 为常用系统或浏览器组合，请换一个。');return}
+     const existing=Object.keys(draft).find(key=>key!==id&&draft[key]===chord);
+     if(existing){hint(chord+' 已用于「'+shortcutNames[existing]+'」。');return}
+     draft[id]=chord;switching=null;redraw();hint('快捷键已加入草稿，点击应用后生效。');
+   });
+   button.addEventListener('blur',()=>{if(switching===id){switching=null;redraw();hint()}});
+ }
+ qsa('[data-clear-shortcut]').forEach(button=>{button.onclick=()=>{switching=null;draft[button.dataset.clearShortcut]='';redraw();hint('已清除，点击应用后生效。')}});
+ click('resetShortcuts',()=>{switching=null;Object.assign(draft,shortcutDefaults);redraw();hint('已恢复默认草稿，点击应用后生效。')});
+ input('prefFolder',()=>{$('prefFolder').removeAttribute('aria-invalid');$('settingsError').textContent=''});
+ showPage(panels.includes(initial)?initial:'recording');
+}
+function syncShortcutHints(){
+ const bindings=model.settings.shortcuts;
+ for(const [id,key] of [['start','record'],['stop','record'],['pause','pause'],['capture','shot'],['liveCapture','shot']]){
+   if(bindings[key])$(id).setAttribute('aria-keyshortcuts',bindings[key].replace('Ctrl','Control').replace('Cmd','Meta'));
+   else $(id).removeAttribute('aria-keyshortcuts');
+ }
+}
+document.addEventListener('keydown',event=>{
+ if(event.defaultPrevented||event.repeat||event.isComposing||$('dialog').open||!$('audioMenu').hidden||event.target?.closest?.('input,select,textarea,[contenteditable]'))return;
+ const chord=shortcutChord(event);if(!chord)return;
+ const type=Object.keys(shortcutNames).find(id=>model.settings.shortcuts[id]===chord);
+ if(!type||model.phase==='saving')return;
+ if(type==='record'){event.preventDefault();if(model.phase==='idle')begin();else stopRecording()}
+ else if(type==='pause'&&active()){event.preventDefault();togglePause()}
+ else if(type==='shot'&&(model.phase==='idle'||active())){event.preventDefault();snapshot()}
+});
 const sampleRecordings=[
  {id:-1,name:'产品演示：从选择区域到保存',source:'区域',duration:228000,format:'MP4',meta:'1920 × 1080 · 46 MB'},
  {id:-2,name:'工作流程：编辑器窗口讲解',source:'窗口',duration:94000,format:'MP4',meta:'1440 × 900 · 18 MB'},
@@ -226,5 +337,5 @@ function tick(){if(model.phase==='countdown'){const n=Math.max(0,deadline-perfor
 function clearTick(){clearInterval(timer);timer=null}function begin(){if(model.phase!=='idle')return;if(model.source==='区域'&&!model.region){regionDialog();return}$('result').hidden=true;sessionOutcome=val('outcome');elapsed=0;deadline=performance.now()+model.settings.countdown*1000;model.phase='countdown';renderPhase();tick();timer=setInterval(tick,100);if(model.phase==='countdown'){note(model.settings.countdown+' 秒后开始模拟，可取消。')}$('stop').focus()}
 function togglePause(){if(model.phase==='recording'){elapsed=ms();model.phase='paused';note('模拟已暂停。')}else if(model.phase==='paused'){model.phase='recording';startAt=performance.now();note('模拟已继续。')}renderPhase();tick()}
 function stopRecording(){if(model.phase==='countdown'){clearTick();model.phase='idle';renderPhase();note('已取消，未生成记录。');$('start').focus();return}if(!active())return;elapsed=ms();clearTick();if($('dialog').open)$('dialog').close();model.phase='saving';renderPhase();$('liveState').focus();note('正在模拟保存…');saveTimer=setTimeout(()=>{saveTimer=null;model.phase='idle';renderPhase();const ok=sessionOutcome==='ok';if(ok){model.libraryDemo=false;const id=++sequence;model.entries.push({id,name:'模拟录制 '+id,source:model.source,duration:elapsed,format:model.settings.format})}$('result').hidden=false;$('result').dataset.kind=ok?'ok':'error';$('resultText').textContent=ok?'模拟保存完成 · 未生成视频文件':'模拟保存失败 · 未生成视频文件';$('resultAction').textContent=ok?'视频列表':'重新录制';$('resultAction').onclick=ok?library:()=>{$('outcome').value='ok';begin()};note(ok?'模拟会话已加入列表。':'配置已保留；没有可恢复的真实文件。重新录制不等于恢复。');$('resultAction').focus()},750)}
-click('start',begin);click('pause',togglePause);click('stop',stopRecording);click('dismiss',()=>{$('result').hidden=true;$('start').focus()});window.addEventListener('pagehide',()=>{clearTick();clearTimeout(saveTimer);dialogCleanup?.()});window.addEventListener('beforeunload',e=>{if(model.phase!=='idle'){e.preventDefault();e.returnValue=true}});sync();renderPhase();
+click('start',begin);click('pause',togglePause);click('stop',stopRecording);click('dismiss',()=>{$('result').hidden=true;$('start').focus()});window.addEventListener('pagehide',()=>{clearTick();clearTimeout(saveTimer);dialogCleanup?.()});window.addEventListener('beforeunload',e=>{if(model.phase!=='idle'){e.preventDefault();e.returnValue=true}});sync();syncShortcutHints();renderPhase();
 </script></body></html>
