@@ -1,19 +1,21 @@
 # 唯一接续入口 · Screen Recorder R1.3 — 开源原生录屏引擎独立验证、直接复用既有 UI 与薄适配集成
 
-更新：2026-12-02。本合同替代 R1.2-A 的系统 screencapture 优先路线；保留其 UI 直接复用要求、真实验收与原生备用实现。此前合同见 Git 提交 3734ee1c5a8bf71361abf55904ffafcacc26d619；已有证据见 [R1.2-VERIFICATION.md](R1.2-VERIFICATION.md)，研究见 [RESEARCH.md](RESEARCH.md)。此次只调整执行合同，不代表引擎已编译、集成或运行。
+更新：2026-12-02。本合同采用 OpenScreen 原生引擎优先路线，保留 UI 直接复用要求、真实验收与系统录屏备用实现。此前合同见 Git 提交 3734ee1c5a8bf71361abf55904ffafcacc26d619，已有证据见 [R1.2-VERIFICATION.md](R1.2-VERIFICATION.md)，研究见 [RESEARCH.md](RESEARCH.md)。
 
 
 ## R1.3 本轮真实恢复点（2026-12-02，优先读）
 
-**状态：Gate 1 BLOCKED — 未在 macOS 下载、编译或真实录制。不得开始 Gate 2/3/4。**
+**状态：macOS 原生构建 PASS。Gate 1 等待明确的非敏感测试显示器授权，真实录制及 QuickTime 播放待验收。**
 
-- GitHub master 基线 d5b46bfa569ff5218888d45d7dbdf2cabffe744c、上游 tag v2.4.0 -> eb36b98b205b0b28e69935570f72267fd05b689c 已核对；原生 SwiftPM product、JSON argv、逐行 JSON stdout、stdin stop、实际 MP4/H.264 及 error/stopped 契约已复核。
-- CodexPro open_current_workspace 返回 UNAVAILABLE / Connection failed；Mac96 tm_status、tm_runtime_capabilities 返回 UNAVAILABLE / MCP SSE probe returned 429。没有拿到真实 macOS/CPU/SDK/权限信息；不使用 Linux 容器或模拟进程冒充 Mac 真机。
+- 在本机仓库根目录执行 `python3 apps/screen-recorder/openscreen-smoke.py prepare` 成功。开始时本地 HEAD、fetch 到的 GitHub master 均为 `e48310c891d0a38ea25ff78dfcbb8be82a3678ff`。上游干净 checkout 与 `v2.4.0` tag 均指向 `eb36b98b205b0b28e69935570f72267fd05b689c`，无 submodule。实际环境为 macOS 26.5.1 / arm64、Xcode 26.6 (17F113)、Swift 6.3.3、macOS SDK 26.5。SwiftPM release 构建耗时 9.86 秒。
+- Helper 路径是 `.runtime/screen-recorder/openscreen/electron/native/screencapturekit/.build/arm64-apple-macosx/release/openscreen-screencapturekit-helper`，大小 630,896 字节，SHA-256 为 `ab399130f1f79ded30452c75390a0273925c3ef5a70a9aebf5294230494ad051`。Mach-O 为 arm64、最低部署目标 macOS 13.0、链接器 ad hoc 签名。31 条直接动态链接项均为 macOS 系统框架或系统/Swift 库，包含 ScreenCaptureKit、AVFoundation、AppKit。录制时进程树待核对。上游根许可证为 MIT，分发验证待完成。
+- Helper 在当前命令执行身份下报告 `screen-access: granted=true`。当前仅检测到未镜像的内建 Color LCD（CGDisplayID 1）。录制需确认该显示器明确获准，且当时仅显示非敏感测试画面并已关闭通知。真实 MP4、正常停止、录制进程树、FFmpeg 完整解码和 QuickTime 播放均为 NOT RUN。
+- 本机证据在 `.runtime/screen-recorder/openscreen-prepared.json` 与 `.runtime/screen-recorder/prepare-nwte8kla/`，后者包含 `environment.json`、`build.log`、`dependencies.txt`、`file.txt`、`macho-build.txt`、`signature.txt` 和 `screen-access.json`。
 - 新增 [openscreen-smoke.py](openscreen-smoke.py)（仅开发验收工具，不是产品 Runtime）。prepare 检查环境、固定 Git checkout、独立 SwiftPM build、可执行文件大小和 SHA256、动态链接信息、屏幕授权和主屏 ID。record 要求显式指定安全屏幕并确认；关闭麦克风、系统音频和摄像头；以最大 1280×720 / 30 fps 为首次测试参数；保持 stdin，收到首帧 started 后计时约 10 秒，再发送 stop，等待 stopped、匹配路径和退出码，保留事件/进程树/媒体日志并全程解码。QuickTime 打开请求不等于首尾实际播放确认。
-- Linux 隔离环境：Python 语法编译 PASS；五个模拟 Helper 测试 PASS（正常 stop、错误输出路径、提前停止、writer-failed、非零退出）；合成 H.264 MP4 全程解码 PASS、坏文件拒绝 PASS。两份脚本通过 Git blob SHA 与实际测试的源码逐字节对应。复现：从仓库根目录运行 `python3 tests/screen-recorder/openscreen-smoke.test.py`（需 ffmpeg、ffprobe 和 H.264 软件编码器；没有录屏）。真实 macOS 构建、录屏、播放、UI、Windows 均 NOT RUN；不计为通过。
+- 接续提交已有 Linux 隔离环境的 Python 语法编译、五个模拟 Helper 用例、合成 H.264 MP4 完整解码和坏文件拒绝证据。两份脚本通过 Git blob SHA 与当时实际测试的源码逐字节对应。从仓库根目录运行 `python3 tests/screen-recorder/openscreen-smoke.test.py` 可复现该组模拟测试，需 ffmpeg、ffprobe 和 H.264 软件编码器。
 - 源码事实：Swift helper 的 makeCaptureTarget 仅接受 display/window；区域录屏不属于已证实的原生 source 类型。后续需在通过 Gate 1 后单独验证屏幕坐标、裁剪及输出尺寸，不将选区 overlay 当作区域录屏成功。cursor.mode=system、sourceId=screen:<displayId>:0 按上游 recordingSession.ts / nativeMacRecording.ts 的类型与解析器选用。
 
-**下一步直接在目标 Mac 的本地 Codex 执行（仓库根目录）：**
+**下一步在目标 Mac 录制（仓库根目录）。** 同一 checkout 和 Helper 可复用。切换机器、缺少收据或 Helper 哈希不一致时先重新执行：
 
 ```bash
 python3 apps/screen-recorder/openscreen-smoke.py prepare
@@ -43,7 +45,7 @@ python3 apps/screen-recorder/openscreen-smoke.py record --display-id DISPLAY_ID 
 
 ## 首次执行：安装、编译、直接使用（先做这件事）
 
-**用什么：** OpenScreen v2.4.0 的独立原生录屏 Helper，不是完整 Electron 应用，也不是自研录屏框架。macOS 使用 Swift + Apple ScreenCaptureKit + AVAssetWriter（H.264/MP4）；Windows 使用 C++20 + WGC/DXGI + Media Foundation。当前仅完成上游源码核查，尚未实机编译运行。
+**引擎。** OpenScreen v2.4.0 独立原生录屏 Helper。macOS 使用 Swift + Apple ScreenCaptureKit + AVAssetWriter（H.264/MP4）；Windows 使用 C++20 + WGC/DXGI + Media Foundation。macOS 已实机编译，录制待验收。Windows 待构建和真机验证。
 
 **macOS 最短路径：** macOS 13+，准备 Git、完整 Xcode 和满足源码要求的当前 SDK/Swift 工具链；ScreenCaptureKit/AVFoundation 已随 Apple SDK 提供，不单独安装第三方框架，不运行 npm install。先执行 sw_vers、uname -m、xcodebuild -version、swift --version、xcrun --sdk macosx --show-sdk-version；工具或权限缺失时按实际原因安装/引导授权，不擅自 sudo 或接受系统许可。
 
@@ -64,7 +66,7 @@ HELPER="$(swift build --package-path "$PKG" -c release --show-bin-path)/openscre
 "$HELPER" --screen-access-status
 ```
 
-这是根据固定源码中 Package.swift 的 executable product 和 ScreenCaptureRecorder.swift 的真实 flag 写出的待真机验证命令，不代表构建已经成功。权限探测输出 event=screen-access/granted；不足时由用户在实际 macOS 执行身份下授权并重启探测。
+上述手动命令与 `prepare` 使用同一 SwiftPM product 和屏幕权限 flag；本轮证据由 `prepare` 生成。权限不足时由用户在实际 macOS 执行身份下授权并重启探测。
 
 **第一次实际调用：** helper 只接收一个 JSON argv；从 ScreenCaptureRecorder.swift 的 RecordingRequest 构建配置，包括 source.type=display、source.sourceId、实际 UInt32 displayId、video.fps/width/height/hideSystemCursor、audio.system.enabled、audio.microphone.enabled/gain、webcam.enabled/width/height/fps、cursor.mode、outputs.screenPath。sourceId/cursor.mode 等取实际上游调用契约，勿猜测；可通过 swift -e 'import CoreGraphics; print(CGMainDisplayID())' 发现当前主屏 ID，但仍须确认目标授权。第一次只录屏、禁用所有音源/摄像头，使用专用非敏感画面与新建唯一输出路径（上游会尝试删除已有目标文件）。
 
