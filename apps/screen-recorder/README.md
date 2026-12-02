@@ -2,6 +2,8 @@
 
 状态：开发源码，未做真实 OpenDesk/macOS/Windows 运行验收。应用版本 0.1.0-dev，独立小应用；不修改宿主 Runtime 或正式产品版本。
 
+**最新执行决策：** [NEXT.md](NEXT.md) R1.2 原生轻量优先，现有 R1 源码仍依赖 OpenScreen，下面命令是历史 Demo 的试跑说明，不是新原生版已实现的使用说明。不要先安装完整 Electron 软件再进行基础录屏验证。
+
 ## 原始目标
 基于 OpenDesk App Mode 自定义人机 UI，复用外部成熟录屏引擎；通过同一业务模块提供显式授权的本地脚本录制，并为后续 MCP 业务操作扩展保留路径。优先 Mac/Windows。
 

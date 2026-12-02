@@ -31,3 +31,7 @@
 GOAL: OpenDesk Engine-first App Opportunity & Factory R1 — 跨平台开源引擎发现、用户规模与商业机会、Human + AI + Automation 同核产品组合。
 仓库 shopable-ai/opendesk master，读取最新 AGENTS.md 和本文件，不重复录屏研发。先核查此前 app-factory、生态研究及已存在应用，避免重复研究。搜索过去 90 天新增/流行和长期成熟项目，至少覆盖 12 个领域、30 个合格候选；对每个列 GitHub URL、准确采集日期、stars/近期发布/维护、license/SPDX/依赖、Mac Intel/ARM 和 Windows x64、真实 CLI/SDK/MCP 及接口稳定性、可集成方式、对已有 OpenDesk 能力缺口。对低星无维护项目默认排除（例外需证据）。用户规模用可核实下载/活跃/评价/市场需求，不用 Stars 冒充用户；商业评估包括竞争、付费、SEO/自然流量、获客渠道、差异化和维护成本，区分观察与估计。
 按市场、用户需求、技术可复用、跨平台、AI自动化、许可、成本/安全评分（100分等权平均），用明确证据、反方审计和风险 veto 生成排序。至少选 3 个最小闭环方案，每个明确前置验证、业务接口、独立 UI、真实结果验收、重复/冲突检查。优先能通过轻量 app 实现的产品，不强制每个上 MCP，不为商业价值未证实产品改 Runtime。将可验证研究与机会清单写入 docs/research/；仅对明确通过 gate 的候选再创建 apps/<name>；不在研究任务中批量写假 Demo。分别交付研究结论、下一阶段研发入口、未完成项及真实评分，不伪造 95+。
+
+
+## 来自录屏案例的新增选型规则（R1.2，2026-12-02）
+优先拆解候选完整产品的 UI、宿主、原生引擎、编码/模型、可选资源，再核查引擎是否可单独运行；有原生能力的 OpenDesk 应先验证增量复用。不因为软件有 CLI/MCP 就默认其轻量，检查 CLI 是否仍启动 Electron/Chromium。分别记录增量安装包、解压后磁盘、进程树内存/CPU、构建依赖、缓存/用户数据；共享宿主只算一次，禁止把未测估计写成实测。产品依赖、optional advanced engine 与独立 helper 分开评分；先读取既有 UI 示例与正式 owner，避免重做界面。实际案例见 apps/screen-recorder/RESEARCH.md 与 NEXT.md。
