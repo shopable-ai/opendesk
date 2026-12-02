@@ -20,16 +20,17 @@ const receipt = {output: outputRoot + '/recording-session.mp4', durationMs: 65_0
 
 async function launch({permission = true, displays = [primary], confirm = () => false,
   regionAvailable = true, selectRegion = () => selectedRegion, selectWindow = () => selectedWindow,
-  openPath, platform = 'darwin', keepControlsVisible = false} = {}) {
+  openPath, platform = 'darwin', keepControlsVisible = false, prompt = () => null} = {}) {
   const buttons = new Map();
   const labels = new Map();
   const actions = new Map();
   const intervals = new Map();
-  const calls = {start: [], stop: 0, shutdown: 0, quit: 0, engine: [], regionSelections: 0, permissionChecks: 0, settings: [], confirm: [], open: [], log: []};
+  const calls = {start: [], stop: 0, shutdown: 0, quit: 0, engine: [], regionSelections: 0, permissionChecks: 0, settings: [], confirm: [], prompt: [], open: [], log: []};
   const state = {phase: 'idle', busy: false, blocked: false, elapsedMs: 0};
   const fixture = {displays, permission, state, calls};
   const startPending = Promise.withResolvers();
   const stopPending = Promise.withResolvers();
+  let onAutoStop;
   let engine = 'openscreen';
   let published = null;
   const windows = [];
@@ -121,10 +122,11 @@ async function launch({permission = true, displays = [primary], confirm = () => 
       async quit() { calls.quit++; },
     },
   }, {
-    createNativeRecorder: () => recorder,
+    createNativeRecorder: (_visible, options) => { onAutoStop = options.onAutoStop; return recorder; },
     async openLocalRecordingPath(path) { calls.open.push(path); await openPath?.(path); },
   }, {
     async confirm(options) { calls.confirm.push(options); return confirm(); },
+    async prompt(options) { calls.prompt.push(options); return prompt(options); },
     async alert(options) { calls.confirm.push(options); },
   }, {
     async requestPermissions(options) { calls.settings.push(options); },
@@ -139,6 +141,7 @@ async function launch({permission = true, displays = [primary], confirm = () => 
   const dispatch = id => actions.get(id)();
   return Object.assign(fixture, {
     windows,
+    onAutoStop: event => onAutoStop(event),
     openFromShell: () => onAppAction({id: 'opendesk.open', source: 'tray-menu'}),
     closeFromOS: () => onAppAction({id: 'app.quit-requested', source: 'window-close'}),
     button: id => buttons.get(id),
@@ -551,4 +554,36 @@ test('failed finalization warns and does not announce a saved file on native clo
   assert.match(ui.calls.confirm.at(-1).title, /未能确认保存/);
   assert.ok(ui.calls.log.some(v => v.includes('SCREEN_RECORDER_QUIT_FINALIZE_FAILED')));
   assert.ok(!ui.calls.log.some(v => v.startsWith('SCREEN_RECORDER_RESULT=')));
+});
+
+test('native auto-stop dialog applies valid settings; cancel and invalid input leave the setting unchanged', async () => {
+  const entries = ['10', null, '1.5', '86401'];
+  const ui = await launch({prompt: () => entries.shift()});
+  assert.equal(ui.button('autoStop').label, '自动停止：关闭');
+  await ui.click('autoStop');
+  assert.equal(ui.button('autoStop').label, '自动停止：10 秒');
+  for (let i = 0; i < 3; i++) {
+    await ui.click('autoStop');
+    assert.equal(ui.button('autoStop').label, '自动停止：10 秒');
+  }
+  assert.deepEqual(ui.calls.prompt.map(v => v.defaultValue), ['0', '10', '10', '10']);
+  assert.equal(ui.label('status').text, '请输入 0–86400 的整数秒');
+  await beginRecording(ui);
+  assert.equal(ui.calls.start[0].autoStopSeconds, 10);
+  assertActionsDisabled(ui, ['autoStop']);
+  await ui.dispatch('autoStop');
+  assert.equal(ui.calls.prompt.length, 4);
+});
+
+test('native auto-stop setting can be disabled and completion publishes once with shared output handling', async () => {
+  const entries = ['10', '0'];
+  const ui = await launch({prompt: () => entries.shift()});
+  await ui.click('autoStop');
+  await ui.click('autoStop');
+  assert.equal(ui.button('autoStop').label, '自动停止：关闭');
+  await saveRecording(ui);
+  assert.equal(ui.calls.start[0].autoStopSeconds, undefined);
+  ui.onAutoStop({result: receipt, error: null});
+  await flushActions();
+  assert.equal(ui.calls.log.filter(v => v.startsWith('SCREEN_RECORDER_RESULT=')).length, 1);
 });

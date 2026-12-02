@@ -2,8 +2,8 @@ import test from 'node:test';
 import {makeNativeRecorder} from '../../apps/screen-recorder/native-core.mjs';
 
 function fixture(options={}) {
-  const stats=new Map(), calls=[];
-  let now=1000, stopCount=0, leaseCount=0, releaseCount=0;
+  const stats=new Map(), calls=[], timers=new Map(), autoEvents=[];
+  let now=1000, timerId=0, stopCount=0, leaseCount=0, releaseCount=0;
   const display={id:options.fallback?'primary':'d-1',hardwareId:options.fallback?'unknown:primary':'hardware-1',index:1,x:-200,y:0,width:800,height:600,pixelWidth:1600,pixelHeight:1200,isPrimary:true};
   const target={type:'display',displayIndex:1,displayId:'d-1'};
   const deps={
@@ -18,11 +18,14 @@ function fixture(options={}) {
     selectRegion:async()=>{calls.push('select');if(options.cancel)throw Object.assign(new Error('CANCELED'),{code:'CANCELED'});return{displayId:'d-1',displayIndex:1,x:-100,y:20,width:400,height:300};},
     selectWindow:async indicator=>{check(indicator===8);return options.windowSelection;},
     start:async o=>{calls.push('start');if(options.startGate)await options.startGate; if(options.startFailure)throw new Error('NATIVE_START_FAILED');
-      return {output:options.badHandleOutput?'/other.mov':o.output,stop:options.syncStopFailure?()=>{throw new Error('SYNC_STOP_FAILURE');}:async()=>{stopCount++;calls.push('stop');if(options.stopGate)await options.stopGate;if(options.stopFailure)throw new Error('TIMEOUT');const path=options.badHandleOutput?'/other.mov':o.output;stats.set(path,{type:'file',size:options.badSize?999:1000});return {id:'native-1',output:path,container:'video/quicktime',codec:'H.264',fps:30,durationMs:1000,sizeBytes:1000,pixelWidth:800,pixelHeight:600,target:options.badReceiptTarget?{...o.target,displayId:'wrong'}:o.target,finalized:!options.invalidReceipt};}};},
+      return {completion:options.completion,output:options.badHandleOutput?'/other.mov':o.output,stop:options.syncStopFailure?()=>{throw new Error('SYNC_STOP_FAILURE');}:async()=>{stopCount++;calls.push('stop');if(options.stopGate)await options.stopGate;if(options.stopFailure)throw new Error('TIMEOUT');const path=options.badHandleOutput?'/other.mov':o.output;stats.set(path,{type:'file',size:options.badSize?999:1000});return {id:'native-1',output:path,container:'video/quicktime',codec:'H.264',fps:30,durationMs:1000,sizeBytes:1000,pixelWidth:800,pixelHeight:600,target:options.badReceiptTarget?{...o.target,displayId:'wrong'}:o.target,finalized:!options.invalidReceipt};}};},
+    setTimeout:options.noTimer?undefined:(callback, ms)=>{if(options.timerFailure)throw new Error('TIMER_UNAVAILABLE');const id=++timerId;timers.set(id,{callback,ms});return id;},
+    clearTimeout:id=>timers.delete(id),
+    onAutoStop:event=>autoEvents.push(event),
     now:()=>now
   };
   const recorder=makeNativeRecorder(deps);
-  return {recorder,target,calls,stats,advance:ms=>{now+=ms;},counts:()=>({stopCount,leaseCount,releaseCount})};
+  return {recorder,target,calls,stats,timers,autoEvents, fireTimer:()=>{const [id, t]=timers.entries().next().value;timers.delete(id);return t.callback();},advance:ms=>{now+=ms;},counts:()=>({stopCount,leaseCount,releaseCount})};
 }
 
 function check(condition,message='assertion failed'){if(!condition)throw new Error(message);}
@@ -79,3 +82,84 @@ test("native receipt cannot misidentify captured target", async()=>{const f=fixt
 test("native display index must be one-based", async()=>{const f=fixture();await rejects(()=>f.recorder.start({confirmed:true,target:{...f.target,displayIndex:0}}),'DISPLAY_IDENTITY_REQUIRED');check(f.calls.length===0);});
 
 test("synthetic primary display cannot authorize recording", async()=>{const f=fixture({fallback:true});await rejects(()=>f.recorder.start({confirmed:true,target:{...f.target,displayId:'primary'}}),'TARGET_UNAVAILABLE');check(!f.calls.includes('start'));});
+
+test('auto-stop validates duration and timer availability before capture side effects', async () => {
+  const f = fixture({noTimer: true});
+  for (const value of [-1, 1.5, 86401, '10', null, Infinity]) {
+    await rejects(() => f.recorder.start({confirmed:true,target:f.target,autoStopSeconds:value}), 'INVALID_AUTO_STOP_SECONDS');
+  }
+  await rejects(() => f.recorder.start({confirmed:true,target:f.target,autoStopSeconds:10}), 'AUTO_STOP_UNAVAILABLE');
+  check(f.calls.length === 0);
+  await f.recorder.start({confirmed:true,target:f.target,autoStopSeconds:0});
+  check(f.timers.size === 0);
+  await f.recorder.stop();
+});
+
+test('auto-stop arms only after backend startup and does not read the wall clock to trigger', async () => {
+  let release;
+  const startGate = new Promise(resolve => { release = resolve; });
+  const f = fixture({startGate});
+  const start = f.recorder.start({confirmed:true,target:f.target,autoStopSeconds:10});
+  f.advance(60_000);
+  check(f.timers.size === 0 && f.recorder.status().phase === 'starting');
+  release();
+  await start;
+  check(f.timers.values().next().value.ms === 10_000);
+  f.advance(-3_600_000);
+  await f.fireTimer();
+  check(f.recorder.status().phase === 'saved' && f.recorder.result().finalized);
+  check(f.counts().stopCount === 1 && f.counts().releaseCount === 1 && f.autoEvents[0].error === null);
+});
+
+test('auto-stop, simultaneous manual stop, and quit await one finalization', async () => {
+  let release;
+  const stopGate = new Promise(resolve => { release = resolve; });
+  const f = fixture({stopGate});
+  await f.recorder.start({confirmed:true,target:f.target,autoStopSeconds:1});
+  const autoStop = f.fireTimer();
+  const quit = f.recorder.shutdown();
+  const manualStop = f.recorder.stop();
+  check(f.recorder.status().phase === 'stopping');
+  release();
+  await Promise.all([autoStop, manualStop, quit]);
+  check(f.counts().stopCount === 1 && f.counts().releaseCount === 1 && f.autoEvents.length === 1);
+});
+
+test('manual stop and unexpected engine exit disarm auto-stop and ignore stale queued callbacks', async () => {
+  for (const unexpected of [false, true]) {
+    let exit;
+    const completion = new Promise(resolve => { exit = resolve; });
+    const f = fixture({completion});
+    await f.recorder.start({confirmed:true,target:f.target,autoStopSeconds:1});
+    const stale = f.timers.values().next().value.callback;
+    if (unexpected) {
+      exit(new Error('CAPTURE_CRASH'));
+      await completion;
+      check(f.recorder.status().phase === 'failed');
+      check(f.recorder.result() === null);
+    } else {
+      await f.recorder.stop();
+      check(f.recorder.status().phase === 'saved');
+    }
+    await stale();
+    check(f.timers.size === 0 && f.autoEvents.length === 0);
+    check(f.counts().stopCount === (unexpected ? 0 : 1));
+  }
+});
+
+test('auto-stop reports actual stop failures and does not issue a success receipt', async () => {
+  const f = fixture({stopFailure:true});
+  await f.recorder.start({confirmed:true,target:f.target,autoStopSeconds:1});
+  await f.fireTimer();
+  check(f.recorder.status().blocked && f.recorder.result() === null);
+  check(f.autoEvents.length === 1 && f.autoEvents[0].error.message === 'TIMEOUT' && f.autoEvents[0].result === null);
+});
+
+test('failure to arm a requested timer immediately falls back to normal stop', async () => {
+  const f = fixture({timerFailure:true});
+  await f.recorder.start({confirmed:true,target:f.target,autoStopSeconds:1});
+  await f.recorder.shutdown();
+  await Promise.resolve();
+  check(f.timers.size === 0 && f.counts().stopCount === 1 && f.recorder.result().finalized);
+  check(f.autoEvents.length === 1 && f.autoEvents[0].result.finalized && f.autoEvents[0].error.message === 'TIMER_UNAVAILABLE');
+});

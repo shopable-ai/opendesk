@@ -1,7 +1,7 @@
 const {makeNativeRecorder} = require('./native-core.js');
 const {makeOpenScreenBackend} = require('./openscreen-runtime.js');
 
-function createNativeRecorder(visible, {engine = 'openscreen'} = {}) {
+function createNativeRecorder(visible, {engine = 'openscreen', onAutoStop} = {}) {
   if (typeof visible !== 'function') throw new Error('VISIBLE_INDICATOR_CALLBACK_REQUIRED');
   let selectedEngine = engine;
   let sequence = 0;
@@ -51,6 +51,9 @@ function createNativeRecorder(visible, {engine = 'openscreen'} = {}) {
       ? openScreen.start({...opts, indicatorWindowId})
       : Screen.startRecording(opts),
     visible,
+    setTimeout: (callback, ms) => setTimeout(callback, ms),
+    clearTimeout: id => clearTimeout(id),
+    onAutoStop,
     now: () => Date.now(),
     stat: path => File.stat(path),
     acquire: () => {
