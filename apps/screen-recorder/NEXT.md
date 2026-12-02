@@ -117,8 +117,8 @@ macOS arm64 Gate 1、2、3 的早期证据使用小应用 0.3.0-dev 的 `native-
 ### 仍需独立验收
 
 - 修复前公开示例的区域停止 `TIMEOUT` 证据在 `.runtime/runs/direct-20261202-131140-898000/`，本轮结果见顶部核心闭环。上游窗口、系统声音、麦克风、摄像头和暂停尚无产品证据。
-- Windows 尚无当前构建和真机证据。最终签名/公证分发包、支持的最低系统及其他架构、GPU 与备用实现对照性能、真机拒绝权限及磁盘故障均需单独核验。现有分发证据仅限原生构建、暂存、许可证和开发态加载。
-- Windows 构建预检缺少 MSVC 兼容链接器、Windows SDK、C++/WinRT headers、CMake 和 Ninja。Go 1.25.13 的 Windows amd64 宿主交叉探测也失败，`CGO_ENABLED=0` 缺少 RobotGo 符号，另有 `internal/browserbridge/desktop_status_unsupported.go` 返回值签名不匹配。见 `.runtime/screen-recorder/windows-runtime-cross/build.log`。OpenScreen WGC helper、Windows App Mode 适配、portable staging 和真机录制各自待验。
+- Windows 的当前交叉构建见下方 R1.2 差异接续。正式签名分发包、最低系统真机、其他架构、GPU 与备用实现对照性能、真机拒绝权限及磁盘故障分别验收。
+- 初次 Windows 构建探测见 `.runtime/screen-recorder/windows-runtime-cross/build.log`。后续在 Runtime 2.7.1 修复了 browserbridge 返回值，使用启用 CGO 的 LLVM-MinGW 完成 x64 Runtime 交叉编译。OpenScreen WGC 的上游构建依赖 MSVC、Windows SDK、C++/WinRT、CMake 和 Ninja。本机未提供该构建环境。
 
 ## 原始产品目标（不得漂移）
 
@@ -214,4 +214,4 @@ cmake --build build/wgc --target wgc-capture
 
 - 历史托盘默认、展开和工作台已实拍，原始 PNG 匹配。正式交互原型的 41 项浏览器检查、原生 UI 的 54 项 JS 回归及 macOS arm64 待命实窗通过。正式 App 使用可收起的待命面板与紧凑的原生录制栏。评分、样本和证据路径见 [UI-AUDIT.md](prototype/UI-AUDIT.md#r12-增量验收2026-12-02)。
 - 接下来用待验的实际候选、明确获准的目标屏幕和无隐私合成画面短录全屏 MP4 及区域 MOV。实测录制开始后只保留紧凑栏、正常停止、保存后待命面板恢复、录制中退出、同实例再录。核对各段完整解码与首尾播放、录制进程退出、CPU、RSS、磁盘占用，记录实际 Runtime、UI host、脚本和 Helper 哈希。保留已完成的旧候选引擎与成片证据。
-- Windows 继续独立验证 WGC Helper、可用的 Runtime 构建及 portable 布局，再在真机验收原生界面和录屏。当前 Windows 只验证了应用脚本的禁用路径。补齐多缩放和读屏证据后重评八项分数及算术均分。
+- Windows x64 已从 `2bfae898` 归档产出 Runtime 控制台与桌面 PE，并用 .NET 8.0.428 单独交叉发布 UI host。哈希、PE 子系统和 WebView2 依赖核对见 `.runtime/tests/screen-recorder-ui/r12/windows-followup/`。应用录屏能力禁用只由 JS 测试替身覆盖。下一步用 x64 Windows 构建并验证 OpenScreen v2.4.0 WGC Helper，接入业务适配，运行仓库正式便携包构建与预检，再验收原生界面和真实录屏。补齐原生键盘、多缩放和读屏证据后重评八项分数及算术均分。
