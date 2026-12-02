@@ -67,3 +67,29 @@ S=固定提交源码抽查；D=官方帮助/操作/价格或上游 README（供�
 
 MVP 计费建议为免费本地话术与少量 AI 试用（额度/成本明确）、Pro 付费的业务知识检索、可核实商品/素材、批量导入、质量反馈与可选 BYOK；保留安全门禁、导出、撤权、人工审核在全部档位。先试验人民币 39/79/129 每月三种定价（研究假设，不是市场成交价），5–10 个获准商家对照试用，按活跃席位+可控用量，不先按自动解决收费。计量每个获准接待任务的中位耗时、采纳/改稿、事实正确、重复询问、每个成功人工辅助任务的模型成本及留存；付费意愿以真实试用/报价选择而非问卷单一指标。示例：每天50次咨询、每次节省30秒=25分钟/天；22天=约9.2小时/月。只是情景测算，不是实测 ROI。试验不采集未授权对话；无足够样本不外推。
 反对方案：单纯做 Jev 克隆（容易同质化）；先做完整 CRM/工单/群控（高成本且偏离原聊天）；先做微信无人值守（技术与权限风险、阻塞商用）；多渠道同步铺开（维护面扩大）。均暂不采用。
+
+## 2026-12-02 · WeChat Automation R2 / R0 增量证据（不覆盖历史结论）
+
+任务 OD-AI-CUSTOMER-SUPPORT-WECHAT-AUTOMATION-R2；审计基线 `2edab5c950710fc2ef3ab6e1b3e1e03b7fecac90`，2026-12-02。目标从手动建议提升为官方微信客服稳定收发、业务知识回复、风险转人工；Jev 仅研究对象。当前无可核实的企业授权/凭证。GitHub 源码与 Release/Issue 原文已读，微信开发者官方页面 94670/94677 及旧地址访问失败，采用 API 文档镜像交叉核对，未将镜像冒充官方原文。所有以下 Star/Fork 为本轮 GitHub API 快照；推送时间（UTC，日期粒度）不是最近提交时间；仅四个用户指定仓库另取得最后提交时间。运行均未亲测。
+
+| 项目（原始仓库） | Stars / Forks | 最近推送 UTC / 最近提交（已核者） | 语言 / 许可 | 证据、用途与局限 |
+|---|---:|---|---|---|
+| [CowAgent](https://github.com/zhayujie/CowAgent)（原 chatgpt-on-wechat 上游） | 48174 / 10461 | 2026-12-02 / 待核 | Python / MIT | 实际 channel/wechat_kf/wechat_kf_channel.py 与 cursor_store.py；官方 KF 回调、sync/send、游标文件；首选代码参考，不引入完整 Agent；其源码注释提及历史回放时间与镜像3天冲突，必须以官方为准 |
+| [dify-on-wechat](https://github.com/hanfangyuan4396/dify-on-wechat) | 2821 / 410 | 2026-04-03 / 2026-04-03 | Python / MIT | wechatcs/、wechatmp/ 真实代码树，Dify 组合有价值；具体 KF 收发/人工接管/现时授权仍待运行核验 |
+| [Jev Chat](https://github.com/jev-chat/jev-chat-jarvis-mac) | 547 / 158 | 2026-10-12 / 2026-10-12 | Python / MIT | 读屏、Apple Vision OCR、意图/风险、候选、AX 草稿与人工复制；非官方消息渠道，不作为生产自动接待依赖 |
+| [wecom-ragflow-bridge](https://github.com/tianhxk/wecom-ragflow-bridge) | 11 / 3 | 2026-07-07 / 待核 | Python / 根许可未核 | src/wechat_kf.py 有验签/解密、HTTP sync/send、cursor/seen 状态文件及首轮策略；Dify/RAGFlow 组合参考；不能证明崩溃一致性或真实人工接管；未确认许可证前不复制代码 |
+| [partme-ai/openclaw-plugins](https://github.com/partme-ai/openclaw-plugins) | 1 / 1 | 2026-11-17 / 2026-11-17 | TS / KF 子模块 MIT，根未核 | extensions/wecom-kf README、LICENSE、技术目录；声明独立 KF 转人工、账号路由、去重、未知结果不盲重试、test 命令；未运行/未深入验证全部实现。技术案例，不参加主榜 |
+| [trilever/chatgpt-on-wechat](https://github.com/trilever/chatgpt-on-wechat) | 0 / 0 | 2024-03-24 / 2024-03-24 | Python / MIT | 旧 fork，wechatcom/wechatmp 与 itchat；未见独立 KF 目录，不推荐 |
+| [wecom-dify-customer-service-public](https://github.com/zhuy24721-cmyk/wecom-dify-customer-service-public) | 0 / 0 | 2026-06-28 / 待核 | Python / 许可未核 | app/wecom_kf_client.py 真实 sync/send 源码；内存 cursor、SAFE_MODE；人工提醒不等于平台接管，重启去重不足 |
+| [huo15-wecom-plugin](https://github.com/zhaobod1/huo15-wecom-plugin) | 0 / 0 | 2026-06-26 / 待核 | TS / MIT | src/transport/kefu/ 分离 api-client/cursor-store/inbound/outbound；仅技术案例，版本文档与官方消息长度规则需独立对照 |
+
+技术优先级：CowAgent 的 KF 适配层 > wecom-ragflow-bridge 的结构 > partme 的状态/失败处理设计参考（低星技术案例）；不按 Stars 直接判定可用性。Jev 的感知、风险分层、人工草稿可借鉴设计，不采用对个人微信自动读写的生产路径。Dify 不是必须替代现有 Query；保留业务引擎 owner。没有复用外部源码、安装依赖、运行竞品或证明真实线上持续可用。第三方许可、测试覆盖/实际维护质量仍需独立审计。
+
+### Jev Chat 原始事故与版本
+- [Issue #139](https://github.com/jev-chat/jev-chat-jarvis-mac/issues/139) 2026-09-28，Closed；维护者报告填入后强制登出及其他相似反馈；v0.6.1 停用微信合成填入，AX 不可用时由用户手动粘贴。维护者推测不等于腾讯确认根因。
+- [Issue #141](https://github.com/jev-chat/jev-chat-jarvis-mac/issues/141) 2026-09-28，GitHub API 本轮 Open；4.1.x AX 可用与 runtime 定位失败并存，诊断区分过期定位、AX 树不可用、读取异常。
+- [Releases](https://github.com/jev-chat/jev-chat-jarvis-mac/releases)：v0.6.1 2026-09-28 07:43 UTC；v0.6.2 2026-09-29 01:13:41 UTC 为最新公开版，手动校准优先 AX。master 2026-10-12 的 cbf6fe45 不等于新 Release。
+- [README](https://github.com/jev-chat/jev-chat-jarvis-mac/blob/master/README.md)：Apple Silicon、macOS 13+；本地判断模型约3.8GB，生成层可能默认共享服务。需验证权限、模型去向，真实客户资料不得进入未批准服务。
+- [微信安全中心公告转载](https://static.cdsb.com/micropub/Articles/202601/f50621ec6d1c36a29e6cb24fa264e5c9.html) 2026-01-29 公告、01-30 刊载；治理模拟按键/脚本操控及违规获取聊天内容。不是本机事故的直接因果证据；未取得搜索框粘贴或头像点击的同动作独立复现。
+- 本机桌面 MCP HTTP 429、本地工作区连接失败；浏览器仅可列标签，未操控 Edge/GPT，实际使用公开网页检索。未安装/启动 Jev、未变更系统、未读取真实客户聊天、未发送。详细现场证据与下一步见质量文档。
+
