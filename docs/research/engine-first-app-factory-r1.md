@@ -35,3 +35,7 @@ GOAL: OpenDesk Engine-first App Opportunity & Factory R1 — 跨平台开源引�
 
 ## 来自录屏案例的新增选型规则（R1.2，2026-12-02）
 优先拆解候选完整产品的 UI、宿主、原生引擎、编码/模型、可选资源，再核查引擎是否可单独运行；有原生能力的 OpenDesk 应先验证增量复用。不因为软件有 CLI/MCP 就默认其轻量，检查 CLI 是否仍启动 Electron/Chromium。分别记录增量安装包、解压后磁盘、进程树内存/CPU、构建依赖、缓存/用户数据；共享宿主只算一次，禁止把未测估计写成实测。产品依赖、optional advanced engine 与独立 helper 分开评分；先读取既有 UI 示例与正式 owner，避免重做界面。实际案例见 apps/screen-recorder/RESEARCH.md 与 NEXT.md。
+
+
+## R1 实际研究交付（2026-12-02）
+原有上文保留作为历史假设与录屏选择规则；新一轮正式结果以 [研究索引](engine-first-app-factory-r1/README.md) 为准。44条元数据、40条初筛保留（含条件/参考），重点PDF、图片、AI文档三个独立应用；候补DuckDB数据清洗。技术和商业验证未全部完成，禁止声称95+或创建未过gate的apps。后续分别按三份NEXT执行，避免重做全量研究；录屏按自身NEXT推进。本轮仅研究文档，不修改产品版本/Runtime或应用代码。
