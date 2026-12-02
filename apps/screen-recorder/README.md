@@ -1,36 +1,44 @@
-# OpenDesk Screen Recorder R1.2 · 原生轻量录屏
+# OpenDesk Screen Recorder R1.3-A
 
-状态：原生开发源码与纯 JS 会话测试；本轮未进行 macOS/Windows 真实桌面验收。小应用版本 0.2.0-dev，宿主版本不变。
+独立 Script App 版本 0.3.0-dev。macOS 默认使用 OpenScreen v2.4.0 原生 Helper 录制全屏 H.264 MP4，前台使用 OpenDesk 原生 FloatingWindow，区域选择沿用 AppKit 控件。
 
-## 使用（开发态命令，真机待验收）
+## macOS 开发态使用
 
-从仓库根目录、使用同一个实际运行的兼容 Runtime：
+从仓库根目录运行。首次构建使用完整 Xcode 和当前 macOS SDK。FFmpeg 与 Python 用于开发验收。
+
 ```bash
+python3 apps/screen-recorder/openscreen-smoke.py prepare
+apps/screen-recorder/openscreen-bridge/build.sh --helper-receipt .runtime/screen-recorder/openscreen-prepared.json
 ./dist/opendesk app validate apps/screen-recorder --json
 ./dist/opendesk app doctor apps/screen-recorder --json
 ./dist/opendesk permissions status --json --feature desktop-automation
 ./dist/opendesk -app apps/screen-recorder -console-mode script
 ```
-实际入口可能是已授权的 ./dist/development/opendesk；需核实其版本、UI host 和加载源码。检查 screenCapture 权限；辅助功能仅在所用验收控制路径需要时授权。
 
-界面是紧凑置顶横向 Custom UI，参考既有 Recorder dark toolbar；保留 App Mode 正式主窗口 id。全屏按钮在显示器间切换，区域按钮调用原生可移动/缩放选区；确认选择后，再点击开始（本次所选来源、无音频的明确授权）。录制期间显示状态、计时和停止按钮。保存到 ~/Movies/OpenDesk Screen Recorder/ 下唯一 MOV 文件；播放、文件夹按钮仅在实际 finalize receipt 后启用。⚙ 检查/请求系统权限，鼠标按钮切换光标。Windows 当前禁止开始录制；不静默启动 OpenScreen。
+开始前核对目标显示器和屏幕录制权限。工具栏支持切换显示器、控制光标及检查权限，录制时显示状态、计时和停止按钮。正常停止后，MP4 保存到 `~/Movies/OpenDesk Screen Recorder/`，工具栏启用成片和目录按钮。
 
-本地脚本入口（先通过 UI/权限检查；选择区域、确认后录制最多 10 秒，允许手动停止）：
+胶片按钮显式切换到已有的 macOS 系统录屏 MOV 后端，再用区域按钮打开 AppKit 选区。该备用后端的公开示例在本轮完成选区，但停止超时。OpenScreen 路径暂未接入区域、窗口、暂停、麦克风、系统音频和摄像头录制。Windows 构建及真机运行待验收。
+
+## 本地脚本与业务接口
+
+从仓库根目录运行交互式脚本会调用 AppKit 选择器和确认框，使用系统录屏备用路径。
+
 ```bash
 ./dist/opendesk -ui -script apps/screen-recorder/native-record.mjs -console-mode script
 ```
-有结构化输入的可信本机调用可使用 native-record.mjs 的 confirmed、target、durationSeconds（1..1800）、showCursor 参数；target 必须提供当前 1-based displayIndex、displayId（拒绝 synthetic primary fallback）；region 还需逻辑坐标 x/y/width/height。即便 confirmed 为 true 仍须可见指示和本地确认；ai run + UI 的具体组合未验收，不提供猜测的命令。
 
-## 同核业务与边界
+有结构化输入的可信本地执行可指定 `confirmed`、`target`、`durationSeconds`（1–1800）、`showCursor` 与可选 `engine`。`target` 需要真实 `displayIndex` 和 `displayId`。全屏默认使用 `openscreen`。区域另需 `x`、`y`、`width`、`height`，使用 `opendesk-native`。脚本仍显示本地确认和前台指示。脚本与 App Mode 各自持有会话，业务逻辑和本机排他租约共用。
 
-- native-core.mjs 负责同一 execution 的 start/status/stop/result、重复停止、正常停止回执验证、异常隔离。native-runtime.mjs 将其接到已有 Screen API；native-app.mjs 与 native-record.mjs 共享该模块。
-- 原生文件锁在同一用户 Movies 目录的 .capture.lock 上；只协调遵守此协议的 R1.2 实例，不删除锁文件。停止结果不明时保留锁直到 Runtime teardown，不使用 kill 作为成功停止。
-- App Automation 有可用宿主时，screenRecorder.status（metadata.read）和 screenRecorder.result（content.read）只读当前 App Mode 实例。现有权限协议无 capture scope，不注册远程 start/stop。独立脚本拥有独立 execution/session，不能操纵 UI 进程内 handle；共享的是业务实现和本机排他租约，不伪造跨 execution 同一 session。
-- H.264/MOV、固定 30fps 以已有 Runtime 合同为准；返回 metadata 不等于实际媒体探测/首尾播放。暂停、系统声音、麦克风、窗口录制、Windows 仍不支持。工具栏可能被全屏捕获；无窗口排除能力时不隐瞒状态。
-- 不引入额外 Electron/Chromium、录屏 helper 或 FFmpeg 运行依赖。现有 OpenDesk Custom UI 使用系统 WebView，独立发布包仍须另计宿主体积。R1 OpenScreen 源码 app-mode.mjs/core.mjs/runtime.mjs/record.mjs 保留，历史文档见 R1-OPENSCREEN.md；旧 UI 不再是默认入口。
+- `native-core.js` 管理开始、状态、停止、收据校验与失败隔离。用户 Movies 目录中的 `.capture.lock` 协调使用该控制器的本机实例。
+- 应用内 Swift Bridge 持有 Helper 的 stdin，经明确的 `stop`、对应的停止事件、正常退出和 AVFoundation 媒体验证后，使用同卷原子移动发布 MP4。构建方式、MIT 许可证及保存失败恢复见 [Bridge README](openscreen-bridge/README.md)。
+- App Automation 可用时，`screenRecorder.status` 和 `screenRecorder.result` 通过现有权限公开为只读。当前权限合同未开放远程开始或停止录屏。
 
-## 测试
+## 验证
+
 ```bash
-node --test tests/screen-recorder/core.test.mjs tests/screen-recorder/native-core.test.mjs
+node --test tests/screen-recorder/*.test.mjs
+python3 tests/screen-recorder/openscreen-smoke.test.py
+python3 tests/screen-recorder/openscreen-bridge.test.py
 ```
-纯逻辑不能代替 Runtime UI、权限、视频或性能。当前唯一执行入口：[NEXT.md](NEXT.md)。本轮证据与缺口：[R1.2-VERIFICATION.md](R1.2-VERIFICATION.md)。
+
+真机命令、成片哈希、QuickTime 和进程证据见唯一接续入口 [NEXT.md](NEXT.md)。

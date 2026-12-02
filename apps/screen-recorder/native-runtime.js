@@ -1,0 +1,78 @@
+const {makeNativeRecorder} = require('./native-core.js');
+const {makeOpenScreenBackend} = require('./openscreen-runtime.js');
+
+function createNativeRecorder(visible, {engine = 'openscreen'} = {}) {
+  if (typeof visible !== 'function') throw new Error('VISIBLE_INDICATOR_CALLBACK_REQUIRED');
+  let selectedEngine = engine;
+  let sequence = 0;
+  const platform = System.getPlatformInfo().os;
+  const openScreen = makeOpenScreenBackend({
+    directory: File.join(Execution.scriptDir, 'bin', 'macos'),
+    stat: path => File.stat(path),
+    run: (path, args, opts) => Command.run(path, args, opts),
+    delay: ms => sleep(ms),
+    now: () => Date.now(),
+  });
+
+  function outputRoot() {
+    const home = System.getEnv('HOME', '');
+    if (platform !== 'darwin' || typeof home !== 'string' || !home.startsWith('/')) {
+      throw new Error('NATIVE_MACOS_OUTPUT_ROOT_UNAVAILABLE');
+    }
+    return File.join(home, 'Movies', 'OpenDesk Screen Recorder');
+  }
+  async function checkPermission() {
+    const report = await page.checkPermissions({capabilities: ['screenCapture']});
+    if (report?.ok !== true) throw new Error('SCREEN_RECORDING_PERMISSION_REQUIRED');
+  }
+  function capabilities() {
+    const native = Screen.getCaptureCapabilities();
+    if (selectedEngine === 'opendesk-native') return {...native, engine: selectedEngine};
+    const recording = openScreen.recordingCapabilities();
+    const command = Command.getCapabilities();
+    const supportsCommand = platform === 'darwin' && command.enabled && command.supported;
+    return {...native, engine: selectedEngine, recording: {
+      ...recording,
+      supported: Boolean(supportsCommand && recording.supported),
+      reason: supportsCommand ? recording.reason : '当前宿主无法启动 OpenScreen Helper',
+    }};
+  }
+  const recorder = makeNativeRecorder({
+    capabilities,
+    displays: () => Screen.getDisplays(),
+    checkPermission,
+    selectRegion: opts => Screen.selectRegion(opts),
+    start: ({indicatorWindowId, ...opts}) => selectedEngine === 'openscreen'
+      ? openScreen.start({...opts, indicatorWindowId})
+      : Screen.startRecording(opts),
+    visible,
+    now: () => Date.now(),
+    stat: path => File.stat(path),
+    acquire: () => {
+      const root = outputRoot();
+      File.ensureDir(root);
+      const lock = File.open(File.join(root, '.capture.lock'), 'a');
+      try { if (!lock.tryLock()) throw new Error('RECORDING_BUSY'); return lock; }
+      catch (error) { lock.close(); throw error; }
+    },
+    newOutput: extension => File.join(outputRoot(), 'recording-' + Date.now() + '-' +
+      String(Execution.id).replace(/[^A-Za-z0-9_-]/g, '_') + '-' + (++sequence) + extension),
+  });
+  function setEngine(value) {
+    if (value !== 'openscreen' && value !== 'opendesk-native') throw new Error('UNKNOWN_RECORDING_ENGINE');
+    if (recorder.status().busy) throw new Error('RECORDING_BUSY');
+    selectedEngine = value;
+  }
+  setEngine(engine);
+  return {...recorder, outputRoot, checkPermission, setEngine};
+}
+
+async function openLocalRecordingPath(path) {
+  if (typeof path !== 'string' || !path.startsWith('/') || !File.stat(path)) throw new Error('OUTPUT_NOT_FOUND');
+  const c = Command.getCapabilities();
+  if (!c.enabled || !c.supported) throw new Error('OPEN_FILE_COMMAND_UNAVAILABLE');
+  const r = await Command.run('/usr/bin/open', [path], {timeout: 15000, emitOutput: false, maxOutputBytes: 65536});
+  if (r.exitCode !== 0) throw new Error('OPEN_FILE_FAILED');
+}
+
+module.exports = {createNativeRecorder, openLocalRecordingPath};

@@ -3,34 +3,33 @@
 更新：2026-12-02。本合同采用 OpenScreen 原生引擎优先路线，保留 UI 直接复用要求、真实验收与系统录屏备用实现。此前合同见 Git 提交 3734ee1c5a8bf71361abf55904ffafcacc26d619，已有证据见 [R1.2-VERIFICATION.md](R1.2-VERIFICATION.md)，研究见 [RESEARCH.md](RESEARCH.md)。
 
 
-## R1.3 本轮真实恢复点（2026-12-02，优先读）
+## R1.3-A 真机恢复点（2026-12-02）
 
-**状态：macOS 原生构建 PASS。Gate 1 等待明确的非敏感测试显示器授权，真实录制及 QuickTime 播放待验收。**
+**macOS arm64 Gate 1 最小闭环、Gate 2 控制器和 Gate 3 原生工具栏通过。** 正式入口为小应用 0.3.0-dev 的 `native-app.js`。当前工作以此节为准，下文保留后续平台和发布验收合同。
 
-- 在本机仓库根目录执行 `python3 apps/screen-recorder/openscreen-smoke.py prepare` 成功。开始时本地 HEAD、fetch 到的 GitHub master 均为 `e48310c891d0a38ea25ff78dfcbb8be82a3678ff`。上游干净 checkout 与 `v2.4.0` tag 均指向 `eb36b98b205b0b28e69935570f72267fd05b689c`，无 submodule。实际环境为 macOS 26.5.1 / arm64、Xcode 26.6 (17F113)、Swift 6.3.3、macOS SDK 26.5。SwiftPM release 构建耗时 9.86 秒。
-- Helper 路径是 `.runtime/screen-recorder/openscreen/electron/native/screencapturekit/.build/arm64-apple-macosx/release/openscreen-screencapturekit-helper`，大小 630,896 字节，SHA-256 为 `ab399130f1f79ded30452c75390a0273925c3ef5a70a9aebf5294230494ad051`。Mach-O 为 arm64、最低部署目标 macOS 13.0、链接器 ad hoc 签名。31 条直接动态链接项均为 macOS 系统框架或系统/Swift 库，包含 ScreenCaptureKit、AVFoundation、AppKit。录制时进程树待核对。上游根许可证为 MIT，分发验证待完成。
-- Helper 在当前命令执行身份下报告 `screen-access: granted=true`。当前仅检测到未镜像的内建 Color LCD（CGDisplayID 1）。录制需确认该显示器明确获准，且当时仅显示非敏感测试画面并已关闭通知。真实 MP4、正常停止、录制进程树、FFmpeg 完整解码和 QuickTime 播放均为 NOT RUN。
-- 本机证据在 `.runtime/screen-recorder/openscreen-prepared.json` 与 `.runtime/screen-recorder/prepare-nwte8kla/`，后者包含 `environment.json`、`build.log`、`dependencies.txt`、`file.txt`、`macho-build.txt`、`signature.txt` 和 `screen-access.json`。
-- 新增 [openscreen-smoke.py](openscreen-smoke.py)（仅开发验收工具，不是产品 Runtime）。prepare 检查环境、固定 Git checkout、独立 SwiftPM build、可执行文件大小和 SHA256、动态链接信息、屏幕授权和主屏 ID。record 要求显式指定安全屏幕并确认；关闭麦克风、系统音频和摄像头；以最大 1280×720 / 30 fps 为首次测试参数；保持 stdin，收到首帧 started 后计时约 10 秒，再发送 stop，等待 stopped、匹配路径和退出码，保留事件/进程树/媒体日志并全程解码。QuickTime 打开请求不等于首尾实际播放确认。
-- 接续提交已有 Linux 隔离环境的 Python 语法编译、五个模拟 Helper 用例、合成 H.264 MP4 完整解码和坏文件拒绝证据。两份脚本通过 Git blob SHA 与当时实际测试的源码逐字节对应。从仓库根目录运行 `python3 tests/screen-recorder/openscreen-smoke.test.py` 可复现该组模拟测试，需 ffmpeg、ffprobe 和 H.264 软件编码器。
-- 源码事实：Swift helper 的 makeCaptureTarget 仅接受 display/window；区域录屏不属于已证实的原生 source 类型。后续需在通过 Gate 1 后单独验证屏幕坐标、裁剪及输出尺寸，不将选区 overlay 当作区域录屏成功。cursor.mode=system、sourceId=screen:<displayId>:0 按上游 recordingSession.ts / nativeMacRecording.ts 的类型与解析器选用。
+### 原生 Helper 构建与独立录制
 
-**下一步在目标 Mac 录制（仓库根目录）。** 同一 checkout 和 Helper 可复用。切换机器、缺少收据或 Helper 哈希不一致时先重新执行：
+- 从正式仓库根目录执行 `python3 apps/screen-recorder/openscreen-smoke.py prepare`，使用干净的 OpenScreen v2.4.0 checkout，tag 与 HEAD 均为 `eb36b98b205b0b28e69935570f72267fd05b689c`，无子模块。实测环境为 macOS 26.5.1 arm64、Xcode 26.6 (17F113)、Swift 6.3.3、macOS SDK 26.5。
+- Helper 为 `.runtime/screen-recorder/openscreen/electron/native/screencapturekit/.build/arm64-apple-macosx/release/openscreen-screencapturekit-helper`，630,896 字节，SHA-256 `ab399130f1f79ded30452c75390a0273925c3ef5a70a9aebf5294230494ad051`。Mach-O 最低部署 macOS 13.0，链接器 ad hoc 签名。31 条直接动态依赖均为系统或 Swift 库，包含 ScreenCaptureKit 和 AVFoundation。上游 MIT 许可证随应用内 Helper 暂存。
+- 在用户明确授权的单台 Color LCD（CGDisplayID 1）上使用全屏合成动画，关闭系统音频、麦克风和摄像头，实跑 `python3 apps/screen-recorder/openscreen-smoke.py record --display-id 1 --confirm-safe-display`。收到首帧事件后发送 stdin `stop`，收到匹配路径的 `recording-stopped`，Helper 自然退出 0。录制时采样为 Python → 原生 Helper（PID 80292），退出后无录制子进程。首次试录中，进程检查曾把路径片段 `electron/native` 当成 Electron 进程，已改为检查可执行文件名并增加回归测试。
+- `.runtime/screen-recorder/record-tdt8_5qw/capture.mp4` 为 231,089 字节、1114×720、H.264 单视频轨、10.125 秒、297 帧，平均 29.33 fps，Helper 报告 0 掉帧。SHA-256 `fb7d0537496cdc0d02931bf85a749561554987e366cc45932a9997ab7c8d1484`。FFmpeg `-xerror` 完整解码通过。QuickTime Player 10.5 对同一文件从 0 连续播放至 10.2216666667/10.2216666667，自然停在片尾。首、中、尾窗口截图均显示正确测试画面。原始 `report.json` 记录到媒体验证阶段，后续播放见同目录 `quicktime-playback.log` 和 `quicktime-verification.json`。
+- 构建环境、日志、依赖与签名证据在 `.runtime/screen-recorder/prepare-nwte8kla/`。引擎收据在 `.runtime/screen-recorder/openscreen-prepared.json`。第一段成片目录还保留 `events.json`、`process-tree.json`、`post-exit.json`、`ffprobe.json` 和 QuickTime 截图。重跑时仍需核对实际显示器、准备非敏感画面并取得该显示器授权。
 
-```bash
-python3 apps/screen-recorder/openscreen-smoke.py prepare
-```
+### 正式工具栏与停止保存
 
-完成后先核对实际显示器 ID，准备专门无隐私测试画面、关闭通知、取得该显示器的明确录制授权；再运行（将 DISPLAY_ID 替换为实际数字）：
+- 使用准备收据构建并暂存 app 内 Swift Bridge 与同哈希 Helper，命令见 [README.md](README.md)。通过 `./dist/opendesk -app apps/screen-recorder -console-mode script` 加载仓库脚本；实际 Runtime 2.7.0。AppKit 工具栏复用单行、40pt、暗色置顶、拖动、系统图标和分隔线。`mainId=screenRecorder` 真机探针验证展示、关闭、退出和第二次启动唤回同一窗口。原始例与探针窗口截图在 `.runtime/screen-recorder/fixture-Ldeu2y70/`，正式应用开始、记录、保存窗口在对应成片目录。
+- UI 与本地脚本连接同一控制器源码。App Mode 加载包内模块，Swift Bridge 持有原生 Helper 的 stdin 和会话状态，匹配停止事件并验证 AVFoundation 轨道后再原子发布文件。若发布响应丢失，Bridge 根据文件身份核验重复请求；发布失败时，尚未移动的 MP4 留在私有暂存目录。App Automation 范围限当前实例的 metadata.read/content.read。开始和停止由本地可见且获得授权的入口触发。
+- 正常按工具栏停止得到 322,888 字节、1670×1080 单轨 H.264，AVFoundation 10.887 秒，SHA-256 `5a1208eebf125aa703f329779f1765eac6a11170d33139653def0ad88099cbdd`。完整解码通过，QuickTime 打开用户 Movies 中的实际文件，自然播至 10.8866666667/10.8866666667，首、中、尾为正确合成画面，抽看画面中未出现录制工具栏。证据 `.runtime/screen-recorder/product-stop-av1t8d4x/`。
+- 录制中关闭主窗口经退出守卫完成停止和保存，应用正常退出。成片 1,834,316 字节、1670×1080 单轨 H.264，AVFoundation 61.280 秒，SHA-256 `409fd6527a6e58fc2e36d9ca43662748dd2ade56483a08a93b95764344649f30`，FFmpeg 完整解码通过，结束后无 Bridge 或 Helper 残留。证据 `.runtime/screen-recorder/product-close-k02e1sjf/`、`.runtime/screen-recorder/product-close-v2-log/`。
+- 61 秒的 91 次录制采样中，Bridge/Helper 的峰值 RSS 分别为 8,688/41,744 KiB，`ps` 的 CPU% 中位数分别为 0.1%/1.8%。该合成画面的 MP4 平均 11.21 fps，约 240 kbps，Helper 报告 0 掉帧。30 fps 为请求配置，实际帧率以各输出的 `ffprobe.json` 为准。
+- 逻辑测试 29 项、Swift Bridge 离线测试 15 项、Python 录制驱动协议与媒体测试均通过，`app validate` 和 `app doctor` 通过。覆盖停止或发布响应丢失、目标文件冲突以及发布后目标被替换。公开的 `floating-toolbar-controls.js` 和 `recording-console-simple.js` 已打开真实窗口并正常关闭。
+- 原主窗口的宿主退出策略可能取消慢速成片，应用改为识别原生按钮隐藏窗口，由录屏控制器完成停止和保存后主动退出。将本轮 Helper 暂停调度 3.107 秒模拟慢速结束，恢复后收到正常停止的 7.897 秒成片并完整解码，无录屏进程残留。证据 `.runtime/screen-recorder/product-delay-close-dzld493_/`。
+- 首次长录的测试驱动在约 18 分钟时收到中断，经工具栏正常停止得到 1097.808 秒的 MP4，FFmpeg 完整解码通过。证据 `.runtime/screen-recorder/product-close-yneh4aq7/`。
 
-```bash
-python3 apps/screen-recorder/openscreen-smoke.py record --display-id DISPLAY_ID --confirm-safe-display
-```
+### 仍需独立验收
 
-不得自动附加确认参数录制未知画面。缺 Xcode、Python、FFmpeg、权限时定位具体缺项并按系统正常方式解决，不默认 sudo、不绕过授权。prepare 会复用已经存在且干净的固定 checkout；record 需要 prepare 生成的引擎哈希收据。保持两次命令在同一可信桌面执行身份下运行。
-
-取 .runtime/screen-recorder/prepare-*/environment.json、build.log、dependencies.txt、openscreen-prepared.json 以及唯一 record-*/report.json、events.json、process-tree.json、ffprobe.json、capture.mp4 的真实证据；检查 QuickTime 中确有正确画面且可播至最后一帧，补记录实际播放结论。进程树是录制期间的单次快照，不等于完整运行轨迹；检查无残留及依赖，补充授权/实际进程证据后才判 Gate 1 PASS。若仍失败，只修复此 gate；不要重复研究、重写 UI 或扩大 Runtime。macOS Gate 1 PASS 后继续下文 Gate 2/3，再做 Windows。原有业务实现、Manifest、UI、产品版本本轮未改变，未声称产品交付。
-
+- `examples/desktop/screen-record-region.js` 已真实打开 AppKit 并选择测试区域，OpenDesk 系统录屏备用后端在停止时报告 `TIMEOUT`，没有成片。证据 `.runtime/runs/direct-20261202-131140-898000/`。OpenScreen 当前产品路径只接入全屏；先定位备用后端停止问题，再独立验证区域。上游窗口、系统声音、麦克风、摄像头和暂停没有本轮产品证据。
+- Windows 尚无当前构建和真机证据。最终签名/公证分发包、支持的最低系统及其他架构、GPU 与备用实现对照性能、真机拒绝权限及磁盘故障均需单独核验。现有分发证据仅限原生构建、暂存、许可证和开发态加载。
 
 ## 原始产品目标（不得漂移）
 
@@ -40,12 +39,12 @@ python3 apps/screen-recorder/openscreen-smoke.py record --display-id DISPLAY_ID 
 
 - 先查最新 master、AGENTS.md、workflows/script-app-packaging/skills/build-script-app/SKILL.md、本 NEXT.md 和现有目录；保护本地未提交和远端并行改动。
 - R1 的完整 OpenScreen CLI 适配代码保留（app-mode.mjs/core.mjs/runtime.mjs/record.mjs），R1.2 的 macOS 系统 screencapture 适配保留（native-core.mjs/native-runtime.mjs 等）。旧版 5 项、原生版 20 项逻辑测试在独立 JS 环境通过，并非本机 node --test 或真实录屏验证。
-- 现有 native-app.mjs 是 HTML/CSS 工具栏，尚未改为 FloatingWindow；原生录屏和 UI 真机未验收。64,573 bytes 仅是 87e3b18c2 快照的增量源码 ZIP STORE，不包括引擎、宿主和媒体。
+- 原基线的 native-app.mjs 使用 HTML/CSS 工具栏；本轮已经以原生工具栏替换；以下历史数据仅为基线。64,573 bytes 仅是 87e3b18c2 快照的增量源码 ZIP STORE，不包括引擎、宿主和媒体。
 - 上一轮已审计 OpenScreen v2.4.0 的 Swift / C++ native helper、MIT 根许可证、构建和 stdin 控制协议，不重新做市场搜索或复制 Electron UI。固定上游：https://github.com/getopenscreen/openscreen ，tag v2.4.0，commit eb36b98b205b0b28e69935570f72267fd05b689c（GitHub tag ref 已核实）。正式使用时核查 tag/commit、子模块及具体依赖许可证；不得把源码可编译路径说成实际构建通过。
 
 ## 首次执行：安装、编译、直接使用（先做这件事）
 
-**引擎。** OpenScreen v2.4.0 独立原生录屏 Helper。macOS 使用 Swift + Apple ScreenCaptureKit + AVAssetWriter（H.264/MP4）；Windows 使用 C++20 + WGC/DXGI + Media Foundation。macOS 已实机编译，录制待验收。Windows 待构建和真机验证。
+**引擎。** OpenScreen v2.4.0 独立原生录屏 Helper。macOS 使用 Swift + Apple ScreenCaptureKit + AVAssetWriter（H.264/MP4）；Windows 使用 C++20 + WGC/DXGI + Media Foundation。macOS arm64 的独立录制已验证。Windows 待构建和真机验证。
 
 **macOS 最短路径：** macOS 13+，准备 Git、完整 Xcode 和满足源码要求的当前 SDK/Swift 工具链；ScreenCaptureKit/AVFoundation 已随 Apple SDK 提供，不单独安装第三方框架，不运行 npm install。先执行 sw_vers、uname -m、xcodebuild -version、swift --version、xcrun --sdk macosx --show-sdk-version；工具或权限缺失时按实际原因安装/引导授权，不擅自 sudo 或接受系统许可。
 
@@ -107,7 +106,7 @@ cmake --build build/wgc --target wgc-capture
 
 优先直接复用 FloatingWindow 的单行、40pt、dark、置顶、拖动、间距、分隔线、addButton/addLabel/updateButton；play.fill、stop.fill、viewfinder、folder.fill 等从实际注册表选取，只增加必要的全屏/区域、计时、设置、输出按钮。禁止 HTML/CSS 重画原生工具栏、emoji 模拟图标、添加大控制台、修改原示例或移植自动化 Recorder 的 action/replay/generation 业务。
 
-源码基线 87e3b18c2 已核对 automation/floating_window.go:813–883 的 show() 调用 appWindowSpec/session.Create/Show/mainWindowReady，automation/custom_ui.go:669–678 按 window.mainId 设置 AppOwned/AppCloseBehavior。先以最小 native toolbar 真机证明 App Mode mainId=screenRecorder、显示/关闭/唤回/退出生命周期，再替换正式 native-app.mjs 的 HTML 入口。保留已有业务逻辑，必要时仅修真正的宿主缺陷。不用源码支持替代实窗验收。
+源码基线 87e3b18c2 已核对 automation/floating_window.go:813–883 的 show() 调用 appWindowSpec/session.Create/Show/mainWindowReady，automation/custom_ui.go:669–678 按 window.mainId 设置 AppOwned/AppCloseBehavior。先以最小 native toolbar 真机证明 App Mode mainId=screenRecorder、显示/关闭/唤回/退出生命周期，再用正式 native-app.js 替换原 HTML 入口。保留已有业务逻辑，必要时仅修真正的宿主缺陷。不用源码支持替代实窗验收。
 
 ## Gate 4：真实产品验收与量化（不提前扩功能）
 

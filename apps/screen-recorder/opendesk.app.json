@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
   "id": "com.opendesk.screen-recorder",
-  "version": "0.2.0-dev",
+  "version": "0.3.0-dev",
   "name": "OpenDesk Screen Recorder",
   "runtime": {
     "minVersion": "2.6.0"
   },
-  "entry": "native-app.mjs",
+  "entry": "native-app.js",
   "singleInstance": true,
   "window": {
     "mainId": "screenRecorder",
-    "closeBehavior": "quit"
+    "closeBehavior": "hide"
   },
   "tray": {
     "enabled": false

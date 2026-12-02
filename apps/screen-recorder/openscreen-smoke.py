@@ -104,6 +104,11 @@ def process_tree(pid):
     return [dict(pid=p, ppid=parent, command=c) for p, parent, c in rows if p in ids]
 
 
+def uses_web_runtime(command):
+    executable = Path(command).name
+    return bool(re.search(r'electron|chromium|^node$', executable, re.I))
+
+
 def capture(helper, request, directory, seconds=10):
     events = []
     messages = queue.Queue()
@@ -163,7 +168,7 @@ def capture(helper, request, directory, seconds=10):
         write_json(directory / 'process-tree.json', tree)
         if not any(row['pid'] == p.pid for row in tree):
             raise RuntimeError('Helper missing from process snapshot')
-        if any(re.search(r'electron|chromium|(^|/)node$', row['command'], re.I) for row in tree):
+        if any(uses_web_runtime(row['command']) for row in tree):
             raise RuntimeError('Unexpected Electron/Chromium/Node process in helper tree')
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:

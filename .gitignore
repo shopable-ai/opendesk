@@ -19,6 +19,7 @@ __debug*
 
 # runtime and build output
 .runtime/
+/apps/screen-recorder/bin/macos/
 # Secure Tunnel prepared runs, profiles, nonce proofs and synthetic regression evidence stay under .runtime/tests/mcp-chatgpt-web/.
 # Includes Agent-to-Recipe Calculator qualification output under .runtime/tests/workflows/calculator/.
 # Includes Agent-to-Recipe stage reviews, guard reports, and isolated fresh runs under .runtime/tests/agent-to-recipe/.

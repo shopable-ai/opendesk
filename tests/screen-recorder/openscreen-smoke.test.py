@@ -4,6 +4,14 @@ p=repo/'apps/screen-recorder/openscreen-smoke.py'
 work=repo/'.runtime/tests/screen-recorder'
 work.mkdir(parents=True, exist_ok=True)
 spec=importlib.util.spec_from_file_location('smoke',p); m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+
+assert not m.uses_web_runtime('/checkout/openscreen/electron/native/screencapturekit/.build/'
+                              'release/openscreen-screencapturekit-helper')
+assert m.uses_web_runtime('/Applications/OpenScreen.app/Contents/Frameworks/Electron Helper')
+assert m.uses_web_runtime('/usr/local/bin/chromium')
+assert m.uses_web_runtime('/opt/homebrew/bin/node')
+print('Process executable classification PASS')
+
 with tempfile.TemporaryDirectory(prefix='simulated-', dir=work) as tmp:
     root=pathlib.Path(tmp)
     script=root/'fake-helper'
