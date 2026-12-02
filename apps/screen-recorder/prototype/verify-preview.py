@@ -87,14 +87,25 @@ with sync_playwright() as p:
         click('#camera');press('#camEnabled',True);sel('#camPos','左上');fill('#camSize',40);check('pip updates',vis('#pip') and page.locator('#pip').evaluate('e=>e.style.width')=='40%');shot('06-camera');apply();dialog_closed();check('camera saves',txt('#cameraSub')=='开启 · 左上');click('#camera');sel('#camDevice','设备不可用');apply();check('camera unavailable rejects',vis('#dialog') and '不可用' in txt('#camState'));close();dialog_closed();click('#camera');check('camera cancel keeps device',value('#camDevice')=='内置摄像头');close();dialog_closed()
         click('#auto');click('[data-limit="10"]');shot('07-auto');apply();dialog_closed();check('auto saves','10 秒' in txt('#auto'))
         click('#capture');sel('#shotSource','窗口');apply();check('screenshot mock only','未生成图片文件' in txt('#shotResult'));shot('08-capture');close();dialog_closed();tool('shot');check('toolbox screenshot opens',vis('#shotPreview'));close();dialog_closed()
-        open_tool('spot');press('#toolEnabled',True);fill('#spotRadius',30);fill('#spotOpacity',80);check('spot preview', 'radial-gradient' in page.locator('#spotLayer').evaluate('e=>e.style.background'));shot('09-spotlight');save_tool('spot');tool('spot');check('spot restores',checked('#toolEnabled') and value('#spotRadius')=='30');close();dialog_closed()
+        open_tool('spot');check('spot disabled is not keyboard target',page.locator('#spotPreview').get_attribute('tabindex')=='-1')
+        press('#toolEnabled',True);fill('#spotRadius',30);fill('#spotOpacity',80)
+        gradient=lambda:page.locator('#spotLayer').evaluate('e=>e.style.background')
+        check('spot preview','radial-gradient' in gradient() and txt('#spotRadiusOut')=='30%' and txt('#spotOpacityOut')=='80%');shot('09-spotlight')
+        center=gradient(); view=page.locator('#spotPreview'); view.hover(position={'x':35,'y':35}); check('spot follows pointer', gradient()!=center)
+        sel('#spotMode','固定区域');check('spot fixed starts centered after follow', gradient()==center);view.hover(position={'x':65,'y':40});check('fixed hover does not move', gradient()==center)
+        view.click(position={'x':90,'y':57}); clicked=gradient();check('fixed click moves target',clicked!=center)
+        view.focus();page.keyboard.press('ArrowRight');moved=gradient();check('fixed keyboard adjusts independently',moved!=clicked and focus_id()=='spotPreview');shot('09b-spotlight-fixed')
+        sel('#spotMode','跟随鼠标');sel('#spotMode','固定区域');check('mode change preserves fixed location',gradient()==moved)
+        save_tool('spot');tool('spot');check('spot restores',checked('#toolEnabled') and value('#spotRadius')=='30' and value('#spotMode')=='固定区域' and gradient()==moved)
+        view.click(position={'x':150,'y':80});close();dialog_closed();tool('spot');check('spot cancels draft position',gradient()==moved)
+        page.set_viewport_size({'width':390,'height':640});check('spot narrow stacked',view.bounding_box()['y']>page.locator('.spot-controls').bounding_box()['y']);shot('09c-spotlight-narrow');page.set_viewport_size({'width':1000,'height':760});close();dialog_closed()
         open_tool('pen');press('#toolEnabled',True);drag('#drawCanvas',.2,.3,.6,.6);sel('#drawTool','箭头');click('#addDraw');sel('#drawTool','矩形');click('#addDraw');sel('#drawTool','文字');click('#addDraw');check('four drawn marks','4 个标记' in txt('#drawCount'));shot('10-drawing');click('#undoDraw');check('undo','3 个标记' in txt('#drawCount'));click('#clearDraw');check('clear','0 个标记' in txt('#drawCount'));click('#addDraw');save_tool('pen');tool('pen');check('drawing restored','1 个标记' in txt('#drawCount'));close();dialog_closed()
         open_tool('exclude');press('#toolEnabled',True);press('[data-exclude="示例编辑器"]',True);press('[data-exclude="模拟聊天窗口"]',True);fill('#excludeSearch','聊天');check('exclusion filter',count('[data-exclude]')==1 and '2 个' in txt('#excludeCount'));shot('11-exclusion');save_tool('exclude');tool('exclude');check('exclude persists',checked('[data-exclude="示例编辑器"]') and checked('[data-exclude="模拟聊天窗口"]'));click('#clearExclusion');close();dialog_closed();tool('exclude');check('exclude cancel', '2 个' in txt('#excludeCount'));close();dialog_closed()
         open_tool('water');press('#toolEnabled',True);fill('#waterText','OpenDesk Demo');fill('#waterAlpha',45);sel('#waterPos','左下');check('watermark preview',txt('#waterMark')=='OpenDesk Demo');shot('12-watermark');sel('#waterKind','图片');apply();check('watermark image required',vis('#dialog') and '请选择图片' in txt('#toolError'));page.locator('#waterFile').set_input_files({'name':'fixture.png','mimeType':'image/png','buffer':bytes.fromhex('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415408d763f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082')});page.locator('#waterMark img').wait_for();check('local image preview',page.locator('#waterMark img').get_attribute('src').startswith('data:image/png'));shot('12b-watermark-image');save_tool('water');tool('water');check('water restores image',vis('#waterMark img'));close();dialog_closed()
         open_tool('text');press('#toolEnabled',True);fill('#promptText','第一行\n第二行\n第三行\n第四行\n第五行\n第六行\n第七行');click('#promptRun');tick(1200);check('prompt scrolls',page.locator('#promptPreview').evaluate('e=>e.scrollTop')>0);shot('13-teleprompter');click('#promptPause');y=page.locator('#promptPreview').evaluate('e=>e.scrollTop');tick(600);check('prompt pause',page.locator('#promptPreview').evaluate('e=>e.scrollTop')==y);save_tool('text');tool('text');check('prompt reopens stopped',page.locator('#promptRun').is_enabled());close();dialog_closed()
         open_tool('keys');click('[data-key="⌘ + S"]');sel('#keyStyle','浅色');check('example key preview',txt('#keyCap')=='⌘ + S');shot('14-keys');save_tool('keys')
         open_tool('timer');shot('15b-scheduler-empty');click('#newTask');fill('#taskName','晨间演示');fill('#taskWhen','2099-01-01T09:00');fill('#taskDuration',15);sel('#taskRepeat','每天');shot('15c-scheduler-edit');apply();check('scheduler draft row',count('[data-edit]')==1);click('#newTask');fill('#taskWhen','2099-01-01T09:05');apply();check('scheduler rejects conflict','冲突' in txt('#toolError'));shot('15d-scheduler-conflict');page.keyboard.press('Escape');check('scheduler cancel edit',count('[data-edit]')==1);shot('15-scheduler');apply();dialog_closed();tool('timer');check('scheduler persisted',count('[data-edit]')==1);click('[data-toggle="0"]');check('scheduler disable draft','已停用' in txt('[data-toggle="0"]'));close();dialog_closed();tool('timer');check('scheduler outer cancel','已启用' in txt('[data-toggle="0"]'));close();dialog_closed()
-        click('#settings');sel('#prefFps','60');sel('#prefFormat','MOV');sel('#prefCountdown','3');shot('16-settings');apply();dialog_closed();check('settings synchronization',value('#fps')=='60');click('#settings');check('settings persist format',value('#prefFormat')=='MOV');close();dialog_closed()
+        click('#settings');sel('#prefFps','60');sel('#prefCountdown','3');shot('16-settings');click('#prefs-tab-storage');sel('#prefFormat','MOV');check('save folder uses the full row',page.locator('#prefFolder').evaluate('e=>e.getBoundingClientRect().width>=e.parentElement.clientWidth-1'));shot('16b-storage');apply();dialog_closed();check('settings synchronization',value('#fps')=='60');click('#settings');click('#prefs-tab-storage');check('settings persist format',value('#prefFormat')=='MOV');close();dialog_closed()
         click('#library');check('example library has three separately marked samples', count('.library-row')==3 and '示例视频' in txt('#libraryContext') and count('[data-delete]')==0);shot('17a-library-examples')
         page.set_viewport_size({'width':320,'height':550});check('sample list fits narrow',page.locator('#dialog').evaluate('e=>e.scrollWidth<=e.clientWidth+1'));shot('29-library-narrow');page.set_viewport_size({'width':1000,'height':760})
         click('[data-preview="-2"]');check('sample can open preview',vis('#videoPreview'));page.keyboard.press('Escape');check('sample preview back keeps samples',count('.library-row')==3)
@@ -176,17 +187,43 @@ with sync_playwright() as p:
         click('#dismiss');click('#settings');sel('#prefCountdown','0');apply();dialog_closed()
         click('#start');check('immediate start focuses Stop',txt('#liveState')=='录制中' and focus_id()=='stop');click('#stop');tick(850)
         click('#dismiss');page.set_viewport_size({'width':480,'height':380});click('#settings')
-        for control in ('prefFps','prefQuality','prefResolution','prefFormat','prefFolder','pointer','prefCountdown','prefHotkey'):
-            page.keyboard.press('Tab')
-            check('settings focus unobscured '+control,focus_id()==control and page.evaluate('''() => {
-                const field = document.activeElement.getBoundingClientRect();
-                const body = document.querySelector('#dialogBody').getBoundingClientRect();
-                const actions = document.querySelector('#dialogActions').getBoundingClientRect();
-                return field.top >= body.top && field.bottom <= body.bottom && field.bottom < actions.top;
-            }'''))
-            if control=='prefFolder':
-                shot('23-settings-keyboard-480')
+        for kind,controls in [('recording',('prefFps','prefQuality','prefResolution','pointer','prefCountdown')),('storage',('prefFormat','prefFolder')),('shortcuts',('prefHotkey',))]:
+            click('#prefs-tab-'+kind)
+            for control in controls:
+                page.keyboard.press('Tab')
+                check('settings focus unobscured '+control,focus_id()==control and page.evaluate("""() => {
+                    const field = document.activeElement.getBoundingClientRect();
+                    const body = document.querySelector('#dialogBody').getBoundingClientRect();
+                    const actions = document.querySelector('#dialogActions').getBoundingClientRect();
+                    return field.top >= body.top && field.bottom <= body.bottom && field.bottom < actions.top;
+                }"""))
+                if control=='prefFolder':
+                    shot('23-settings-keyboard-480')
         page.keyboard.press('Escape');dialog_closed();check('settings returns keyboard focus',focus_id()=='settings')
+        page.set_viewport_size({'width':320,'height':550})
+        click('#settings');click('#prefs-tab-recording');page.keyboard.press('ArrowRight')
+        check('keyboard switches settings tabs',focus_id()=='prefs-tab-storage' and vis('#prefs-panel-storage') and not vis('#prefs-panel-recording'))
+        fill('#prefFolder','');click('#prefs-tab-shortcuts');apply()
+        check('invalid folder sends focus to storage',focus_id()=='prefFolder' and txt('#settingsError')=='请输入保存目录。');fill('#prefFolder','影片 / OpenDesk')
+        click('#prefs-tab-shortcuts');check('shortcut editor fits 320px',page.locator('#dialog').evaluate('e=>e.scrollWidth<=e.clientWidth+1'));shot('16c-shortcuts-narrow')
+        click('#prefHotkey');page.keyboard.press('Control+Shift+r')
+        check('browser reload binding rejected','浏览器组合' in txt('#shortcutMessage') and vis('#dialog'));shot('16d-shortcut-conflict')
+        page.keyboard.press('Control+Alt+p');check('duplicate binding rejected','暂停 / 继续' in txt('#shortcutMessage'))
+        page.keyboard.press('Escape');check('first Escape only cancels capture',vis('#dialog') and txt('#prefHotkey')=='Ctrl+Alt+R')
+        click('#prefHotkey');page.keyboard.press('Control+Alt+k');check('capture records staged chord',txt('#prefHotkey')=='Ctrl+Alt+K')
+        close();dialog_closed()
+        click('#settings');click('#prefs-tab-shortcuts');check('Cancel discards shortcut draft',txt('#prefHotkey')=='Ctrl+Alt+R')
+        click('#prefHotkey');page.keyboard.press('Control+Alt+k');apply();dialog_closed()
+        check('applied shortcut updates tooltip semantics',page.locator('#start').get_attribute('aria-keyshortcuts')=='Control+Alt+K')
+        page.keyboard.press('Control+Alt+k');check('custom shortcut starts',txt('#liveState')=='录制中')
+        page.keyboard.press('Control+Alt+p');check('shortcut pauses',txt('#liveState')=='已暂停');page.keyboard.press('Control+Alt+p');check('same shortcut resumes',txt('#liveState')=='录制中')
+        page.keyboard.press('Control+Alt+i');check('shortcut opens screenshot in recording',vis('#shotPreview'));close();dialog_closed()
+        page.keyboard.press('Control+Alt+k');check('same shortcut stops',txt('#liveState')=='保存中…');tick(850);click('#dismiss')
+        click('#settings');click('#prefs-tab-shortcuts');click('[data-clear-shortcut="record"]');apply();dialog_closed()
+        page.keyboard.press('Control+Alt+k');check('clear stops binding',not vis('#live') and page.locator('#start').get_attribute('aria-keyshortcuts') is None)
+        click('#settings');click('#prefs-tab-shortcuts');click('#resetShortcuts');apply();dialog_closed()
+        check('reset restores defaults',page.locator('#start').get_attribute('aria-keyshortcuts')=='Control+Alt+R')
+        click('#library');fill('#videoSearch','测试');page.keyboard.press('Control+Alt+r');check('active modal prevents recorder shortcut',not vis('#live') and vis('#videoSearch'));close();dialog_closed()
         check('keyboard regressions have no JS errors',not errors)
         all_passed=True
     finally:

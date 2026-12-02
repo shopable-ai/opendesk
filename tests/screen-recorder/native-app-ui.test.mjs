@@ -20,12 +20,12 @@ const receipt = {output: outputRoot + '/recording-session.mp4', durationMs: 65_0
 
 async function launch({permission = true, displays = [primary], confirm = () => false,
   regionAvailable = true, selectRegion = () => selectedRegion, selectWindow = () => selectedWindow,
-  openPath, platform = 'darwin', keepControlsVisible = false, prompt = () => null} = {}) {
+  openPath, platform = 'darwin', keepControlsVisible = false, prompt = () => null, storedProfile, loadProfileError, saveProfile = () => {}} = {}) {
   const buttons = new Map();
   const labels = new Map();
   const actions = new Map();
   const intervals = new Map();
-  const calls = {start: [], stop: 0, shutdown: 0, quit: 0, engine: [], regionSelections: 0, permissionChecks: 0, settings: [], confirm: [], prompt: [], open: [], log: []};
+  const calls = {start: [], stop: 0, shutdown: 0, quit: 0, engine: [], regionSelections: 0, permissionChecks: 0, settings: [], confirm: [], prompt: [], profileSave: [], open: [], log: []};
   const state = {phase: 'idle', busy: false, blocked: false, elapsedMs: 0};
   const fixture = {displays, permission, state, calls};
   const startPending = Promise.withResolvers();
@@ -122,6 +122,14 @@ async function launch({permission = true, displays = [primary], confirm = () => 
       async quit() { calls.quit++; },
     },
   }, {
+    createRecordingProfileStore() {
+      const defaults = () => ({version: 1, showCursor: true, autoStopSeconds: 0});
+      return {
+        available: platform === 'darwin', defaults,
+        async load() { if (loadProfileError) throw loadProfileError; return storedProfile || defaults(); },
+        async save(value) { calls.profileSave.push(value); await saveProfile(value); }
+      };
+    },
     createNativeRecorder: (_visible, options) => { onAutoStop = options.onAutoStop; return recorder; },
     async openLocalRecordingPath(path) { calls.open.push(path); await openPath?.(path); },
   }, {
@@ -586,4 +594,56 @@ test('native auto-stop setting can be disabled and completion publishes once wit
   ui.onAutoStop({result: receipt, error: null});
   await flushActions();
   assert.equal(ui.calls.log.filter(v => v.startsWith('SCREEN_RECORDER_RESULT=')).length, 1);
+});
+
+test('restores persisted cursor and timer, then starts with the resulting settings', async () => {
+  const ui = await launch({storedProfile:{version:1,showCursor:false,autoStopSeconds:30}});
+  assert.equal(ui.button('cursor').icon.text, '无指针');
+  assert.equal(ui.button('autoStop').label, '自动停止：30 秒');
+  await ui.click('cursor');
+  assert.deepEqual(ui.calls.profileSave, [{version:1,showCursor:true,autoStopSeconds:30}]);
+  await beginRecording(ui);
+  assert.equal(ui.calls.start[0].showCursor, true);
+  assert.equal(ui.calls.start[0].autoStopSeconds, 30);
+});
+
+test('failed profile writes keep the prior settings; malformed file falls back to defaults', async () => {
+  const ui = await launch({
+    loadProfileError: new Error('BAD_JSON'),
+    saveProfile: () => { throw new Error('DISK_UNAVAILABLE'); },
+    prompt: () => '30',
+  });
+  assert.equal(ui.label('status').text, '无法读取录屏设置，已使用默认值');
+  await ui.click('cursor');
+  assert.equal(ui.button('cursor').icon.text, '指针');
+  await ui.click('autoStop');
+  assert.equal(ui.button('autoStop').label, '自动停止：关闭');
+  await beginRecording(ui);
+  assert.equal(ui.calls.start[0].showCursor, true);
+  assert.equal(ui.calls.start[0].autoStopSeconds, undefined);
+});
+
+test('shortcut help describes actual focused capabilities and cannot launch capture', async () => {
+  for (const platform of ['darwin', 'win32']) {
+    const ui = await launch({platform});
+    await ui.click('shortcuts');
+    const dialog = ui.calls.confirm.at(-1);
+    assert.equal(dialog.title, '快捷键帮助');
+    assert.ok(dialog.message.includes(platform === 'darwin' ? 'Tab / Shift+Tab' : '没有录屏工具栏键盘导航'));
+    assert.match(dialog.message, /没有全局或可自定义快捷键/);
+    assert.equal(ui.calls.start.length, 0);
+  }
+});
+
+test('quit waits for an in-flight preference write without beginning a recording', async () => {
+  const saved = Promise.withResolvers();
+  const ui = await launch({saveProfile: () => saved.promise});
+  const action = ui.click('cursor');
+  await flushActions();
+  const quit = ui.closeFromOS();
+  assert.equal(ui.calls.quit, 0);
+  saved.resolve();
+  await Promise.all([action, quit]);
+  assert.equal(ui.calls.quit, 1);
+  assert.equal(ui.calls.start.length, 0);
 });
