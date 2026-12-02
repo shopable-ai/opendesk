@@ -192,6 +192,13 @@ func (d *ProcessDriver) Create(ctx context.Context, sessionID string, spec Windo
 	if platform != "darwin" && platform != "windows" && d.opts.Command == nil {
 		return nil, &Error{Code: CodeUnsupportedPlatform, Operation: "createWindow", WindowID: spec.ID, Capability: "ui", Message: "custom UI v1 is not available on " + platform}
 	}
+	if platform != "darwin" && spec.Toolbar != nil {
+		for _, item := range spec.Toolbar.Items {
+			if item.Control != nil && item.Control.HasMacSelectOptions() {
+				return nil, &Error{Code: CodeUnsupportedCapability, Operation: "createWindow", WindowID: spec.ID, TargetID: item.ID, Capability: item.Type, Message: "option separatorBefore and disabled require macOS"}
+			}
+		}
+	}
 	if err := d.ensureStarted(ctx); err != nil {
 		if spec.Toolbar != nil {
 			err = withoutCreateRegistration(err)
@@ -1119,6 +1126,9 @@ func (w *processWindow) ToolbarControlState(ctx context.Context, id string) (too
 
 func (w *processWindow) ApplyToolbarControl(ctx context.Context, control toolbar.ControlSpec) (toolbar.ControlResult, error) {
 	var state toolbar.ControlResult
+	if w.driver.platform() != "darwin" && control.HasMacSelectOptions() {
+		return state, &Error{Code: CodeUnsupportedCapability, Operation: "applyToolbarControl", WindowID: w.id, TargetID: control.ID, Capability: control.Kind, Message: "option separatorBefore and disabled require macOS"}
+	}
 	err := w.driver.call(ctx, w.sessionID, w.id, "applyToolbarControl", toolbar.ControlUpdate{Control: control}, &state)
 	return state, err
 }

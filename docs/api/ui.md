@@ -1419,12 +1419,21 @@ toolbar.addInput('query', '搜索', {maxLength:64, width:200}, e => console.log(
 **签名**
 
 ```ts
-addSelect(id, label, {options, value?, disabled?, width?}, callback?): void
+addSelect(id: string, label: string, options: ClawdeskFloatingSelectOptions, callback?: ClawdeskFloatingChoiceCallback): void
 ```
 
 **参数**
 
-`options` 为 2–12 个唯一 `{value,label}`；value 默认首项。
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `options.options` | `ClawdeskFloatingSelectOption[]` | 是 | — | 2–12 个选项，按声明顺序显示，`value` 唯一。 |
+| `options.options[].value` | `string` | 是 | — | 选中的值，也是回调和状态读取使用的值。 |
+| `options.options[].label` | `string` | 是 | — | 菜单项显示文字。 |
+| `options.options[].separatorBefore` | `boolean` | 否 | `false` | macOS 专用。在该项之前插入不可选的分隔线。 |
+| `options.options[].disabled` | `boolean` | 否 | `false` | macOS 专用。该选项仍可见，用户无法选择。 |
+| `options.value` | `string` | 否 | 首个可用选项的值 | 初始值必须对应可用选项。 |
+| `options.disabled` | `boolean` | 否 | `false` | 禁用整个 Select。 |
+| `options.width` | `number` | 否 | `160` | 控件宽度，范围 80–360。 |
 
 **返回值**
 
@@ -1432,7 +1441,9 @@ addSelect(id, label, {options, value?, disabled?, width?}, callback?): void
 
 **行为与错误**
 
-Options 与 width 声明后不可变，运行时只更新 value/disabled。
+选项和宽度在声明后固定。`updateControl()` 可更新整个控件的 `value` 和 `disabled`。初始值或更新值指向禁用选项，或者没有可用选项时，抛出 `INVALID_SPEC`。分隔线不计入选项数，不返回值，也不触发回调。`getControlState()` 的 `options` 保留选项顺序和取值为 `true` 的选项标记。
+
+在 Windows 等非 macOS 平台，有效的 Select 声明为选项启用 `separatorBefore` 或 `disabled` 时同步抛出 `UNSUPPORTED_CAPABILITY`。在 `addSegmentedControl()` 启用任一字段时抛出 `INVALID_SPEC`。
 
 **示例**
 

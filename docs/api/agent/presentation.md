@@ -29,7 +29,7 @@ docType: index
 | `FloatingWindow.addLabel(id: string, text: string, options?: ClawdeskFloatingLabelOptions): void;` | 显示前增加固定宽度 native status text。 宽度默认 120、范围 48–240；固定 40pt 高。 `undefined`。 显示后可更新文字/对齐/…（摘要） | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [FloatingWindow.addLabel](../ui.md#floatingwindowaddlabelid-text-options)；`read ui FloatingWindow.addLabel` |
 | `FloatingWindow.addProgress(id: string, label: string, options?: ClawdeskFloatingProgressOptions): void;` | 增加 determinate 或 indeterminate Progress。 默认 `min:0,max:1,value:min`；width 默认 160。 `un…（摘要） | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [FloatingWindow.addProgress](../ui.md#floatingwindowaddprogressid-label-options)；`read ui FloatingWindow.addProgress` |
 | `FloatingWindow.addSegmentedControl(id: string, label: string, options: ClawdeskFloatingChoiceOptions, callback?: ClawdeskFloatingChoiceCallback): void;` | 增加 first-class 互斥选择组。 与 Select 相同的 2–12 个唯一 options。 `undefined`。 native Accessibilit…（摘要） | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [FloatingWindow.addSegmentedControl](../ui.md#floatingwindowaddsegmentedcontrolid-label-options-callback)；`read ui FloatingWindow.addSegmentedControl` |
-| `FloatingWindow.addSelect(id: string, label: string, options: ClawdeskFloatingChoiceOptions, callback?: ClawdeskFloatingChoiceCallback): void;` | 增加固定 options 单选 Select。 `options` 为 2–12 个唯一 `{value,label}`；value 默认首项。 `undefined`。…（摘要） | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [FloatingWindow.addSelect](../ui.md#floatingwindowaddselectid-label-options-callback)；`read ui FloatingWindow.addSelect` |
+| `FloatingWindow.addSelect(id: string, label: string, options: ClawdeskFloatingSelectOptions, callback?: ClawdeskFloatingChoiceCallback): void;` | 增加固定 options 单选 Select。 `undefined`。 选项和宽度在声明后固定。`updateControl()` 可更新整个控件的 `value` 和…（摘要） | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [FloatingWindow.addSelect](../ui.md#floatingwindowaddselectid-label-options-callback)；`read ui FloatingWindow.addSelect` |
 | `FloatingWindow.addSeparator(id: string): void;` | 显示前在相邻内容组之间增加 native divider。 唯一 item id。 `undefined`。 不能位于首尾、不能连续；没有 callback、focus …（摘要） | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [FloatingWindow.addSeparator](../ui.md#floatingwindowaddseparatorid)；`read ui FloatingWindow.addSeparator` |
 | `FloatingWindow.addSlider(id: string, label: string, options?: ClawdeskFloatingSliderOptions, callback?: ClawdeskFloatingSliderCallback): void;` | 增加按 step 吸附的有界数值 Slider。 默认 `min:0,max:100,step:1,value:min,width:180,disabled:false`…（摘要） | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [FloatingWindow.addSlider](../ui.md#floatingwindowaddsliderid-label-options-callback)；`read ui FloatingWindow.addSlider` |
 | `FloatingWindow.addSpacer(id: string): void;` | 显示前增加固定标准 group gap，不是 flexible space。 唯一 item id。 `undefined`。 与 Separator 一样只能位于两个 …（摘要） | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [FloatingWindow.addSpacer](../ui.md#floatingwindowaddspacerid)；`read ui FloatingWindow.addSpacer` |
@@ -134,11 +134,11 @@ docType: index
 维护命令：`node scripts/api-docs.js generate`；校验：`node scripts/api-docs.js check`。不能手工改本表；修改 canonical 正文/类型后重生成。下面是内容版本，不把旧行号当成当前定位。
 
 
-- `docs/api/ui.md` SHA-256 `dc3902541ded3c27298a448936b5a2f78a50e1f92c270826ab1079ab3cd6035e`
+- `docs/api/ui.md` SHA-256 `89496b447434caf63ea98fa32a5934b0d7f5f75ee91a16fbc50688860d5a7f53`
 
 - `types/CustomUI.d.ts` SHA-256 `835dead50a1b77a59ada1bb775fcac9fc4af2f863ce0180b523163389c23ae5a`
 
-- `types/FloatingWindow.d.ts` SHA-256 `a0e7f1ef1d4da25219793e8ebbbc0a48d961985dbd40d621b5afb90f8155d708`
+- `types/FloatingWindow.d.ts` SHA-256 `32da29325abe201d7c6c912634e428708d6c17355005a25e32622079aafce7a1`
 
 - `docs/api/dialog.md` SHA-256 `036636cf39c5cbf9cda0bebc86a4aab54acbd0a4ad78b3e7352fe1ed7e410283`
 
@@ -148,6 +148,6 @@ docType: index
 
 - `types/global.d.ts` SHA-256 `1cf9e19b27cd13fb50d7147713d1a2a67c2176a0be2de6791a2e325b5519da8c`
 
-- `docs/api/automation-app.md` SHA-256 `a222ce64c8200b69241699234c8e6852db414d06107fc64ce493fba59dc758f1`
+- `docs/api/automation-app.md` SHA-256 `6f900860d419b28f0a2d4e5e2b5be0ad1e60132cc29fc3879ff1d938ae8a69d2`
 
 - `types/automation-app.d.ts` SHA-256 `3c94cb2b192b5d0e06d028e047ccc5999672799a1c3397ae64744d104e547d80`

@@ -16,6 +16,31 @@ import (
 	"time"
 )
 
+func TestProcessDriverRejectsMacSelectOptionsOnWindows(t *testing.T) {
+	driver := NewProcessDriver(ProcessDriverOptions{Platform: "windows"})
+	control := toolbar.ControlSpec{
+		ID: "mode", Kind: toolbar.ItemSelect, Label: "Mode", Width: 160, Revision: 1, Selected: "system",
+		Options: []toolbar.OptionSpec{{Value: "system", Label: "System"}, {Value: "mic", Label: "Mic"}},
+	}
+	for _, option := range []toolbar.OptionSpec{
+		{Value: "mic", Label: "Mic", SeparatorBefore: true},
+		{Value: "mic", Label: "Mic", Disabled: true},
+	} {
+		control.Options[1] = option
+		spec := testWindowSpec("panel")
+		spec.Toolbar = &toolbar.ToolbarSpec{Items: []toolbar.ToolbarItemSpec{toolbar.ControlItem(control)}}
+		window, err := driver.Create(context.Background(), "test", spec, nil)
+		var uiErr *Error
+		if window != nil || !errors.As(err, &uiErr) || uiErr.Code != CodeUnsupportedCapability || uiErr.TargetID != control.ID {
+			t.Fatalf("create accepted macOS select option on Windows: window=%v err=%v", window, err)
+		}
+		existing := &processWindow{driver: driver, id: spec.ID}
+		if _, err := existing.ApplyToolbarControl(context.Background(), control); !errors.As(err, &uiErr) || uiErr.Code != CodeUnsupportedCapability {
+			t.Fatalf("update accepted macOS select option on Windows: %v", err)
+		}
+	}
+}
+
 func TestUIHostCandidatesContainOnlyCanonicalOpenDeskHost(t *testing.T) {
 	platform := "darwin"
 	executable := filepath.Join(string(filepath.Separator), "Applications", "OpenDesk.app", "Contents", "MacOS", "opendesk")

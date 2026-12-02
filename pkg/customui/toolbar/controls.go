@@ -28,8 +28,10 @@ const (
 
 // OptionSpec is a bounded choice exposed by Select or SegmentedControl.
 type OptionSpec struct {
-	Value string `json:"value"`
-	Label string `json:"label"`
+	Value           string `json:"value"`
+	Label           string `json:"label"`
+	SeparatorBefore bool   `json:"separatorBefore,omitempty"`
+	Disabled        bool   `json:"disabled,omitempty"`
 }
 
 // ControlSpec is a discriminated native toolbar control. Kind determines the
@@ -85,6 +87,15 @@ func IsInteractiveControlType(value string) bool {
 func IsChoiceControlType(value string) bool { return value == ItemSelect || value == ItemSegmented }
 
 func IsToggleControlType(value string) bool { return value == ItemSwitch || value == ItemCheckbox }
+
+func (control ControlSpec) HasMacSelectOptions() bool {
+	for _, option := range control.Options {
+		if option.SeparatorBefore || option.Disabled {
+			return true
+		}
+	}
+	return false
+}
 
 // SameControlDeclaration verifies the fields that determine native identity,
 // geometry, and bounded resources. Runtime updates may change only the
@@ -155,6 +166,9 @@ func ValidateControlSpec(control ControlSpec) error {
 			return fmt.Errorf("input contains fields for another control kind")
 		}
 	case ItemSelect, ItemSegmented:
+		if control.Kind == ItemSegmented && control.HasMacSelectOptions() {
+			return fmt.Errorf("option separatorBefore and disabled are only supported by macOS Select")
+		}
 		if err := validateOptions(control.Options, control.Selected); err != nil {
 			return err
 		}
@@ -193,6 +207,9 @@ func validateOptions(options []OptionSpec, selected string) error {
 			return fmt.Errorf("choice option values must be unique")
 		}
 		seen[option.Value] = struct{}{}
+		if option.Value == selected && option.Disabled {
+			return fmt.Errorf("choice value must refer to an enabled option")
+		}
 		selectedFound = selectedFound || option.Value == selected
 	}
 	if !selectedFound {

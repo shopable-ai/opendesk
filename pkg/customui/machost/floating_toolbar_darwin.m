@@ -893,12 +893,21 @@ static const CGFloat CDToolbarLabelVerticalInset = 4.0;
 	} else if ([self.kind isEqualToString:@"select"]) {
 		NSPopUpButton *select = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 6, width, 28) pullsDown:NO];
 		select.accessibilityRole = NSAccessibilityPopUpButtonRole;
-		NSMutableArray *values = [NSMutableArray array];
+		select.autoenablesItems = NO;
 		for (NSDictionary *option in spec[@"options"] ?: @[]) {
-			[select addItemWithTitle:option[@"label"] ?: @""];
-			[values addObject:option[@"value"] ?: @""];
+			if ([option[@"separatorBefore"] boolValue]) [select.menu addItem:NSMenuItem.separatorItem];
+			// Let AppKit wire the pop-up item's action. Use the unique value during
+			// insertion so distinct choices can have the same visible title.
+			NSString *value = option[@"value"];
+			[select addItemWithTitle:value];
+			NSMenuItem *item = select.lastItem;
+			item.representedObject = value;
+			item.enabled = ![option[@"disabled"] boolValue];
 		}
-		self.optionValues = values.copy;
+		for (NSDictionary *option in spec[@"options"]) {
+			NSInteger index = [select indexOfItemWithRepresentedObject:option[@"value"]];
+			[select itemAtIndex:index].title = option[@"label"];
+		}
 		control = (NSView *)select;
 	} else if ([self.kind isEqualToString:@"slider"]) {
 		NSSlider *slider = [[NSSlider alloc] initWithFrame:NSMakeRect(0, 7, width, 26)];
@@ -962,8 +971,9 @@ static const CGFloat CDToolbarLabelVerticalInset = 4.0;
 		input.placeholderString = spec[@"placeholder"] ?: @"";
 		self.maxLength = [spec[@"maxLength"] unsignedIntegerValue];
 	} else if ([self.kind isEqualToString:@"select"]) {
-		NSUInteger index = [self.optionValues indexOfObject:spec[@"selected"] ?: @""];
-		if (index != NSNotFound) [(NSPopUpButton *)self.nativeControl selectItemAtIndex:index];
+		NSPopUpButton *select = (NSPopUpButton *)self.nativeControl;
+		NSInteger index = [select indexOfItemWithRepresentedObject:spec[@"selected"]];
+		if (index >= 0 && [select itemAtIndex:index].enabled) [select selectItemAtIndex:index];
 	} else if ([self.kind isEqualToString:@"slider"]) {
 		NSSlider *slider = (NSSlider *)self.nativeControl;
 		slider.minValue = [spec[@"min"] doubleValue];
@@ -989,8 +999,8 @@ static const CGFloat CDToolbarLabelVerticalInset = 4.0;
 	if ([self.kind isEqualToString:@"checkbox"]) return [NSNumber numberWithBool:((NSButton *)self.nativeControl).state == NSControlStateValueOn];
 	if ([self.kind isEqualToString:@"input"]) return ((NSTextField *)self.nativeControl).stringValue ?: @"";
 	if ([self.kind isEqualToString:@"select"]) {
-		NSInteger index = ((NSPopUpButton *)self.nativeControl).indexOfSelectedItem;
-		return index >= 0 && index < (NSInteger)self.optionValues.count ? self.optionValues[(NSUInteger)index] : @"";
+		NSMenuItem *item = ((NSPopUpButton *)self.nativeControl).selectedItem;
+		return item.representedObject ?: @"";
 	}
 	if ([self.kind isEqualToString:@"segmentedControl"]) {
 		NSInteger index = ((NSSegmentedControl *)self.nativeControl).selectedSegment;
@@ -1184,19 +1194,23 @@ static BOOL CDToolbarValidControl(NSDictionary *item, uint64_t toolbarRevision) 
 		if (checked || text.length || placeholder.length || maxLength != 0 || minimum != 0 || maximum != 0 || step != 0 || value != 0 || indeterminate ||
 			!options || options.count < 2 || options.count > CDToolbarMaxOptions || !selected.length) return NO;
 		NSMutableSet *values = [NSMutableSet setWithCapacity:options.count];
+		BOOL isSelect = [kind isEqualToString:@"select"];
+		NSSet *optionKeys = [NSSet setWithArray:@[@"value", @"label", @"separatorBefore", @"disabled"]];
 		BOOL found = NO;
 		for (id candidate in options) {
 			if (![candidate isKindOfClass:NSDictionary.class]) return NO;
 			NSDictionary *option = candidate;
-			NSSet *optionKeys = [NSSet setWithArray:@[@"value", @"label"]];
 			for (id key in option.allKeys) if (![key isKindOfClass:NSString.class] || ![optionKeys containsObject:key]) return NO;
+			id separatorBefore = option[@"separatorBefore"], optionDisabled = option[@"disabled"];
+			if ((separatorBefore && !CDToolbarBoolean(separatorBefore)) || (optionDisabled && !CDToolbarBoolean(optionDisabled)) ||
+				(!isSelect && ([separatorBefore boolValue] || [optionDisabled boolValue]))) return NO;
 			NSString *value = [option[@"value"] isKindOfClass:NSString.class] ? option[@"value"] : @"";
 			NSString *optionLabel = [option[@"label"] isKindOfClass:NSString.class] ? option[@"label"] : @"";
 			if (![[value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] length] ||
 				![[optionLabel stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] length] || CDToolbarUnicodeScalarCount(value) > 40 ||
 				CDToolbarUnicodeScalarCount(optionLabel) > 40 || [values containsObject:value]) return NO;
 			[values addObject:value];
-			found = found || [value isEqualToString:selected];
+			found = found || (![optionDisabled boolValue] && [value isEqualToString:selected]);
 		}
 		return found;
 	}
@@ -1664,6 +1678,10 @@ static NSDictionary *CDToolbarLayoutForSpec(NSDictionary *spec, NSString **messa
 	CDToolbarControlView *control = self.controlsByID[sender.identifier];
 	if (!control || !control.targetID.length || [control.kind isEqualToString:@"input"] || [control.kind isEqualToString:@"progress"]) return;
 	id value = [control renderedValue];
+	if ([control.kind isEqualToString:@"select"]) {
+		NSMenuItem *item = ((NSPopUpButton *)sender).selectedItem;
+		if (!sender.enabled || !item.enabled || !item.representedObject) return;
+	}
 	NSNumber *checked = nil;
 	if ([control.kind isEqualToString:@"switch"] || [control.kind isEqualToString:@"checkbox"]) checked = value;
 	if ([control.kind isEqualToString:@"slider"]) {

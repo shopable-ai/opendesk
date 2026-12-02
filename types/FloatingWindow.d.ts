@@ -272,6 +272,19 @@ declare global {
     value?: string;
   }
 
+  interface ClawdeskFloatingSelectOption extends ClawdeskFloatingChoiceOption {
+    /** macOS only. Inserts a nonselectable divider before this option. Defaults to false. */
+    separatorBefore?: boolean;
+    /** macOS only. Keeps this option visible but unavailable for selection. Defaults to false. */
+    disabled?: boolean;
+  }
+
+  interface ClawdeskFloatingSelectOptions extends ClawdeskFloatingChoiceOptions {
+    options: ClawdeskFloatingSelectOption[];
+    /** Defaults to the first enabled option's value. */
+    value?: string;
+  }
+
   interface ClawdeskFloatingSliderOptions extends ClawdeskFloatingControlBaseOptions {
     min?: number;
     max?: number;
@@ -324,7 +337,7 @@ declare global {
   interface ClawdeskFloatingChoiceState extends ClawdeskFloatingControlStateBase {
     type: "select" | "segmentedControl";
     value: string;
-    options: ClawdeskFloatingChoiceOption[];
+    options: ClawdeskFloatingSelectOption[];
     renderedValue: string;
     accessibilityValue: string;
   }
@@ -435,7 +448,7 @@ declare global {
     addCheckbox(id: string, label: string, options?: ClawdeskFloatingToggleOptions, callback?: ClawdeskFloatingToggleCallback): void;
     /** Adds bounded single-line native text input. show() stays nonactivating; a direct user gesture into this field activates keyboard focus. */
     addInput(id: string, label: string, options?: ClawdeskFloatingInputOptions, callback?: ClawdeskFloatingInputCallback): void;
-    addSelect(id: string, label: string, options: ClawdeskFloatingChoiceOptions, callback?: ClawdeskFloatingChoiceCallback): void;
+    addSelect(id: string, label: string, options: ClawdeskFloatingSelectOptions, callback?: ClawdeskFloatingChoiceCallback): void;
     addSlider(id: string, label: string, options?: ClawdeskFloatingSliderOptions, callback?: ClawdeskFloatingSliderCallback): void;
     /** Adds one first-class mutually exclusive choice group; use Separator/Spacer for visual button grouping. */
     addSegmentedControl(id: string, label: string, options: ClawdeskFloatingChoiceOptions, callback?: ClawdeskFloatingChoiceCallback): void;

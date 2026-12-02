@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"opendesk/pkg/customui"
 	"opendesk/pkg/customui/toolbar"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 
@@ -96,11 +97,15 @@ func (f *floatingWindow) addFloatingChoice(call goja.FunctionCall, kind, operati
 	var options floatingChoiceOptionsDeclaration
 	f.exportControlOptions(call.Argument(2), &options, operation, kind)
 	selected := ""
-	if len(options.Options) > 0 {
-		selected = options.Options[0].Value
-	}
 	if options.Value != nil {
 		selected = *options.Value
+	} else {
+		for _, option := range options.Options {
+			if !option.Disabled {
+				selected = option.Value
+				break
+			}
+		}
 	}
 	width := float64(toolbar.DefaultSelectWidth)
 	if kind == toolbar.ItemSegmented {
@@ -196,6 +201,9 @@ func (f *floatingWindow) addFloatingControl(call goja.FunctionCall, control tool
 	control.Revision = f.revision + 1
 	if err := toolbar.ValidateControlSpec(control); err != nil {
 		panic(customUIJSError(f.ui.runtime, f.invalidControlSpec(operation, control.ID, control.Kind, err.Error(), err)))
+	}
+	if runtime.GOOS != "darwin" && control.HasMacSelectOptions() {
+		panic(customUIJSError(f.ui.runtime, &customui.Error{Code: customui.CodeUnsupportedCapability, Operation: operation, WindowID: f.windowID, TargetID: control.ID, Capability: control.Kind, Message: "option separatorBefore and disabled require macOS"}))
 	}
 	var callback goja.Callable
 	if acceptsCallback && callbackIndex >= 0 {
