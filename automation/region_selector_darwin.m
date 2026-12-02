@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <Carbon/Carbon.h>
 #include <math.h>
 #include <stdint.h>
 
@@ -36,8 +37,19 @@ typedef NS_ENUM(NSInteger, ODSelectionAction) {
 
 @interface ODRegionSelectorView : NSView
 @property(nonatomic, weak) ODRegionSelectorController *selectorController;
+@property(nonatomic) CGDirectDisplayID displayID;
+@property(nonatomic) CGRect displayBounds;
+@property(nonatomic) CGFloat backingScale;
+@property(nonatomic, strong) NSStackView *actions;
+@property(nonatomic, strong) NSTextField *dimensions;
 @property(nonatomic, strong) NSButton *confirmButton;
+@property(nonatomic, copy) NSArray<NSView *> *handleViews;
 - (void)addSelectionControls;
+- (void)updateSelectionControls;
+@end
+
+@interface ODRegionHandleView : NSView
+@property(nonatomic) ODResizeEdge edges;
 @end
 
 @interface ODRegionSelectorController : NSObject
@@ -46,42 +58,41 @@ typedef NS_ENUM(NSInteger, ODSelectionAction) {
 @property(nonatomic) BOOL resizable;
 @property(nonatomic) CGFloat minWidth;
 @property(nonatomic) CGFloat minHeight;
-@property(nonatomic) BOOL hasSelection;
 @property(nonatomic) BOOL canceled;
 @property(nonatomic) BOOL finished;
 @property(nonatomic) CGRect selection;
-@property(nonatomic) CGRect displayBounds;
+@property(nonatomic, weak) ODRegionSelectorView *selectionView;
+@property(nonatomic, weak) ODRegionSelectorView *dragView;
 @property(nonatomic) CGPoint dragStart;
 @property(nonatomic) CGRect dragStartRect;
+@property(nonatomic, weak) ODRegionSelectorView *previousSelectionView;
+@property(nonatomic) BOOL dragChanged;
 @property(nonatomic) ODSelectionAction action;
 @property(nonatomic) ODResizeEdge resizeEdges;
 @property(nonatomic, strong) NSMutableArray<ODRegionSelectorWindow *> *windows;
-- (void)mouseDown:(NSEvent *)event;
-- (void)mouseDragged:(NSEvent *)event;
-- (void)mouseUp:(NSEvent *)event;
-- (BOOL)handleSelectionKey:(NSEvent *)event;
+- (void)beginDragAt:(CGPoint)point inView:(ODRegionSelectorView *)view;
+- (void)dragTo:(CGPoint)point inView:(ODRegionSelectorView *)view;
+- (void)endDragAt:(CGPoint)point inView:(ODRegionSelectorView *)view;
+- (void)abortDragInView:(ODRegionSelectorView *)view;
+- (BOOL)handleSelectionKey:(unsigned short)keyCode modifiers:(NSEventModifierFlags)modifiers
+              focusedEdges:(ODResizeEdge)edges;
 - (BOOL)canConfirmSelection;
 - (void)cancelSelection:(id)sender;
 - (void)confirmSelection:(id)sender;
-- (NSRect)localSelectionForView:(NSView *)view;
+- (NSRect)localSelectionForView:(ODRegionSelectorView *)view;
+- (NSString *)selectionDimensions;
 - (void)redraw;
 - (void)stopApplicationLoop;
 @end
 
-static CGFloat ODMainDisplayHeight(void) {
-    return CGDisplayBounds(CGMainDisplayID()).size.height;
-}
-
-static CGPoint ODCGPointForEvent(NSEvent *event) {
-    CGEventRef cgEvent = event.CGEvent;
-    if (cgEvent != NULL) return CGEventGetLocation(cgEvent);
-    NSPoint point = NSEvent.mouseLocation;
-    return CGPointMake(point.x, ODMainDisplayHeight() - point.y);
-}
-
-static NSPoint ODAppKitPointForCGPoint(CGPoint point) {
-    return NSMakePoint(point.x, ODMainDisplayHeight() - point.y);
-}
+static const ODResizeEdge ODHandleEdges[] = {
+    ODResizeTop | ODResizeLeft, ODResizeTop, ODResizeTop | ODResizeRight,
+    ODResizeRight, ODResizeBottom | ODResizeRight, ODResizeBottom,
+    ODResizeBottom | ODResizeLeft, ODResizeLeft,
+};
+static const CGFloat ODHandleRadius = 15;
+static const CGFloat ODEdgeTolerance = 10;
+static const CGFloat ODInputSurfaceAlpha = 0.01;
 
 static CGRect ODNormalizedRect(CGPoint a, CGPoint b) {
     CGFloat x = MIN(a.x, b.x);
@@ -97,44 +108,160 @@ static CGRect ODClampRectToBounds(CGRect rect, CGRect bounds) {
     return rect;
 }
 
-static CGRect ODDisplayBoundsForPoint(CGPoint point) {
-    uint32_t count = 0;
-    CGGetActiveDisplayList(0, NULL, &count);
-    CGDirectDisplayID *displays = calloc(count, sizeof(CGDirectDisplayID));
-    if (displays == NULL) return CGRectZero;
-    CGGetActiveDisplayList(count, displays, &count);
-    CGRect result = CGRectZero;
-    for (uint32_t i = 0; i < count; i++) {
-        CGRect bounds = CGDisplayBounds(displays[i]);
-        if (CGRectContainsPoint(bounds, point)) {
-            result = bounds;
-            break;
+static CGFloat ODClamp(CGFloat value, CGFloat min, CGFloat max) {
+    return MAX(min, MIN(value, max));
+}
+
+static CGRect ODIntegerBounds(CGRect bounds) {
+    CGFloat x = ceil(CGRectGetMinX(bounds)), y = ceil(CGRectGetMinY(bounds));
+    return CGRectMake(x, y, MAX(0, floor(CGRectGetMaxX(bounds)) - x),
+                      MAX(0, floor(CGRectGetMaxY(bounds)) - y));
+}
+
+static CGPoint ODHandlePoint(CGRect rect, ODResizeEdge edges) {
+    CGFloat x = CGRectGetMidX(rect);
+    CGFloat y = CGRectGetMidY(rect);
+    if (edges & ODResizeLeft) x = CGRectGetMinX(rect);
+    if (edges & ODResizeRight) x = CGRectGetMaxX(rect);
+    if (edges & ODResizeTop) y = CGRectGetMinY(rect);
+    if (edges & ODResizeBottom) y = CGRectGetMaxY(rect);
+    return CGPointMake(x, y);
+}
+
+static ODResizeEdge ODResizeEdgesAtPoint(CGRect rect, CGPoint point) {
+    // Keep a place to grab the frame when opposite handle hit areas overlap.
+    if ((CGRectGetWidth(rect) < 2 * ODHandleRadius || CGRectGetHeight(rect) < 2 * ODHandleRadius) &&
+        CGRectContainsPoint(CGRectInset(rect, ODEdgeTolerance, ODEdgeTolerance), point)) return ODResizeNone;
+    ODResizeEdge nearest = ODResizeNone;
+    CGFloat nearestDistance = INFINITY;
+    for (NSUInteger i = 0; i < sizeof(ODHandleEdges) / sizeof(*ODHandleEdges); i++) {
+        CGPoint handle = ODHandlePoint(rect, ODHandleEdges[i]);
+        CGFloat dx = fabs(point.x - handle.x);
+        CGFloat dy = fabs(point.y - handle.y);
+        CGFloat distance = dx * dx + dy * dy;
+        if (dx <= ODHandleRadius && dy <= ODHandleRadius && distance < nearestDistance) {
+            nearest = ODHandleEdges[i];
+            nearestDistance = distance;
         }
     }
-    free(displays);
-    return result;
+    if (nearest != ODResizeNone) return nearest;
+    CGRect hitBounds = CGRectInset(rect, -ODEdgeTolerance, -ODEdgeTolerance);
+    if (point.x < CGRectGetMinX(hitBounds) || point.x > CGRectGetMaxX(hitBounds) ||
+        point.y < CGRectGetMinY(hitBounds) || point.y > CGRectGetMaxY(hitBounds)) return ODResizeNone;
+    ODResizeEdge edges = ODResizeNone;
+    if (fabs(point.x - CGRectGetMinX(rect)) <= ODEdgeTolerance) edges |= ODResizeLeft;
+    if (fabs(point.x - CGRectGetMaxX(rect)) <= ODEdgeTolerance) edges |= ODResizeRight;
+    if (fabs(point.y - CGRectGetMinY(rect)) <= ODEdgeTolerance) edges |= ODResizeTop;
+    if (fabs(point.y - CGRectGetMaxY(rect)) <= ODEdgeTolerance) edges |= ODResizeBottom;
+    return edges;
+}
+
+static CGRect ODResizeRect(CGRect rect, CGRect bounds, ODResizeEdge edges, CGFloat dx, CGFloat dy,
+                           CGFloat minWidth, CGFloat minHeight) {
+    CGFloat left = CGRectGetMinX(rect), right = CGRectGetMaxX(rect);
+    CGFloat top = CGRectGetMinY(rect), bottom = CGRectGetMaxY(rect);
+    if (edges & ODResizeLeft) left = ODClamp(left + dx, CGRectGetMinX(bounds), right - minWidth);
+    if (edges & ODResizeRight) right = ODClamp(right + dx, left + minWidth, CGRectGetMaxX(bounds));
+    if (edges & ODResizeTop) top = ODClamp(top + dy, CGRectGetMinY(bounds), bottom - minHeight);
+    if (edges & ODResizeBottom) bottom = ODClamp(bottom + dy, top + minHeight, CGRectGetMaxY(bounds));
+    return CGRectMake(left, top, right - left, bottom - top);
+}
+
+static void ODDrawRegionMask(CGContextRef context, CGRect bounds, CGRect hole, BOOL dimOutside) {
+    // WindowServer routes input through transparent pixels of a borderless window.
+    CGContextSetGrayFillColor(context, 0, ODInputSurfaceAlpha);
+    CGContextFillRect(context, dimOutside ? hole : bounds);
+    if (!dimOutside) return;
+    CGContextSetGrayFillColor(context, 0, 0.67);
+    CGContextBeginPath(context);
+    CGContextAddRect(context, bounds);
+    if (!CGRectIsEmpty(hole)) CGContextAddRect(context, hole);
+    CGContextEOFillPath(context);
 }
 
 @implementation ODRegionSelectorWindow
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)canBecomeMainWindow { return YES; }
-- (BOOL)performKeyEquivalent:(NSEvent *)event {
-    if ([self.selectorController handleSelectionKey:event]) return YES;
-    return [super performKeyEquivalent:event];
+- (void)sendEvent:(NSEvent *)event {
+    if (event.type == NSEventTypeKeyDown) {
+        NSEventModifierFlags modifiers = event.modifierFlags;
+        if (event.keyCode == kVK_Tab &&
+            !(modifiers & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption))) {
+            if (modifiers & NSEventModifierFlagShift) [self selectPreviousKeyView:nil];
+            else [self selectNextKeyView:nil];
+            return;
+        }
+        NSResponder *focus = self.firstResponder;
+        ODResizeEdge edges = [focus isKindOfClass:ODRegionHandleView.class] ? ((ODRegionHandleView *)focus).edges : ODResizeNone;
+        if ([self.selectorController handleSelectionKey:event.keyCode modifiers:modifiers focusedEdges:edges]) return;
+    }
+    [super sendEvent:event];
 }
-- (void)keyDown:(NSEvent *)event {
-    if (![self.selectorController handleSelectionKey:event]) [super keyDown:event];
+- (void)resignKeyWindow {
+    [super resignKeyWindow];
+    [self.selectorController abortDragInView:(ODRegionSelectorView *)self.contentView];
 }
 @end
 
-@implementation ODRegionSelectorView
+@implementation ODRegionHandleView
 - (BOOL)acceptsFirstResponder { return YES; }
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+- (BOOL)becomeFirstResponder {
+    [self.superview setNeedsDisplay:YES];
+    return YES;
+}
+- (BOOL)resignFirstResponder {
+    [self.superview setNeedsDisplay:YES];
+    return YES;
+}
+@end
+
+static NSRect ODActionsFrame(NSRect bounds, NSSize size, NSRect selection) {
+    CGFloat x = NSMidX(bounds) - size.width / 2;
+    NSRect candidates[] = {
+        NSMakeRect(x, NSMaxY(bounds) - size.height, size.width, size.height),
+        NSMakeRect(x, NSMinY(bounds), size.width, size.height),
+        NSMakeRect(NSMinX(bounds), NSMidY(bounds) - size.height / 2, size.width, size.height),
+        NSMakeRect(NSMaxX(bounds) - size.width, NSMidY(bounds) - size.height / 2, size.width, size.height),
+    };
+    for (NSUInteger i = 0; i < sizeof(candidates) / sizeof(*candidates); i++) {
+        if (NSContainsRect(bounds, candidates[i]) &&
+            (NSIsEmptyRect(selection) || !NSIntersectsRect(candidates[i], NSInsetRect(selection, -8, -8)))) {
+            return candidates[i];
+        }
+    }
+    return NSZeroRect;
+}
+
+static NSRect ODDimensionsBadgeFrame(NSRect bounds, NSSize size, NSRect selection, NSRect actions) {
+    CGFloat x = ODClamp(NSMidX(selection) - size.width / 2, NSMinX(bounds), NSMaxX(bounds) - size.width);
+    NSRect above = NSMakeRect(x, NSMinY(selection) - size.height - 8, size.width, size.height);
+    if (NSContainsRect(bounds, above) && !NSIntersectsRect(above, actions)) return above;
+    NSRect below = NSMakeRect(x, NSMaxY(selection) + 8, size.width, size.height);
+    if (NSContainsRect(bounds, below) && !NSIntersectsRect(below, actions)) return below;
+    return NSZeroRect;
+}
+
+@implementation ODRegionSelectorView
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.crosshairCursor]; }
-- (void)mouseDown:(NSEvent *)event { [self.selectorController mouseDown:event]; }
-- (void)mouseDragged:(NSEvent *)event { [self.selectorController mouseDragged:event]; }
-- (void)mouseUp:(NSEvent *)event { [self.selectorController mouseUp:event]; }
-- (void)keyDown:(NSEvent *)event {
-    if (![self.selectorController handleSelectionKey:event]) [super keyDown:event];
+
+- (CGPoint)displayPointForEvent:(NSEvent *)event {
+    NSPoint local = [self convertPoint:event.locationInWindow fromView:nil];
+    return CGPointMake(local.x + self.displayBounds.origin.x, local.y + self.displayBounds.origin.y);
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    [self.window makeFirstResponder:self];
+    [self.selectorController beginDragAt:[self displayPointForEvent:event] inView:self];
+}
+- (void)mouseDragged:(NSEvent *)event {
+    [self.selectorController dragTo:[self displayPointForEvent:event] inView:self];
+}
+- (void)mouseUp:(NSEvent *)event {
+    [self.selectorController endDragAt:[self displayPointForEvent:event] inView:self];
 }
 
 - (void)addSelectionControls {
@@ -143,199 +270,275 @@ static CGRect ODDisplayBoundsForPoint(CGPoint point) {
                                         target:self.selectorController action:@selector(cancelSelection:)];
     self.confirmButton = [NSButton buttonWithTitle:(chinese ? @"使用选区" : @"Use Selection")
                                            target:self.selectorController action:@selector(confirmSelection:)];
-    self.confirmButton.enabled = NO;
     self.confirmButton.keyEquivalent = @"\r";
     cancel.controlSize = NSControlSizeLarge;
     self.confirmButton.controlSize = NSControlSizeLarge;
+    self.dimensions = [NSTextField labelWithString:@""];
+    self.dimensions.font = [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightSemibold];
 
-    NSStackView *actions = [NSStackView stackViewWithViews:@[cancel, self.confirmButton]];
-    actions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
-    actions.alignment = NSLayoutAttributeCenterY;
-    actions.spacing = 8;
-    actions.edgeInsets = NSEdgeInsetsMake(8, 10, 8, 10);
-    actions.translatesAutoresizingMaskIntoConstraints = NO;
-    actions.wantsLayer = YES;
-    actions.layer.backgroundColor = [NSColor colorWithWhite:0.11 alpha:0.92].CGColor;
-    actions.layer.cornerRadius = 10;
-    actions.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    [self addSubview:actions];
-    [NSLayoutConstraint activateConstraints:@[
-        [actions.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
-        [actions.bottomAnchor constraintEqualToAnchor:self.safeAreaLayoutGuide.bottomAnchor constant:-24],
-        [cancel.heightAnchor constraintGreaterThanOrEqualToConstant:40],
-        [self.confirmButton.heightAnchor constraintGreaterThanOrEqualToConstant:40],
-    ]];
+    self.actions = [NSStackView stackViewWithViews:@[self.dimensions, cancel, self.confirmButton]];
+    self.actions.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    self.actions.alignment = NSLayoutAttributeCenterY;
+    self.actions.spacing = 8;
+    self.actions.edgeInsets = NSEdgeInsetsMake(8, 10, 8, 10);
+    self.actions.wantsLayer = YES;
+    self.actions.layer.backgroundColor = [NSColor colorWithWhite:0.11 alpha:0.92].CGColor;
+    self.actions.layer.cornerRadius = 10;
+    self.actions.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    [self addSubview:self.actions];
+    [cancel.heightAnchor constraintGreaterThanOrEqualToConstant:40].active = YES;
+    [self.confirmButton.heightAnchor constraintGreaterThanOrEqualToConstant:40].active = YES;
+
+    NSArray<NSString *> *names = chinese
+        ? @[@"左上角", @"上边", @"右上角", @"右边", @"右下角", @"下边", @"左下角", @"左边"]
+        : @[@"Top left", @"Top", @"Top right", @"Right", @"Bottom right", @"Bottom", @"Bottom left", @"Left"];
+    NSMutableArray<NSView *> *handles = [NSMutableArray array];
+    NSView *previous = self;
+    for (NSUInteger i = 0; i < sizeof(ODHandleEdges) / sizeof(*ODHandleEdges); i++) {
+        ODRegionHandleView *handle = [[ODRegionHandleView alloc] initWithFrame:NSZeroRect];
+        handle.edges = ODHandleEdges[i];
+        handle.hidden = YES;
+        [handle setAccessibilityElement:YES];
+        [handle setAccessibilityRole:NSAccessibilityHandleRole];
+        [handle setAccessibilityLabel:names[i]];
+        [self addSubview:handle];
+        [handles addObject:handle];
+        previous.nextKeyView = handle;
+        previous = handle;
+    }
+    previous.nextKeyView = cancel;
+    cancel.nextKeyView = self.confirmButton;
+    self.confirmButton.nextKeyView = self;
+    self.handleViews = handles;
+    [self updateSelectionControls];
+}
+
+- (void)updateSelectionControls {
+    if (!self.actions) return;
+    ODRegionSelectorController *controller = self.selectorController;
+    NSRect rect = [controller localSelectionForView:self];
+    BOOL showHandles = controller.resizable && NSWidth(rect) >= controller.minWidth && NSHeight(rect) >= controller.minHeight;
+    for (ODRegionHandleView *handle in self.handleViews) {
+        if (!showHandles && self.window.firstResponder == handle) [self.window makeFirstResponder:self];
+        handle.hidden = !showHandles;
+        if (showHandles) {
+            CGPoint center = ODHandlePoint(rect, handle.edges);
+            handle.frame = NSIntersectionRect(self.bounds, NSMakeRect(center.x - ODHandleRadius, center.y - ODHandleRadius,
+                                                                        2 * ODHandleRadius, 2 * ODHandleRadius));
+        }
+    }
+    self.confirmButton.enabled = controller.canConfirmSelection;
+    self.dimensions.stringValue = controller.selectionDimensions;
+    self.dimensions.hidden = self.dimensions.stringValue.length == 0;
+    NSEdgeInsets insets = self.safeAreaInsets;
+    NSRect safeBounds = NSMakeRect(insets.left, insets.top,
+                                  NSWidth(self.bounds) - insets.left - insets.right,
+                                  NSHeight(self.bounds) - insets.top - insets.bottom);
+    NSRect actionsFrame = ODActionsFrame(NSInsetRect(safeBounds, 12, 16), self.actions.fittingSize, rect);
+    self.actions.hidden = NSIsEmptyRect(actionsFrame);
+    self.actions.frame = actionsFrame;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
-    [super drawRect:dirtyRect];
     ODRegionSelectorController *controller = self.selectorController;
-    if (controller == nil) return;
-    if (controller.dimOutside) {
-        [[NSColor colorWithWhite:0 alpha:0.48] setFill];
-        NSBezierPath *shade = [NSBezierPath bezierPathWithRect:self.bounds];
-        if (controller.hasSelection) {
-            [shade appendBezierPathWithRect:[controller localSelectionForView:self]];
-            shade.windingRule = NSWindingRuleEvenOdd;
-        }
-        [shade fill];
-    }
-    if (!controller.hasSelection) return;
+    if (!controller) return;
+    CGContextRef context = NSGraphicsContext.currentContext.CGContext;
     NSRect rect = [controller localSelectionForView:self];
-    if (!NSIntersectsRect(rect, self.bounds)) return;
-    // Keep the visually clear selection hit-testable. A fully transparent hole
-    // in a borderless window is click-through at the WindowServer level, which
-    // would make moving the region and dragging its handles impossible.
-    [[NSColor colorWithWhite:1 alpha:0.01] setFill];
-    NSRectFill(rect);
-    [[NSColor colorWithCalibratedRed:0.18 green:0.62 blue:1 alpha:1] setStroke];
-    NSBezierPath *border = [NSBezierPath bezierPathWithRect:NSInsetRect(rect, 0.5, 0.5)];
-    border.lineWidth = 2;
+    CGContextClearRect(context, dirtyRect);
+    ODDrawRegionMask(context, self.bounds, rect, controller.dimOutside);
+    if (NSIsEmptyRect(rect)) return;
+
+    NSColor *accent = [NSColor colorWithSRGBRed:1 green:0.27 blue:0.31 alpha:1];
+    [accent setStroke];
+    NSBezierPath *border = [NSBezierPath bezierPathWithRect:rect];
+    CGFloat dash[] = {4, 4};
+    [border setLineDash:dash count:2 phase:0];
+    border.lineWidth = 1;
     [border stroke];
 
-    if (controller.resizable) {
-        NSArray<NSValue *> *points = @[
-            [NSValue valueWithPoint:NSMakePoint(NSMinX(rect), NSMinY(rect))],
-            [NSValue valueWithPoint:NSMakePoint(NSMidX(rect), NSMinY(rect))],
-            [NSValue valueWithPoint:NSMakePoint(NSMaxX(rect), NSMinY(rect))],
-            [NSValue valueWithPoint:NSMakePoint(NSMinX(rect), NSMidY(rect))],
-            [NSValue valueWithPoint:NSMakePoint(NSMaxX(rect), NSMidY(rect))],
-            [NSValue valueWithPoint:NSMakePoint(NSMinX(rect), NSMaxY(rect))],
-            [NSValue valueWithPoint:NSMakePoint(NSMidX(rect), NSMaxY(rect))],
-            [NSValue valueWithPoint:NSMakePoint(NSMaxX(rect), NSMaxY(rect))],
-        ];
-        for (NSValue *value in points) {
-            NSPoint point = value.pointValue;
-            NSRect handle = NSMakeRect(point.x - 4, point.y - 4, 8, 8);
-            [[NSColor whiteColor] setFill];
-            [[NSColor colorWithCalibratedRed:0.18 green:0.62 blue:1 alpha:1] setStroke];
-            NSBezierPath *path = [NSBezierPath bezierPathWithOvalInRect:handle];
-            [path fill];
-            [path stroke];
+    for (ODRegionHandleView *handle in self.handleViews) {
+        if (handle.hidden) continue;
+        ODResizeEdge edges = handle.edges;
+        NSPoint point = ODHandlePoint(NSInsetRect(rect, 1.5, 1.5), edges);
+        NSBezierPath *mark = [NSBezierPath bezierPath];
+        if ((edges & (ODResizeLeft | ODResizeRight)) && (edges & (ODResizeTop | ODResizeBottom))) {
+            CGFloat dx = MIN(12, NSWidth(rect) / 3) * ((edges & ODResizeLeft) ? 1 : -1);
+            CGFloat dy = MIN(12, NSHeight(rect) / 3) * ((edges & ODResizeTop) ? 1 : -1);
+            [mark moveToPoint:NSMakePoint(point.x, point.y + dy)];
+            [mark lineToPoint:point];
+            [mark lineToPoint:NSMakePoint(point.x + dx, point.y)];
+        } else if (edges & (ODResizeTop | ODResizeBottom)) {
+            [mark moveToPoint:NSMakePoint(point.x - 5, point.y)];
+            [mark lineToPoint:NSMakePoint(point.x + 5, point.y)];
+        } else {
+            [mark moveToPoint:NSMakePoint(point.x, point.y - 5)];
+            [mark lineToPoint:NSMakePoint(point.x, point.y + 5)];
         }
+        if (self.window.firstResponder == handle) {
+            [NSColor.whiteColor setStroke];
+            mark.lineWidth = 5;
+            [mark stroke];
+        }
+        [accent setStroke];
+        mark.lineWidth = 2;
+        [mark stroke];
     }
 
-    NSString *label = [NSString stringWithFormat:@"%.0f × %.0f", controller.selection.size.width, controller.selection.size.height];
+    NSString *label = controller.selectionDimensions;
     NSDictionary *attributes = @{
         NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightSemibold],
         NSForegroundColorAttributeName: NSColor.whiteColor,
-        NSBackgroundColorAttributeName: [NSColor colorWithWhite:0 alpha:0.72],
     };
     NSSize labelSize = [label sizeWithAttributes:attributes];
-    NSPoint labelPoint = NSMakePoint(NSMidX(rect) - labelSize.width / 2, MAX(4, NSMinY(rect) - labelSize.height - 8));
-    [label drawAtPoint:labelPoint withAttributes:attributes];
+    NSSize badgeSize = NSMakeSize(ceil(labelSize.width) + 12, ceil(labelSize.height) + 6);
+    NSRect badge = ODDimensionsBadgeFrame(NSInsetRect(self.bounds, 4, 4), badgeSize, rect, self.actions.frame);
+    if (!NSIsEmptyRect(badge)) {
+        [[NSColor colorWithWhite:0.11 alpha:0.92] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:badge xRadius:4 yRadius:4] fill];
+        [label drawAtPoint:NSMakePoint(NSMinX(badge) + 6, NSMinY(badge) + 3) withAttributes:attributes];
+    }
 }
 @end
 
 @implementation ODRegionSelectorController
 
-- (NSRect)localSelectionForView:(NSView *)view {
-    NSPoint topLeft = ODAppKitPointForCGPoint(self.selection.origin);
-    NSPoint bottomRight = ODAppKitPointForCGPoint(CGPointMake(CGRectGetMaxX(self.selection), CGRectGetMaxY(self.selection)));
-    topLeft = [view.window convertPointFromScreen:topLeft];
-    bottomRight = [view.window convertPointFromScreen:bottomRight];
-    topLeft = [view convertPoint:topLeft fromView:nil];
-    bottomRight = [view convertPoint:bottomRight fromView:nil];
-    return NSMakeRect(MIN(topLeft.x, bottomRight.x), MIN(topLeft.y, bottomRight.y),
-                      fabs(topLeft.x - bottomRight.x), fabs(topLeft.y - bottomRight.y));
+- (NSRect)localSelectionForView:(ODRegionSelectorView *)view {
+    if (self.selectionView != view) return NSZeroRect;
+    return NSOffsetRect(self.selection, -view.displayBounds.origin.x, -view.displayBounds.origin.y);
+}
+
+- (NSString *)selectionDimensions {
+    if (!self.selectionView) return @"";
+    return [NSString stringWithFormat:@"%.0f × %.0f", self.selection.size.width, self.selection.size.height];
 }
 
 - (void)redraw {
     for (ODRegionSelectorWindow *window in self.windows) {
         ODRegionSelectorView *view = (ODRegionSelectorView *)window.contentView;
-        view.confirmButton.enabled = self.canConfirmSelection;
+        [view updateSelectionControls];
         [view setNeedsDisplay:YES];
     }
 }
 
-- (ODResizeEdge)edgesAtPoint:(CGPoint)point {
-    if (!self.hasSelection || !self.resizable) return ODResizeNone;
-    CGFloat tolerance = 10;
-    ODResizeEdge edges = ODResizeNone;
-    if (fabs(point.x - CGRectGetMinX(self.selection)) <= tolerance) edges |= ODResizeLeft;
-    if (fabs(point.x - CGRectGetMaxX(self.selection)) <= tolerance) edges |= ODResizeRight;
-    if (fabs(point.y - CGRectGetMinY(self.selection)) <= tolerance) edges |= ODResizeTop;
-    if (fabs(point.y - CGRectGetMaxY(self.selection)) <= tolerance) edges |= ODResizeBottom;
-    BOOL withinX = point.x >= CGRectGetMinX(self.selection) - tolerance && point.x <= CGRectGetMaxX(self.selection) + tolerance;
-    BOOL withinY = point.y >= CGRectGetMinY(self.selection) - tolerance && point.y <= CGRectGetMaxY(self.selection) + tolerance;
-    if (!withinX || !withinY) return ODResizeNone;
-    return edges;
-}
-
-- (void)mouseDown:(NSEvent *)event {
-    CGPoint point = ODCGPointForEvent(event);
-    self.dragStart = point;
+- (void)beginDragAt:(CGPoint)point inView:(ODRegionSelectorView *)view {
+    if (self.dragView) return;
+    CGRect bounds = ODIntegerBounds(view.displayBounds);
+    if (CGRectGetWidth(bounds) < self.minWidth || CGRectGetHeight(bounds) < self.minHeight) return;
+    self.dragStart = CGPointMake(ODClamp(round(point.x), CGRectGetMinX(bounds), CGRectGetMaxX(bounds)),
+                                 ODClamp(round(point.y), CGRectGetMinY(bounds), CGRectGetMaxY(bounds)));
     self.dragStartRect = self.selection;
-    self.resizeEdges = [self edgesAtPoint:point];
+    self.previousSelectionView = self.selectionView;
+    self.dragView = view;
+    self.dragChanged = NO;
+    self.resizeEdges = ODResizeNone;
+    if (self.selectionView == view && self.resizable) self.resizeEdges = ODResizeEdgesAtPoint(self.selection, point);
     if (self.resizeEdges != ODResizeNone) {
         self.action = ODSelectionResize;
-        return;
-    }
-    if (self.hasSelection && self.movable && CGRectContainsPoint(self.selection, point)) {
+    } else if (self.selectionView == view && CGRectContainsPoint(self.selection, point)) {
+        if (!self.movable) {
+            self.dragView = nil;
+            return;
+        }
         self.action = ODSelectionMove;
-        return;
-    }
-    CGRect display = ODDisplayBoundsForPoint(point);
-    if (CGRectIsEmpty(display)) return;
-    self.displayBounds = display;
-    self.action = ODSelectionCreate;
-    self.hasSelection = YES;
-    self.selection = CGRectMake(point.x, point.y, 0, 0);
-    [self redraw];
-}
-
-- (void)mouseDragged:(NSEvent *)event {
-    if (!self.hasSelection) return;
-    CGPoint point = ODCGPointForEvent(event);
-    point.x = MAX(CGRectGetMinX(self.displayBounds), MIN(point.x, CGRectGetMaxX(self.displayBounds)));
-    point.y = MAX(CGRectGetMinY(self.displayBounds), MIN(point.y, CGRectGetMaxY(self.displayBounds)));
-    if (self.action == ODSelectionCreate) {
-        self.selection = ODNormalizedRect(self.dragStart, point);
-    } else if (self.action == ODSelectionMove) {
-        CGRect moved = self.dragStartRect;
-        moved.origin.x += point.x - self.dragStart.x;
-        moved.origin.y += point.y - self.dragStart.y;
-        self.selection = ODClampRectToBounds(moved, self.displayBounds);
     } else {
-        CGFloat left = CGRectGetMinX(self.dragStartRect);
-        CGFloat right = CGRectGetMaxX(self.dragStartRect);
-        CGFloat top = CGRectGetMinY(self.dragStartRect);
-        CGFloat bottom = CGRectGetMaxY(self.dragStartRect);
-        if (self.resizeEdges & ODResizeLeft) left = MIN(point.x, right - self.minWidth);
-        if (self.resizeEdges & ODResizeRight) right = MAX(point.x, left + self.minWidth);
-        if (self.resizeEdges & ODResizeTop) top = MIN(point.y, bottom - self.minHeight);
-        if (self.resizeEdges & ODResizeBottom) bottom = MAX(point.y, top + self.minHeight);
-        self.selection = CGRectMake(left, top, right - left, bottom - top);
-        self.selection = ODClampRectToBounds(self.selection, self.displayBounds);
+        self.action = ODSelectionCreate;
     }
     [self redraw];
 }
 
-- (void)mouseUp:(NSEvent *)event {
-    [self mouseDragged:event];
-    if (!self.hasSelection) return;
-    CGRect rect = self.selection;
-    if (rect.size.width < self.minWidth) rect.size.width = self.minWidth;
-    if (rect.size.height < self.minHeight) rect.size.height = self.minHeight;
-    self.selection = ODClampRectToBounds(rect, self.displayBounds);
+- (void)dragTo:(CGPoint)point inView:(ODRegionSelectorView *)view {
+    if (self.dragView != view) return;
+    CGFloat dx = round(point.x) - self.dragStart.x;
+    CGFloat dy = round(point.y) - self.dragStart.y;
+    if (!self.dragChanged && dx == 0 && dy == 0) return;
+    self.dragChanged = YES;
+    CGRect bounds = ODIntegerBounds(view.displayBounds);
+    switch (self.action) {
+        case ODSelectionCreate: {
+            CGPoint end = CGPointMake(ODClamp(round(point.x), CGRectGetMinX(bounds), CGRectGetMaxX(bounds)),
+                                      ODClamp(round(point.y), CGRectGetMinY(bounds), CGRectGetMaxY(bounds)));
+            self.selection = ODNormalizedRect(self.dragStart, end);
+            self.selectionView = view;
+            break;
+        }
+        case ODSelectionMove:
+            self.selection = ODClampRectToBounds(CGRectOffset(self.dragStartRect, dx, dy), bounds);
+            break;
+        case ODSelectionResize:
+            self.selection = ODResizeRect(self.dragStartRect, bounds, self.resizeEdges, dx, dy,
+                                          self.minWidth, self.minHeight);
+            break;
+    }
     [self redraw];
 }
 
-- (BOOL)handleSelectionKey:(NSEvent *)event {
-    if (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)) return NO;
-    if (event.keyCode == 53) {
-        [self cancelSelection:nil];
-        return YES;
+- (void)endDragAt:(CGPoint)point inView:(ODRegionSelectorView *)view {
+    if (self.dragView != view) return;
+    if (self.dragChanged) {
+        [self dragTo:point inView:view];
+        if (self.action == ODSelectionCreate) {
+            CGRect rect = self.selection;
+            if (rect.size.width < self.minWidth) {
+                rect.size.width = self.minWidth;
+                if (point.x < self.dragStart.x) rect.origin.x = self.dragStart.x - self.minWidth;
+            }
+            if (rect.size.height < self.minHeight) {
+                rect.size.height = self.minHeight;
+                if (point.y < self.dragStart.y) rect.origin.y = self.dragStart.y - self.minHeight;
+            }
+            self.selection = ODClampRectToBounds(rect, ODIntegerBounds(view.displayBounds));
+        }
     }
-    if ((event.keyCode == 36 || event.keyCode == 76) && self.canConfirmSelection) {
-        [self confirmSelection:nil];
-        return YES;
+    self.dragView = nil;
+    [self redraw];
+}
+
+- (void)abortDragInView:(ODRegionSelectorView *)view {
+    if (!view || self.dragView != view) return;
+    self.selection = self.dragStartRect;
+    self.selectionView = self.previousSelectionView;
+    self.dragView = nil;
+    [self redraw];
+}
+
+- (BOOL)handleSelectionKey:(unsigned short)keyCode modifiers:(NSEventModifierFlags)modifiers
+              focusedEdges:(ODResizeEdge)edges {
+    if (modifiers & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) return NO;
+    switch (keyCode) {
+        case kVK_Escape:
+            [self cancelSelection:nil];
+            return YES;
+        case kVK_Return:
+        case kVK_ANSI_KeypadEnter:
+            [self confirmSelection:nil];
+            return YES;
     }
-    return NO;
+    CGFloat step = modifiers & NSEventModifierFlagOption ? 10 : 1;
+    CGFloat dx = 0, dy = 0;
+    switch (keyCode) {
+        case kVK_LeftArrow: dx = -step; break;
+        case kVK_RightArrow: dx = step; break;
+        case kVK_UpArrow: dy = -step; break;
+        case kVK_DownArrow: dy = step; break;
+        default: return NO;
+    }
+    if (!self.canConfirmSelection) return NO;
+    CGRect bounds = ODIntegerBounds(self.selectionView.displayBounds);
+    if (edges == ODResizeNone && (modifiers & NSEventModifierFlagShift)) edges = ODResizeRight | ODResizeBottom;
+    if (edges != ODResizeNone) {
+        if (!self.resizable) return NO;
+        self.selection = ODResizeRect(self.selection, bounds, edges, dx, dy, self.minWidth, self.minHeight);
+    } else {
+        if (!self.movable) return NO;
+        self.selection = ODClampRectToBounds(CGRectOffset(self.selection, dx, dy), bounds);
+    }
+    [self redraw];
+    return YES;
 }
 
 - (BOOL)canConfirmSelection {
-    return self.hasSelection && self.selection.size.width >= self.minWidth && self.selection.size.height >= self.minHeight;
+    return self.selectionView && !self.dragView &&
+        self.selection.size.width >= self.minWidth && self.selection.size.height >= self.minHeight;
 }
 
 - (void)cancelSelection:(id)sender {
@@ -366,30 +569,39 @@ static CGRect ODDisplayBoundsForPoint(CGPoint point) {
 }
 @end
 
-static BOOL ODDisplayMetadataForRect(CGRect rect, uint32_t *displayID, int32_t *displayIndex, double *scale) {
+static int32_t ODDisplayIndex(CGDirectDisplayID displayID) {
     uint32_t count = 0;
-    if (CGGetActiveDisplayList(0, NULL, &count) != kCGErrorSuccess || count == 0) return NO;
+    if (CGGetActiveDisplayList(0, NULL, &count) != kCGErrorSuccess || count == 0) return 0;
     CGDirectDisplayID *displays = calloc(count, sizeof(CGDirectDisplayID));
-    if (displays == NULL) return NO;
-    if (CGGetActiveDisplayList(count, displays, &count) != kCGErrorSuccess) {
-        free(displays);
-        return NO;
-    }
-    BOOL found = NO;
-    CGPoint center = CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect));
-    for (uint32_t index = 0; index < count; index++) {
-        CGRect bounds = CGDisplayBounds(displays[index]);
-        if (CGRectContainsPoint(bounds, center)) {
-            *displayID = displays[index];
-            *displayIndex = (int32_t)index + 1;
-            CGFloat logicalWidth = bounds.size.width;
-            *scale = logicalWidth > 0 ? (double)CGDisplayPixelsWide(displays[index]) / logicalWidth : 1.0;
-            found = YES;
-            break;
+    if (displays == NULL) return 0;
+    int32_t index = 0;
+    if (CGGetActiveDisplayList(count, displays, &count) == kCGErrorSuccess) {
+        for (uint32_t i = 0; i < count; i++) {
+            if (displays[i] == displayID) {
+                index = (int32_t)i + 1;
+                break;
+            }
         }
     }
     free(displays);
-    return found;
+    return index;
+}
+
+static BOOL ODRegionResult(opendesk_region_selector_result *result, CGRect rect, CGRect bounds,
+                           CGDirectDisplayID displayID, int32_t displayIndex, double scale) {
+    if (displayIndex <= 0 || !isfinite(scale) || scale <= 0 ||
+        CGRectIsEmpty(rect) || !CGRectContainsRect(bounds, rect)) return NO;
+    *result = (opendesk_region_selector_result){
+        .status = 0,
+        .x = (int32_t)rect.origin.x,
+        .y = (int32_t)rect.origin.y,
+        .width = (int32_t)rect.size.width,
+        .height = (int32_t)rect.size.height,
+        .display_id = displayID,
+        .display_index = displayIndex,
+        .scale_factor = scale,
+    };
+    return YES;
 }
 
 opendesk_region_selector_result opendesk_region_selector_run(
@@ -411,6 +623,8 @@ opendesk_region_selector_result opendesk_region_selector_run(
         controller.windows = [NSMutableArray array];
 
         for (NSScreen *screen in NSScreen.screens) {
+            CGDirectDisplayID displayID = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+            if (displayID == kCGNullDirectDisplay) continue;
             ODRegionSelectorWindow *window = [[ODRegionSelectorWindow alloc]
                 initWithContentRect:screen.frame
                           styleMask:NSWindowStyleMaskBorderless
@@ -429,7 +643,11 @@ opendesk_region_selector_result opendesk_region_selector_run(
             window.releasedWhenClosed = NO;
             ODRegionSelectorView *view = [[ODRegionSelectorView alloc] initWithFrame:NSMakeRect(0, 0, screen.frame.size.width, screen.frame.size.height)];
             view.selectorController = controller;
+            view.displayID = displayID;
+            view.displayBounds = CGDisplayBounds(displayID);
+            view.backingScale = screen.backingScaleFactor;
             window.contentView = view;
+            window.initialFirstResponder = view;
             [view addSelectionControls];
             [controller.windows addObject:window];
         }
@@ -439,12 +657,14 @@ opendesk_region_selector_result opendesk_region_selector_run(
             [application activateIgnoringOtherApps:YES];
             for (ODRegionSelectorWindow *window in controller.windows) {
                 [window orderFrontRegardless];
+                [(ODRegionSelectorView *)window.contentView updateSelectionControls];
                 [window displayIfNeeded];
             }
             [keyWindow makeKeyAndOrderFront:nil];
             [keyWindow makeFirstResponder:keyWindow.contentView];
         });
         [application run];
+        ODRegionSelectorView *selectedView = controller.selectionView;
         for (ODRegionSelectorWindow *window in controller.windows) {
             [window orderOut:nil];
             [window close];
@@ -453,18 +673,10 @@ opendesk_region_selector_result opendesk_region_selector_run(
             result.status = 1;
             return result;
         }
-        uint32_t displayID = 0;
-        int32_t displayIndex = 0;
-        double scale = 1;
-        if (!ODDisplayMetadataForRect(controller.selection, &displayID, &displayIndex, &scale)) return result;
-        result.status = 0;
-        result.x = (int32_t)llround(controller.selection.origin.x);
-        result.y = (int32_t)llround(controller.selection.origin.y);
-        result.width = (int32_t)llround(controller.selection.size.width);
-        result.height = (int32_t)llround(controller.selection.size.height);
-        result.display_id = displayID;
-        result.display_index = displayIndex;
-        result.scale_factor = scale;
+        CGDirectDisplayID displayID = selectedView.displayID;
+        CGRect bounds = CGDisplayBounds(displayID);
+        if (!CGRectEqualToRect(selectedView.displayBounds, bounds)) return result;
+        ODRegionResult(&result, controller.selection, bounds, displayID, ODDisplayIndex(displayID), selectedView.backingScale);
     }
     return result;
 }
