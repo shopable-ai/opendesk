@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>OpenDesk 录制工作台</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:"><style>:root{color-scheme:dark;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+html,body{width:100%;height:100%;margin:0;background:#10141d;color:#edf2f7}
+body{overflow:hidden;font-size:13px;line-height:1.4}
+button,select,input{font:inherit}button{cursor:pointer}button:disabled{cursor:default;opacity:.45}
+#dragbar{height:58px;box-sizing:border-box;padding:0 20px;display:flex;align-items:center;background:#171d29;user-select:none}header{height:58px;display:flex;align-items:center;justify-content:space-between;background:#171d29;border-bottom:1px solid #293243}
+.brand,.header-actions,.preview-topline,.preview-footer,.state-line,.action-row{display:flex;align-items:center}.brand{gap:10px}.brand strong{font-size:15px}.brand-copy{color:#8b98ad}.brand-mark{padding:3px 7px;border-radius:5px;background:#ef4444;color:white;font-size:10px;font-weight:800;letter-spacing:.7px}.header-actions{gap:8px}
+.ghost-button,.close-button,.secondary-button,.stop-button{border:1px solid #354158;border-radius:7px;background:#202938;color:#dbe7f5;padding:7px 11px}.ghost-button:hover,.close-button:hover,.secondary-button:hover,.stop-button:hover{background:#2b374b}.close-button{color:#fca5a5}
+main{height:552px;box-sizing:border-box;display:grid;grid-template-columns:1.1fr .9fr;grid-template-rows:1fr 174px;gap:14px;padding:14px;background:#10141d}.preview-card,.settings-card,.action-card{border:1px solid #283346;border-radius:12px;background:#171e2a;box-shadow:0 12px 24px rgba(0,0,0,.18)}
+.preview-card{min-height:0;padding:14px}.preview-grid{height:100%;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;border:1px dashed #3c4d68;border-radius:9px;padding:16px;background:linear-gradient(135deg,#172337,#111927)}.preview-topline{justify-content:flex-start;gap:8px;color:#aab9ce}.live-dot{width:8px;height:8px;border-radius:50%;background:#ef4444;box-shadow:0 0 0 4px rgba(239,68,68,.16)}.preview-center{display:flex;flex-direction:column;gap:7px;align-items:center;text-align:center;color:#9cacbf}.preview-center strong{font-size:18px;color:#eef5ff}.preview-footer{justify-content:space-between;color:#8998ac}
+.settings-card{min-height:0;padding:18px;overflow:auto}.section-heading{display:flex;align-items:baseline;justify-content:space-between}.section-heading strong{font-size:14px}.section-heading span{color:#8493a8;font-size:12px}.spacing{margin-top:18px}.mode-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}.mode-button{min-height:74px;display:flex;flex-direction:column;align-items:flex-start;gap:5px;padding:10px;border:1px solid #344159;border-radius:8px;background:#1d2635;color:#cdd8e7;text-align:left}.mode-button span{font-size:11px;color:#8290a4}.mode-button.is-selected{border-color:#4f8cff;background:#1b3156;color:#f4f8ff}.mode-button.is-selected span{color:#b8d3ff}
+.option-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}.option-row{display:grid;grid-template-columns:18px 1fr auto;align-items:center;gap:5px;padding:8px;border:1px solid #2b374a;border-radius:7px;background:#1b2331}.option-row input{accent-color:#4f8cff}.option-row em{color:#7d8ba0;font-size:11px;font-style:normal}.select-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:15px}.select-grid label{display:flex;flex-direction:column;gap:6px;color:#aab7c8}.select-grid select{border:1px solid #344159;border-radius:7px;background:#202938;color:#f0f6ff;padding:8px}
+.action-card{grid-column:1 / -1;padding:16px 18px}.state-line{gap:9px;justify-content:flex-start}.recording-state{display:inline-flex;align-items:center;min-width:48px;padding:4px 8px;border-radius:99px;background:#253248;color:#b7c5d8;font-size:12px;font-weight:700}.recording-state.is-recording{background:#54232a;color:#fecaca}.recording-state.is-paused{background:#4b3a1a;color:#fde68a}#recordingDetail{color:#9dacbf}.action-row{gap:9px;margin-top:13px}.record-button{border:0;border-radius:8px;background:#e5484d;color:white;padding:10px 18px;font-weight:700}.record-button:hover{background:#f05259}.stop-button{color:#fecaca}footer{margin-top:13px;color:#758399;font-size:11px}
+
+body{overflow:auto}</style></head>
+  <body>
+    <header>
+      <div id="dragbar" class="brand" data-clawdesk-drag>
+        <span class="brand-mark">REC</span>
+        <strong>OpenDesk 录制工作台</strong>
+        <span class="brand-copy">配置、截图与会话意图</span>
+      </div>
+      <div class="header-actions">
+        <button id="collapse" class="ghost-button">收起</button>
+        <button id="library" class="ghost-button">录制库</button>
+        <button id="close" class="close-button">关闭</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="preview-card">
+        <div class="preview-grid">
+          <div class="preview-topline"><span class="live-dot"></span><span id="captureTarget">全屏录制</span></div>
+          <div class="preview-center"><strong>屏幕采集预览</strong><span>选择来源与声音后，再由 MCP 创建 Recorder 会话。</span></div>
+          <div class="preview-footer"><span id="snapshotCount">0 张截图</span><span>H.264 · MP4</span></div>
+        </div>
+      </section>
+
+      <section class="settings-card">
+        <div class="section-heading"><strong>录制来源</strong><span>选择一个视频来源</span></div>
+        <div class="mode-grid">
+          <button id="modeFull" class="mode-button is-selected"><strong>全屏</strong><span>录制当前显示器</span></button>
+          <button id="modeRegion" class="mode-button"><strong>区域</strong><span>选择矩形区域</span></button>
+          <button id="modeWindow" class="mode-button"><strong>窗口</strong><span>锁定单个窗口</span></button>
+        </div>
+
+        <div class="section-heading spacing"><strong>声音与画面</strong><span>录制前可随时调整</span></div>
+        <div class="option-grid">
+          <label class="option-row"><input id="systemAudio" type="checkbox" checked><span>系统声音</span><em>桌面音频</em></label>
+          <label class="option-row"><input id="microphone" type="checkbox" checked><span>麦克风</span><em>旁白解说</em></label>
+          <label class="option-row"><input id="camera" type="checkbox"><span>摄像头</span><em>画中画</em></label>
+          <label class="option-row"><input id="mousePointer" type="checkbox" checked><span>显示鼠标</span><em>教程演示</em></label>
+        </div>
+
+        <div class="select-grid">
+          <label><span>帧率</span><select id="frameRate"><option value="30">30 FPS</option><option value="60" selected>60 FPS</option></select></label>
+          <label><span>画质</span><select id="quality"><option value="standard">标准</option><option value="high" selected>高清</option><option value="lossless">无损</option></select></label>
+        </div>
+      </section>
+
+      <section class="action-card">
+        <div class="state-line"><span id="recordingState" class="recording-state">待命</span><span id="recordingDetail">选择来源后，通过 MCP 开始受验证的录制会话。</span></div>
+        <div class="action-row">
+          <button id="start" class="record-button">开始录制</button>
+          <button id="pause" class="secondary-button" disabled>暂停</button>
+          <button id="capture" class="secondary-button">截图</button>
+          <button id="stop" class="stop-button" disabled>停止</button>
+        </div>
+        <footer><span>Recorder 只接受 MCP 会话；此界面不会绕过目标校验、Raw Trace 或 Flow IR。</span></footer>
+      </section>
+    </main>
+  <div style="padding:8px 14px;color:#c8c8c8;background:#242424;font-size:11px">历史 UI 基线 · 仅模拟 · 不录制、不截图、不调用 MCP；原始源码位于 history/。</div><script>(()=>{const $=id=>document.getElementById(id);let phase='idle';function state(p){phase=p;$('recordingState').textContent=p==='recording'?'模拟录制中':p==='paused'?'模拟暂停':'待命';$('recordingState').className='recording-state'+(p==='recording'?' is-recording':p==='paused'?' is-paused':'');$('start').disabled=p!=='idle';$('pause').disabled=$('stop').disabled=p==='idle';$('pause').textContent=p==='paused'?'继续':'暂停'}for(const [id,label] of [['modeFull','全屏'],['modeRegion','区域'],['modeWindow','窗口']])$(id).onclick=()=>{document.querySelectorAll('.mode-button').forEach(b=>b.classList.toggle('is-selected',b.id===id));$('captureTarget').textContent=label+'录制（模拟）'};$('start').onclick=()=>state('recording');$('pause').onclick=()=>state(phase==='paused'?'recording':'paused');$('stop').onclick=()=>{state('idle');$('recordingDetail').textContent='模拟停止，未生成视频文件'};$('capture').onclick=()=>{$('recordingDetail').textContent='模拟截图请求，未生成图片文件'};$('library').onclick=()=>{$('recordingDetail').textContent='历史预览无真实视频列表'};$('close').onclick=$('collapse').onclick=()=>{location.href='baseline.html'};state('idle')})()</script></body>
+</html>
