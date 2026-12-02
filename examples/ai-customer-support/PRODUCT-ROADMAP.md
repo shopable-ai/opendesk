@@ -150,3 +150,14 @@ flowchart TD
 - [阶段验收及交接](../../docs/quality/ai-customer-support-product-intelligence-r1.md)
 
 决策：软件/SaaS 与小店高频业务咨询为先；个人微信自动感知不作为首期发布的硬依赖。保留六页及现有审核；把相关资料按需放入推荐回复，先做真实任务对照而非删页。P0 CHANNEL-R4 为下一轮代码，QUERY-Q1 并行独立；两者分别验收。随后 PRODUCT-TOOLS-R1 复用本地业务模型，可信客户与订单、Vision、官方渠道均单独验证。UseChat 当前固定版本已转向 macOS Skill/单步脚本，不能照搬旧版 README 的跨平台观察能力；Jev 真机实验依赖仍未取得，未重跑。所有研究项是设计候选，当前 runtime/业务/预览不变。综合设计自审 91.875/100，尚未获得独立评分 ≥95；未测项不能因文档提交关闭。
+
+## 11. WECHAT-AUTOMATION-R2 / OFFICIAL-R6 接续（2026-12-02）
+目标：真正的微信客服自动接待，而非 Jev 克隆或个人微信桌面自动回复。优先选择企业微信「微信客服」官方 API；个人微信既有好友私聊不等同客服入口。沿用已有六页、业务资料、Query 证据审核、人工辅助/fixture 安全边界；不创建第二套应用。
+- [竞品及 Jev 原始证据增量](../../docs/research/ai-customer-support-product-intelligence-r1.md)
+- [官方渠道对比、消息协议、状态机与架构](../../docs/research/ai-customer-support-channel-and-workspace-r1.md)
+- [事故、本机阻塞、测试和实施 gate](../../docs/quality/ai-customer-support-product-intelligence-r1.md)
+- [外部证据 manifest](../../docs/research/external/ai-customer-support-wechat-automation-r2.json)
+- [R1 test-only 合成合同参考模型](tests/wechat-kf-contract-mock.test.mjs)：V8 同步 13/13，尚未在 Node 本地运行，未接入 runtime，不是实际 HTTP/微信接入。
+
+审计基线 `2edab5c950710fc2ef3ab6e1b3e1e03b7fecac90`。未取得官方原文和账户授权、本机 MCP 不可用，真实消息收发/人工接管/AI 自动发送均未验收。设计先行、Mock 可复验；下一轮仅 OFFICIAL-R6-KF-PILOT（真实 HTTP mock→事务持久化→官方获准测试账号），不提前重做 UI/Query/AI 模型/个人微信实验。通过 R1 独立双向证据后再推进业务整合与自动回复。综合证据自评 72.25/100，未达 95。
+

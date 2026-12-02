@@ -60,3 +60,54 @@ Runtime 复用：docs/api/window.md 的 getCapabilities/current/watch 等窗口�
 | 知识不足 | P0 AI 生成明确澄清或核实建议 | 无依据、冲突、动态实价均不作承诺；人工稿保持 |
 
 量化 A/B 试验（尚未运行）：5–10 位获准客服，各六题随机顺序、同一数据、记录成功任务、点击/Tab 跳转、耗时、误采纳、错客户、NASA 简化自评；目标 B 的中位耗时较 A 降 ≥20%、跨 Tab 次数降 ≥30%、任务成功率不下降、错客户/无依据承诺/意外发送零，样本不足标探索。先按现有 380×712/320×640 双主题/键盘门槛校验三候选首屏、固定底栏、无横向溢出、正文对比度≥4.5:1，增量入口可一键回到原稿。待交互证据与用户确认后才升级 DESIGN 正式布局；本轮不更改 src 或生成 HTML。
+
+## 2026-12-02 · WeChat Automation R2：正式 KF 渠道决策与实现契约
+
+状态：R0 设计增量、R1 合成参考模型；真实官方文档/账号授权仍 BLOCKED。不得把该章节当作已经运行的服务或覆盖原有手动/fixture 安全合同。官方入口 [接收消息与事件 94670](https://developer.work.weixin.qq.com/document/path/94670)、[用户指定 94677](https://developer.work.weixin.qq.com/document/path/94677) 本轮均无法直接读取；上线前须核实页面实际标题、版本、权限和限制。以下基于 [sync_msg 镜像](https://s.apifox.cn/apidoc/docs-site/406014/api-10061677/)、[send_msg 镜像](https://s.apifox.cn/apidoc/docs-site/406014/api-10061678/)、[会话状态镜像](https://s.apifox.cn/apidoc/docs-site/406014/doc-417891)、[授权概述镜像](https://qiyeweixin.apifox.cn/doc-417890)、[腾讯云多渠道接入说明](https://cloud.tencent.com/document/product/269/117050) 交叉核验，核验日 2026-12-02，镜像发布日期未标。腾讯云文档证明商用平台有正式接入选项，不替代 API 合同。
+
+| 渠道 | 官方收发与主动发送 | 账号与授权、媒体、人工、费用 | 决策 |
+|---|---|---|---|
+| 个人微信既有好友会话 | 未找到开放给任意第三方读取/自动回复全部好友私聊的通用正式 API；不将个别机器人接口误作该权限 | 不使用 Hook/注入/模拟输入/逆向协议；手动复制用户授权内容作为辅助，不能承诺批量收发；无适用通用 API 收费/媒体规则 | 不作为生产自动化主路 |
+| 企业微信员工客户联系 | 客户资料、关系事件、企业群发等有独立 API；并非普通员工与客户逐条私聊的通用自动收发 API；会话存档须独立许可、告知/授权与费用核验 | CorpId、客户联系专用授权；媒体、群发配额及合规与 KF 不通用；人工员工继续正常接待；实际认证费用、档案许可待核 | 客户资料补充，不作主收发 |
+| 企业微信「微信客服」 | 回调+sync_msg 获取客户消息/人工回复/失败事件；send_msg 只在新接入或智能接待，客户主动发信后48小时内最多5条，新消息后可再次回复；事件回复独立 code/额度 | 管理员开通并将指定 KF 账号授权给 API owner；微信客服 secret/access_token、CorpId、callback Token/AESKey、open_kfid；第三方相应权限；文本、图片、语音、视频、文件等；状态 get/trans 可转人工；认证条件、实际费用及限流未获账号/官方页面确认，不能承诺免费 | 首选 |
+| 微信公众号 | 有官方消息推送及客服消息接口，限触发窗口，不允许任意外呼；[SHOPLINE 规则](https://help.shopline.com/hc/zh-cn/articles/34278286196761) 描述发信5条/48h、部分事件3条/1min | AppID、AppSecret、Token、AESKey、OpenID、对应账号接口权限；媒体/人工客服能力按实际账号与文档核验，认证/价格未确认；订阅/模板通知另有规则 | 有现成公众号时备选 |
+| 微信小程序客服 | 有官方回调及 customer-message 接口；[文档镜像](https://m.w3cschool.cn/weixinapp/weixinapp-23it38xt.html) 描述发信5条/48h、可转人工工具；非任意个人好友私聊 | 小程序 AppID/AppSecret、Token/AESKey、OpenID、账号权限；文本/图片等具体收发及媒体规则、认证与费用需官方确认；小程序也可接入独立微信客服渠道 | 有现成小程序时备选 |
+
+对既有私人好友：通过用户主动选择的合规客服链接/二维码引导新咨询，不宣称能迁移私人聊天或自动识别其 KF external_userid。管理员只为专用测试客服授权，明确停用/恢复原接待规则；一个账号只能有一个 API 会话管理 owner。未获授权/不适用时维持 Manual/fixture，不切换非官方方案。微信客服原生接待、腾讯云付费工作台和自建 API 成本分开；[企点计费](https://cloud.tencent.com/document/product/1177/40561) 是另一商业产品，不是自建 API 价格。
+
+### 消息协议与状态机（拟实施）
+```mermaid
+flowchart TD
+  A[微信客户] --> B[官方微信客服]
+  B --> C[HTTPS webhook 验签解密]
+  C --> D[持久化回调通知并确认]
+  D --> E[sync_msg 分页]
+  E --> F[同事务 inbox 与 cursor]
+  F --> G[可信客户/店铺绑定]
+  G --> H[既有知识库及业务只读查询]
+  H --> I[候选回复/依据/风险]
+  I --> J{发送资格}
+  J -->|低风险且获授权| K[事务 outbox]
+  J -->|缺依据/高风险| L[人工审核或转接]
+  K --> M[发送前状态与额度复核]
+  M --> N[send_msg]
+  N --> O[accepted/failed/unknown 审计]
+  B --> P[人工回复及状态变化事件]
+  P --> F
+  L --> Q[官方 service_state/trans]
+```
+- 通道统一 envelope：tenantId、channel、corpId、openKfId、externalUserId、msgId、origin、type、sendTime、receivedAt、payloadRef、schemaVersion。会话主键 (tenant,channel,corp,kf,externalUserId)，消息主键 (tenant,channel,corp,kf,msgId)，业务身份映射须可信且跨店授权独立；昵称/文本哈希不得当唯一键。保存脱敏审计 ID，不在普通日志写正文、token、订单隐私。
+- 回调 GET 验证/POST 验签解密、receiver/corp 校验、XML 禁外部实体、体积/重放限制。只在通知已持久化后 ACK；不把耗时模型调用放在 callback。真实签名/AES 采用官方固定测试向量；目前仅 synthetic verdict 合同测试，不是密码学实现。
+- 一个明确同步流一个 lease/cursor，不能混用全量与 KF scoped cursor。sync_msg 按 has_more 循环，原子写入每页 inbox+next_cursor，拒绝异常游标停滞；提交失败不推进；断电恢复重放依靠唯一键。初次同步历史默认仅入库不回复；明确上线水位后开启新消息，不按截图或时间猜去重。镜像称最近3天窗口，token TTL、分页/频率、回调重试、真实历史保留需官方确认。长时间停机越过留存窗口必须告警而非声称无丢失。
+- origin/customer 才触发自动候选；人工消息/事件/自己的发送分别记录。sync_msg 不返回 API 自发消息，故自有 outbox 必须保留请求与响应，处理发送失败/撤回/状态变化事件；API accepted 不等于用户已读或最终送达。
+- 建议 inbox/outbox/cursors/conversations/identity_links/audit_events 独立服务端存储（先 SQLite WAL 单实例，部署与并发增长后再评估 PostgreSQL）；UI 不是凭证/渠道持久化 owner。队列按账号同步、按会话串行处理，DB transaction + unique constraints + lease；隔离租户、店铺与 KF 账号。
+- 发送资格：管理员启用、客户身份正确、模型数据已授权、证据充分且风险低、当前会话 epoch/最新入站一致、平台 service_state 0/1、未超 48h/5 条且有独立额度。保守使用单条回复；预算按平台最新事件/时间校验，计入尚未确认的发送预约，不以本地计数保证平台一定接受；同秒乱序、并发外部发送、限流均需真值测试。event code 不用于绕开额度。
+- outbox 发送前事务记录唯一业务 actionId / 稳定平台 msgid（官方幂等语义需核准）、会话 epoch、依据、策略版本、尝试状态。明确未发出的可恢复读请求有界指数退避；发送超时/连接中断 outcome unknown，禁止盲目重发或自动更换 msgid，锁住该意图并人工核对。失败事件关联原发送；明确拒绝根据错误类型、资格和人工授权处理。
+- 平台 service_state：0 新接入未处理、1 智能助手、2 排队、3 人工、4 结束。内部 MANUAL / AUTO / REVIEW / HANDOFF_PENDING / HUMAN / PAUSED / LOCKED_UNKNOWN，与平台状态分开。风险/人工接管先提高 epoch 并撤销待发，随后请求平台允许的状态变更；直到 get/事件核实成功保持禁发。人工接待后不可假设能任意改回 1，依据平台合法转换、接待人员状态或新会话；恢复必须显式、刷新未答消息与额度。已经在途的发送无法保证撤回，必须记录未知并等待核实。
+- AI 仅返回结构化候选、依据 IDs、意图、风险、是否需澄清；规则层而非模型决定权限。退款、支付、投诉、承诺、低依据、身份不明转人工；订单只读且限定可信关联，禁止模型执行任意工具/URL/命令。知识冲突、旧结果、不可用模型不自动发送。日常低延迟优先直接批准的模型/Query API，不每条启动 Codex CLI；旧 Query 的 draft-only 合同仍有效，不把其候选直接转为发送权限。
+- 密钥放服务端 secret store，不进 React、仓库、日志；按账号授权轮换及撤销；客户数据最小化、权限/保留期/删除请求及模型外传批准。公开回调走 HTTPS、可信 IP/白名单按官方要求；不要暴露旧 localhost Query API，采用受限内部代理/服务身份；可独立本地模型，不使用未核实共享服务。
+
+### 既有模块复用与 UI 差量
+业务源码 `examples/ai-customer-support/src/domain/{business,catalog,knowledge,history,customer-profile,ai}.ts`，现有业务导入/同步、图片与订单页面可复用。现有 CustomerId t1/t2/t3、native Binding、桌面窗口、受控 fixture 不能直接当真实渠道身份；新增通用 envelope 与映射 seam，逐步去固定客户依赖。desktop/query-api-adapter.js 校验来源及 draft-only；controlled-reply.js 有 generation/unknown lock，但明确只允许 fixture；只复用安全思想或经独立验收的纯函数，不解除其生产禁发。React state.tsx 是现有桌面会话/业务 UI owner，不作为真实消息数据库。当前没有已核实的公网 webhook、微信客服 adapter、可信客户绑定、持久化 outbox、官方转人工。
+不创建第二套 UI：设置增加渠道/授权健康/账号配置（凭据不显示）；推荐回复页在现有结构中按需增加会话列表、当前渠道/账号、消息时间线、AI/人工/暂停/待确认、失败/未知和人工接管按钮；保留知识库、客户、商品、图片、订单与现有审核。窄屏先显示当前会话和必要状态，列表可折叠；高风险操作要求明确确认。未改 UI/未做截图或评分验收。
+

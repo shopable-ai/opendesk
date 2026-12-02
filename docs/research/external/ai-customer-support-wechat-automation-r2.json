@@ -1,0 +1,289 @@
+{
+  "task": "OD-AI-CUSTOMER-SUPPORT-WECHAT-AUTOMATION-R2",
+  "checked": "2026-12-02",
+  "baseline": "2edab5c950710fc2ef3ab6e1b3e1e03b7fecac90",
+  "scope": "Public evidence only; no secret/real chat; date null if unknown; no external runtime verification.",
+  "sources": [
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://developer.work.weixin.qq.com/document/path/94670",
+      "kind": "official_target",
+      "status": "inaccessible",
+      "confidence": "not_verified"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://developer.work.weixin.qq.com/document/path/94677",
+      "kind": "official_target",
+      "status": "inaccessible",
+      "confidence": "not_verified"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://open.work.weixin.qq.com/api/doc/90000/90135/94670",
+      "kind": "official_target",
+      "status": "inaccessible",
+      "confidence": "not_verified"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://open.work.weixin.qq.com/api/doc/90000/90135/94677",
+      "kind": "official_target",
+      "status": "inaccessible",
+      "confidence": "not_verified"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://s.apifox.cn/apidoc/docs-site/406014/api-10061677/",
+      "kind": "api_mirror",
+      "status": "read",
+      "confidence": "medium",
+      "claim": "sync_msg receive"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://s.apifox.cn/apidoc/docs-site/406014/api-10061678/",
+      "kind": "api_mirror",
+      "status": "read",
+      "confidence": "medium",
+      "claim": "send_msg, 48h / 5"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://s.apifox.cn/apidoc/docs-site/406014/doc-417891",
+      "kind": "api_mirror",
+      "status": "read",
+      "confidence": "medium",
+      "claim": "service states"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://qiyeweixin.apifox.cn/doc-417890",
+      "kind": "api_mirror",
+      "status": "read",
+      "confidence": "medium",
+      "claim": "account authorization"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://s.apifox.cn/apidoc/docs-site/406014/api-10061331",
+      "kind": "api_mirror",
+      "status": "read",
+      "confidence": "medium",
+      "claim": "service_state/trans"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://qiyeweixin.apifox.cn/api-10061327",
+      "kind": "api_mirror",
+      "status": "read",
+      "confidence": "medium",
+      "claim": "session state/recall event"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://cloud.tencent.com/document/product/269/117050",
+      "kind": "vendor_first_party",
+      "status": "read",
+      "confidence": "high_for_product",
+      "claim": "Tencent cloud integration, not official API specification"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://cloud.tencent.com/document/product/1177/40561",
+      "kind": "vendor_first_party",
+      "status": "read",
+      "confidence": "high_for_product",
+      "claim": "separate Qidian pricing"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://help.shopline.com/hc/zh-cn/articles/34278286196761",
+      "kind": "vendor_secondary",
+      "status": "read",
+      "confidence": "medium"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://m.w3cschool.cn/weixinapp/weixinapp-23it38xt.html",
+      "kind": "mirror",
+      "status": "read",
+      "confidence": "medium"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://developers.weixin.qq.com/miniprogram/dev/api-backend/open-api/customer-message/customerServiceMessage.send.html",
+      "kind": "official_target",
+      "status": "inaccessible",
+      "confidence": "not_verified"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://developers.weixin.qq.com/doc/offiaccount/Message_Management/Service_Center_messages.html",
+      "kind": "official_target",
+      "status": "inaccessible",
+      "confidence": "not_verified"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": "2026-09-28",
+      "url": "https://github.com/jev-chat/jev-chat-jarvis-mac/issues/139",
+      "kind": "maintainer_issue",
+      "status": "closed",
+      "confidence": "high_for_report_not_causality"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": "2026-09-28",
+      "url": "https://github.com/jev-chat/jev-chat-jarvis-mac/issues/141",
+      "kind": "maintainer_issue",
+      "status": "open",
+      "confidence": "high_for_report"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": "2026-09-29",
+      "url": "https://github.com/jev-chat/jev-chat-jarvis-mac/releases",
+      "kind": "release",
+      "status": "v0.6.2 latest",
+      "confidence": "high_for_release_not_local_runtime"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": "2026-01-30",
+      "url": "https://static.cdsb.com/micropub/Articles/202601/f50621ec6d1c36a29e6cb24fa264e5c9.html",
+      "kind": "media_republication_of_wechat_safety_center",
+      "event_date": "2026-01-29",
+      "status": "read",
+      "confidence": "medium_high"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://github.com/zhayujie/CowAgent",
+      "api": "https://api.github.com/repos/zhayujie/CowAgent",
+      "kind": "github_repository",
+      "stars": 48174,
+      "forks": 10461,
+      "pushed": "2026-12-02",
+      "last_commit": null,
+      "license": "MIT",
+      "status": "metadata_and_selected_source_read",
+      "confidence": "high_for_metadata_not_live"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://github.com/hanfangyuan4396/dify-on-wechat",
+      "api": "https://api.github.com/repos/hanfangyuan4396/dify-on-wechat",
+      "kind": "github_repository",
+      "stars": 2821,
+      "forks": 410,
+      "pushed": "2026-04-03",
+      "last_commit": "2026-04-03",
+      "license": "MIT",
+      "status": "metadata_and_selected_source_read",
+      "confidence": "high_for_metadata_not_live"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://github.com/jev-chat/jev-chat-jarvis-mac",
+      "api": "https://api.github.com/repos/jev-chat/jev-chat-jarvis-mac",
+      "kind": "github_repository",
+      "stars": 547,
+      "forks": 158,
+      "pushed": "2026-10-12",
+      "last_commit": "2026-10-12",
+      "license": "MIT",
+      "status": "metadata_and_selected_source_read",
+      "confidence": "high_for_metadata_not_live"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://github.com/tianhxk/wecom-ragflow-bridge",
+      "api": "https://api.github.com/repos/tianhxk/wecom-ragflow-bridge",
+      "kind": "github_repository",
+      "stars": 11,
+      "forks": 3,
+      "pushed": "2026-07-07",
+      "last_commit": null,
+      "license": null,
+      "status": "metadata_and_selected_source_read",
+      "confidence": "high_for_metadata_not_live"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://github.com/partme-ai/openclaw-plugins",
+      "api": "https://api.github.com/repos/partme-ai/openclaw-plugins",
+      "kind": "github_repository",
+      "stars": 1,
+      "forks": 1,
+      "pushed": "2026-11-17",
+      "last_commit": "2026-11-17",
+      "license": "KF module MIT only verified",
+      "status": "metadata_and_selected_source_read",
+      "confidence": "high_for_metadata_not_live"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://github.com/trilever/chatgpt-on-wechat",
+      "api": "https://api.github.com/repos/trilever/chatgpt-on-wechat",
+      "kind": "github_repository",
+      "stars": 0,
+      "forks": 0,
+      "pushed": "2024-03-24",
+      "last_commit": "2024-03-24",
+      "license": "MIT",
+      "status": "metadata_and_selected_source_read",
+      "confidence": "high_for_metadata_not_live"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://github.com/zhuy24721-cmyk/wecom-dify-customer-service-public",
+      "api": "https://api.github.com/repos/zhuy24721-cmyk/wecom-dify-customer-service-public",
+      "kind": "github_repository",
+      "stars": 0,
+      "forks": 0,
+      "pushed": "2026-06-28",
+      "last_commit": null,
+      "license": null,
+      "status": "metadata_and_selected_source_read",
+      "confidence": "high_for_metadata_not_live"
+    },
+    {
+      "checked": "2026-12-02",
+      "published": null,
+      "url": "https://github.com/zhaobod1/huo15-wecom-plugin",
+      "api": "https://api.github.com/repos/zhaobod1/huo15-wecom-plugin",
+      "kind": "github_repository",
+      "stars": 0,
+      "forks": 0,
+      "pushed": "2026-06-26",
+      "last_commit": null,
+      "license": "MIT",
+      "status": "metadata_and_selected_source_read",
+      "confidence": "high_for_metadata_not_live"
+    }
+  ]
+}
