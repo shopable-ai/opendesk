@@ -155,3 +155,5 @@
 Chromium 156.0.8078.4 通过 181 项断言、47 张截图，0 次页面异常。HTML SHA-256 为 55fb958319ef915c30e7fc822eb56020083b340cc0eb29dcbdbbe32f3865ad99。仓库根目录的 .runtime/tests/screen-recorder-ui/r13-integration/ 下，r13a-chromium/ 为断言及截图索引，r13a-browser/ 为实际 200% 标签缩放、ego 全屏选区、录制中单行工具栏、区域错误 AX 树和截图。保留上述两次原型基线的独立结果。当前合并自审沿用 90.375，尚缺 VoiceOver 与当前原生实录及 Windows 证据。
 
 签名开发候选的实窗已补拖动、置顶和待命面板收放，证据见 .runtime/tests/screen-recorder/installed-desktop-FmacPA/placement-tdwz17hs/。独立签名候选的 Launch Services 无参数启动、实际脚本匹配及退出已通过。系统将独立应用身份的屏幕录制权限判为拒绝，同包 CLI 的授权归属为 Codex。Finder 入口的授权恢复及实录仍待验，详见 [NEXT.md](../NEXT.md#r13-合流验收2026-12-02)。
+
+旧整屏成片的首、中、尾帧可见橙色系统指示点，浮动录制栏未入片。合成布景遮住了普通菜单栏与桌面边沿，状态图标、Dock 和其他应用窗口要在无遮挡 A/B 桌面上逐项核对。旧媒体全量解码复核、入口与权限归属见 [macOS 整屏漏画面核查](../NEXT.md#macos-整屏漏画面核查)。

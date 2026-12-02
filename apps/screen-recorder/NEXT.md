@@ -222,3 +222,20 @@ cmake --build build/wgc --target wgc-capture
 - 正式原型已合入 R1.3-A 全屏镂空选区和单行录制栏。181 项 Chromium 断言、47 张截图、实际 200% 标签缩放及当前载荷的 ego 复验通过。证据索引、评分与后续缺口见 [UI-AUDIT.md](prototype/UI-AUDIT.md#r13-a-桌面选区合并复验) 和 [NEXT-UI.md](prototype/NEXT-UI.md)。
 - Runtime 2.7.1 的独立签名候选已用 Launch Services 无参数启动并核对实际脚本。该应用的录屏权限在实窗被禁用，TCC 将拒绝归到 com.opendesk.screen-recorder。同包 CLI 的通过回执归到 com.openai.codex。启动、权限归属和退出证据见 .runtime/tests/screen-recorder/installed-desktop-FmacPA/finder-entry-diwdfqhk/。需要在 Finder 启动身份取得权限后复查，再做 A/B 取景和保存播放验收。
 - 签名开发候选的原生录制栏实窗已复核拖动、置顶和控制台收起再展开，证据见 .runtime/tests/screen-recorder/installed-desktop-FmacPA/placement-tdwz17hs/。下一次实录仍需明确授权并确认可采集且无敏感内容的 A/B 桌面。Windows 继续按上文的独立 WGC Helper、业务适配及可携带包顺序验收。
+
+### macOS 整屏漏画面核查
+
+用户报告的原成片、启动入口、构建、录制模式和具体系统窗口尚未取得。已有录制验证了签名开发 CLI 的显示器 ID 1 和正常停录。录前参考图与 MP4 的首、中、尾帧显示，置顶测试窗及边缘遮挡层占据整个画面，普通菜单栏、状态图标、Dock、桌面图标和其他窗口均无可比样本。橙色系统指示点在参考图和 MP4 中可见，OpenDesk 浮动录制栏未入片。区域 MOV 来自另一布景和采集模式。
+
+| 旧成片 | 离线复核 | 历史桌面回执 |
+| --- | --- | --- |
+| 整屏 MP4 | 1670×1080、10.858 秒、296 帧，SHA-256 与归档一致，全量解码通过 | 保存回执目标为显示器 ID 1。QuickTime 打开相同文件并播完，录制子进程与 Runtime 正常退出 |
+| 区域 MOV | 1120×740、11.183 秒、623 帧，SHA-256 与归档一致，全量解码通过 | 保存回执目标为 560×370 点的区域。QuickTime 打开相同文件并播完，录制子进程与 Runtime 正常退出 |
+
+复核证据在 `.runtime/tests/screen-recorder/macos-display-audit-kjcj54jn/`，含探测结果、媒体哈希、首中尾帧和旧参考图对照。原成片、停止回执、QuickTime 日志和运行身份见 `.runtime/tests/screen-recorder/installed-desktop-FmacPA/` 下的 `full-lr1ox6mp/`、`record-tzvuf95e/` 和 `finder-entry-diwdfqhk/`。开发实录载入的是 Runtime 2.7.0、配套 UI host 及冻结候选的 `native-app.js`、Bridge 和 OpenScreen v2.4.0 Helper。冻结基线与候选使用同一 Helper，SHA-256 为 `25420953b246c03a1b9e2dad916b088795bc662d2a1156e4b3bc1fad3c618f6a`。独立签名包的 Finder 启动与运行身份已经核验，录屏权限仍由 TCC 对 `com.opendesk.screen-recorder` 判为拒绝。同包 CLI 的通过回执归到 `com.openai.codex`。
+
+整屏入口按 Core Graphics 的显示器 ID 发出 `type: 'display'`，只请求排除 OpenDesk 浮动录制栏的原生窗口 ID。专业控制台在开录前隐藏。Swift Bridge 将原请求转发给 Helper。固定的 OpenScreen v2.4.0 使用 `SCContentFilter(display:excludingWindows:)`，额外排除 ScreenCaptureKit 枚举中所有归属 `com.apple.notificationcenterui` 的窗口，录制中刷新列表。`hideDesktopIcons: false` 保留 Finder 桌面图标。Helper 发出初始排除窗口 ID 列表，当前 Bridge 不把该事件写入录制回执。现有回执只证实请求排除的 ID。[OpenScreen v2.4.0 源码](https://github.com/getopenscreen/openscreen/tree/eb36b98b205b0b28e69935570f72267fd05b689c/electron/native/screencapturekit/Sources)
+
+macOS 26.5 SDK 说明显示器排除式过滤器包含桌面和 Dock，自 macOS 14.2 起此类过滤器的 `includeMenuBar` 默认开启。Helper 未设置 `sourceRect`，1920×1080 是等比输出上限。1728×1117 点的显示器按此计算得到 1670×1080，与旧成片一致。状态图标、弹出菜单、通知和系统覆盖层需要按实帧核对，同属菜单栏区域不足以确定窗口归属或漏录原因。[Apple 菜单栏属性](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/includemenubar) · [Apple 采样区域](https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration/sourcerect)
+
+取得目标显示器和非敏感布景授权后，按上面的接续步骤先做整屏。参考图逐项记录菜单栏文字、右侧常驻状态图标、Dock、测试桌面图标、A/B 两扇普通窗口和一扇获准的系统应用窗口。用同一个显示器、分辨率和布景比较冻结基线与候选，另记录临时菜单和系统覆盖层开合时刻。若元素在参考图可见但在成片缺失，先用 macOS「录制整个屏幕」取得同屏对照。若窗口归属证据指向 Notification Center，再用同版本 Helper 做只改变该归属排除规则的对照，保留录制栏排除、显示器与输出几何。取得前后成片后再确定功能改动。新的桌面截图、录屏与取景修复待完成。
