@@ -220,3 +220,9 @@ Chromium 156.0.8078.4 通过 181 项断言、47 张截图，0 次页面异常。
 将高低不齐的两栏改为「录制」「保存」「快捷键」三个可键盘切换的标签页。录制保留原控件；保存目录满宽，空值把焦点送回对应页。三路快捷键（开始/停止、暂停/继续、截图）在页面内实际可用，可捕获组合键、清除、恢复默认；切页保留草稿，取消不提交。阻止当前配置重复与已列出的常用浏览器组合，未声称枚举系统冲突。输入框、其他弹窗、音频菜单和保存阶段不会触发快捷操作。修复对话框稍晚到达的 close 事件覆盖用户已移出的焦点。预览不访问目录、不注册系统热键、刷新不保留设置；AppKit 的系统键盘能力单列。
 
 shopme 的 Chromium 156.0.8078.4：264 项通过、76 张图、0 页面异常。HTML SHA-256 `27e9b378774b3ff6464194718309fe647f426ef1abcf3bd2a98e5c53522aab9d`。复核设置三页、320 CSS px、冲突、应用和取消、录制阶段；可在 `.runtime/tests/screen-recorder-ui/r14-settings/final/` 查看 `16-settings.png`、`16b-storage.png`、`16c-shortcuts-narrow.png`、`16d-shortcut-conflict.png`。原生支持状态以 [正式 NEXT](../NEXT.md) 为准；实际 200% 页面缩放、VoiceOver、原生可编辑键位都不能由此认定通过。
+
+### R1.4D 单页：聚光灯定位与预览
+- 原证据：R1.4C `09-spotlight.png`。原型在切「固定区域」时会沿用最后一个鼠标点，既不能有意选点，也不保存位置；参数与预览平分宽度，百分比出现在模糊的字段名里。
+- 参考：[ApowerREC §5.3](https://www.apowersoft.com/faq/how-to-use-apowerrec.html) 将聚光灯作为录制中工具并注明 Windows 限制；[Bandicam 鼠标效果](https://www.bandicam.com/guide/overlay-cursor/) 调整指针高亮尺寸和透明度，效果写入成片，不能当作同类实时遮罩能力。比较继续用共享静态表单（短，但无法定点）、独立全屏覆盖模式（接近原生，但超出本轮且易让人误解正在采集）、配置与较大可操作预览并置。采用第三种。窄窗口改为单列且保留底部操作。
+- shopme 隔离 Chromium 156.0.8078.4：273 项通过、78 张浏览器截图、0 页面异常；`09-spotlight.png` 跟随、`09b-spotlight-fixed.png` 固定并键盘微调、`09c-spotlight-narrow.png` 390×640。另断言应用后重开、放弃草稿、模式隔离与关闭时不占键盘焦点；证据目录 `.runtime/tests/screen-recorder-ui/r14-spot-U5DvEl/evidence/`；HTML SHA-256 `0c3ba1481f5c1c469d7ebd6a0bf1fdcb6cf3760a4b4fd7dd3adb05f3798c9ec5`。
+- 浏览器自审（视觉 / 架构 / 效率 / 完整性 / 反馈 / 一致性 / 无障碍 / 原生可行性）：95 / 96 / 97 / 95 / 94 / 96 / 90 / 89；均值 94.00。固定中心对屏幕阅读器无位置播报，真实 200%/VoiceOver、系统级覆盖层和成片路径仍未验证，不计独立专家验收。此轮无 ScreenCaptureKit、摄像头或音频接入。
