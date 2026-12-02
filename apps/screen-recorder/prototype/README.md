@@ -1,4 +1,4 @@
-# Screen Recorder · UI R1.1 交互原型
+# Screen Recorder · UI R1.2 交互原型
 
 目标：继承历史专业视频录屏控制台，独立于脚本自动化 Recorder。人、AI 与脚本最终共享正式录屏业务接口。本目录只含原型及历史档案，不修改正式入口、Manifest、引擎、宿主和产品版本。
 
@@ -12,7 +12,7 @@
 ApowerREC.png 与 ApowerREC-more.jpeg 未发现可证明再分发权利的许可，未复制；仅在原提交中保留引用。历史 icons 的 Swift 源显示使用 macOS SF Symbols 导出 PNG；现有档案只供内部历史审计，未将其作为跨平台产品分发素材。正式产品优先 Runtime 语义图标映射（docs/api/ui-icons.md），优化 HTML 使用独立 SVG，发布前仍需确认第三方素材许可并排除 history/ 和 baseline*.html。不要把本目录自动打入产品发行包。
 
 ## 证据边界
-index.html 经过隔离 Chromium / Playwright 32 项交互检查，浏览器测试的 Git blob 是 f7b4b89a93b2103a13e3aa6e616847e7c629c42f。历史精确原始资产已恢复；本轮环境无法直连 GitHub 下载大文件，因此历史截图为原始 DOM 构图、CSS 关键尺寸和提取 PNG alpha 缩采样的近似复现，非原始 128px PNG 逐像素浏览器验收。历史独立工作台原源码已恢复，未实窗确认。原生实窗 macOS / Windows 未运行。见 UI-AUDIT.md。
+历史托盘与工作台已在 Ego Chromium 按历史布局实拍。托盘两态的 25 处 PNG 引用逐字节匹配原图档案。不执行历史控制器。浏览器原型检查 41 项，当前 macOS 原生待命窗口、有授权的历史引擎成片和 Windows 验收状态见 [UI-AUDIT.md](UI-AUDIT.md#r12-增量验收2026-12-02)。
 
 ## 可重复的浏览器验收
-本轮 Playwright 检查脚本已保存为 `verify-preview.py`（Git blob e35354b5109070da75b51ed78b30aad9f7c13c78）。在已安装 Python Playwright 与 Chromium 的开发环境，从仓库根目录执行 `python3 apps/screen-recorder/prototype/verify-preview.py`。若系统 Chromium 不在 PATH，可设置 `CHROMIUM_PATH` 或使用 Playwright 已安装的 Chromium；缺失时先按 Playwright 官方安装说明准备。证据默认写入 `.runtime/tests/screen-recorder-ui/`，可用 `OD_UI_EVIDENCE` 指定目录。无屏幕/麦克风/摄像头采集，无原生应用启动。仅验证当前 HTML 原型。
+Playwright 检查脚本位于 `verify-preview.py`。在已安装 Python Playwright 与 Chromium 的开发环境，从仓库根目录执行 `python3 apps/screen-recorder/prototype/verify-preview.py`。若系统 Chromium 不在 PATH，可设置 `CHROMIUM_PATH` 或使用 Playwright 已安装的 Chromium；缺失时先按 Playwright 官方安装说明准备。证据默认写入 `.runtime/tests/screen-recorder-ui/`，可用 `OD_UI_EVIDENCE` 指定目录。无屏幕/麦克风/摄像头采集，无原生应用启动。仅验证当前 HTML 原型。

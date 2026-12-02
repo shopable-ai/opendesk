@@ -19,16 +19,18 @@ const {createNativeRecorder, openLocalRecordingPath} = loadRecordingModule('nati
 const TITLE = 'OpenDesk Screen Recorder';
 const shell = automation.app.getCapabilities();
 if (!shell.enabled || !shell.available) throw new Error('APP_MODE_UNAVAILABLE');
+const macOS = System.getPlatformInfo().os === 'darwin';
+const placement = {mode: 'anchor', horizontal: 'center', vertical: 'bottom', margin: 16, display: 'active'};
 const toolbar = new FloatingWindow({
   id: 'screenRecorder', title: TITLE, theme: 'dark', alwaysOnTop: true, draggable: true,
-  keyboardNavigation: true,
-  orientation: 'horizontal', toolbar: {maxColumns: 10, maxRows: 1},
-  position: {mode: 'anchor', horizontal: 'center', vertical: 'bottom', margin: 16, display: 'active'},
+  keyboardNavigation: macOS,
+  toolbar: {maxColumns: 3, maxRows: 1}, position: placement,
 });
 const recorder = createNativeRecorder(() => !closed && toolbar.getState());
 let selected = null, displays = [], showCursor = true, permissionOK = false, capabilities;
 let feedback = null;
 let closed = false, quitting = false, operation = null, timer = null, ticking = false;
+let controls, controlsVisible = false, controlsExpanded = true, startingCapture = false, transportHeight;
 let renderTail = Promise.resolve();
 const rendered = new Map();
 const textIcon = text => ({text});
@@ -60,6 +62,7 @@ function pickDisplay(advance = false) {
 async function refreshPermissions() {
   capabilities = recorder.capabilities();
   permissionOK = false;
+  if (!macOS) return;
   try { await recorder.checkPermission(); permissionOK = true; }
   catch (error) {
     if (errorMessage(error) !== 'SCREEN_RECORDING_PERMISSION_REQUIRED') throw error;
@@ -93,35 +96,56 @@ function render() {
     const ready = shell.guardQuit === true && available && permissionOK;
     const capturing = state.phase === 'recording';
     const canEdit = !operation && !state.busy;
+    const starting = (startingCapture && !state.busy) || state.phase === 'starting';
+    const compact = startingCapture || state.busy;
+    const showControls = controlsExpanded && !compact;
+    if (showControls && !controls && transportHeight !== undefined) controls = createControls();
+    const panel = controls;
+    if (panel && !showControls && controlsVisible) {
+      await panel.hide();
+      if ((await panel.getState()).visible) throw new Error('RECORDING_CONTROLS_STILL_VISIBLE');
+      controlsVisible = false;
+    }
     const format = native ? 'MOV' : 'MP4';
     const source = selected?.type === 'region' ? '选区 · 屏幕 ' + selected.displayIndex
       : selected ? '屏幕 ' + selected.displayIndex : '未选来源';
     const result = canEdit && recorder.result();
     const buttons = {
       record: {label: capturing ? '停止并保存录屏' : '开始录制屏幕', icon: textIcon(capturing ? '停止' : '录制'),
-        active: capturing || (ready && canEdit && !!selected), busy: state.phase === 'starting' || state.phase === 'stopping',
+        active: capturing || (ready && canEdit && !!selected), busy: starting || state.phase === 'stopping',
         disabled: Boolean(operation || state.blocked || (!capturing && (!ready || !canEdit || !selected)))},
+      tools: {label: showControls ? '收起录屏控制台' : '展开录屏控制台',
+        icon: textIcon(showControls ? '收起' : '展开'), disabled: !canEdit || compact},
       display: {label: selected?.type === 'region' ? '切回全屏录制' : '选择全屏显示器',
         disabled: !canEdit || displays.length === 0 || (selected?.type === 'display' && displays.length === 1)},
       region: {label: native ? '选择录制区域' : '选择录制区域（MOV 试用）',
         disabled: !canEdit || shell.guardQuit !== true || !permissionOK || capabilities?.regionAvailable !== true},
-      engine: {label: native ? '切换到 MP4 全屏录制' : '切换到 MOV 系统录制试用', icon: textIcon(native ? 'MP4' : 'MOV'), disabled: !canEdit},
-      cursor: {label: showCursor ? '隐藏录制中的指针' : '录制鼠标指针', icon: textIcon(showCursor ? '指针' : '无指针'), disabled: !canEdit},
-      settings: {label: permissionOK ? '复查屏幕录制权限' : '打开设置并复查屏幕录制权限', disabled: !canEdit},
+      engine: {label: native ? '切换到 MP4 全屏录制' : '切换到 MOV 系统录制试用', icon: textIcon(native ? 'MP4' : 'MOV'), disabled: !canEdit || !capabilities?.regionAvailable},
+      cursor: {label: showCursor ? '隐藏录制中的指针' : '录制鼠标指针', icon: textIcon(showCursor ? '指针' : '无指针'), disabled: !canEdit || !available},
+      settings: {label: permissionOK ? '复查屏幕录制权限' : '打开设置并复查屏幕录制权限', disabled: !canEdit || !macOS},
       video: {disabled: !result},
       folder: {disabled: !result},
+      advanced: {disabled: !canEdit},
     };
-    const labels = {status: statusLabel(state, native, available), source: {text: source + ' · ' + format, tone: 'secondary'}};
+    const status = starting ? {text: '正在启动录制…', tone: 'warning'} : statusLabel(state, native, available);
     const changed = async (id, values, update) => {
       const key = JSON.stringify(values);
       if (rendered.get(id) === key) return;
       await update(id, values);
       rendered.set(id, key);
     };
-    await Promise.all([
-      ...Object.entries(buttons).map(([id, values]) => changed(id, values, (id, values) => toolbar.updateButton(id, values))),
-      ...Object.entries(labels).map(([id, values]) => changed(id, values, (id, values) => toolbar.updateLabel(id, values))),
-    ]);
+    const updates = Object.entries(buttons).map(([id, values]) => {
+      const window = id === 'record' || id === 'tools' ? toolbar : panel;
+      return window && changed(id, values, (id, patch) => window.updateButton(id, patch));
+    });
+    updates.push(changed('status', status, (id, patch) => toolbar.updateLabel(id, patch)));
+    if (panel) updates.push(changed('source', {text: source + ' · ' + format, tone: 'secondary'},
+      (id, patch) => panel.updateLabel(id, patch)));
+    await Promise.all(updates);
+    if (panel && showControls && !closed && !quitting && !controlsVisible && panel === controls) {
+      const shown = await panel.show();
+      if (panel === controls) controlsVisible = shown.visible;
+    }
   });
   renderTail = next.catch(error => console.log('SCREEN_RECORDER_UI_ERROR=' + errorMessage(error)));
   return next;
@@ -188,46 +212,75 @@ toolbar.addButton('record', '开始录制屏幕', textIcon('录制'), () => {
   }
   if (!permissionOK || shell.guardQuit !== true || !capabilities?.recording.supported || !selected) return;
   return run(async () => {
-    await recorder.start({confirmed: true, target: selected, showCursor});
+    startingCapture = true;
+    try {
+      await render();
+      if (!closed && !quitting) await recorder.start({confirmed: true, target: selected, showCursor});
+    } finally { startingCapture = false; }
   }, '未能开始录制，请重试');
 });
 toolbar.addLabel('status', '正在检查录制能力…', {width: 164});
-toolbar.addSeparator('recordControls');
-toolbar.addButton('display', '选择全屏显示器', textIcon('全屏'), () => run(() => pickDisplay(true), '无法读取显示器'));
-toolbar.addButton('region', '选择录制区域', textIcon('区域'), () => run(async () => {
-  const enableNative = capabilities.engine === 'openscreen';
-  if (enableNative && !await confirmMOV(true)) return;
-  const region = await recorder.selectRegion();
-  if (enableNative) {
-    recorder.setEngine('opendesk-native');
-    capabilities = recorder.capabilities();
-  }
-  selected = region;
-}, '无法打开选区，请重试'));
-toolbar.addLabel('source', '未选来源', {width: 136});
-toolbar.addSeparator('sourceControls');
-toolbar.addButton('engine', '切换到 MOV 系统录制试用', textIcon('MOV'), () => run(async () => {
-  const enableNative = capabilities.engine === 'openscreen';
-  if (enableNative && !await confirmMOV(false)) return;
-  recorder.setEngine(enableNative ? 'opendesk-native' : 'openscreen');
-  pickDisplay();
-  await refreshPermissions();
-}, '无法切换录制引擎'));
-toolbar.addButton('cursor', '隐藏录制中的指针', textIcon('指针'), () => run(() => { showCursor = !showCursor; }, '无法切换指针设置'));
-toolbar.addButton('settings', '复查屏幕录制权限', textIcon('权限'), () => run(async () => {
-  await refreshPermissions();
-  if (!permissionOK) {
-    await page.requestPermissions({capabilities: ['screenCapture'], openSettings: true, forceOpenSettings: true});
+toolbar.addSeparator('transportTools');
+toolbar.addButton('tools', '收起录屏控制台', textIcon('收起'), () => run(() => {
+  if (!recorder.status().busy) controlsExpanded = !controlsExpanded;
+}, '无法切换控制台'));
+
+function createControls() {
+  const panel = new FloatingWindow({
+    title: '录屏控制台', theme: 'dark', alwaysOnTop: true, draggable: true,
+    keyboardNavigation: macOS,
+    toolbar: {maxColumns: 5, maxRows: 2},
+    position: {...placement, margin: placement.margin + transportHeight + 12},
+  });
+  panel.addButton('display', '选择全屏显示器', textIcon('全屏'), () => run(() => pickDisplay(true), '无法读取显示器'));
+  panel.addButton('region', '选择录制区域', textIcon('区域'), () => run(async () => {
+    const enableNative = capabilities.engine === 'openscreen';
+    if (enableNative && !await confirmMOV(true)) return;
+    const region = await recorder.selectRegion();
+    if (enableNative) {
+      recorder.setEngine('opendesk-native');
+      capabilities = recorder.capabilities();
+    }
+    selected = region;
+  }, '无法打开选区，请重试'));
+  panel.addLabel('source', '未选来源', {width: 136});
+  panel.addButton('engine', '切换到 MOV 系统录制试用', textIcon('MOV'), () => run(async () => {
+    const enableNative = capabilities.engine === 'openscreen';
+    if (enableNative && !await confirmMOV(false)) return;
+    recorder.setEngine(enableNative ? 'opendesk-native' : 'openscreen');
+    pickDisplay();
     await refreshPermissions();
-  }
-}, '无法检查录制权限'));
-toolbar.addSeparator('resultControls');
-toolbar.addButton('video', '打开录屏视频', textIcon('视频'), () => run(async () => {
-  await openLocalRecordingPath(recorder.result()?.output);
-}, '视频打不开，查目录'));
-toolbar.addButton('folder', '打开录屏目录', textIcon('目录'), () => run(async () => {
-  await openLocalRecordingPath(recorder.outputRoot());
-}, '无法打开录屏目录'));
+  }, '无法切换录制引擎'));
+  panel.addButton('cursor', '隐藏录制中的指针', textIcon('指针'), () => run(() => { showCursor = !showCursor; }, '无法切换指针设置'));
+  panel.addButton('settings', '复查屏幕录制权限', textIcon('权限'), () => run(async () => {
+    await refreshPermissions();
+    if (!permissionOK) {
+      await page.requestPermissions({capabilities: ['screenCapture'], openSettings: true, forceOpenSettings: true});
+      await refreshPermissions();
+    }
+  }, '无法检查录制权限'));
+  panel.addSeparator('resultControls');
+  panel.addButton('video', '打开录屏视频', textIcon('视频'), () => run(async () => {
+    await openLocalRecordingPath(recorder.result()?.output);
+  }, '视频打不开，查目录'));
+  panel.addButton('folder', '打开录屏目录', textIcon('目录'), () => run(async () => {
+    await openLocalRecordingPath(recorder.outputRoot());
+  }, '无法打开录屏目录'));
+  panel.addButton('advanced', '查看高级功能支持情况', textIcon('高级'), () => run(() => Dialog.alert({
+    title: '高级功能支持情况',
+    message: '当前应用尚未提供截图、聚光灯、屏幕涂鸦、排除窗口、添加水印、提词器、按键显示、定时录制。\n\n窗口录制、暂停、系统声音、麦克风和摄像头也暂不可用。',
+  }), '无法打开高级功能说明'));
+  panel.on('close', () => {
+    if (controls !== panel) return;
+    controls = undefined;
+    controlsVisible = false;
+    controlsExpanded = false;
+    rendered.clear();
+    void render().catch(() => {});
+  });
+  panel.onError(error => console.log('SCREEN_RECORDER_UI_ERROR=' + errorMessage(error)));
+  return panel;
+}
 toolbar.on('close', () => { closed = true; void requestExit(); });
 toolbar.onError(error => console.log('SCREEN_RECORDER_UI_ERROR=' + errorMessage(error)));
 if (shell.guardQuit === true) automation.app.onAction(event => {
@@ -238,6 +291,8 @@ await refreshPermissions();
 pickDisplay();
 await render();
 const shown = await toolbar.show();
+transportHeight = shown.bounds.height;
+await render();
 console.log('SCREEN_RECORDER_NATIVE_UI_READY=' + JSON.stringify(shown));
 timer = setInterval(async () => {
   if (closed || quitting || ticking) return;

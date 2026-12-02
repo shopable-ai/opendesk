@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 const entry = new URL('../../apps/screen-recorder/native-app.js', import.meta.url);
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const runEntry = new AsyncFunction('FloatingWindow', 'File', 'Execution', 'automation',
-  'recorderRuntime', 'Dialog', 'page', 'console', 'setInterval', 'clearInterval',
+  'recorderRuntime', 'Dialog', 'page', 'console', 'setInterval', 'clearInterval', 'System',
   readFileSync(entry, 'utf8') + '\n//# sourceURL=' + entry.href);
 
 const primary = {id: 'display-1', index: 1, isPrimary: true};
@@ -18,7 +18,7 @@ const outputRoot = '/movies/OpenDesk Screen Recorder';
 const receipt = {output: outputRoot + '/recording-session.mp4', durationMs: 65_000, sizeBytes: 1000};
 
 async function launch({permission = true, displays = [primary], confirm = () => false,
-  regionAvailable = true, selectRegion = () => selectedRegion, openPath} = {}) {
+  regionAvailable = true, selectRegion = () => selectedRegion, openPath, platform = 'darwin', keepControlsVisible = false} = {}) {
   const buttons = new Map();
   const labels = new Map();
   const actions = new Map();
@@ -30,21 +30,28 @@ async function launch({permission = true, displays = [primary], confirm = () => 
   const stopPending = Promise.withResolvers();
   let engine = 'openscreen';
   let published = null;
-  let shown = false;
+  const windows = [];
 
   class FloatingWindow {
+    constructor(options) {
+      this.options = options;
+      this.visible = false;
+      windows.push(this);
+    }
     addButton(id, label, icon, action) {
       buttons.set(id, {label, icon});
       actions.set(id, action);
     }
     addLabel(id, text) { labels.set(id, {text}); }
     addSeparator() {}
-    on() {}
+    on(event, handler) { if (event === 'close') this.closeHandler = handler; }
     onError() {}
     async updateButton(id, patch) { Object.assign(buttons.get(id), patch); }
     async updateLabel(id, patch) { Object.assign(labels.get(id), patch); }
-    async show() { shown = true; return this.getState(); }
-    async getState() { return {status: shown ? 'visible' : 'created', visible: shown}; }
+    async show() { this.visible = true; return this.getState(); }
+    async hide() { if (!keepControlsVisible) this.visible = false; return this.getState(); }
+    async getState() { return {status: this.visible ? 'visible' : 'hidden', visible: this.visible, bounds: {height: 88}}; }
+    dismiss() { this.visible = false; this.closeHandler(); }
   }
 
   const recorder = {
@@ -52,7 +59,8 @@ async function launch({permission = true, displays = [primary], confirm = () => 
     status: () => ({...state}),
     result: () => published,
     outputRoot: () => outputRoot,
-    capabilities: () => ({engine, regionAvailable, recording: {supported: true, targets: {region: engine === 'opendesk-native'}}}),
+    capabilities: () => ({engine, regionAvailable: platform === 'darwin' && regionAvailable,
+      recording: {supported: platform === 'darwin', targets: {region: engine === 'opendesk-native'}}}),
     async checkPermission() {
       calls.permissionChecks++;
       if (!fixture.permission) throw new Error('SCREEN_RECORDING_PERMISSION_REQUIRED');
@@ -113,10 +121,11 @@ async function launch({permission = true, displays = [primary], confirm = () => 
     const id = Symbol('interval');
     intervals.set(id, callback);
     return id;
-  }, id => intervals.delete(id));
+  }, id => intervals.delete(id), {getPlatformInfo: () => ({os: platform})});
 
   const dispatch = id => actions.get(id)();
   return Object.assign(fixture, {
+    windows,
     button: id => buttons.get(id),
     label: id => labels.get(id),
     // Dispatch bypasses native disabled handling to model a callback already queued by the host.
@@ -186,7 +195,7 @@ test('renders saving before the recorder publishes a result', async () => {
 
 test('disables competing toolbar actions during start, recording and save', async () => {
   const ui = await launch({displays: [primary, secondary]});
-  const competing = ['display', 'region', 'engine', 'cursor', 'settings', 'video', 'folder'];
+  const competing = ['tools', 'display', 'region', 'engine', 'cursor', 'settings', 'video', 'folder', 'advanced'];
   const start = ui.click('record');
   await flushActions();
   assertActionsDisabled(ui, ['record', ...competing]);
@@ -198,6 +207,57 @@ test('disables competing toolbar actions during start, recording and save', asyn
   assertActionsDisabled(ui, ['record', ...competing]);
   ui.stopPending.resolve(receipt);
   await stop;
+});
+
+test('hides the standby console through capture and saving, then restores it', async () => {
+  const ui = await launch();
+  const [transport, controls] = ui.windows;
+  assert.ok(transport.visible && controls.visible);
+  assert.equal(controls.options.position.margin, transport.options.position.margin + 88 + 12);
+  const start = ui.click('record');
+  await flushActions();
+  assert.equal(ui.calls.start.length, 1);
+  assert.ok(transport.visible && !controls.visible);
+  ui.startPending.resolve();
+  await start;
+  const stop = ui.click('record');
+  await flushActions();
+  assert.ok(transport.visible && !controls.visible);
+  ui.stopPending.resolve(receipt);
+  await stop;
+  assert.ok(transport.visible && controls.visible);
+});
+
+test('does not start capture when the host leaves the standby console visible', async () => {
+  const ui = await launch({keepControlsVisible: true});
+  ui.startPending.resolve();
+  await ui.click('record');
+  assert.equal(ui.calls.start.length, 0);
+  assert.ok(ui.windows[1].visible);
+  assert.equal(ui.label('status').text, '未能开始录制，请重试');
+});
+
+test('collapses the standby console and reopens after dismissal', async () => {
+  const ui = await launch();
+  const [transport, controls] = ui.windows;
+  await ui.click('tools');
+  assert.ok(transport.visible && !controls.visible);
+  await ui.click('tools');
+  assert.ok(controls.visible);
+  controls.dismiss();
+  await flushActions();
+  assert.equal(ui.button('tools').label, '展开录屏控制台');
+  await ui.click('tools');
+  assert.ok(ui.windows[2].visible);
+  assert.equal(ui.label('source').text, '屏幕 1 · MP4');
+});
+
+test('Windows keeps native controls usable with capture unavailable', async () => {
+  const ui = await launch({platform: 'windows'});
+  assert.ok(ui.windows.every(window => window.visible && !window.options.keyboardNavigation));
+  assert.equal(ui.label('status').text, '录制不可用 · 检查引擎');
+  assertActionsDisabled(ui, ['record', 'region', 'engine', 'cursor', 'settings']);
+  assert.equal(ui.calls.permissionChecks, 0);
 });
 
 test('runs only one start for repeated record callbacks while start is pending', async () => {
