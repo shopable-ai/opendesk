@@ -1,6 +1,6 @@
 # 唯一接续入口 · Screen Recorder R1.2-A — 真机最小闭环、修复与验收
 
-更新：2026-12-02。本轮原生源码已接入正式目录，纯 JS 会话测试 14/14（独立 JS 执行环境）；真实桌面、目标 Runtime、Windows、资源占用尚未验收。详细证据 [R1.2-VERIFICATION.md](R1.2-VERIFICATION.md)。原始 R1.2 执行合同保留 [R1.2-PLAN.md](R1.2-PLAN.md)。
+更新：2026-12-02。本轮原生源码已接入正式目录，纯 JS 会话测试 18/18（独立 JS 执行环境）；真实桌面、目标 Runtime、Windows、资源占用尚未验收。详细证据 [R1.2-VERIFICATION.md](R1.2-VERIFICATION.md)。原始 R1.2 执行合同保留 [R1.2-PLAN.md](R1.2-PLAN.md)。
 
 ## 原始目标（不得漂移）
 在 apps/screen-recorder/ 中使用 OpenDesk 现有小应用 UI、原生 Screen API，做轻量独立录屏软件。人/AI/脚本共用业务语义，优先 macOS/Windows，不默认引入 Electron/Chromium，不修改自动化操作 Recorder。先让用户真实录制、停止、播放；未验收前不开发深层功能。

@@ -51,12 +51,12 @@ export async function main(){
   function run(task){
     if(operation||closed||quitting)return;
     notice='';
-    const promise=(async()=>{
-      try{await task();}
+    const promise=Promise.resolve().then(async()=>{
+      try{await render();if(!closed&&!quitting)await task();}
       catch(e){notice=message(e);console.log('SCREEN_RECORDER_ACTION_ERROR='+notice);}
-    })();
+    });
     operation=promise;
-    return (async()=>{try{await render();await promise;}finally{operation=null;if(!closed)await render();}})();
+    return promise.finally(async()=>{if(operation===promise)operation=null;if(!closed&&!quitting)await render();});
   }
   panel.control('display').on('click',()=>run(async()=>{pickDisplay(selected?.type==='display');}));
   panel.control('region').on('click',()=>run(async()=>{selected=await recorder.selectRegion();}));
@@ -68,6 +68,7 @@ export async function main(){
   }));
   panel.control('record').on('click',()=>run(async()=>{
     if(recorder.status().phase==='recording'){
+      await text('status','正在停止并保存…');
       const result=await recorder.stop();
       console.log('SCREEN_RECORDER_RESULT='+JSON.stringify(result));
     }else{
@@ -101,7 +102,7 @@ export async function main(){
   const api=automation.app.automation;
   if(api?.available){
     try{await api.register({libraryPath:Execution.scriptDir,operations:[
-      {name:'screenRecorder.status',version:1,scopes:['metadata.read'],inputSchema:{type:'object',additionalProperties:false},outputSchema:{type:'object',properties:{phase:{type:'string'},busy:{type:'boolean'},elapsedMs:{type:'number'}},required:['phase','busy','elapsedMs'],additionalProperties:false},handler:()=>{const s=recorder.status();return{phase:s.phase,busy:s.busy,elapsedMs:s.elapsedMs};}},
+      {name:'screenRecorder.status',version:1,scopes:['metadata.read'],inputSchema:{type:'object',additionalProperties:false},outputSchema:{type:'object',properties:{phase:{type:'string'},busy:{type:'boolean'},blocked:{type:'boolean'},elapsedMs:{type:'number'}},required:['phase','busy','blocked','elapsedMs'],additionalProperties:false},handler:()=>{const s=recorder.status();return{phase:s.phase,busy:s.busy,blocked:s.blocked,elapsedMs:s.elapsedMs};}},
       {name:'screenRecorder.result',version:1,scopes:['content.read'],inputSchema:{type:'object',additionalProperties:false},outputSchema:{type:'object',properties:{available:{type:'boolean'},output:{type:'string'},sizeBytes:{type:'number'},durationMs:{type:'number'},playbackVerified:{type:'boolean'}},required:['available','output','sizeBytes','durationMs','playbackVerified'],additionalProperties:false},handler:()=>{const r=recorder.result();return{available:!!r,output:r?.output||'',sizeBytes:r?.sizeBytes||0,durationMs:r?.durationMs||0,playbackVerified:false};}}
     ]});}catch(e){console.log('SCREEN_RECORDER_AUTOMATION_UNAVAILABLE='+message(e));}
   }

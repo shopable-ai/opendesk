@@ -11,19 +11,20 @@ export async function main(){
   if(!interactive&&input.showCursor!==undefined&&typeof input.showCursor!=='boolean')throw new Error('INVALID_CURSOR_OPTION');
   const c=ui.getCapabilities();
   if(!c.enabled||!c.available)throw new Error('VISIBLE_UI_REQUIRED: use an authorized local -ui execution');
-  let toolbar=null,closed=false,timer=null,ticker=null,resolveStop;
-  const done=new Promise(resolve=>{resolveStop=resolve;});
-  const recorder=createNativeRecorder(async()=>toolbar!==null&&!closed&&(await toolbar.getState()).visible===true);
+  let toolbar=null,closed=false,stopRequested=false,timer=null,ticker=null,resolveStop;
+  const done=new Promise(resolve=>{resolveStop=()=>{stopRequested=true;resolve();};});
+  const recorder=createNativeRecorder(async()=>toolbar!==null&&!closed&&!stopRequested&&(await toolbar.getState()).visible===true);
   const target=interactive?await recorder.selectRegion():normalizeTarget(input.target);
   const label=target.type==='region'?'区域 '+target.width+'×'+target.height+' @ '+target.x+','+target.y:'全屏';
   const approved=await Dialog.confirm({title:'授权本次录屏',message:label+' · 显示器 '+(target.displayIndex+1)+' · 最长 '+duration+' 秒 · 无音频。请先确保画面不含隐私内容。',confirmText:'开始录制',cancelText:'取消'});
   if(!approved)throw new Error('CANCELED');
   toolbar=new FloatingWindow({id:'screenRecorderScript',title:'Screen Recorder · 本地脚本',position:{mode:'anchor',horizontal:'center',vertical:'bottom',margin:24},toolbar:{maxColumns:3,maxRows:1}});
-  toolbar.addButton('stop','停止录屏','stop',()=>resolveStop());
+  toolbar.addButton('stop','停止录屏','stop.fill',()=>resolveStop());
   toolbar.addLabel('status','正在准备录制…',{width:180});
   toolbar.on('close',()=>{closed=true;resolveStop();});
   try{
     await toolbar.show();
+    if(stopRequested||closed)throw new Error('CANCELED');
     await recorder.start({confirmed:true,target,showCursor:interactive||input.showCursor!==false});
     if(!closed)await toolbar.updateLabel('status',{text:'● 正在录制 · 无音频',tone:'warning'});
     timer=setTimeout(()=>resolveStop(),duration*1000);

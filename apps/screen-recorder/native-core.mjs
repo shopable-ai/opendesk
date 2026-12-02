@@ -26,13 +26,13 @@ export function validateStart(input) {
 
 export function makeNativeRecorder(deps) {
   let phase='idle', error=null, receipt=null, target=null, started=0, handle=null, lease=null;
-  let starting=null, stopping=null, blocked=false;
+  let starting=null, stopping=null, blocked=false, expectedOutput=null;
   const busy=()=>['selecting','starting','recording','stopping'].includes(phase);
   const fail=e=>{phase=e?.code==='CANCELED'||e?.message==='CANCELED'?'canceled':'failed';error=String(e?.code||e?.message||e);};
   const copy=v=>v===null?null:JSON.parse(JSON.stringify(v));
   const caps=()=>deps.capabilities();
   const displays=()=>deps.displays();
-  const status=()=>({phase,busy:busy(),blocked,error,target:copy(target),elapsedMs:phase==='recording'||phase==='stopping'?Math.max(0,deps.now()-started):receipt?.durationMs||0});
+  const status=()=>({phase,busy:busy()||blocked,blocked,error,target:copy(target),elapsedMs:phase==='recording'||phase==='stopping'?Math.max(0,deps.now()-started):receipt?.durationMs||0});
   const result=()=>copy(receipt);
   const checkIdle=()=>{if(blocked)throw new Error('SESSION_REQUIRES_TEARDOWN');if(busy())throw new Error('RECORDING_BUSY');};
   function checkCapability(kind) {
@@ -65,8 +65,8 @@ export function makeNativeRecorder(deps) {
   function start(input) {
     checkIdle();
     const opts=validateStart(input);
-    phase='starting';error=null;receipt=null;target=opts.target;started=0;
-    starting=(async()=>{
+    phase='starting';error=null;receipt=null;target=opts.target;started=0;expectedOutput=null;
+    starting=Promise.resolve().then(async()=>{
       try{
         const c=checkCapability('recording');
         if(c.recording.targets?.[target.type]!==true)throw new Error('UNSUPPORTED_TARGET');
@@ -75,6 +75,7 @@ export function makeNativeRecorder(deps) {
         lease=deps.acquire();
         const output=deps.newOutput();
         if(typeof output!=='string'||!output.startsWith('/')||!output.endsWith('.mov')||deps.stat(output))throw new Error('INVALID_OR_EXISTING_OUTPUT');
+        expectedOutput=output;
         if(await deps.visible()!==true)throw new Error('VISIBLE_RECORDING_INDICATOR_REQUIRED');
         handle=await deps.start({target:copy(target),fps:30,output,showCursor:opts.showCursor});
         if(!handle||typeof handle.stop!=='function'){blocked=true;throw new Error('INVALID_NATIVE_HANDLE');}
@@ -85,7 +86,7 @@ export function makeNativeRecorder(deps) {
         if(!handle&&!blocked)release();
         throw e;
       }finally{starting=null;}
-    })();
+    });
     return starting;
   }
   function stop() {
@@ -97,16 +98,18 @@ export function makeNativeRecorder(deps) {
       return Promise.reject(new Error('NO_ACTIVE_RECORDING'));
     }
     phase='stopping';
-    stopping=(async()=>{
+    stopping=Promise.resolve().then(async()=>{
       let nativeStopped=false;
       try {
-        const expected=handle.output;
+        const expected=expectedOutput;
         const r=await handle.stop();
         nativeStopped=true;handle=null;
-        if(!r||r.finalized!==true||r.output!==expected||r.container!=='video/quicktime'||r.codec!=='H.264'||r.fps!==30||
+        if(!r||r.finalized!==true||r.output!==expected||typeof r.id!=='string'||!r.id||r.container!=='video/quicktime'||r.codec!=='H.264'||r.fps!==30||
           !Number.isFinite(r.durationMs)||r.durationMs<=0||!Number.isSafeInteger(r.sizeBytes)||r.sizeBytes<=0||
           !Number.isSafeInteger(r.pixelWidth)||r.pixelWidth<=0||!Number.isSafeInteger(r.pixelHeight)||r.pixelHeight<=0)
           throw new Error('INVALID_FINALIZATION_RECEIPT');
+        const reported=normalizeTarget({type:r.target?.type,displayIndex:r.target?.displayIndex,displayId:r.target?.displayId,...(r.target?.type==='region'?{x:r.target.x,y:r.target.y,width:r.target.width,height:r.target.height}:{})});
+        if(Object.keys(target).some(key=>reported[key]!==target[key]))throw new Error('RECORDING_TARGET_MISMATCH');
         const actual=deps.stat(expected);
         if(actual?.type!=='file'||actual.size!==r.sizeBytes)throw new Error('OUTPUT_NOT_CONFIRMED');
         release();
@@ -119,7 +122,7 @@ export function makeNativeRecorder(deps) {
         else if(!blocked)release();
         throw e;
       }finally{stopping=null;}
-    })();
+    });
     return stopping;
   }
   async function shutdown() {

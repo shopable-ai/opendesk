@@ -3,7 +3,7 @@ import {makeNativeRecorder} from '../../apps/screen-recorder/native-core.mjs';
 
 function fixture(options={}) {
   const stats=new Map(), calls=[];
-  let now=1000, stopCount=0, leaseCount=0, releaseCount=0, pendingStop=null;
+  let now=1000, stopCount=0, leaseCount=0, releaseCount=0;
   const display={id:'d-1',index:0,x:-200,y:0,width:800,height:600,pixelWidth:1600,pixelHeight:1200,isPrimary:true};
   const target={type:'display',displayIndex:0,displayId:'d-1'};
   const deps={
@@ -16,7 +16,7 @@ function fixture(options={}) {
     newOutput:()=>'/safe/recording.mov',
     selectRegion:async()=>{calls.push('select');if(options.cancel)throw Object.assign(new Error('CANCELED'),{code:'CANCELED'});return{displayId:'d-1',displayIndex:0,x:-100,y:20,width:400,height:300};},
     start:async o=>{calls.push('start');if(options.startGate)await options.startGate; if(options.startFailure)throw new Error('NATIVE_START_FAILED');
-      return {output:o.output,stop:async()=>{stopCount++;calls.push('stop');if(options.stopGate)await options.stopGate;if(options.stopFailure)throw new Error('TIMEOUT');stats.set(o.output,{type:'file',size:options.badSize?999:1000});return {id:'native-1',output:o.output,container:'video/quicktime',codec:'H.264',fps:30,durationMs:1000,sizeBytes:1000,pixelWidth:800,pixelHeight:600,target:o.target,finalized:!options.invalidReceipt};}};},
+      return {output:options.badHandleOutput?'/other.mov':o.output,stop:options.syncStopFailure?()=>{throw new Error('SYNC_STOP_FAILURE');}:async()=>{stopCount++;calls.push('stop');if(options.stopGate)await options.stopGate;if(options.stopFailure)throw new Error('TIMEOUT');const path=options.badHandleOutput?'/other.mov':o.output;stats.set(path,{type:'file',size:options.badSize?999:1000});return {id:'native-1',output:path,container:'video/quicktime',codec:'H.264',fps:30,durationMs:1000,sizeBytes:1000,pixelWidth:800,pixelHeight:600,target:options.badReceiptTarget?{...o.target,displayId:'wrong'}:o.target,finalized:!options.invalidReceipt};}};},
     now:()=>now
   };
   const recorder=makeNativeRecorder(deps);
@@ -54,3 +54,11 @@ test("invalid finalization and mismatched file cannot become result", async()=>{
 test("uncertain native stop quarantines lease and rejects restart", async()=>{const f=fixture({stopFailure:true});await f.recorder.start({confirmed:true,target:f.target});await rejects(()=>f.recorder.stop(),'TIMEOUT');check(f.recorder.status().blocked&&f.recorder.result()===null&&f.counts().releaseCount===0);await rejects(()=>f.recorder.start({confirmed:true,target:f.target}),'REQUIRES_TEARDOWN');});
 
 test("receipt snapshots cannot modify internal state", async()=>{const f=fixture();await f.recorder.start({confirmed:true,target:f.target});const r=await f.recorder.stop();r.target.displayId='wrong';check(f.recorder.result().target.displayId==='d-1');});
+
+test("synchronous capability failure does not leave stale start promise", async()=>{const opts={unsupported:true},f=fixture(opts);await rejects(()=>f.recorder.start({confirmed:true,target:f.target}),'UNSUPPORTED');await rejects(()=>f.recorder.stop(),'NO_ACTIVE_RECORDING');check(await f.recorder.shutdown()===null);opts.unsupported=false;await f.recorder.start({confirmed:true,target:f.target});check((await f.recorder.stop()).finalized);});
+
+test("synchronous stop failure quarantines session and is not replayed", async()=>{const f=fixture({syncStopFailure:true});await f.recorder.start({confirmed:true,target:f.target});await rejects(()=>f.recorder.stop(),'SYNC_STOP_FAILURE');check(f.recorder.status().blocked&&f.recorder.status().busy);await rejects(()=>f.recorder.stop(),'REQUIRES_TEARDOWN');check(f.counts().releaseCount===0);});
+
+test("native handle cannot redirect expected artifact", async()=>{const f=fixture({badHandleOutput:true});await f.recorder.start({confirmed:true,target:f.target});await rejects(()=>f.recorder.stop(),'INVALID_FINALIZATION');check(f.recorder.result()===null&&f.counts().releaseCount===1);});
+
+test("native receipt cannot misidentify captured target", async()=>{const f=fixture({badReceiptTarget:true});await f.recorder.start({confirmed:true,target:f.target});await rejects(()=>f.recorder.stop(),'RECORDING_TARGET_MISMATCH');check(f.recorder.result()===null&&f.counts().releaseCount===1);});
