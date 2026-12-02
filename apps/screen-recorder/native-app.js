@@ -578,9 +578,10 @@ async function openToolPanel(tool) {
   }});
 }
 
-let screenshots, library;
+let screenshots, library, lastScreenshot;
+let screenshotChoices = new Map();
 
-async function screenshotTarget(type, currentTarget) {
+async function screenshotTarget(type, currentTarget, {live = false, review = false} = {}) {
   await closeAuxiliary();
   if (!screenshots) {
     const {createNativeScreenshot} = loadRecordingModule('native-screenshot.js');
@@ -593,24 +594,23 @@ async function screenshotTarget(type, currentTarget) {
       if (captured.exitCode !== 0 || !await alive()) throw new Error('WINDOW_SCREENSHOT_FAILED');
     }});
   }
-  let target;
-  if (currentTarget) target = currentTarget;
-  else if (type === 'region') target = await screenshots.selectRegion();
-  else if (type === 'display') {
-    const display = displays.find(item => item.id === selected?.displayId) || displays.find(item => item.isPrimary) || displays[0];
-    if (!display) throw new Error('TARGET_UNAVAILABLE');
-    target = {type, displayId: display.id, displayIndex: display.index};
-  } else {
-    windowPicker = new AbortController();
-    try { target = await recorder.selectWindow(windowPicker.signal); }
-    finally { windowPicker = null; }
-  }
-  if (quitting) return;
   let result;
-  suppressSetup = !currentTarget;
+  suppressSetup = !live;
   try {
     await render();
     if (!presentation) await toolbar.hide();
+    let target = currentTarget;
+    if (!target && type === 'region') target = await screenshots.selectRegion();
+    else if (!target && type === 'display') {
+      const display = displays.find(item => item.id === selected?.displayId) || displays.find(item => item.isPrimary) || displays[0];
+      if (!display) throw new Error('TARGET_UNAVAILABLE');
+      target = {type, displayId: display.id, displayIndex: display.index};
+    } else if (!target) {
+      windowPicker = new AbortController();
+      try { target = await recorder.selectWindow(windowPicker.signal); }
+      finally { windowPicker = null; }
+    }
+    if (quitting) return;
     result = await screenshots.capture({target});
   } finally {
     suppressSetup = false;
@@ -618,12 +618,47 @@ async function screenshotTarget(type, currentTarget) {
   }
   feedback = {text: '截图已保存', tone: 'success'};
   console.log('SCREEN_RECORDER_SCREENSHOT=' + JSON.stringify(result));
+  if (review) return result;
   const show = await Dialog.confirm({title: '截图已保存', message: result.width + ' × ' + result.height + ' PNG',
     confirmText: '打开截图', cancelText: '完成'});
   if (show) await openLocalRecordingPath(result.output);
 }
 
-function openScreenshot() {
+async function openScreenshot() {
+  if (presentation) {
+    await closeAuxiliary();
+    refreshDisplays();
+    const display = displays.find(item => item.id === selected?.displayId) || displays.find(item => item.isPrimary) || displays[0];
+    const choices = new Map();
+    const current = selected?.type === 'display' ? '当前录制来源 · 显示器 ' + selected.displayIndex
+      : selected?.type === 'region' ? '当前录制来源 · ' + selected.width + ' × ' + selected.height
+        : '当前录制来源 · 窗口';
+    if (selected) {
+      const {type, windowId, windowOwnerPid, displayId, displayIndex, x, y, width, height} = selected;
+      choices.set('current', type === 'window' ? {type, windowId, windowOwnerPid}
+        : type === 'region' ? {type, displayId, displayIndex, x, y, width, height} : {type, displayId, displayIndex});
+    }
+    if (display) choices.set('display', {type: 'display', displayId: display.id, displayIndex: display.index});
+    if (Screen.getCaptureCapabilities?.()?.selector?.supported === true) choices.set('region', {type: 'region'});
+    let windows = [];
+    if (permissionOK) {
+      const ownId = (await consoleWindow.getState()).nativeWindowId;
+      try {
+        windows = (await recorder.windows()).filter(item => item.windowId !== ownId).slice(0, 80).map(item => {
+          const id = 'window:' + item.windowOwnerPid + ':' + item.windowId;
+          choices.set(id, {type: 'window', windowId: item.windowId, windowOwnerPid: item.windowOwnerPid});
+          return {id, label: Array.from(item.label).slice(0, 110).join('')};
+        });
+      } catch (error) {
+        if (errorMessage(error) !== 'NO_RECORDING_WINDOWS') console.log('SCREEN_RECORDER_SCREENSHOT_WINDOWS=' + errorMessage(error));
+      }
+    }
+    lastScreenshot = null;
+    screenshotChoices = choices;
+    return consoleWindow.postMessage({type: 'screenshot', permissionOK, current: choices.has('current') ? current : '',
+      display: display ? '显示器 ' + display.index + ' · ' + display.pixelWidth + ' × ' + display.pixelHeight : '',
+      region: choices.has('region'), windows});
+  }
   return openPanel('截图', window => {
     const shot = (id, label, icon) => window.addButton(id, label, icon,
       () => run(() => screenshotTarget(id), '截图失败，请检查权限和保存目录'));
@@ -631,6 +666,23 @@ function openScreenshot() {
     shot('region', '区域截图', 'crop');
     shot('window', '选择窗口截图', 'photo.on.rectangle');
   });
+}
+
+async function applyScreenshot(choice) {
+  try {
+    const target = screenshotChoices.get(choice);
+    if (!target) throw new Error('TARGET_UNAVAILABLE');
+    const result = await screenshotTarget(target.type, choice === 'region' ? null : target, {review: true});
+    if (!result) return;
+    lastScreenshot = result;
+    await consoleWindow.postMessage({type: 'screenshotResult', summary: result.width + ' × ' + result.height + ' PNG'});
+  } catch (error) {
+    const code = errorMessage(error);
+    const message = code === 'CANCELED' ? '已取消选区。' : code === 'SCREEN_RECORDING_PERMISSION_REQUIRED' ? '请开启屏幕录制权限。'
+      : code === 'TARGET_UNAVAILABLE' ? '截图来源已变化，请重新选择。' : '截图失败，请检查权限和保存目录。';
+    await consoleWindow.postMessage({type: 'screenshotResult', error: message});
+    throw error;
+  }
 }
 
 async function openLibrary() {
@@ -827,7 +879,7 @@ const consoleActions = {
   liveScreenshot() {
     const target = recorder.status().target;
     if (target && ['recording', 'paused'].includes(recorder.status().phase)) {
-      return run(() => screenshotTarget(target.type, target), '截图失败，请检查权限和保存目录');
+      return run(() => screenshotTarget(target.type, target, {live: true}), '截图失败，请检查权限和保存目录');
     }
   },
   source: () => run(openSource, '无法打开录制来源'),
@@ -838,6 +890,8 @@ const consoleActions = {
   auto: () => consoleWindow.postMessage({type: 'auto', seconds: profile.autoStopSeconds || 0}),
   autoApply: seconds => run(() => applyAutoStop(seconds), '计时设置未保存'),
   screenshot: () => run(openScreenshot, '无法打开截图'),
+  screenshotApply: choice => run(() => applyScreenshot(choice), '截图失败，请检查权限和保存目录'),
+  screenshotOpen: () => lastScreenshot && run(() => openLocalRecordingPath(lastScreenshot.output), '无法打开截图'),
   exclude: () => run(openExclusion, '无法打开排除窗口'),
   prompt: () => run(openTeleprompter, '无法打开提词器'),
   library: () => run(openLibrary, '无法打开视频列表'),
@@ -867,7 +921,7 @@ for (const [id, title] of [['spotlight', '聚光灯'], ['drawing', '屏幕涂鸦
 async function createConsole() {
   const window = await ui.createTrustedWindow({id: 'screenRecorder', title: '录屏控制台', kind: 'normal',
     position: {...placement, size: {width: 860, height: 274}},
-    content: {file: 'native-console.html', sha256: '0292d9cdadcc530c90d3cd5fd1a7964c97735d76e0378ac9519e4f3b594bcf11'}});
+    content: {file: 'native-console.html', sha256: '6fd9bd4b877ba67b5ba695e51d7faa21a68748d0080d4062237465e3f943e0ec'}});
   consoleWindow = window;
   window.on('message', event => {
     if (quitting || closed || !event.value) return;

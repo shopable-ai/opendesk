@@ -6,27 +6,42 @@
 <title>录屏控制台</title>
 <style>
 :root{color-scheme:dark;font:14px -apple-system,BlinkMacSystemFont,sans-serif;color:#f1f1f2;background:#242629;--line:#41444c;--secondary:#bdc1c9;--on:#9ce4cf}
-*{box-sizing:border-box}body{margin:0}[hidden]{display:none!important}
-button,select,input{font:inherit;color:inherit}button{border:1px solid transparent;border-radius:6px;background:transparent;min-height:36px;padding:6px 10px;cursor:pointer}button:hover:not(:disabled){background:#41444d}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--on);outline-offset:-2px}
+*{box-sizing:border-box}body{margin:0}#console{border:1px solid #424449;border-radius:13px;overflow:hidden}[hidden]{display:none!important}
+button,select,input{font:inherit;color:inherit}button{border:0;border-radius:7px;background:transparent;min-height:36px;padding:8px 12px;cursor:pointer}button:hover:not(:disabled){background:#41444d}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--on);outline-offset:-2px}
 svg{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-header,footer,.inline{display:flex;align-items:center;gap:8px}header,footer{justify-content:space-between;background:#292b2f}header{min-height:52px;padding:8px 15px;border-bottom:1px solid var(--line)}footer{padding:7px 12px;border-top:1px solid var(--line);flex-wrap:wrap}header button{width:36px;display:grid;place-items:center;padding:0}footer button,.actions button{display:flex;align-items:center;gap:6px;font-size:12px}footer svg{width:16px;height:16px}
-.brand{font-weight:700;display:flex;align-items:center;gap:9px}.mark{width:10px;height:10px;border-radius:50%;background:#ed4655}.ready{color:var(--secondary);font-size:12px}
+header,footer,.inline{display:flex;align-items:center;gap:8px}header,footer{justify-content:space-between;background:#292b2f}header{min-height:53px;padding:8px 15px;border-bottom:1px solid var(--line);background:#292b2e}footer{padding:7px 12px;border-top:1px solid var(--line);flex-wrap:wrap}header button{width:36px;display:grid;place-items:center;padding:0}footer button,.actions button{display:flex;align-items:center;gap:6px;font-size:12px}footer svg{width:16px;height:16px}
+.brand{font-weight:700;display:flex;align-items:center;gap:9px}.mark{width:10px;height:10px;border-radius:50%;background:#fa5058;box-shadow:0 0 0 3px #fa505824}.ready{color:var(--secondary);font-size:12px}
 .body{display:grid;grid-template-columns:minmax(0,1fr) 170px;align-items:center;gap:14px;padding:14px 18px 12px}.sources{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.tool{height:100px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;padding:8px 4px;min-width:0;background:transparent}.tool svg{width:31px;height:31px}.tool strong{font-weight:600;font-size:13px}.tool small{font-size:11px;color:var(--secondary);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tool .on{color:var(--on)}
 .transport{border-left:1px solid var(--line);min-height:112px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px}.record{height:84px;width:84px;border-radius:50%;border:4px solid #69353b;background:#b92738;color:white;box-shadow:0 0 0 3px #343437;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:2px;font-weight:700;font-size:15px}.record:hover:not(:disabled){background:#ce3042}.hint{color:var(--secondary);font-size:11px;text-align:center}
-.advanced{border-top:1px solid var(--line);padding:12px 15px 14px;background:#2b2d31}.advanced h2{font-size:13px;margin:0 0 8px}
-.grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px}.grid button{min-height:64px;display:grid;place-content:center;justify-items:center;gap:6px;padding:4px;font-size:11px;background:#303239}.grid button:hover:not(:disabled){background:#42454d}
-.quick-settings{display:flex;justify-content:flex-end;align-items:center;gap:12px;margin-top:10px;flex-wrap:wrap}.quick-settings label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--secondary)}.quick-settings select{min-height:32px;background:#202226;border:1px solid #51535c;border-radius:6px;padding:4px 6px}
+.advanced{border-top:1px solid var(--line);padding:12px 15px 14px;background:#2b2d31}.advanced h2{font-size:13px;line-height:18.5px;margin:0 0 8px}
+.grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px}.grid button{min-height:64px;display:grid;place-content:center;justify-items:center;gap:7px;padding:5px 1px;font-size:11px;background:#303237}.grid button:hover:not(:disabled){background:#42454d}
+.quick-settings{display:flex;justify-content:flex-end;align-items:center;gap:12px;margin-top:10px;flex-wrap:wrap}.quick-settings label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--secondary)}.quick-settings select{appearance:none;height:32px;padding:4px 23px 4px 8px;border:1px solid #51535c;border-radius:6px;background:#202226 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m2 4 4 4 4-4' fill='none' stroke='%23bdc1c9'/%3E%3C/svg%3E") right 5px center no-repeat}
+#fps{width:54px}#quality{width:62px}
 #expand[aria-expanded=true]{background:#383b42}.actions{gap:3px}
 .feedback{margin:0;padding:8px 12px;min-height:34px;border-top:1px solid var(--line);font-size:12px;color:var(--secondary)}.feedback[data-tone=error]{color:#ffb4bc}.feedback[data-tone=warning]{color:#f1c272}.feedback[data-tone=success]{color:var(--on)}.result{padding:10px 12px;border-top:1px solid var(--line);flex-wrap:wrap}.result strong{margin-inline-end:auto;color:var(--on)}
-#audio-menu{position:fixed;z-index:1;width:224px;max-width:calc(100vw - 16px);overflow:auto;overscroll-behavior:contain;padding:5px;background:#292b30;border:1px solid #51535c;border-radius:9px;box-shadow:0 9px 26px #0008}#audio-menu button{display:flex;align-items:center;gap:9px;width:100%;min-height:34px;padding:7px 9px;text-align:left;font-size:13px;line-height:1.35;background:transparent}#audio-menu button:hover,#audio-menu button:focus-visible{background:#42464e}#audio-menu button[aria-pressed=true]{background:#383b42}#audio-menu button[aria-disabled=true]{color:var(--secondary);cursor:not-allowed}.check{width:16px;text-align:center;color:var(--on);font-weight:700;flex:none}.unavailable{font-size:11px;color:#ffbec4;margin-left:auto}.divider{height:1px;background:var(--line);margin:4px 5px}
+#audio-menu{position:fixed;z-index:1;width:224px;max-width:calc(100vw - 16px);overflow:auto;overscroll-behavior:contain;padding:5px;background:#292b30;border:1px solid #51535c;border-radius:9px;box-shadow:0 9px 26px #0008}#audio-menu button{display:flex;align-items:center;gap:9px;width:100%;min-height:34px;padding:7px 9px;text-align:left;font-size:13px;line-height:1.35;background:transparent}#audio-menu button:hover,#audio-menu button:focus-visible{background:#42464e}#audio-menu button[aria-checked=true]{background:#383b42}#audio-menu button[aria-disabled=true]{color:var(--secondary);cursor:not-allowed}.check{width:16px;text-align:center;color:var(--on);font-weight:700;flex:none}.unavailable{font-size:11px;color:#ffbec4;margin-left:auto}.divider{height:1px;background:var(--line);margin:4px 5px}
 dialog{color:inherit;width:min(470px,calc(100% - 24px));max-height:calc(100% - 24px);padding:12px;border:1px solid #51535c;border-radius:10px;background:#27292e}dialog::backdrop{background:#101217a6}dialog h2{font-size:16px;margin:0}.dialog-head,.dialog-actions{display:flex;align-items:center;gap:8px;padding-block:0 8px;border-bottom:1px solid var(--line)}.dialog-head{justify-content:space-between}.dialog-actions{padding:8px 0 0;border-bottom:0;justify-content:flex-end;border-top:1px solid var(--line)}.dialog-actions button{min-width:72px}.dialog-body{display:grid;gap:8px;margin:8px 0}.dialog-note{margin:0;color:var(--secondary);font-size:12px}.dialog-error{margin:0;color:#ffbec4;font-size:12px}.dialog-error:empty{display:none}.source-list{display:grid;gap:4px;max-height:220px;overflow:auto}.source-list button{min-height:42px;text-align:left;border:1px solid var(--line);overflow-wrap:anywhere}.dialog-body button[aria-pressed=true],.primary{background:#29423d;color:var(--on)}.dialog-body input[type=search],.dialog-body input[type=number]{padding:7px 8px;border:1px solid #51535c;border-radius:6px;background:#202226}.source-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}.source-tabs button{padding:4px}.short-form{width:min(360px,calc(100% - 24px))}.field{display:flex;justify-content:space-between;align-items:center;min-height:42px;gap:8px}.field input[type=number]{width:100px}.presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}.presets button{padding:4px;border:1px solid var(--line)}
-@media(max-width:600px){.body{grid-template-columns:minmax(0,1fr) 86px;gap:4px;padding:10px 8px}.sources{grid-template-columns:repeat(2,minmax(0,1fr))}.tool{height:79px;gap:4px}.tool svg{width:25px;height:25px}.record{width:68px;height:68px;font-size:13px}.grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:630px){
+  header{padding-inline:10px}header .inline{gap:2px}header button{width:28px}
+  .body{grid-template-columns:minmax(0,1fr) 100px;gap:4px;padding:10px 6px}
+  .sources{grid-template-columns:repeat(2,minmax(0,1fr));gap:2px}
+  .tool{height:80px;gap:4px}.tool svg{width:25px;height:25px}
+  .transport{min-height:100px}.record{width:72px;height:72px;font-size:13px}
+  .grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width:600px){.body{grid-template-columns:minmax(0,1fr) 86px}.tool{height:79px}.record{width:68px;height:68px}}
 @media(max-width:360px){.body{grid-template-columns:1fr}.transport{border-left:0;border-top:1px solid var(--line);padding-top:8px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.actions{gap:4px}}
 .source-tabs{grid-template-columns:repeat(4,minmax(0,1fr))}.source-tabs button,.presets button,.dialog-actions button:not(.primary){background:#363a41}.source-tabs button[aria-pressed=true]{background:#29423d;border-color:#78b5a5}.dialog-actions .primary{background:#b92738;color:white;font-weight:650}
 .source-list button{display:flex;align-items:center;gap:8px;padding-inline:8px;background:#202226}.source-list button[aria-pressed=true]{background:#29423d;border-color:#83d7c4;box-shadow:inset 0 0 0 1px #83d7c4}.source-choice{display:grid;gap:2px}.source-choice strong{font-size:13px}.source-choice small{color:var(--secondary);font-size:11px}
 .source-list button[aria-pressed=false] .check{visibility:hidden}
 .short-form{padding:16px 18px 20px}.short-form .field{min-height:45px;border-bottom:1px solid var(--line);font-size:13px}.short-form .field input[type=number]{width:74px}.short-form input[type=checkbox],#sound-dialog input{accent-color:#83d7c4}
 #sound-dialog{width:min(590px,calc(100% - 24px));padding:16px}.sound-sources{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.sound-sources section{min-width:0;border:1px solid var(--line);border-radius:8px;padding:10px}.sound-sources h3{font-size:13px;margin:0 0 8px}.sound-sources .field{font-size:12px}.sound-sources select{max-width:76%;background:#202226;border:1px solid #51535c;border-radius:6px;padding:4px}.sound-sources input[type=range]{width:63%}
+#screenshot-dialog{width:min(460px,calc(100% - 24px));padding:18px}
+#screenshot-dialog select{max-width:55%;height:34px;padding-inline:8px;border:1px solid #51535c;border-radius:6px;background:#202226}
+.shot-review{padding:10px;border:1px solid var(--line);border-radius:8px;background:#202226}
+.shot-framing{display:grid;place-items:center;position:relative;isolation:isolate;aspect-ratio:16/9;margin-bottom:8px;border:1px solid #526174;border-radius:7px;background:#1d2634;text-align:center;color:var(--secondary);font-size:12px}
+.shot-framing::before{content:"";position:absolute;inset:8px;z-index:-1;border:1px dashed #8393aa;border-radius:4px}
+#screenshot-open{margin-right:auto;padding-inline:4px}
 @media(max-width:470px){.source-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}.sound-sources{grid-template-columns:minmax(0,1fr)}}
 .live{display:flex;align-items:center;gap:8px;padding:8px 11px;border:1px solid var(--line);border-radius:13px;min-height:54px;background:#242629}
 .live button{display:flex;justify-content:center;align-items:center;flex:none;gap:6px;min-width:78px;padding:6px 8px;white-space:nowrap}
@@ -47,7 +62,7 @@ dialog{color:inherit;width:min(470px,calc(100% - 24px));max-height:calc(100% - 2
     <div class="sources">
       <button class="tool" id="source" data-action="source" data-icon="screen" aria-haspopup="dialog"><strong id="source-mode">全屏 ⌄</strong><small id="source-description">未选来源</small></button>
       <button class="tool" id="region" data-action="region" data-icon="region"><strong>选择区域</strong><small id="region-description">未选择</small></button>
-      <button class="tool" id="audio" data-icon="audio" aria-label="声音" aria-expanded="false" aria-controls="audio-menu" aria-describedby="audio-description"><strong>声音 ⌄</strong><small id="audio-description">关闭</small></button>
+      <button class="tool" id="audio" data-icon="audio" aria-label="声音" aria-expanded="false" aria-controls="audio-menu" aria-haspopup="menu" aria-describedby="audio-description"><strong>声音 ⌄</strong><small id="audio-description">关闭</small></button>
       <button class="tool" id="camera" data-action="camera" data-icon="camera" aria-label="摄像头" aria-haspopup="dialog" aria-describedby="camera-description"><strong>摄像头</strong><small id="camera-description">关闭</small></button>
     </div>
     <div class="transport"><button id="start" class="record" data-action="start" data-icon="record" aria-label="开始录制" disabled>开始</button><span id="countdown" class="hint"></span></div>
@@ -58,7 +73,7 @@ dialog{color:inherit;width:min(470px,calc(100% - 24px));max-height:calc(100% - 2
   </section>
   <section id="result" class="result inline" hidden><strong id="result-text"></strong><button data-action="video">打开视频</button><button data-action="folder">打开目录</button><button data-action="library">视频列表</button><button id="dismiss">关闭提示</button></section>
   <div id="feedback-row" class="feedback inline" hidden><span id="feedback" role="status" aria-live="polite"></span><button id="permission" data-action="permission" hidden>录制权限</button></div>
-  <div id="audio-menu" role="group" aria-label="录制声音" hidden></div>
+  <div id="audio-menu" role="menu" aria-label="录制声音" hidden></div>
 </main>
 <section id="live" class="live" aria-label="录制控制栏" hidden>
   <span class="live-dot" aria-hidden="true"></span>
@@ -107,6 +122,16 @@ dialog{color:inherit;width:min(470px,calc(100% - 24px));max-height:calc(100% - 2
   </div>
   <div class="dialog-actions"><button data-close="sound-dialog">取消</button><button id="sound-apply" class="primary">应用</button></div>
 </dialog>
+<dialog id="screenshot-dialog" aria-labelledby="screenshot-title">
+  <div class="dialog-head"><h2 id="screenshot-title">截图</h2><button data-close="screenshot-dialog" aria-label="关闭截图">×</button></div>
+  <div class="dialog-body">
+    <label class="field">截图来源<select id="screenshot-source"><option value="current">当前录制来源</option><option value="display">全屏</option><option value="window">窗口</option><option value="region">区域</option></select></label>
+    <label id="screenshot-window-row" class="field" hidden>选择窗口<select id="screenshot-window"></select></label>
+    <div class="shot-review"><div class="shot-framing" aria-hidden="true">截图范围</div><p id="screenshot-target" class="dialog-note"></p></div>
+    <p id="screenshot-status" class="dialog-note" role="status"></p>
+  </div>
+  <div class="dialog-actions"><button id="screenshot-open" hidden>打开截图</button><button data-close="screenshot-dialog">取消</button><button id="screenshot-apply" class="primary">截图</button></div>
+</dialog>
 <dialog id="schedule-dialog" aria-labelledby="schedule-title">
   <div class="dialog-head"><h2 id="schedule-title">定时录制</h2><button data-close="schedule-dialog" aria-label="关闭定时录制">×</button></div>
   <div class="dialog-body"><button disabled>＋ 新建任务</button><p class="dialog-note" role="status">当前版本不支持定时录制。</p><p class="dialog-note">暂无定时录制任务</p></div>
@@ -117,31 +142,31 @@ dialog{color:inherit;width:min(470px,calc(100% - 24px));max-height:calc(100% - 2
 const bridge = window.OpenDeskApp;
 const $ = id => document.getElementById(id);
 const icons = {
-  gear: '<circle cx="12" cy="12" r="3"/><path d="M10 3h4l.6 2.7 2 .9 2.4-1.4 2 3.4-2 1.8v2.3l2 1.8-2 3.4-2.4-1.4-2 .9L14 21h-4l-.6-2.7-2-.9L5 18.8l-2-3.4 2-1.8v-2.3L3 9.5l2-3.4 2.4 1.4 2-.9z"/>',
-  screen: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v4m-4 0h8"/>',
-  region: '<path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6m6-3h6m-3-3v6"/>',
-  audio: '<path d="M4 9h4l4-4v14l-4-4H4zM16 9a4 4 0 0 1 0 6m2-8a7 7 0 0 1 0 10"/>',
-  camera: '<rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/>',
-  record: '<circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="m9 3-1 3-3 1-2 3 2 2-1 3 2 3 3-1 3 3 3-1 1-3 3-1 2-3-2-2 1-3-2-3-3 1-3-3z"/>',
+  screen: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8m-4-4v4"/>',
+  region: '<path d="M6 2v15a1 1 0 0 0 1 1h15M2 6h15a1 1 0 0 1 1 1v15"/>',
+  audio: '<path d="M3 10v4m4-7v10m5-13v16m5-13v10m4-7v4"/>',
+  camera: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3"/>',
+  record: '<circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/>',
   pause: '<path d="M9 5v14m6-14v14" stroke-width="3"/>',
   play: '<path d="m8 5 12 7-12 7z"/>',
   stop: '<rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor" stroke="none"/>',
-  timer: '<circle cx="12" cy="13" r="8"/><path d="M9 2h6m-3 0v3m0 4v5l3 1"/>',
-  shot: '<rect x="3" y="6" width="18" height="14" rx="2"/><circle cx="12" cy="13" r="3"/><path d="M8 6l2-2h4l2 2"/>',
-  tools: '<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/>',
-  library: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 8 6 4-6 4z"/>',
-  spotlight: '<circle cx="12" cy="12" r="5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2m0-14-2 2M7 17l-2 2"/>',
-  drawing: '<path d="m4 16-1 5 5-1L20 8l-4-4zM14 6l4 4"/>',
-  exclude: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="m4 20 16-16"/>',
-  watermark: '<path d="M12 3c3 5 7 9 7 13a7 7 0 0 1-14 0c0-4 4-8 7-13z"/>',
-  prompt: '<path d="M4 4h16v16H4zm3 5h10M7 13h10m-10 4h6"/>',
-  keys: '<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M5 10h1m3 0h1m3 0h1m3 0h1M7 14h10"/>'
+  timer: '<circle cx="12" cy="13" r="8"/><path d="M12 8v5l3 2M9 2h6"/>',
+  shot: '<path d="M3 8V5h4m10 0h4v3M3 16v3h4m10 0h4v-3"/><rect x="7" y="8" width="10" height="8" rx="2"/><circle cx="12" cy="12" r="2"/>',
+  tools: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/>',
+  library: '<rect x="3" y="5" width="6" height="5" rx="1"/><rect x="3" y="14" width="6" height="5" rx="1"/><path d="M12 7h9m-9 9h9"/>',
+  spotlight: '<circle cx="12" cy="12" r="5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2"/>',
+  drawing: '<path d="m4 20 4-1L20 7l-4-4L4 15zM13 6l5 5"/>',
+  exclude: '<rect x="3" y="3" width="14" height="14" rx="2"/><path d="M8 21h11a2 2 0 0 0 2-2V8m-12 0 5 5m0-5-5 5"/>',
+  watermark: '<path d="M12 3C9 8 5 12 5 16a7 7 0 0 0 14 0c0-4-4-8-7-13z"/>',
+  prompt: '<path d="M4 5h16M4 10h11M4 15h16M4 20h9"/>',
+  keys: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h1m4 0h1m4 0h1M6 13h1m4 0h1m4 0h1m-10 3h10"/>'
 };
 const svg = name => '<svg viewBox="0 0 24 24" aria-hidden="true">' + icons[name] + '</svg>';
 for (const el of document.querySelectorAll('[data-icon]')) el.insertAdjacentHTML('afterbegin', svg(el.dataset.icon));
 for (const [action, label, icon] of [
   ['screenshot','截图','shot'], ['spotlight','聚光灯','spotlight'], ['drawing','屏幕涂鸦','drawing'], ['exclude','排除窗口','exclude'],
-  ['watermark','水印','watermark'], ['prompt','提词器','prompt'], ['keys','按键显示','keys'], ['schedule','定时录制','timer']
+  ['watermark','添加水印','watermark'], ['prompt','提词器','prompt'], ['keys','按键显示','keys'], ['schedule','定时录制','timer']
 ]) {
   const button = document.createElement('button');
   button.dataset.action = action;
@@ -160,8 +185,11 @@ let menuIndex = -1;
 const sourceDialog = $('source-dialog');
 const autoDialog = $('auto-dialog');
 const soundDialog = $('sound-dialog');
+const screenshotDialog = $('screenshot-dialog');
 const scheduleDialog = $('schedule-dialog');
 let sourceData, sourceMode, sourceValue;
+let screenshotData;
+let screenshotBusy = false;
 let displayTab = 'display';
 const sourceTarget = () => sourceMode === 'monitor' ? 'display' : sourceMode;
 function updateSources() {
@@ -235,8 +263,36 @@ $('sound-apply').onclick = () => {
   $('sound-apply').disabled = true;
   send('soundApply', {audioMode, device:Number($('sound-device').value), gain:Number($('sound-gain').value)});
 };
-for (const button of document.querySelectorAll('[data-close]')) button.onclick = () => $(button.dataset.close).close();
-for (const dialog of [sourceDialog, autoDialog, soundDialog, scheduleDialog]) dialog.onclose = () => { updateHeight(); lastFocus?.focus({preventScroll:true}); };
+function updateScreenshot() {
+  const mode = $('screenshot-source').value;
+  const windowChoice = $('screenshot-window');
+  const windowMode = mode === 'window';
+  $('screenshot-window-row').hidden = !windowMode;
+  const target = windowMode ? windowChoice.selectedOptions[0]?.textContent
+    : mode === 'region' ? (screenshotData.region ? '截图前选择区域' : '') : screenshotData[mode];
+  $('screenshot-target').textContent = target || (windowMode ? '没有可选窗口' : '当前没有可用来源');
+  $('screenshot-status').textContent = screenshotData.permissionOK ? '' : '请开启屏幕录制权限。';
+  $('screenshot-apply').disabled = !screenshotData.permissionOK || !target || screenshotBusy;
+}
+$('screenshot-source').onchange = $('screenshot-window').onchange = () => {
+  $('screenshot-open').hidden = true;
+  $('screenshot-apply').textContent = '截图';
+  updateScreenshot();
+};
+$('screenshot-apply').onclick = () => {
+  const mode = $('screenshot-source').value;
+  screenshotBusy = $('screenshot-apply').disabled = true;
+  $('screenshot-source').disabled = $('screenshot-window').disabled = true;
+  $('screenshot-open').hidden = true;
+  $('screenshot-status').textContent = '准备截图…';
+  send('screenshotApply', mode === 'window' ? $('screenshot-window').value : mode);
+};
+$('screenshot-open').onclick = () => send('screenshotOpen');
+screenshotDialog.oncancel = event => { if (screenshotBusy) event.preventDefault(); };
+for (const button of document.querySelectorAll('[data-close]')) button.onclick = () => {
+  if (button.dataset.close !== 'screenshot-dialog' || !screenshotBusy) $(button.dataset.close).close();
+};
+for (const dialog of [sourceDialog, autoDialog, soundDialog, screenshotDialog, scheduleDialog]) dialog.onclose = () => { updateHeight(); lastFocus?.focus({preventScroll:true}); };
 function positionMenu() {
   if (menu.hidden) return;
   const anchor = audio.getBoundingClientRect();
@@ -271,7 +327,8 @@ function openMenu(keyboard = false) {
   for (const [mode, label] of [['mixed','系统声音和麦克风'], ['system','系统声音'], ['microphone','麦克风'], ['none','不录制声音']]) {
     const item = document.createElement('button');
     item.setAttribute('aria-label', label);
-    item.setAttribute('aria-pressed', String(mode === state.audioMode));
+    item.setAttribute('role', 'menuitemradio');
+    item.setAttribute('aria-checked', String(mode === state.audioMode));
     const enabled = mode === 'none' || state.audioModes.includes(mode);
     item.setAttribute('aria-disabled', String(!enabled));
     const marker = document.createElement('span');
@@ -293,6 +350,7 @@ function openMenu(keyboard = false) {
   divider.setAttribute('role', 'separator');
   divider.className = 'divider';
   const settings = document.createElement('button');
+  settings.setAttribute('role', 'menuitem');
   settings.setAttribute('aria-label', '声音设置…');
   settings.tabIndex = -1;
   settings.innerHTML = svg('gear') + '声音设置…';
@@ -300,7 +358,7 @@ function openMenu(keyboard = false) {
   menu.append(divider, settings);
   menu.hidden = false;
   audio.setAttribute('aria-expanded', 'true');
-  const initial = [...menu.querySelectorAll('button')].findIndex(item => item.getAttribute('aria-pressed') === 'true');
+  const initial = [...menu.querySelectorAll('button')].findIndex(item => item.getAttribute('aria-checked') === 'true');
   const index = Math.max(0, initial);
   focusMenuItem(index, keyboard);
   requestAnimationFrame(positionMenu);
@@ -309,7 +367,8 @@ function openMenu(keyboard = false) {
 function updateHeight() {
   if (!$('live').hidden) return;
   const content = $('console').getBoundingClientRect().height;
-  const minimum = sourceDialog.open || soundDialog.open ? 465 : autoDialog.open || scheduleDialog.open ? 365 : !menu.hidden && !userResized ? 395 : 0;
+  const minimum = screenshotDialog.open ? 530 : sourceDialog.open || soundDialog.open ? 465
+    : autoDialog.open || scheduleDialog.open ? 365 : !menu.hidden && !userResized ? 395 : 0;
   const height = Math.max(content, minimum);
   send('height', Math.ceil(height));
 }
@@ -439,6 +498,28 @@ bridge.onMessage(message => {
     updateSources();
     sourceDialog.showModal();
     updateHeight();
+    return;
+  }
+  if (message.type === 'screenshot') {
+    screenshotData = message;
+    screenshotBusy = false;
+    $('screenshot-source').value = 'current';
+    $('screenshot-source').disabled = $('screenshot-window').disabled = false;
+    $('screenshot-window').replaceChildren(...message.windows.map(item => new Option(item.label, item.id)));
+    $('screenshot-open').hidden = true;
+    $('screenshot-apply').textContent = '截图';
+    updateScreenshot();
+    screenshotDialog.showModal();
+    updateHeight();
+    return;
+  }
+  if (message.type === 'screenshotResult') {
+    screenshotBusy = false;
+    $('screenshot-source').disabled = $('screenshot-window').disabled = false;
+    updateScreenshot();
+    $('screenshot-status').textContent = message.error || '已保存 · ' + message.summary;
+    $('screenshot-open').hidden = Boolean(message.error);
+    if (!message.error) $('screenshot-apply').textContent = '再次截图';
     return;
   }
   if (message.type === 'auto') {
