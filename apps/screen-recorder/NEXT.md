@@ -2,6 +2,34 @@
 
 更新：2026-12-02。本合同替代 R1.2-A 的系统 screencapture 优先路线；保留其 UI 直接复用要求、真实验收与原生备用实现。此前合同见 Git 提交 3734ee1c5a8bf71361abf55904ffafcacc26d619；已有证据见 [R1.2-VERIFICATION.md](R1.2-VERIFICATION.md)，研究见 [RESEARCH.md](RESEARCH.md)。此次只调整执行合同，不代表引擎已编译、集成或运行。
 
+
+## R1.3 本轮真实恢复点（2026-12-02，优先读）
+
+**状态：Gate 1 BLOCKED — 未在 macOS 下载、编译或真实录制。不得开始 Gate 2/3/4。**
+
+- GitHub master 基线 d5b46bfa569ff5218888d45d7dbdf2cabffe744c、上游 tag v2.4.0 -> eb36b98b205b0b28e69935570f72267fd05b689c 已核对；原生 SwiftPM product、JSON argv、逐行 JSON stdout、stdin stop、实际 MP4/H.264 及 error/stopped 契约已复核。
+- CodexPro open_current_workspace 返回 UNAVAILABLE / Connection failed；Mac96 tm_status、tm_runtime_capabilities 返回 UNAVAILABLE / MCP SSE probe returned 429。没有拿到真实 macOS/CPU/SDK/权限信息；不使用 Linux 容器或模拟进程冒充 Mac 真机。
+- 新增 [openscreen-smoke.py](openscreen-smoke.py)（仅开发验收工具，不是产品 Runtime）。prepare 检查环境、固定 Git checkout、独立 SwiftPM build、可执行文件大小和 SHA256、动态链接信息、屏幕授权和主屏 ID。record 要求显式指定安全屏幕并确认；关闭麦克风、系统音频和摄像头；以最大 1280×720 / 30 fps 为首次测试参数；保持 stdin，收到首帧 started 后计时约 10 秒，再发送 stop，等待 stopped、匹配路径和退出码，保留事件/进程树/媒体日志并全程解码。QuickTime 打开请求不等于首尾实际播放确认。
+- Linux 隔离环境：Python 语法编译 PASS；五个模拟 Helper 测试 PASS（正常 stop、错误输出路径、提前停止、writer-failed、非零退出）；合成 H.264 MP4 全程解码 PASS、坏文件拒绝 PASS。两份脚本通过 Git blob SHA 与实际测试的源码逐字节对应。复现：从仓库根目录运行 `python3 tests/screen-recorder/openscreen-smoke.test.py`（需 ffmpeg、ffprobe 和 H.264 软件编码器；没有录屏）。真实 macOS 构建、录屏、播放、UI、Windows 均 NOT RUN；不计为通过。
+- 源码事实：Swift helper 的 makeCaptureTarget 仅接受 display/window；区域录屏不属于已证实的原生 source 类型。后续需在通过 Gate 1 后单独验证屏幕坐标、裁剪及输出尺寸，不将选区 overlay 当作区域录屏成功。cursor.mode=system、sourceId=screen:<displayId>:0 按上游 recordingSession.ts / nativeMacRecording.ts 的类型与解析器选用。
+
+**下一步直接在目标 Mac 的本地 Codex 执行（仓库根目录）：**
+
+```bash
+python3 apps/screen-recorder/openscreen-smoke.py prepare
+```
+
+完成后先核对实际显示器 ID，准备专门无隐私测试画面、关闭通知、取得该显示器的明确录制授权；再运行（将 DISPLAY_ID 替换为实际数字）：
+
+```bash
+python3 apps/screen-recorder/openscreen-smoke.py record --display-id DISPLAY_ID --confirm-safe-display
+```
+
+不得自动附加确认参数录制未知画面。缺 Xcode、Python、FFmpeg、权限时定位具体缺项并按系统正常方式解决，不默认 sudo、不绕过授权。prepare 会复用已经存在且干净的固定 checkout；record 需要 prepare 生成的引擎哈希收据。保持两次命令在同一可信桌面执行身份下运行。
+
+取 .runtime/screen-recorder/prepare-*/environment.json、build.log、dependencies.txt、openscreen-prepared.json 以及唯一 record-*/report.json、events.json、process-tree.json、ffprobe.json、capture.mp4 的真实证据；检查 QuickTime 中确有正确画面且可播至最后一帧，补记录实际播放结论。进程树是录制期间的单次快照，不等于完整运行轨迹；检查无残留及依赖，补充授权/实际进程证据后才判 Gate 1 PASS。若仍失败，只修复此 gate；不要重复研究、重写 UI 或扩大 Runtime。macOS Gate 1 PASS 后继续下文 Gate 2/3，再做 Windows。原有业务实现、Manifest、UI、产品版本本轮未改变，未声称产品交付。
+
+
 ## 原始产品目标（不得漂移）
 
 在 apps/screen-recorder/ 研发轻量、可商用评估的 macOS/Windows 独立录屏小应用。以成熟开源录屏引擎承担采集、音视频编码、复用与文件结束写入；OpenDesk 复用既有小应用宿主、原生 FloatingWindow 控件、区域选择和自动化能力，仅编写必要的产品业务及薄适配层。人、AI、脚本共享业务接口，不默认安装完整 OpenScreen / Electron / Chromium，不自研完整采集编码框架，不混入自动化操作 Recorder 业务。
