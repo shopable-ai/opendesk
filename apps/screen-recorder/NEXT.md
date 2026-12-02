@@ -215,3 +215,10 @@ cmake --build build/wgc --target wgc-capture
 - 历史托盘默认、展开和工作台已实拍，原始 PNG 匹配。正式交互原型的 47 项浏览器检查、原生 UI 的 54 项 JS 回归及 macOS arm64 待命实窗通过。窄窗口的区域错误提示及字段焦点、摄像头开关的稳定无障碍名称已复验。正式 App 使用可收起的待命面板与紧凑的原生录制栏。评分、样本和证据路径见 [UI-AUDIT.md](prototype/UI-AUDIT.md#r12-增量验收2026-12-02)。
 - 接下来用待验的实际候选、明确获准的目标屏幕和无隐私合成画面短录全屏 MP4 及区域 MOV。实测录制开始后只保留紧凑栏、正常停止、保存后待命面板恢复、录制中退出、同实例再录。核对各段完整解码与首尾播放、录制进程退出、CPU、RSS、磁盘占用，记录实际 Runtime、UI host、脚本和 Helper 哈希。保留已完成的旧候选引擎与成片证据。
 - Windows x64 已从 `2bfae898` 归档产出 Runtime 控制台与桌面 PE，并用 .NET 8.0.428 单独交叉发布 UI host。哈希、PE 子系统和 WebView2 依赖核对见 `.runtime/tests/screen-recorder-ui/r12/windows-followup/`。`wgc-upstream/helpers/` 含从 OpenScreen v2.4.0 官方 x64 发布包提取的 WGC Helper、cursor sampler 和 MIT 许可证。首次在 x64 Windows 使用前核对 `wgc-upstream/helpers-provenance.txt`；获得明确录屏授权并核对无隐私画面后，验证独立 Helper 的启动、正常停止、成片和完整解码。本地从源码构建另见上面的 Windows 准备。独立引擎通过后接入 Windows 业务适配，运行仓库正式便携包构建与预检，再验收原生界面和真实录屏。补齐原生键盘、多缩放和读屏证据后重评八项分数及算术均分。
+
+
+## R1.3 合流验收（2026-12-02）
+
+- 正式原型已合入 R1.3-A 全屏镂空选区和单行录制栏。181 项 Chromium 断言、47 张截图、实际 200% 标签缩放及当前载荷的 ego 复验通过。证据索引、评分与后续缺口见 [UI-AUDIT.md](prototype/UI-AUDIT.md#r13-a-桌面选区合并复验) 和 [NEXT-UI.md](prototype/NEXT-UI.md)。
+- Runtime 2.7.1 的独立签名候选已用 Launch Services 无参数启动并核对实际脚本。该应用的录屏权限在实窗被禁用，TCC 将拒绝归到 com.opendesk.screen-recorder。同包 CLI 的通过回执归到 com.openai.codex。启动、权限归属和退出证据见 .runtime/tests/screen-recorder/installed-desktop-FmacPA/finder-entry-diwdfqhk/。需要在 Finder 启动身份取得权限后复查，再做 A/B 取景和保存播放验收。
+- 签名开发候选的原生录制栏实窗已复核拖动、置顶和控制台收起再展开，证据见 .runtime/tests/screen-recorder/installed-desktop-FmacPA/placement-tdwz17hs/。下一次实录仍需明确授权并确认可采集且无敏感内容的 A/B 桌面。Windows 继续按上文的独立 WGC Helper、业务适配及可携带包顺序验收。
