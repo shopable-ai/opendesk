@@ -1,0 +1,72 @@
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>声音设置 Demo</title>
+<style>
+  :root { color-scheme: light dark; font: 13px -apple-system, BlinkMacSystemFont, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: CanvasText; background: Canvas; }
+  main { display: grid; gap: 12px; padding: 17px 20px; }
+  h1 { margin: 0; font-size: 17px; }
+  .field { display: grid; gap: 5px; }
+  label { font-weight: 600; }
+  input, select, button { font: inherit; min-height: 29px; }
+  input, select { width: 100%; }
+  input { padding: 4px 7px; }
+  footer { display: flex; justify-content: flex-end; gap: 8px; }
+  button { min-width: 72px; }
+  #apply { background: #0b63ce; color: white; border: 0; border-radius: 5px; }
+  #apply:disabled { opacity: .55; }
+  :focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+</style>
+<main aria-labelledby="heading">
+  <h1 id="heading">声音设置</h1>
+  <div class="field">
+    <label for="preset">预设名称</label>
+    <input id="preset" type="text" maxlength="40" autocomplete="off">
+  </div>
+  <div class="field">
+    <label for="source">声音来源</label>
+    <select id="source">
+      <option value="none">不录制声音</option>
+      <option value="system">系统声音</option>
+      <option value="microphone">麦克风</option>
+    </select>
+  </div>
+  <footer>
+    <button type="button" id="cancel">取消</button>
+    <button type="button" id="apply">应用</button>
+  </footer>
+</main>
+<script>
+  const preset = document.querySelector('#preset');
+  const source = document.querySelector('#source');
+  const cancel = document.querySelector('#cancel');
+  const apply = document.querySelector('#apply');
+  const controls = [preset, source, cancel, apply];
+
+  OpenDeskApp.onMessage(value => {
+    if (value.type !== 'initialize') return;
+    preset.value = value.preference.name;
+    source.value = value.preference.source;
+    preset.focus();
+    preset.select();
+  });
+  preset.addEventListener('input', () => { apply.disabled = !preset.value.trim(); });
+  cancel.addEventListener('click', () => OpenDeskApp.postMessage({ type: 'cancel' }));
+  apply.addEventListener('click', () => OpenDeskApp.postMessage({ type: 'apply', name: preset.value.trim(), source: source.value }));
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.isComposing) {
+      event.preventDefault();
+      OpenDeskApp.postMessage({ type: 'escape' });
+    }
+    // WebKit's system keyboard preference can otherwise skip buttons and selects.
+    if (event.key === 'Tab' && !event.metaKey && !event.altKey && !event.ctrlKey) {
+      event.preventDefault();
+      const enabled = controls.filter(control => !control.disabled);
+      const current = enabled.indexOf(document.activeElement);
+      const step = event.shiftKey ? -1 : 1;
+      enabled[(current + step + enabled.length) % enabled.length].focus();
+    }
+  });
+</script>
+</html>

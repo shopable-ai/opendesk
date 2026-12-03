@@ -57,24 +57,27 @@ function editorSpec(id) {
 }
 
 function overlaySpec(id, fontSize) {
+  const scrollEnd = '{to{transform:translateY(calc(-100% + ' + END_OFFSET + 'px))}}';
   return {
     id, title: '提词器', kind: 'floating', theme: 'dark', alwaysOnTop: true, draggable: true,
     position: {mode: 'anchor', size: {width: 720, height: 238}, horizontal: 'center', vertical: 'top', margin: 18, display: 'active'},
     content: {
-      html: '<main><header><span data-opendesk-drag="true">提词器</span>' +
+      html: '<main><header><div class="drag-handle" data-opendesk-drag="true">提词器</div>' +
         '<button id="restart" type="button">从头播放</button><button id="toggle" type="button">暂停</button>' +
         '<button id="dismiss" type="button">关闭</button></header>' +
         '<section class="reading" aria-label="提词正文"><p id="script"></p></section></main>',
       css: sharedCSS + [
         'main{height:100vh;display:flex;flex-direction:column}',
         'header{display:flex;align-items:center;gap:7px;padding:8px 12px;border-bottom:1px solid #2b3748}',
-        'header span{flex:1;min-width:0;padding:8px 4px;cursor:move}',
+        '.drag-handle{flex:1;min-width:0;padding:8px 4px;cursor:move}',
         '.reading{flex:1;min-height:0;overflow:hidden;padding:8px 22px 0}',
         '#script{margin:0;min-height:' + END_OFFSET + 'px;white-space:pre-wrap;overflow-wrap:anywhere;' +
           'font-size:' + fontSize + 'px;line-height:1.4}',
         '#script.running{animation-name:read-script;animation-timing-function:linear;animation-fill-mode:both}',
+        '#script.running.replaying{animation-name:replay-script}',
         '#script.paused{animation-play-state:paused}',
-        '@keyframes read-script{to{transform:translateY(calc(-100% + ' + END_OFFSET + 'px))}}',
+        '@keyframes read-script' + scrollEnd,
+        '@keyframes replay-script' + scrollEnd,
         ...DURATIONS.map(duration => '#script.seconds-' + duration + '{animation-duration:' + duration + 's}'),
       ].join('\n'),
     },
@@ -185,20 +188,18 @@ function createNativeTeleprompter({
     if (closing || windows[record.kind] !== record) throw failure('TELEPROMPTER_WINDOW_CLOSED');
   }
 
-  async function setPaused(record, paused) {
-    if (!record || record.paused === paused) return;
+  async function setPaused(record, paused, restart = false) {
+    if (!record || (!restart && record.paused === paused)) return;
     checkCurrent(record);
     const classes = ['running', record.duration];
+    // Changing animation names restarts scrolling with a single host update.
+    const replaying = restart ? !record.replaying : record.replaying;
+    if (replaying) classes.push('replaying');
     if (paused) classes.push('paused');
     await record.window.control('script').update({classes});
+    record.replaying = replaying;
     record.paused = paused;
     await record.window.control('toggle').update({text: paused ? '继续' : '暂停'});
-  }
-
-  async function restart(record) {
-    await record.window.control('script').update({classes: []});
-    record.paused = true;
-    await setPaused(record, false);
   }
 
   function bindEditorPreview(editor) {
@@ -244,7 +245,7 @@ function createNativeTeleprompter({
       checkCurrent(editor);
       await overlay.window.control('script').update({text});
       button(overlay, 'toggle', () => setPaused(overlay, !overlay.paused));
-      button(overlay, 'restart', () => restart(overlay));
+      button(overlay, 'restart', () => setPaused(overlay, false, true));
       button(overlay, 'dismiss', () => closeWindow(overlay));
       checkCurrent(overlay);
       const state = await overlay.window.show();

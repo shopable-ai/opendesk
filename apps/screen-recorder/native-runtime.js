@@ -30,38 +30,55 @@ function validateRecordingProfile(value) {
   return {...base, version: 2, audioMode, microphoneId, microphoneGain, fps, maxHeight, filePrefix, countdown, folder, format, globalShortcuts};
 }
 
-function createRecordingProfileStore({
+function createRecorderJSONStore(fileName, {
   platform = System.getPlatformInfo().os, home = System.getEnv('HOME', ''), fs = File,
-} = {}) {
+} = {}, maxBytes = PROFILE_LIMIT) {
   const available = platform === 'darwin' && typeof home === 'string' && home.startsWith('/') &&
     typeof fs.readJSON === 'function' && typeof fs.writeJSON === 'function';
-  const defaults = () => ({...PROFILE_DEFAULT});
   const support = available ? fs.join(home, 'Library', 'Application Support') : null;
   const folderName = 'com.opendesk.screen-recorder';
   const folder = available ? fs.join(support, folderName) : null;
-  const path = available ? fs.join(folder, 'settings.json') : null;
+  const path = available ? fs.join(folder, fileName) : null;
   function checkLocation() {
     // Never read an aliased profile or write through an aliased app directory.
     if (!fs.stat(folder)) return;
     const canonicalFolder = fs.join(fs.realPath(support), folderName);
     if (fs.realPath(folder) !== canonicalFolder ||
-        (fs.stat(path) && fs.realPath(path) !== fs.join(canonicalFolder, 'settings.json'))) {
+        (fs.stat(path) && fs.realPath(path) !== fs.join(canonicalFolder, fileName))) {
       throw new Error('RECORDING_PROFILE_ALIAS');
     }
   }
   return {
-    available, defaults,
-    async load() {
-      if (!available) return defaults();
+    available,
+    async load(defaultValue) {
+      if (!available) return defaultValue;
       checkLocation();
-      return validateRecordingProfile(await fs.readJSON(path, {defaultValue: defaults(), maxBytes: PROFILE_LIMIT}));
+      return fs.readJSON(path, {defaultValue, maxBytes});
     },
     async save(value) {
       if (!available) throw new Error('RECORDING_PROFILE_UNAVAILABLE');
       checkLocation();
-      await fs.writeJSON(path, validateRecordingProfile(value), {maxBytes: PROFILE_LIMIT});
+      await fs.writeJSON(path, value, {maxBytes});
     },
   };
+}
+
+function createRecordingProfileStore(options) {
+  const store = createRecorderJSONStore('settings.json', options);
+  const defaults = () => ({...PROFILE_DEFAULT});
+  return {available: store.available, defaults,
+    async load() { return validateRecordingProfile(await store.load(defaults())); },
+    async save(value) { await store.save(validateRecordingProfile(value)); },
+  };
+}
+
+function createRecordingScheduleStore(options) {
+  const store = createRecorderJSONStore('schedule.json', options, 32 * 1024);
+  return {available: store.available, load: () => store.load(null), save: store.save};
+}
+
+function createRecordingWatermarkStore(options) {
+  return createRecorderJSONStore('watermark.json', options);
 }
 
 function createNativeRecorder(visible, {engine = 'openscreen', onAutoStop} = {}) {
@@ -73,6 +90,13 @@ function createNativeRecorder(visible, {engine = 'openscreen', onAutoStop} = {})
   const openScreen = makeOpenScreenBackend({
     directory: File.join(Execution.scriptDir, 'bin', 'macos'),
     stat: path => File.stat(path),
+    stageWatermark: (path, bytes) => {
+      // The Bridge owns the fresh private directory. Publish an exclusive 0600
+      // inode first, then write bytes before starting any Helper process.
+      File.writeNew(path, '');
+      File.writeBytes(path, bytes);
+    },
+    removeWatermark: path => File.remove(path),
     run: (path, args, opts) => Command.run(path, args, opts),
     delay: ms => sleep(ms),
     now: () => Date.now(),
@@ -99,11 +123,12 @@ function createNativeRecorder(visible, {engine = 'openscreen', onAutoStop} = {})
   }
   function capabilities() {
     const native = Screen.getCaptureCapabilities();
-    const regionAvailable = native.selector?.supported === true && native.recording?.supported === true &&
-      native.recording.targets?.region === true;
     const recording = openScreen.recordingCapabilities();
     const command = Command.getCapabilities();
     const supportsCommand = platform === 'darwin' && command.enabled && command.supported;
+    const regionAvailable = native.selector?.supported === true && (selectedEngine === 'openscreen'
+      ? Boolean(supportsCommand && recording.supported && recording.targets.region)
+      : native.recording?.supported === true && native.recording.targets?.region === true);
     const windowAvailable = Boolean(supportsCommand && recording.supported && recording.targets.window);
     const shared = {...native, engine: selectedEngine, regionAvailable, windowAvailable, audioModes: recording.audioModes};
     if (selectedEngine === 'opendesk-native') return shared;
@@ -119,8 +144,8 @@ function createNativeRecorder(visible, {engine = 'openscreen', onAutoStop} = {})
     checkPermission,
     selectRegion: opts => Screen.selectRegion(opts),
     selectWindow: (indicatorWindowId, signal) => openScreen.pickWindow(indicatorWindowId, signal),
-    start: ({indicatorWindowId, ...opts}) => selectedEngine === 'openscreen'
-      ? openScreen.start({...opts, indicatorWindowId})
+    start: ({indicatorWindowId, displayGeometry, ...opts}) => selectedEngine === 'openscreen'
+      ? openScreen.start({...opts, indicatorWindowId, displayGeometry})
       : Screen.startRecording(opts),
     visible,
     setTimeout: (callback, ms) => setTimeout(callback, ms),
@@ -157,15 +182,18 @@ function createNativeRecorder(visible, {engine = 'openscreen', onAutoStop} = {})
   }
   setEngine(engine);
   return {...recorder, outputRoot, checkPermission, setEngine, setOutputFolder, discover: openScreen.discover,
-    microphones: openScreen.microphones, windows: openScreen.windows};
+    microphones: openScreen.microphones, windows: openScreen.windows, cameraPiPStatus: openScreen.cameraPiPStatus,
+    keyDisplayStatus: openScreen.keyDisplayStatus};
 }
 
-async function openLocalRecordingPath(path) {
-  if (typeof path !== 'string' || !path.startsWith('/') || !File.stat(path)) throw new Error('OUTPUT_NOT_FOUND');
+async function openLocalRecordingPath(path, {reveal = false} = {}) {
+  const entry = typeof path === 'string' && path.startsWith('/') && File.stat(path);
+  if (!entry || (reveal && entry.type !== 'file')) throw new Error('OUTPUT_NOT_FOUND');
   const c = Command.getCapabilities();
   if (!c.enabled || !c.supported) throw new Error('OPEN_FILE_COMMAND_UNAVAILABLE');
-  const r = await Command.run('/usr/bin/open', [path], {timeout: 15000, emitOutput: false, maxOutputBytes: 65536});
+  const r = await Command.run('/usr/bin/open', reveal ? ['-R', path] : [path],
+    {timeout: 15000, emitOutput: false, maxOutputBytes: 65536});
   if (r.exitCode !== 0) throw new Error('OPEN_FILE_FAILED');
 }
 
-module.exports = {createNativeRecorder, openLocalRecordingPath, createRecordingProfileStore, PROFILE_OPTIONS};
+module.exports = {createNativeRecorder, openLocalRecordingPath, createRecordingProfileStore, createRecordingScheduleStore, createRecordingWatermarkStore, PROFILE_OPTIONS};

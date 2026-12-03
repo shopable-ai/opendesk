@@ -7,7 +7,7 @@ const groups = [
   ['elements', '桌面目标与取值', '按文字、图片或原生语义发现目标、读值、等待和操作', ['desktop-ui', 'accessibility']],
   ['browser', '网页 DOM 与 Browser', '在已授权网站和 Tab 内通过已安装 Core 观察、语义定位、读取、操作和验证', ['browser-dom']],
   ['vision', '图像、OCR 与显示器', '已有图片分析、OCR、颜色、屏幕和录屏', ['vision', 'image-color', 'screen']],
-  ['input-events', '输入、剪贴板与事件', '键鼠触摸、剪贴板、快捷键、桌面事件与通知观察', ['mouse', 'input', 'clipboard', 'global-shortcut', 'events', 'notifications']],
+  ['input-events', '输入、剪贴板与事件', '键鼠触摸、剪贴板、快捷键、桌面事件与通知观察', ['mouse', 'input', 'clipboard', 'global-shortcut', 'events', 'notifications', 'esp32-usb-hid']],
   ['data', '文件、路径与数据', '本地文件、JSON、路径、键值、SQL 与内置数据处理库', ['file', 'path', 'storage', 'sqlite', 'libs']],
   ['runtime', '执行、系统与进程', '执行上下文、计时取消、系统信息、子进程与音频', ['execution', 'global-apis', 'system', 'command', 'audio', 'sound']],
   ['presentation', 'OpenDesk 界面与交互', '提示、确认、自定义窗口、工具栏和 App Mode 生命周期', ['ui', 'dialog', 'notify', 'automation-app']],
@@ -43,8 +43,10 @@ const surfaces = {
   ui: ['ui', 'ToastHandle', 'WindowHandle', 'ControlHandle', 'FloatingWindow'],
   dialog: ['Dialog', 'alert', 'confirm', 'prompt'], notify: ['notify'], 'automation-app': ['automation.app'],
   http: ['http', 'axios'], webhook: ['Webhook', 'handle'], llm: ['LLM'], agent: ['Agent'],
-  'recorder-runtime': ['Recorder', 'RecorderSession'], 'native-extension': ['NativeExtensions', 'NativeExtension'], flow: ['Flow'],
+  'recorder-runtime': ['Recorder', 'RecorderSession'], 'native-extension': ['NativeExtensions', 'NativeExtension'],
+  'esp32-usb-hid': ['HardwareKeyboard', 'ESP32HID'], flow: ['Flow'],
 };
+const compatibilitySurfaces = new Set(['ESP32HID']);
 const types = {
   app: ['App'], window: ['window'], page: ['page'], geometry: ['Geometry'], 'desktop-ui': ['UI'],
   accessibility: ['Accessibility'], vision: ['Vision'], 'image-color': ['ImageColor'], screen: ['Screen'],
@@ -54,9 +56,11 @@ const types = {
   sqlite: ['sqlite'], execution: ['Execution'], 'global-apis': ['global', 'console'], system: ['System'],
   command: ['Command'], audio: ['Audio'], sound: ['Sound'], ui: ['CustomUI', 'FloatingWindow'], dialog: ['dialog'],
   notify: ['global'], 'automation-app': ['automation-app'], http: ['http', 'axios'], webhook: ['Webhook'], llm: ['LLM'], agent: ['Agent'],
-  'recorder-runtime': ['recorder'], 'native-extension': ['NativeExtension'],
+  'recorder-runtime': ['recorder'], 'native-extension': ['NativeExtension'], 'esp32-usb-hid': ['HardwareKeyboard', 'ESP32HID'],
 };
 const instances = {
+  HardwareKeyboard: 'OpenDeskHardwareKeyboardAPI',
+  ESP32HID: 'OpenDeskESP32HIDAPI',
   FileHandle: 'OpenDeskFileHandle', scope: 'OpenDeskUIWindowScope', Locator: 'OpenDeskUILocator',
   db: 'OpenDeskSQLiteDatabase', playback: 'OpenDeskSoundPlayback', handle: 'OpenDeskWebhookHandle',
   RecorderSession: 'OpenDeskRecorderSession', FloatingWindow: 'ClawdeskFloatingWindow',
@@ -119,4 +123,4 @@ const dependencies = [
   {doc: 'desktop-ui', method: /^(UI\.(findTexts|findTextMatches|findText|hasText|readText|tapText|tapTexts|waitText|waitTextGone)|Locator\.(find|waitFor|tap))$/, sections: ['desktop-ui#文本选项', 'desktop-ui#scopewithin', 'desktop-ui#region', 'desktop-ui#relativeto']},
   {doc: 'desktop-ui', method: /^Locator\./, sections: ['desktop-ui#图片选项', 'desktop-ui#原生-target-序列选项']},
 ];
-module.exports = {groups, surfaces, types, instances, referenceInstances, wholePages, navigation, uiShared, dependencies, bundledLibraries};
+module.exports = {groups, surfaces, compatibilitySurfaces, types, instances, referenceInstances, wholePages, navigation, uiShared, dependencies, bundledLibraries};

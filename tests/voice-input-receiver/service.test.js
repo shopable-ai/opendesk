@@ -9,7 +9,7 @@ const createBuffer = require('../../apps/voice-input-receiver/voice-buffer');
 const createBufferOperations = require('../../apps/voice-input-receiver/buffer-automation');
 const segments = '/v1/voice-input/segments';
 const health = '/v1/health';
-const acknowledged = {actionState: 'acknowledged'};
+const acknowledged = {actionState: 'acknowledged', verified: true};
 
 function fixture({insert = async () => acknowledged, buffer = createBuffer()} = {}) {
   const submitted = [];
@@ -18,10 +18,12 @@ function fixture({insert = async () => acknowledged, buffer = createBuffer()} = 
     return insert(text, signal);
   });
   const {peer} = service.enable();
+  service.setBound(true);
   const send = (method, path, body, {session = peer, signal} = {}) => service.route({signal, body: {
     method, path, senderId: session.senderId, pairingEpoch: session.pairingEpoch, ...(body ? {body} : {}),
   }});
   const delivery = (sequence, payload = '你好\n', session = peer) => ({version: 1, formatVersion: 1, ...session,
+    bindingId: service.configuration().bindingId,
     deliveryId: randomUUID(), segmentId: randomUUID(), sequence, kind: 'segment', payload, payloadHash: core.sha256(payload)});
   const lookup = (delivery, options) => send('GET', segments + '/' + delivery.deliveryId, undefined, options);
   return {service, buffer, peer, submitted, send, delivery, lookup};
@@ -70,7 +72,7 @@ test('readiness starts enabled and each fresh delivery uses the current focus ex
   assert.equal(ready.deviceId, peer.targetDeviceId);
   assert.equal(ready.receiveReady, true);
   assert.equal(ready.applyReady, true);
-  assert.deepEqual(ready.capabilities, ['bound-textedit', 'controlled-draft']);
+  assert.deepEqual(ready.capabilities, ['bound-textedit', 'controlled-draft', 'targetBindingV1']);
   const first = delivery(1, '# 标题\nHello 🕊\n');
   const initial = await send('POST', segments, first);
   assert.equal(initial.status, 202);
@@ -83,6 +85,33 @@ test('readiness starts enabled and each fresh delivery uses the current focus ex
   assert.equal((await send('POST', segments, delivery(1))).body.error.code, 'STALE_SEQUENCE');
   assert.equal((await send('POST', segments, delivery(2))).body.state, 'APPLIED');
   assert.deepEqual(editors, {first: [first.payload], second: ['你好\n']});
+});
+
+test('target changes cannot redirect a fresh delivery or replace the receipt of an earlier write', async () => {
+  const {service, buffer, submitted, send, delivery, lookup} = fixture();
+  const first = delivery(1);
+  const delayed = delivery(2, 'A 的延迟文字');
+  const written = await send('POST', segments, first);
+  service.setBound(true);
+  const current = (await send('GET', health)).body;
+  assert.notEqual(current.bindingId, first.bindingId);
+  assert.deepEqual((await lookup(first)).body, written.body);
+  assert.deepEqual((await send('POST', segments, first)).body, written.body);
+  assert.equal((await send('POST', segments, {...first, bindingId: current.bindingId})).body.error.code, 'ID_CONFLICT');
+  const cached = await send('POST', segments, delayed);
+  assert.equal(cached.body.bindingId, first.bindingId);
+  assert.equal(cached.body.state, 'RECEIVED');
+  assert.equal(cached.body.cacheReason, 'TARGET_BINDING_CHANGED');
+  const {bindingId, ...legacy} = delivery(3, '旧版发送器的正文');
+  assert.equal((await send('POST', segments, legacy)).body.cacheReason, 'BINDING_REQUIRED');
+  assert.deepEqual((await send('POST', segments, delayed)).body, cached.body);
+  assert.deepEqual(submitted, [first.payload]);
+  assert.equal(buffer.getText(), delayed.payload + legacy.payload);
+  service.setBound(false);
+  const unbound = (await send('GET', health)).body;
+  assert.equal(unbound.bindingId, null);
+  assert.equal(unbound.receiveReady, true);
+  assert.equal(unbound.applyReady, false);
 });
 
 test('known preflight failures are cached once and never replayed after focus recovers or cache clears', async () => {
@@ -130,7 +159,7 @@ test('pause blocks new deliveries and resume re-enables the same connection', as
 });
 
 test('an unconfirmed write keeps a terminal receipt without disabling later deliveries', async () => {
-  for (const fault of [{actionState: 'unknown', code: 'PERMISSION_DENIED'}, Error('result lost')]) {
+  for (const fault of [{actionState: 'unknown', code: 'PERMISSION_DENIED'}, {actionState: 'acknowledged'}, Error('result lost')]) {
     const {service, buffer, submitted, send, delivery, lookup} = fixture({insert: async text => {
       if (text === 'uncertain') throw fault;
       return acknowledged;

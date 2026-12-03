@@ -24,6 +24,7 @@ macOS 本地 Script App 有独立的 stdio 模式。`--app-automation-credential
 `--allow-script-execution` 默认关闭；只有显式开启才暴露三个脚本工具。普通脚本可访问 Runtime 的基础文件、网络与桌面能力，**不是沙箱**，`Execution.workdir` 也不是文件隔离根。不要将该选项加入现有受限远程 Tunnel 配置。
 
 `--script-capabilities` 是宿主启动时的额外授权列表：`command`、`download`、`webhook`、`accessibility`、`sqlite`、`custom-ui`、`native-extensions`。省略则全部关闭。授权只影响对应 `execution.Request`，不证明平台、系统权限、UI host、插件或 provider 配置可用。`tm_runtime_capabilities.scripts.capabilities` 中的布尔值只表示这份授权。
+可信本机宿主授予 `native-extensions` 时，同步启用内建 `ESP32HID` 及其 `NativeExtensions.esp32UsbHid` V1 兼容入口。没有这项授权时，`ESP32HID.getCapabilities()` 报告禁用，状态查询返回 `disabled`。设备、权限与原账本条件见 [ESP32 USB HID](../../api/esp32-usb-hid.md)。
 `conditionalCapabilities` 对 `custom-ui` 和 `native-extensions` 分别返回同义的 `enabled`、
 `checked: false`、`requirements` 与 `inspect`，不伪造 `available`：该工具没有启动 UI host、
 扫描插件或测试插件方法。客户端请求和脚本均不能修改这些开关。MCP execution 的环境快照始终为空，不自动读取 `.env` 或继承本地 CLI 环境。
@@ -47,8 +48,7 @@ Runtime 还会加载 `polyfills/` 与 `jslibs/` 的外部 JavaScript；MCP CLI �
 普通 MCP execution 获得 `custom-ui` 授权后，可用 `ui.getCapabilities()` 做不创建窗口的诊断。
 默认 host 搜索相对于当前 MCP executable，安装到 `~/.local/bin` 不会自动复用 `/Applications/OpenDesk.app` 的 helper；
 文件存在性检查也不代替协议握手、方法能力或真实视觉验收。获准使用 `native-extensions` 时，
-`NativeExtensions.list()` / `diagnostics()` 只发现受控 roots 中的 bundle；空 registry 不能称为插件方法可用，
-非空 registry 也不证明方法运行成功。不要为消除这些限制自动复制旧 helper、改签名、重启 GUI 或更改远程 Tunnel。
+`NativeExtensions.list()` / `diagnostics()` 只发现受控 roots 中的外部 bundle。ESP32 V1 由 Runtime 提供，可在没有外部 bundle 的情况下发现。检查列表后仍须独立验证方法运行。不要自动复制旧 helper、改签名、重启 GUI 或更改远程 Tunnel。
 
 从安装路径复验同一真实协议 gate：
 

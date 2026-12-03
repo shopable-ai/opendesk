@@ -41,9 +41,15 @@ func TestDarwinCaptureErrorMappingUsesStableCodes(t *testing.T) {
 }
 
 func TestScreenCaptureDarwinStopRejectsNonzeroExitWithPartialMovie(t *testing.T) {
-	output := filepath.Join(t.TempDir(), "partial.mov")
+	directory := t.TempDir()
+	output := filepath.Join(directory, "recording.mov")
+	staging, err := os.MkdirTemp(directory, ".opendesk-recording-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	partial := filepath.Join(staging, "capture.mov")
 	header := append([]byte("\x00\x00\x00\x14ftypqt  "), make([]byte, 2048)...)
-	if err := os.WriteFile(output, header, 0600); err != nil {
+	if err := os.WriteFile(partial, header, 0600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("/bin/sh", "-c", "exit 23")
@@ -55,14 +61,45 @@ func TestScreenCaptureDarwinStopRejectsNonzeroExitWithPartialMovie(t *testing.T)
 	done := make(chan error, 1)
 	done <- waitErr
 	session := darwinScreenRecordingSession{
-		options:  ScreenRecordingOptions{Output: output},
-		cmd:      cmd,
-		done:     done,
-		stopDone: make(chan struct{}),
+		options:      ScreenRecordingOptions{Output: output},
+		stagedOutput: partial,
+		cmd:          cmd,
+		done:         done,
+		stopDone:     make(chan struct{}),
 	}
 	result, err := session.Stop(context.Background())
 	if result.Finalized || screenCaptureErrorCode(err) != ScreenCaptureBackendFailed {
 		t.Fatalf("failed helper returned result=%+v error=%v", result, err)
+	}
+	var failure *ScreenCaptureError
+	if !errors.As(err, &failure) || !failure.CaptureEnded {
+		t.Fatalf("confirmed exit must be reflected in the error: %v", err)
+	}
+	for _, path := range []string{output, staging} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("failed recording left %s: %v", path, err)
+		}
+	}
+}
+
+func TestQuickTimeStructureRejectsMissingOrTruncatedMovieData(t *testing.T) {
+	fileType := []byte("\x00\x00\x00\x10ftypqt  \x00\x00\x00\x00")
+	metadata := []byte("\x00\x00\x00\x10moov\x00\x00\x00\x08free")
+	media := []byte("\x00\x00\x00\x09mdatx")
+	for _, tc := range []struct {
+		name  string
+		data  []byte
+		valid bool
+	}{
+		{"header only", fileType, false},
+		{"truncated media", bytes.Join([][]byte{fileType, metadata, media[:8]}, nil), false},
+		{"complete structure", bytes.Join([][]byte{fileType, metadata, media}, nil), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if validQuickTimeRecording(bytes.NewReader(tc.data), int64(len(tc.data))) != tc.valid {
+				t.Fatalf("unexpected structure validation for %s", tc.name)
+			}
+		})
 	}
 }
 

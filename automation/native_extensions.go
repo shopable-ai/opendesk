@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
+	"opendesk/internal/esp32usbhid"
 	"opendesk/pkg/nativeextension"
 )
 
@@ -26,6 +27,10 @@ type nativeExtensionsRuntime struct {
 }
 
 func registerNativeExtensions(runtime *goja.Runtime, ctx context.Context, sink EventSink, roots []nativeextension.DiscoveryRoot) error {
+	return registerNativeExtensionsWithESP32(runtime, ctx, sink, roots, nil)
+}
+
+func registerNativeExtensionsWithESP32(runtime *goja.Runtime, ctx context.Context, sink EventSink, roots []nativeextension.DiscoveryRoot, hid *esp32HIDRuntime) error {
 	if runtime == nil {
 		return fmt.Errorf("runtime is required")
 	}
@@ -53,7 +58,25 @@ func registerNativeExtensions(runtime *goja.Runtime, ctx context.Context, sink E
 		return err
 	}
 
+	if hid != nil && hid.enabled {
+		namespace := newNullPrototypeObject(runtime)
+		for _, method := range []string{"status", "tap"} {
+			if err := defineImmutableFunction(runtime, namespace, method, hid.method("ESP32HID", method, bridge)); err != nil {
+				return err
+			}
+		}
+		if err := freezeObject(runtime, namespace); err != nil {
+			return err
+		}
+		if err := root.DefineDataProperty(esp32usbhid.Namespace, namespace, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE); err != nil {
+			return err
+		}
+		bridge.namespaces[esp32usbhid.PluginID] = namespace
+	}
 	for _, plugin := range registry.Plugins() {
+		if reservedESP32Plugin(plugin) {
+			continue
+		}
 		plugin := plugin
 		namespace := newNullPrototypeObject(runtime)
 		methodNames := make([]string, 0, len(plugin.Methods))
@@ -109,10 +132,17 @@ func freezeObject(runtime *goja.Runtime, object *goja.Object) error {
 	return err
 }
 
+func reservedESP32Plugin(plugin nativeextension.Plugin) bool {
+	return plugin.ID == esp32usbhid.PluginID || plugin.Namespace == esp32usbhid.Namespace
+}
+
 func (n *nativeExtensionsRuntime) list(goja.FunctionCall) goja.Value {
 	plugins := n.registry.Plugins()
-	result := make([]map[string]any, 0, len(plugins))
+	result := make([]map[string]any, 0, len(plugins)+1)
 	for _, plugin := range plugins {
+		if reservedESP32Plugin(plugin) {
+			continue
+		}
 		methods := make([]string, 0, len(plugin.Methods))
 		for name := range plugin.Methods {
 			methods = append(methods, name)
@@ -123,6 +153,13 @@ func (n *nativeExtensionsRuntime) list(goja.FunctionCall) goja.Value {
 			"rootKind": string(plugin.RootKind), "methods": methods,
 			"executableSha256": plugin.ExecutableSHA256,
 		})
+	}
+	if _, enabled := n.namespaces[esp32usbhid.PluginID]; enabled {
+		result = append(result, map[string]any{
+			"id": esp32LegacyPlugin.ID, "version": esp32LegacyPlugin.Version, "namespace": esp32LegacyPlugin.Namespace,
+			"rootKind": string(esp32LegacyPlugin.RootKind), "methods": []string{"status", "tap"}, "executableSha256": "",
+		})
+		sort.Slice(result, func(i, j int) bool { return result[i]["id"].(string) < result[j]["id"].(string) })
 	}
 	return n.runtime.ToValue(result)
 }
@@ -162,7 +199,7 @@ func (n *nativeExtensionsRuntime) methodClosure(plugin nativeextension.Plugin, m
 	// plugin and method are value copies. The closure never reads loop variables
 	// or caller-supplied routing fields.
 	return func(call goja.FunctionCall) goja.Value {
-		params, timeout, optionErr := n.boundCallOptions(call, time.Duration(method.TimeoutMS)*time.Millisecond)
+		params, timeout, optionErr := boundCallOptions(call, time.Duration(method.TimeoutMS)*time.Millisecond)
 		if optionErr != nil {
 			evidence := n.baseCallEvidence(plugin, method.Name)
 			evidence["status"] = nativeextension.StatusFailed
@@ -225,7 +262,7 @@ type boundCallOptionError struct {
 	message string
 }
 
-func (n *nativeExtensionsRuntime) boundCallOptions(call goja.FunctionCall, defaultTimeout time.Duration) (map[string]any, time.Duration, *boundCallOptionError) {
+func boundCallOptions(call goja.FunctionCall, defaultTimeout time.Duration) (map[string]any, time.Duration, *boundCallOptionError) {
 	params := map[string]any{}
 	if argument := call.Argument(0); !goja.IsUndefined(argument) {
 		if goja.IsNull(argument) {

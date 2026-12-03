@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>添加水印</title>
+<style>
+:root{color-scheme:dark;background:#292b30;color:#f4f4f5;font:14px -apple-system,system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0}
+main{min-height:100vh;padding:18px;display:flex;flex-direction:column;gap:12px}
+header,footer,.field{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{border-bottom:1px solid #41444c;padding-bottom:8px}
+h1{font-size:17px;margin:0}
+footer{justify-content:flex-end;border-top:1px solid #41444c;padding-top:12px}
+button,input,select{font:inherit;color:inherit}
+button,input[type=text],select{border:1px solid #555861;border-radius:7px;background:#363940;padding:7px 10px;min-height:34px}
+button:not(:disabled){cursor:pointer}
+:focus-visible{outline:2px solid #9ce4cf;outline-offset:2px}
+:disabled{opacity:.55}
+#apply{background:#b92738;font-weight:650}
+#dismiss{font-size:18px;min-width:36px;padding:3px 8px}
+.split{flex:1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+.field{min-height:46px;border-bottom:1px solid #41444c}
+input[type=text],input[type=range]{width:55%;min-width:0}
+input[type=checkbox],input[type=range]{accent-color:#83d7c4}
+output{min-width:3ch;text-align:right}
+#asset-name,.note{color:#bdc1c9;font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+#asset-name{max-width:46%}
+#status{min-height:1.4em;margin:0;color:#ffc0ae;overflow-wrap:anywhere}
+#preview{margin:0;min-width:0}
+#board{width:100%;aspect-ratio:16/9;position:relative;overflow:hidden;border:1px solid #526174;border-radius:7px;background:linear-gradient(135deg,#243a4c,#182534 65%,#34374a)}
+#mark{position:absolute;max-width:75%;max-height:50%;font-weight:700;white-space:nowrap;text-shadow:0 1px 3px #000;overflow:hidden}
+#mark-image{max-width:100%;max-height:100%;display:block}
+[hidden]{display:none!important}
+@media(max-width:535px){.split{grid-template-columns:minmax(0,1fr)}main{padding:12px}#preview{max-width:350px;width:100%;justify-self:center}}
+</style>
+<main aria-labelledby="title">
+<header><h1 id="title">添加水印</h1><button id="dismiss" type="button" aria-label="关闭水印设置">×</button></header>
+<div class="split">
+<section aria-label="水印设置">
+<label class="field" for="enabled">启用水印 <input id="enabled" type="checkbox" disabled></label>
+<label class="field" for="kind">类型 <select id="kind" disabled><option value="text">文字</option><option value="image">图片</option></select></label>
+<label class="field" for="label">文字 <input id="label" type="text" maxlength="50" disabled></label>
+<div class="field"><button type="button" id="pick" disabled>选择水印图片</button><span id="asset-name">未选择图片</span></div>
+<label class="field" for="position">位置 <select id="position" disabled><option value="topLeft">左上</option><option value="topRight">右上</option><option value="bottomLeft">左下</option><option value="bottomRight">右下</option></select></label>
+<label class="field" for="size">大小 <input id="size" type="range" min="12" max="48" disabled><output id="size-value" for="size"></output></label>
+<label class="field" for="opacity">不透明度 <input id="opacity" type="range" min="10" max="100" disabled><output id="opacity-value" for="opacity"></output></label>
+</section>
+<figure id="preview" aria-label="水印预览">
+  <div id="board"><div id="mark" hidden><span id="mark-text"></span><img id="mark-image" alt="水印图片预览" hidden></div></div>
+  <figcaption id="dimensions" class="note"></figcaption>
+  <p class="note">图片仅保留在本次应用会话中。支持 2 MiB 以内的 PNG、JPEG、WebP。</p>
+</figure>
+</div>
+<p id="status" role="status" aria-live="polite"></p>
+<footer><button type="button" id="cancel">取消</button><button type="button" id="apply" disabled>应用</button></footer>
+</main>
+<script>
+'use strict';
+const bridge = window.OpenDeskApp;
+const $ = id => document.getElementById(id);
+const [enabled, kind, label, position, size, opacity, pick, apply, cancel, dismiss] =
+  ['enabled','kind','label','position','size','opacity','pick','apply','cancel','dismiss'].map($);
+const board = $('board'), mark = $('mark'), stamp = $('mark-image'), words = $('mark-text');
+let initial, output, unavailable = '', pickerReason = '', pending = false, saving = false, selected, incoming, error = '';
+function draft(){return {enabled:enabled.checked,kind:kind.value,position:position.value,size:Number(size.value),opacity:Number(opacity.value),text:label.value};}
+function layout(){
+  if (!initial) return;
+  const d = draft(), useImage = d.kind === 'image';
+  const w = output.width || 1280, h = output.height || 720;
+  const s = Math.max(1, Math.min(w,h) / 720), ratio = board.clientWidth / w;
+  const pad = Math.min(Math.round(16*s), Math.floor(Math.min(w,h)/10)) * ratio;
+  const top = d.position.startsWith('top'), left = d.position.endsWith('Left');
+  Object.assign(mark.style,{left:left?pad+'px':'',right:left?'':pad+'px',top:top?pad+'px':'',bottom:top?'':pad+'px',
+    opacity:d.opacity/100,fontSize:d.size*s*ratio+'px'});
+  if (useImage && selected?.width && selected?.height) {
+    const factor = Math.min(1, d.size*3*s / Math.max(selected.width,selected.height),
+      0.75*w / selected.width, 0.5*h / selected.height);
+    stamp.style.width = selected.width * factor * ratio + 'px';
+  }
+  stamp.hidden = !useImage || !selected;
+  words.hidden = useImage;
+  words.textContent = d.text;
+  mark.hidden = !d.enabled || (useImage && !selected);
+}
+function render(){
+  if (!initial) return;
+  const d = draft(), locked = saving || pending, useImage = d.kind === 'image';
+  enabled.disabled = locked || (!!unavailable && !initial.enabled);
+  for (const control of [kind, position, size, opacity]) control.disabled = locked || !!unavailable;
+  label.disabled = locked || !!unavailable || useImage;
+  pick.disabled = locked || !!unavailable || !useImage || !!pickerReason;
+  apply.disabled = locked || (!!unavailable && (d.enabled || !initial.enabled)) ||
+    (d.enabled && useImage && !selected && !!pickerReason);
+  cancel.disabled = dismiss.disabled = saving;
+  $('size-value').textContent = size.value;
+  $('opacity-value').textContent = opacity.value + '%';
+  $('asset-name').textContent = selected?.name || '未选择图片';
+  $('status').textContent = error || unavailable || (pending ? '正在选择图片…' : useImage ? pickerReason ||
+    (d.enabled && !selected ? '请选择水印图片。' : '') : '');
+  layout();
+}
+for (const field of [enabled,kind,label,position,size,opacity]) field.oninput = () => {error='';render();};
+pick.onclick = () => {if (pick.disabled) return; pending=true;error='';render();bridge.postMessage({type:'pick'});};
+apply.onclick = () => {
+  if (apply.disabled) return;
+  const next=draft();
+  error=next.enabled ? (next.kind==='text' && !next.text.trim() ? '请输入水印文字。' :
+    next.kind==='image' && !selected ? '请选择水印图片。' : '') : '';
+  if (error) return render();
+  saving=true;render();bridge.postMessage({type:'apply',draft:next});
+};
+const close = () => {if (!saving) bridge.postMessage({type:'cancel'});};
+cancel.onclick=dismiss.onclick=close;
+document.addEventListener('keydown', event => {if(event.key==='Escape' && !event.repeat){event.preventDefault();close();}});
+new ResizeObserver(layout).observe(board);
+bridge.onMessage(message => {
+  switch(message.type){
+    case 'query':bridge.postMessage({type:'ready'});return;
+    case 'init': {
+      ({initial,board:output,unavailable,pickerReason}=message);
+      enabled.checked=initial.enabled;kind.value=initial.kind;label.value=initial.text;
+      position.value=initial.position;size.value=initial.size;opacity.value=initial.opacity;
+      pending=message.hasImage;
+      if (output.width && output.height) board.style.aspectRatio=output.width+'/'+output.height;
+      const source={display:'整屏',region:'区域',window:'窗口'}[output.type];
+      $('dimensions').textContent=output.width ? source+' · 预计 '+output.width+' × '+output.height :
+        source ? source+' · 尺寸以录制输出为准' : '选择来源后可预览其画面比例';
+      break;
+    }
+    case 'image-start': incoming={name:message.name,mime:message.mime,width:message.width,height:message.height,parts:[]};return;
+    case 'image-chunk': if(incoming) incoming.parts.push(message.chunk);return;
+    case 'image-end':
+      if(incoming){selected=incoming;stamp.src='data:'+incoming.mime+';base64,'+incoming.parts.join('');incoming=null;}
+      pending=false;break;
+    case 'pick-finished':pending=false;break;
+    case 'error':pending=false;saving=false;error=message.message;incoming=null;break;
+    default:return;
+  }
+  render();
+});
+bridge.postMessage({type:'ready'});
+</script>
+</html>

@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>屏幕涂鸦</title>
+<style>
+:root{color-scheme:dark;background:#292b30;color:#f4f4f5;font:14px -apple-system,system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0}main{height:100vh;padding:16px;display:flex;flex-direction:column;gap:12px}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none}
+h1{font-size:17px;margin:0}footer{justify-content:flex-end;border-top:1px solid #41444c;padding-top:12px}
+section{min-height:0;overflow:auto;padding:4px;margin:-4px;flex:1}p{margin:8px 0;color:#c8c9ce}
+fieldset{border:0;margin:0;padding:0;min-width:0}label{display:inline-flex;align-items:center;gap:6px}
+.bar,.group{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.bar{justify-content:space-between;margin:12px 0}
+button,input,select{font:inherit;color:inherit}button,select,input[type=text]{min-height:34px;border:1px solid #51555f;
+  border-radius:7px;background:#363a41;padding:5px 9px}button:not(:disabled){cursor:pointer}button:disabled,input:disabled{opacity:.55}
+:focus-visible{outline:2px solid #9ce4cf;outline-offset:2px}#apply{background:#b92738;color:white;border-color:#cc6370}
+#canvas{display:block;width:min(100%,var(--canvas-width, 100%));margin:10px auto 0;aspect-ratio:var(--aspect, 1.78);
+  background:#202a37;box-shadow:0 0 0 1px #51555f;touch-action:none;cursor:crosshair}
+#canvas[aria-disabled=true]{cursor:default;opacity:.6}#error{color:#ffb4b4}#error:empty{display:none}[hidden]{display:none}
+</style>
+<main aria-labelledby="title">
+<header><h1 id="title">屏幕涂鸦</h1><button id="dismiss" aria-label="关闭屏幕涂鸦">×</button></header>
+<section>
+<p>在画布上布置标记。应用后，标记会叠加到当前来源的手动 MP4 录制画面。录制中无法编辑。</p>
+<p id="reason" role="status"></p>
+<fieldset id="controls" disabled>
+<label><input id="enabled" type="checkbox">启用涂鸦</label>
+<div class="bar">
+<div class="group" role="group" aria-label="画具">
+<label>绘制工具<select id="tool"><option value="pen">画笔</option><option value="arrow">箭头</option><option value="rectangle">矩形</option><option value="text">文字</option></select></label>
+<label>颜色<select id="color"><option value="#ff626b">红色</option><option value="#ffd166">黄色</option><option value="#66e5aa">绿色</option><option value="#78b7ff">蓝色</option><option value="#ffffff">白色</option></select></label>
+<label>粗细<select id="width"><option>2</option><option selected>4</option><option>8</option></select></label>
+</div>
+<div class="group" role="group" aria-label="编辑标记"><button id="undo">撤销</button><button id="clear">清除</button></div>
+</div>
+<label id="text-row" hidden>文字内容<input id="text" type="text" maxlength="40" value="重点"></label>
+</fieldset>
+<canvas id="canvas" tabindex="-1" role="application" aria-label="涂鸦画布" aria-describedby="instructions" aria-disabled="true"></canvas>
+<p id="instructions">拖动画笔、箭头或矩形，点击放置文字。键盘用方向键移动，Enter 开始或结束绘制，也可放置文字。</p>
+<p id="status" role="status"></p><p id="error" role="alert"></p>
+</section>
+<footer><button id="cancel">取消</button><button id="apply" disabled>应用</button></footer>
+</main>
+<script>
+'use strict';
+const bridge = window.OpenDeskApp;
+const $ = id => document.getElementById(id);
+const canvas = $('canvas');
+const ctx = canvas.getContext('2d');
+const bounds = n => Math.max(0, Math.min(10000, n));
+let marks = [], draft, pointer = null, keyboard = false, cursor = [5000, 5000];
+let initialized = false, editable = false, pending = false;
+function draw() {
+  const {width, height} = canvas.getBoundingClientRect();
+  if (!(width && height)) return;
+  const scale = window.devicePixelRatio || 1;
+  const pixelWidth = Math.max(1, Math.round(width * scale));
+  const pixelHeight = Math.max(1, Math.round(height * scale));
+  if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+  if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+  ctx.setTransform(pixelWidth / width, 0, 0, pixelHeight / height, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  const project = ([x, y]) => [x / 10000 * width, y / 10000 * height];
+  for (const mark of draft ? [...marks, draft] : marks) {
+    const points = mark.points.map(project);
+    const [x0, y0] = points[0];
+    const [x1, y1] = points.at(-1);
+    ctx.strokeStyle = ctx.fillStyle = mark.color;
+    ctx.lineWidth = mark.width;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.beginPath();
+    if (mark.kind === 'text') {
+      ctx.font = '22px -apple-system,system-ui,sans-serif';
+      ctx.textBaseline = 'top';
+      ctx.fillText(mark.text, x0, y0);
+      continue;
+    }
+    if (mark.kind === 'rectangle') ctx.rect(x0, y0, x1 - x0, y1 - y0);
+    else if (mark.kind === 'pen' && points.length === 1) {
+      ctx.arc(x0, y0, mark.width / 2, 0, 2 * Math.PI);
+      ctx.fill();
+      continue;
+    } else {
+      ctx.moveTo(x0, y0);
+      for (const point of points.slice(1)) ctx.lineTo(...point);
+      if (mark.kind === 'arrow' && (x0 !== x1 || y0 !== y1)) {
+        const angle = Math.atan2(y1 - y0, x1 - x0);
+        for (const offset of [-0.55, 0.55]) {
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x1 - 17 * Math.cos(angle + offset), y1 - 17 * Math.sin(angle + offset));
+        }
+      }
+    }
+    ctx.stroke();
+  }
+  if (keyboard && document.activeElement === canvas) {
+    const [x, y] = project(cursor);
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x - 4, y - 4, 8, 8);
+  }
+}
+function render() {
+  $('controls').disabled = !editable || pending;
+  $('apply').disabled = !editable || pending;
+  const active = editable && !pending;
+  canvas.tabIndex = active ? 0 : -1;
+  canvas.setAttribute('aria-disabled', String(!active));
+  $('undo').disabled = $('clear').disabled = !marks.length;
+  $('text-row').hidden = $('tool').value !== 'text';
+  const status = marks.length + ' 个标记' + (keyboard && document.activeElement === canvas
+    ? '，位置 ' + Math.round(cursor[0] / 100) + '%、' + Math.round(cursor[1] / 100) + '%' : '');
+  if ($('status').textContent !== status) $('status').textContent = status;
+  draw();
+}
+function make(point) {
+  const kind = $('tool').value;
+  const text = $('text').value.trim();
+  const error = marks.length >= 24 ? '最多可添加 24 个标记。' : kind === 'text' && !text ? '请输入文字内容。' : '';
+  $('error').textContent = error;
+  if (error) return undefined;
+  return {kind, color: $('color').value, width: Number($('width').value), points: [point],
+    ...(kind === 'text' ? {text} : {})};
+}
+function extend(point) {
+  if (draft.kind === 'text') return;
+  if (draft.kind !== 'pen') { draft.points[1] = point; return; }
+  const last = draft.points.at(-1);
+  if (last[0] === point[0] && last[1] === point[1]) return;
+  if (draft.points.length >= 48) draft.points = draft.points.filter((_, index) => index % 2 === 0);
+  draft.points.push(point);
+}
+function finish() {
+  if (draft.kind === 'text' || draft.kind === 'pen' ||
+      (draft.points.length === 2 && draft.points[0].some((value, axis) => value !== draft.points[1][axis]))) marks.push(draft);
+  discardGesture();
+  render();
+}
+function discardGesture() {
+  const id = pointer;
+  pointer = null;
+  draft = undefined;
+  if (id !== null && canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+}
+function pointerPoint(event) {
+  const rect = canvas.getBoundingClientRect();
+  return [bounds(Math.round((event.clientX - rect.x) * 10000 / rect.width)),
+    bounds(Math.round((event.clientY - rect.y) * 10000 / rect.height))];
+}
+canvas.onpointerdown = event => {
+  if (!editable || pending || event.button !== 0 || pointer !== null) return;
+  keyboard = false;
+  draft = make(pointerPoint(event));
+  if (draft) {
+    pointer = event.pointerId;
+    canvas.setPointerCapture(pointer);
+  }
+  render();
+};
+canvas.onpointermove = event => {
+  if (pointer !== event.pointerId) return;
+  extend(pointerPoint(event));
+  draw();
+};
+canvas.onpointerup = event => {
+  if (pointer !== event.pointerId) return;
+  extend(pointerPoint(event));
+  finish();
+};
+canvas.onpointercancel = canvas.onlostpointercapture = event => {
+  if (pointer === event.pointerId) { discardGesture(); render(); }
+};
+canvas.onkeydown = event => {
+  if (!editable || pending || pointer !== null) return;
+  const direction = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].indexOf(event.key);
+  if (direction < 0 && event.key !== 'Enter') return;
+  event.preventDefault();
+  keyboard = true;
+  if (direction >= 0) {
+    const step = event.shiftKey ? 1000 : 200;
+    cursor = cursor.map((value, axis) => axis === (direction >> 1) ? bounds(value + (direction % 2 ? step : -step)) : value);
+    if (draft) extend(cursor);
+  } else if (!event.repeat) {
+    if (draft) finish();
+    else {
+      draft = make(cursor);
+      if (draft?.kind === 'text') finish();
+    }
+  }
+  render();
+};
+canvas.onfocus = render;
+canvas.onblur = () => { if (pointer === null) discardGesture(); keyboard = false; render(); };
+$('tool').onchange = () => { discardGesture(); $('error').textContent = ''; render(); };
+$('undo').onclick = () => { discardGesture(); marks.pop(); $('error').textContent = ''; render(); };
+$('clear').onclick = () => { discardGesture(); marks = []; $('error').textContent = ''; render(); };
+const cancel = () => { discardGesture(); bridge.postMessage({type: 'cancel'}); };
+$('dismiss').onclick = $('cancel').onclick = cancel;
+$('apply').onclick = () => {
+  if (!editable || pending) return;
+  discardGesture();
+  pending = true;
+  render();
+  bridge.postMessage({type: 'apply', drawing: {enabled: $('enabled').checked, marks}});
+};
+addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.isComposing || event.repeat) return;
+  event.preventDefault();
+  if (draft) { discardGesture(); render(); }
+  else cancel();
+});
+bridge.onMessage(message => {
+  if (message.type === 'initialize' && !initialized) {
+    initialized = true;
+    marks = message.drawing.marks;
+    $('enabled').checked = message.drawing.enabled;
+    $('reason').textContent = message.reason || '';
+    $('reason').hidden = !message.reason;
+    if (Number.isFinite(message.aspect) && message.aspect > 0) {
+      canvas.style.setProperty('--aspect', message.aspect);
+      canvas.style.setProperty('--canvas-width', Math.min(640, 320 * message.aspect) + 'px');
+    }
+    editable = !message.reason;
+    render();
+    (editable ? $('enabled') : $('cancel')).focus();
+  } else if (message.type === 'error') {
+    pending = false;
+    $('error').textContent = message.text;
+    render();
+    if (editable) $('apply').focus();
+  }
+});
+new ResizeObserver(draw).observe(canvas);
+bridge.postMessage({type: 'ready'});
+</script>
+</html>

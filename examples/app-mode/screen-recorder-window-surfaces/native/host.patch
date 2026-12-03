@@ -1,0 +1,116 @@
+--- a/pkg/customui/machost/native_darwin.m
++++ b/pkg/customui/machost/native_darwin.m
+@@ -991,6 +991,11 @@
+ @property(nonatomic, strong) CDAssetSchemeHandler *assetSchemeHandler;
+ @property(nonatomic, strong) CDTrustedSchemeHandler *trustedSchemeHandler;
+ @property(nonatomic, copy) NSString *trustedNonce;
++@property(nonatomic, strong) NSUUID *demoMenuRequest;
++@property(nonatomic, strong) NSMenu *demoMenu;
++@property(nonatomic, copy) NSString *demoMenuAction;
++@property(nonatomic, copy) NSString *demoMenuCancellation;
++- (void)cancelDemoSoundMenu:(NSString *)reason;
+ @property(nonatomic, strong) CDDragOverlayView *dragOverlay;
+ @property(nonatomic, strong) CDWebIconOverlayView *webIconOverlay;
+ @property(nonatomic, strong) CDToolbarView *floatingToolbarView;
+@@ -1061,6 +1066,8 @@
+ 
+ @implementation CDWindowController
+ 
++#include "demo_sound_menu_darwin.inc"
++
+ - (void)setHiddenByOwner:(BOOL)hiddenByOwner {
+ 	_hiddenByOwner = hiddenByOwner;
+ 	_ownerVisibilityGeneration += 1;
+@@ -1470,7 +1477,13 @@
+      NSData *data=[body[@"json"] dataUsingEncoding:NSUTF8StringEncoding];
+      if (data.length>65536) return;
+      id value=[NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingFragmentsAllowed error:nil];
+-     if (CDTrustedJSON(value)) [self emitType:@"message" target:nil body:@{@"value":value} reason:nil];
++     if (!CDTrustedJSON(value)) return;
++     if ([self.windowID isEqualToString:@"demoConsole"] && [value isKindOfClass:NSDictionary.class] &&
++         [value[@"type"] isEqual:@"demoSoundMenu"]) {
++        [self openDemoSoundMenu:value[@"source"]];
++        return;
++     }
++     [self emitType:@"message" target:nil body:@{@"value":value} reason:nil];
+      return;
+     }
+     if (![message.name isEqualToString:@"opendesk"] || !message.frameInfo.mainFrame || ![message.body isKindOfClass:NSDictionary.class] || self.closed) return;
+@@ -1537,6 +1550,7 @@
+ }
+ 
+ - (void)windowDidMove:(NSNotification *)notification {
++    [self cancelDemoSoundMenu:@"windowMoved"];
+     [self.floatingToolbarView invalidateTooltips];
+     if (!self.dragActive && !self.closed && !self.replacingToolbar) {
+         self.revision += 1;
+@@ -1545,6 +1559,7 @@
+ }
+ 
+ - (void)windowDidResize:(NSNotification *)notification {
++    [self cancelDemoSoundMenu:@"windowResized"];
+     [self.floatingToolbarView invalidateTooltips];
+     if (!self.closed && !self.dialogLayoutFitting && !self.replacingToolbar) {
+         self.revision += 1;
+@@ -1554,6 +1569,7 @@
+ }
+ 
+ - (void)windowDidResignKey:(NSNotification *)notification {
++    [self cancelDemoSoundMenu:@"windowLostKey"];
+ 	[self.floatingToolbarView redrawKeyboardFocus];
+ 	if (self.closed || !self.interactionGroup.length || !self.window.visible) return;
+ 	dispatch_async(dispatch_get_main_queue(), ^{
+@@ -1570,6 +1586,7 @@
+ }
+ 
+ - (void)windowWillMiniaturize:(NSNotification *)notification {
++    [self cancelDemoSoundMenu:@"windowHidden"];
+ 	// Promote before the animation so an accessory NSPanel has a Dock owner.
+ 	self.miniaturizing = YES;
+ 	self.presentationOrder = ++CDPresentationSequence;
+@@ -1595,6 +1612,7 @@
+ - (void)windowWillClose:(NSNotification *)notification {
+ 	if (self.closed) return;
+ 	self.closed = YES;
++    [self cancelDemoSoundMenu:@"windowClosed"];
+ 	self.miniaturizing = NO;
+ 	CDSyncDockPresentation();
+ 	[self stopMeasurementKeyboardMonitor];
+@@ -1624,6 +1642,7 @@
+ }
+ 
+ - (BOOL)windowShouldClose:(NSWindow *)sender {
++    [self cancelDemoSoundMenu:@"windowCloseRequested"];
+ 	if (!self.programmaticClose && self.managedClose) {
+ 		[self.webView callAsyncJavaScript:@"window.__opendeskTrustedReceive(nonce,json);"
+ 			arguments:@{@"nonce":self.trustedNonce, @"json":@"{\"v\":1,\"type\":\"closeRequest\"}"}
+@@ -1649,6 +1668,7 @@
+ }
+ 
+ - (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
++    [self cancelDemoSoundMenu:@"webContentClosed"];
+ 	if (self.createRequestID.length) {
+ 		[self failInitialNavigation:[NSError errorWithDomain:@"OpenDeskTrusted" code:2 userInfo:@{NSLocalizedDescriptionKey:@"Web content process terminated during initialization"}]];
+ 	} else if (self.managedClose) {
+@@ -2639,6 +2659,13 @@
+   }]; return;
+  }
+ 	if ([operation isEqualToString:@"show"]) {
++        if (controller.trustedSchemeHandler && [controller.windowID hasPrefix:@"demoSettings"]) {
++            CDWindowController *owner = CDWindows[CDWindowKey(controller.sessionID, @"demoConsole")];
++            if (owner.trustedSchemeHandler && (!NSApp.active || !owner.window.visible || owner.window.isMiniaturized)) {
++                CDFail(requestID, @"INVALID_STATE", operation, controller.windowID, nil, @"Demo owner is no longer active and visible");
++                return;
++            }
++        }
+ 		controller.hiddenByOwner = NO;
+ 		controller.presentationOrder = ++CDPresentationSequence;
+ 		if ([controller.kind isEqualToString:@"measurement"]) {
+@@ -2688,6 +2715,7 @@
+ 		CDSyncDockPresentation();
+ 		CDRespondWhenVisible(controller, requestID, 0);
+ 	} else if ([operation isEqualToString:@"hide"]) {
++        [controller cancelDemoSoundMenu:@"windowHidden"];
+ 		controller.hiddenByOwner = YES;
+ 		uint64_t generation = controller.ownerVisibilityGeneration;
+ 		CGWindowID windowID = controller.nativeWindowID;

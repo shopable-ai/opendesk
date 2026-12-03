@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>按键显示</title>
+<style>
+:root{color-scheme:light dark;font:14px -apple-system,BlinkMacSystemFont,sans-serif}
+*{box-sizing:border-box}body{margin:0;color:CanvasText;background:Canvas}main{padding:18px 22px;margin:auto;max-width:760px}
+header,footer,.examples{display:flex;align-items:center;gap:10px}header{justify-content:space-between}h1{font-size:20px;margin:0}
+p{line-height:1.5;margin:10px 0}.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}
+fieldset{border:0;padding:0;margin:0;min-width:0}label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0}
+label:first-child{justify-content:flex-start}input[type=range]{width:min(115px,45%)}output{width:2em;text-align:right}
+button,select{font:inherit;padding:5px 10px;border:1px solid GrayText;border-radius:6px;background:Canvas;color:CanvasText}
+button:disabled,select:disabled{opacity:.5}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid Highlight;outline-offset:2px}
+#apply:not(:disabled){background:Highlight;color:HighlightText;border-color:Highlight}footer{justify-content:flex-end;margin-top:12px}
+#preview{position:relative;min-height:145px;border-radius:9px;border:1px solid GrayText;overflow:hidden;background:linear-gradient(145deg,#32466a,#66899d)}
+#preview>span{position:absolute;color:white;top:8px;left:10px}#sample{position:absolute;max-width:calc(100% - 16px);padding:5px 10px;border-radius:7px;line-height:1.2;white-space:nowrap;font-weight:600}
+#error{color:light-dark(#9d2222,#ff9b9b)}#error:empty{display:none}
+@media(max-width:450px){main{padding:12px}.split{grid-template-columns:1fr;gap:8px}#preview{min-height:76px}}
+</style>
+</head>
+<body>
+<main>
+  <header><h1>按键显示</h1><button type="button" id="dismiss" aria-label="关闭按键显示">×</button></header>
+  <p>仅显示下面两组组合键，浮层会出现在录制视频中。</p>
+  <div class="split">
+    <fieldset id="settings" disabled>
+      <label><input id="enabled" type="checkbox" aria-describedby="status">用于下次手动录制</label>
+      <label>位置<select id="position"><option value="topLeft">左上</option><option value="topRight">右上</option><option value="bottomLeft">左下</option><option value="bottomRight">右下</option></select></label>
+      <label>字号<input id="size" type="range" min="12" max="30"><output id="sizeValue" for="size"></output></label>
+      <label>样式<select id="style"><option value="dark">深色</option><option value="light">浅色</option></select></label>
+      <div class="examples"><button type="button" data-example="⌘ + S" aria-pressed="true">⌘ + S</button><button type="button" data-example="Ctrl + Z" aria-pressed="false">Ctrl + Z</button></div>
+    </fieldset>
+    <section id="preview" aria-label="按键显示预览"><span>预览</span><div id="sample" aria-live="polite">⌘ + S</div></section>
+  </div>
+  <p id="status" role="status"></p><p id="error" role="alert"></p>
+  <footer><button type="button" id="cancel">取消</button><button type="button" id="apply" disabled>应用</button></footer>
+</main>
+<script>
+'use strict';
+const element = id => document.getElementById(id);
+const enabled = element('enabled'), position = element('position'), size = element('size'), style = element('style');
+const sample = element('sample'), apply = element('apply'), error = element('error');
+const bridge = window.OpenDeskApp;
+const statusText = {
+  ready: '暂停和安全输入期间会隐藏浮层。每次录制前需单独启用。',
+  'permission-required': '请在系统设置的「隐私与安全性 → 输入监控」允许录屏应用，然后重新打开此面板；系统可能要求重启应用。',
+  'secure-input': '系统启用了安全输入。退出安全输入后重新打开此面板。',
+  unsupported: '仅支持 macOS 下的 MP4 整屏或区域录制。',
+  unknown: '无法确认输入监控状态。请重新打开此面板重试。',
+};
+let initialized = false, ready = false, applying = false;
+function render() {
+  const left = position.value.endsWith('Left'), top = position.value.startsWith('top');
+  Object.assign(sample.style, {left: left ? '8px' : '', right: left ? '' : '8px',
+    top: top ? '26px' : '', bottom: top ? '' : '8px', fontSize: size.value + 'px',
+    background: style.value === 'light' ? '#eff2f5' : '#12151ce6', color: style.value === 'light' ? '#17202a' : 'white'});
+  element('sizeValue').textContent = size.value;
+}
+for (const field of [position, size, style]) field.addEventListener('input', render);
+const examples = document.querySelectorAll('[data-example]');
+for (const button of examples) button.onclick = () => {
+  sample.textContent = button.dataset.example;
+  for (const example of examples) example.setAttribute('aria-pressed', String(button === example));
+};
+const cancel = () => { if (!applying) bridge.postMessage({type: 'cancel'}); };
+element('cancel').onclick = element('dismiss').onclick = cancel;
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && !event.repeat) { event.preventDefault(); cancel(); }
+});
+apply.onclick = () => {
+  if (!initialized || applying) return;
+  applying = apply.disabled = true;
+  error.textContent = '';
+  bridge.postMessage({type: 'apply', settings: {enabled: ready && enabled.checked, position: position.value,
+    size: Number(size.value), style: style.value}});
+};
+bridge.onMessage(message => {
+  if (message.type === 'error') {
+    error.textContent = statusText[message.status] || '无法应用按键显示设置，请在录制结束后重试。';
+    applying = apply.disabled = false;
+    apply.focus();
+  }
+  if (message.type !== 'initialize' || initialized) return;
+  initialized = true;
+  ready = message.status === 'ready';
+  const settings = message.settings;
+  enabled.checked = ready && settings.enabled;
+  enabled.disabled = !ready;
+  element('settings').disabled = apply.disabled = false;
+  position.value = settings.position;
+  size.value = settings.size;
+  style.value = settings.style;
+  element('status').textContent = statusText[message.status] || statusText.unknown;
+  render();
+  (ready ? enabled : position).focus();
+});
+</script>
+</body>
+</html>

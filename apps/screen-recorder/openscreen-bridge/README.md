@@ -4,14 +4,15 @@ The App Mode adapter owns the recorder lock, user authorization, and publication
 
 ## Build and stage
 
-From the OpenDesk checkout, use the verified helper receipt from the OpenScreen smoke preparation.
+From the OpenDesk checkout, use a clean OpenScreen v2.4.0 checkout. The bridge builds the helper from a temporary Git archive and applies the guarded-region patch followed by the combined camera and watermark patch. If the default checkout is absent, run the clone command once.
 
 ```sh
 cd /Users/shopme/Documents/workspace/opendesk
-apps/screen-recorder/openscreen-bridge/build.sh --helper-receipt .runtime/screen-recorder/openscreen-prepared.json
+git clone --branch v2.4.0 --single-branch https://github.com/getopenscreen/openscreen.git .runtime/screen-recorder/openscreen
+apps/screen-recorder/openscreen-bridge/build.sh --helper-source .runtime/screen-recorder/openscreen
 ```
 
-Use a trusted receipt. The script checks its pinned commit, file size, and SHA-256 against the copied helper. Run the script without arguments to build the SwiftPM product from the clean worktree at `.runtime/screen-recorder/openscreen`. Use `--helper-source /absolute/path/to/checkout` for another clean checkout at commit `eb36b98b205b0b28e69935570f72267fd05b689c`. Full Xcode with Swift 6 and the SDK required by the pinned helper are needed. The script builds for the current architecture, checks native code signatures and architecture, and prints SHA-256 digests.
+Use `--helper-source /absolute/path/to/checkout` for another clean checkout at commit `eb36b98b205b0b28e69935570f72267fd05b689c`. Full Xcode with Swift 6 and the SDK required by the pinned helper are needed. For a subsequent build, `--helper-receipt` accepts a trusted `helper-receipt.json` produced by this build. The script verifies the pinned revision, patch hash, helper size and helper SHA-256. It checks the native signatures and architecture before staging.
 
 Build output lives in `.runtime/screen-recorder/bridge-build/`. The default command also stages `openscreen-session`, `openscreen-screencapturekit-helper`, and `OpenScreen-LICENSE.txt` under `apps/screen-recorder/bin/macos/`. Keep these generated files out of Git. Use `--build-only` to leave the app payload untouched. Staging prepares the files for app packaging and signing.
 
@@ -23,15 +24,17 @@ Pass argv directly. Use the same real user and `TMPDIR` across calls.
 | --- | --- |
 | `create-session` | `{"directory":"/absolute/private/path"}` |
 | `pick-window <indicator-ID>` | `{"windowId":103,"windowOwnerPid":456}` or `null` on cancel |
+| `region-capability <absolute-helper-path>` | `{"guardedRegionVersion":1}` plus watermarkVersion and cameraWatermarkVersion for the patched helper |
 | `record <directory> <absolute-helper-path> <request-JSON>` | One object with `output`, `durationMs`, `sizeBytes`, `pixelWidth`, `pixelHeight`, and `droppedVideoFrames` |
 | `status <directory>` | A `phase` of `pending`, `recording`, `stopped`, or `failed` with an optional `error` |
 | `stop <directory>` | Empty. Sets this session's stop request. |
+| `preflight-publish <directory> <absolute-destination.mp4>` | Empty. Checks the destination before capture without creating an output. |
 | `publish <directory> <absolute-destination.mp4>` | Empty. Moves the staged MP4 to a new file on the same volume. |
 | `cleanup <directory>` | Empty. Removes known files from an inactive session. |
 
-`record` claims the session once and blocks through finalization. Pass `timeout: 0` to `Command.run` and issue `status` and `stop` concurrently. Pass one JSON string for the request. Set `outputs.screenPath` to the returned directory plus `/capture.mp4`, leave `outputs.manifestPath` unset, and disable system audio, microphone, and webcam. The request is otherwise forwarded unchanged. Failed commands return a nonzero exit and a bounded stderr diagnostic.
+`record` claims the session once and blocks through finalization. Pass `timeout: 0` to `Command.run` and issue `status` and `stop` concurrently. Pass one JSON string for the request. Set `outputs.screenPath` to the returned directory plus `/capture.mp4`, leave `outputs.manifestPath` unset, and set webcam.enabled to false for an ordinary take. The request is otherwise forwarded unchanged. Failed commands return a nonzero exit and a bounded stderr diagnostic.
 
-`pick-window` lists visible standard-level windows on the current desktop and excludes windows owned by the recorder indicator's UI host. A window request passes its ID and owner PID in `source`. The bridge checks both again before launching the helper. A missing window fails the session with `TARGET_UNAVAILABLE`.
+`pick-window` opens a desktop overlay that highlights the frontmost eligible window under the pointer. Clicking selects that window, and Escape cancels. The picker excludes windows owned by the recorder indicator's UI host. A window request passes its ID and owner PID in `source`. The bridge checks both again before launching the helper. A missing window fails the session with `TARGET_UNAVAILABLE`.
 
 After `record` succeeds, await `publish` and compare the destination's byte size with `sizeBytes` before calling `cleanup`. Publication requires an inactive, stopped session and an existing destination parent outside the session. It uses a same-volume atomic rename that refuses to overwrite destination entries. After a lost response, repeat `publish` with the same destination to verify the published file's identity. If the rename fails, the staged MP4 remains available for retry. Cleanup can remove a partial capture from a failed recording after the foreground invocation settles.
 
@@ -39,6 +42,20 @@ The bridge preflights screen permission in a separate invocation of the same hel
 
 The helper joins the foreground bridge's process group before running, so OpenDesk's execution teardown reaches both processes. Session directories use mode 0700, bind the token to the original directory, accept only the real user's regular session files, and publish state changes by same-directory rename. Cleanup rejects active leases and unknown files. The app-local path is trusted by processes running as the same user.
 
+## Camera PiP v1
+
+- camera-status <absolute-helper-path> reports macOS authorization, protocol version and available device IDs and labels without starting a capture session.
+- request-camera-access <absolute-helper-path> returns the same result after an explicit permission request. The same helper executable handles the status, request and recording paths.
+- In record, send webcam.enabled=true, the enumerated deviceId, position (top-left, top-right, bottom-left, or bottom-right) and integer widthPercent (15–45). Keep the existing webcam width, height and fps fields for helper schema compatibility. Camera delivery uses an available AVFoundation preset and is capped at the recording cadence.
+- The first composed frame accepted by the writer is required before the bridge exposes recording. Successful final receipts include cameraPiPVersion=1. The compositor center crops the camera to 4:3, fits it vertically on exceptionally wide sources, and writes into the selected source pixels. The AVCaptureSession stops before MP4 finalization. Missing camera frames fail the take.
+- The Screen Recorder bundle includes the macOS camera usage string and signs its executable and capture helper with the camera entitlement in development and release signing. Rebuild from pinned OpenScreen source to replace a region-only helper receipt.
+
 ## Off-desktop verification
 
 After building, run `python3 tests/screen-recorder/openscreen-bridge.test.py` from the repo root. It uses Python and FFmpeg with libx264 for a fake helper and synthetic video. These tools are development dependencies only.
+
+## Recording watermark and combined frames
+
+Pass the watermark configuration in the recording request. For an image, write the selected bytes to the fixed private session file `watermark-source` with mode 0600 before recording. The helper reads the image before starting capture and the runtime removes the file after first-frame confirmation. The bridge also removes it during session cleanup.
+
+A watermarked MP4 requires `watermarkVersion: 1`. A take with both effects also requires `cameraWatermarkVersion: 1` and the individual camera receipt. The helper composites camera PiP first, applies the watermark above it, and confirms both on the first frame accepted by the writer. The bridge carries those values into the final receipt and the runtime checks the receipt before publishing.

@@ -6,6 +6,9 @@ order: 410
 
 # Native Extension Plugin
 
+OpenDesk 2.12.0 起，新脚本使用内建的 [HardwareKeyboard](esp32-usb-hid.md) 查询和操作外接实体键盘。
+受信本机 JavaScript 中的 `NativeExtensions.esp32UsbHid`（V1 扩展版本 `0.2.1`）继续由同一 Runtime 提供。原调用参数、返回值、错误与授权见 [V1 兼容入口](esp32-usb-hid.md#v1-兼容入口)。
+
 > 状态：**Experimental**。V1 是自动发现与不可变 Binding Prototype，不是 Stable ABI、Stable SDK、插件商店或安全沙箱。
 
 > **平台含义**：Native Extension V1 的 manifest、discovery 和 Host 是跨平台实现候选；当前源码

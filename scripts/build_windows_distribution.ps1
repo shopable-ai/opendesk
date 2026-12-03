@@ -170,6 +170,7 @@ try {
     }
 
     $runtimeAssetFiles = @(
+        [ordered]@{ source = 'internal/esp32usbhid/codec/LICENSE.codec'; destination = 'resources/ESP32-C2-CODEC-LICENSE.txt' },
         [ordered]@{ source = 'public/icons/opendesk-notification.png'; destination = 'resources/opendesk-notification.png' },
         [ordered]@{ source = 'public/done.mp3'; destination = 'sounds/public/done.mp3' },
         [ordered]@{ source = 'public/fail.mp3'; destination = 'sounds/public/fail.mp3' },

@@ -989,6 +989,23 @@ func (w *processWindow) Show(ctx context.Context) (WindowState, error) {
 	return w.stateCall(ctx, "show", nil)
 }
 
+func (w *processWindow) ShowFocused(ctx context.Context) (WindowState, error) {
+	if w.driver.platform() != "darwin" {
+		return WindowState{}, &Error{Code: CodeUnsupportedCapability, Capability: "focus", Message: "focused show requires macOS"}
+	}
+	var result struct {
+		WindowState
+		FocusConfirmed bool `json:"focusConfirmed"`
+	}
+	if err := w.driver.call(ctx, w.sessionID, w.id, "show", map[string]bool{"focus": true}, &result); err != nil {
+		return WindowState{}, err
+	}
+	if !result.FocusConfirmed {
+		return WindowState{}, &Error{Code: CodeDriverFailure, Capability: "focus", Message: "native UI host did not confirm focused show"}
+	}
+	return result.WindowState, nil
+}
+
 func (w *processWindow) Hide(ctx context.Context) (WindowState, error) {
 	return w.stateCall(ctx, "hide", nil)
 }

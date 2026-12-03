@@ -17,9 +17,29 @@ function makeCore(){
   function id(v){return typeof v==='string'&&uuid.test(v);}
   function checkIdentity(d,peer){if(d.senderId!==peer.senderId||d.targetDeviceId!==peer.targetDeviceId||d.pairingEpoch!==peer.pairingEpoch)fail(403,'TARGET_MISMATCH');}
   function canonical(o){if(o===null||typeof o!=='object')return JSON.stringify(o);if(Array.isArray(o))return '['+o.map(canonical).join(',')+']';return '{'+Object.keys(o).sort().map(k=>JSON.stringify(k)+':'+canonical(o[k])).join(',')+'}';}
-  function delivery(d,peer){keys(d,fields);if(d.version!==1||d.formatVersion!==1)fail(426,'VERSION_UNSUPPORTED');for(const k of fields.slice(1,6))if(!id(d[k]))fail(400,'INVALID_REQUEST');checkIdentity(d,peer);if(!Number.isSafeInteger(d.sequence)||d.sequence<1||!['segment','draft'].includes(d.kind)||typeof d.payloadHash!=='string'||!hash.test(d.payloadHash))fail(400,'INVALID_REQUEST');const bytes=utf8(d.payload).length;if(bytes<1)fail(400,'INVALID_REQUEST');if(bytes>65536)fail(413,'PAYLOAD_TOO_LARGE');if(sha256(d.payload)!==d.payloadHash)fail(400,'HASH_MISMATCH');return {bytes,canonical:canonical(d)};}
+  function delivery(delivery, peer) {
+    keys(delivery, fields, ['bindingId']);
+    if (delivery.version !== 1 || delivery.formatVersion !== 1) fail(426, 'VERSION_UNSUPPORTED');
+    for (const key of fields.slice(1, 6)) {
+      if (!id(delivery[key])) fail(400, 'INVALID_REQUEST');
+    }
+    if ('bindingId' in delivery && !id(delivery.bindingId)) fail(400, 'INVALID_REQUEST');
+    checkIdentity(delivery, peer);
+    if (!Number.isSafeInteger(delivery.sequence) || delivery.sequence < 1 ||
+        !['segment', 'draft'].includes(delivery.kind) ||
+        typeof delivery.payloadHash !== 'string' || !hash.test(delivery.payloadHash)) fail(400, 'INVALID_REQUEST');
+    const bytes = utf8(delivery.payload).length;
+    if (bytes < 1) fail(400, 'INVALID_REQUEST');
+    if (bytes > 65536) fail(413, 'PAYLOAD_TOO_LARGE');
+    if (sha256(delivery.payload) !== delivery.payloadHash) fail(400, 'HASH_MISMATCH');
+    return {bytes, canonical: canonical(delivery)};
+  }
   function accept(d,prior,max){if(prior){if(prior!==canonical(d))fail(409,'ID_CONFLICT');return false;}if(d.sequence<=max)fail(409,'STALE_SEQUENCE');return true;}
-  function receipt(d,receiptId){const {version,deliveryId,segmentId,senderId,targetDeviceId,pairingEpoch,sequence,payloadHash}=d;return {version,deliveryId,segmentId,senderId,targetDeviceId,pairingEpoch,sequence,payloadHash,receiptId,state:'RECEIVED',revision:1,applyStatus:'NOT_REQUESTED'};}
+  function receipt(delivery, receiptId) {
+    const {version, deliveryId, segmentId, senderId, targetDeviceId, pairingEpoch, sequence, payloadHash, bindingId} = delivery;
+    return {version, deliveryId, segmentId, senderId, targetDeviceId, pairingEpoch, sequence, payloadHash,
+      ...(bindingId ? {bindingId} : {}), receiptId, state: 'RECEIVED', revision: 1, applyStatus: 'NOT_REQUESTED'};
+  }
   function changed(r,state,applyStatus,extra={}){return Object.assign({},r,{state,applyStatus,revision:r.revision+1},extra);}
   function append(doc,r,d){if(r.state!=='RECEIVED')fail(409,'ANCHOR_CONFLICT');const content=doc.content+d.payload;if(utf8(content).length>1048576)fail(507,'DOCUMENT_FULL');const anchor={documentId:doc.documentId,documentGeneration:doc.documentGeneration,revision:doc.revision+1,rangeStart:doc.content.length,rangeEnd:content.length,rangeUnit:'utf16',rangeHash:sha256(d.payload),targetRef:'controlled-editor'};return {doc:{...doc,content,revision:doc.revision+1},receipt:changed(r,'APPLIED','PROVED',{appliedAnchor:anchor})};}
   function undo(u,r,doc,d,consent){keys(u,['version','operationId','deliveryId','targetDeviceId','pairingEpoch','expectedReceiptRevision','payloadHash'],['appliedAnchor']);if(u.version!==1)fail(426,'VERSION_UNSUPPORTED');if(!id(u.operationId)||!id(u.deliveryId)||!id(u.targetDeviceId)||!id(u.pairingEpoch)||!Number.isSafeInteger(u.expectedReceiptRevision)||typeof u.payloadHash!=='string'||!hash.test(u.payloadHash))fail(400,'INVALID_REQUEST');if(u.targetDeviceId!==r.targetDeviceId||u.pairingEpoch!==r.pairingEpoch)fail(403,'TARGET_MISMATCH');if(u.deliveryId!==r.deliveryId||u.payloadHash!==r.payloadHash||u.expectedReceiptRevision!==r.revision)fail(409,'ANCHOR_CONFLICT');if(r.state==='UNKNOWN'||r.state==='APPLYING')fail(423,'APPLY_UNKNOWN');if(r.state==='RECEIVED')return {doc:null,receipt:changed(r,'CANCELLED','CANCELLED')};const a=r.appliedAnchor;if(r.state!=='APPLIED'||!consent||!a||!u.appliedAnchor||canonical(a)!==canonical(u.appliedAnchor)||a.documentId!==doc.documentId||a.documentGeneration!==doc.documentGeneration||a.revision!==doc.revision||a.rangeEnd!==doc.content.length||a.rangeStart<0||doc.content.slice(a.rangeStart,a.rangeEnd)!==d.payload||sha256(doc.content.slice(a.rangeStart,a.rangeEnd))!==a.rangeHash)fail(409,'ANCHOR_CONFLICT');return {doc:{...doc,content:doc.content.slice(0,a.rangeStart),revision:doc.revision+1},receipt:changed(r,'UNDONE','UNDONE')};}

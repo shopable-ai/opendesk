@@ -73,7 +73,10 @@ HTTP UI 还要求 server 已启用 UI、单次请求声明 `"capabilities":["ui"
 | `ui.getCapabilities()` | 读取当前 execution 的 UI 授权、平台和 driver 能力。 |
 | `ui.createWindow(spec)` | 创建受限 HTML/CSS `WindowHandle`。 |
 | `ui.createTrustedWindow(spec)` | macOS 11+ 本地自包含脚本页面，返回 `TrustedWindowHandle`。 |
+| `TrustedWindowHandle.show(options?)` | 显示可信窗口，可显式请求无边框浮动面板获得键盘焦点。 |
 | `TrustedWindowHandle.postMessage(value)` | 向可信页面发送有界 JSON 数据。 |
+| `window.OpenDeskApp.showMenu(items)` | 在聚焦的页面按钮旁显示 macOS 原生菜单。 |
+| `window.OpenDeskApp.linkFocusOwner(ownerId)` | 为即将显示的可信浮窗指定焦点归还目标。 |
 | `ui.closeAll()` | 幂等关闭当前 execution 的所有 Custom UI 窗口。 |
 | `ui.on(type, listener)` | 监听当前 execution 的 Custom UI 事件。 |
 | `ui.notify(messageOrOptions)` | Deprecated/Compatibility：`ui.toast()` 的历史名称。 |
@@ -404,6 +407,9 @@ ui.createTrustedWindow(spec: TrustedWindowSpec): Promise<TrustedWindowHandle>
 | `spec.id` | string | 是 | 无 | 与普通窗口共享当前 execution 的 ID 空间。 |
 | `spec.kind` | "normal" \| "floating" | 否 | "normal" | floating 沿用非激活 NSPanel，show 不主动抢焦点。 |
 | `spec.title` | string | 否 | 空字符串 | 原生窗口标题。 |
+| `spec.chrome` | "system" \| "none" | 否 | "system" | `none` 仅用于 `kind: "floating"`，隐藏系统标题栏及窗口按钮。 |
+| `spec.draggable` | boolean | 否 | false | `true` 仅用于 `chrome: "none"`，启用页面声明的拖动区。 |
+| `spec.resizableWidth` | boolean | 否 | false | `true` 仅用于 `kind: "floating"` 且 `chrome: "none"`，启用原生窗口边缘和 AXSize 的宽度调整。 |
 | `spec.position` | ClawdeskUIInitialPosition | 是 | 无 | 与普通窗口相同的 absolute/anchor 初始位置。 |
 | `spec.content.file` | string | 是 | 无 | `.html`/`.htm` 文件，必须位于内容根内。 |
 | `spec.content.basePath` | string | 否 | 脚本目录 | 在脚本目录内解析的内容根；file 相对于该根解析。 |
@@ -416,6 +422,10 @@ ui.createTrustedWindow(spec: TrustedWindowSpec): Promise<TrustedWindowHandle>
 **行为与错误**
 
 仅支持 macOS 11+ 与匹配协议的原生 host。需要通常的 UI 授权；未授权为 `UI_DISABLED`，无可信窗口能力为 `UNSUPPORTED_CAPABILITY`。`ui.getCapabilities().window.trustedWindow` 可用于可选分支；它不替代 host 加载时的协议校验。
+
+无标题栏的浮动面板在用户点击后可以接收键盘输入。页面负责提供关闭入口。配置了关闭策略的 App Mode 主浮窗在拥有键盘焦点时也可用 Cmd+W 执行该策略。用 `data-opendesk-drag` 标记独立、可见的矩形区域，并与交互控件并列放置。宿主随布局更新拖动区，避开重叠的已识别控件和对话框。原生 HTML 对话框打开时，或可见元素声明 `aria-modal="true"` 时，拖动区暂停。可通过 [setDraggable](#windowhandlesetdraggableenabled) 切换拖动。使用系统标题栏的可信窗口沿用原有的窗口背景拖动行为。
+
+`resizableWidth: true` 保留调整时的窗口高度。页面仍可用 [setBounds](#windowhandlesetboundsbounds) 同时调整宽度和高度。该选项要求包含对应实现的 Runtime 与 macOS UI Host；其他窗口组合使用 `true` 会返回 `INVALID_SPEC`。
 
 文件只读取一次，限制为 8 MiB UTF-8；摘要不符、越界路径、未知字段及混入 `html/css/assets/controls/trust/trustedContent` 等字段均为 `INVALID_SPEC`。内容须自包含：脚本与样式内联，图片可用 data URL；不提供相邻文件资源加载。普通 `ui.createWindow()` 仍拒绝脚本与所有 trusted 标记。
 
@@ -438,6 +448,36 @@ app.on('message', e => console.log(JSON.stringify(e.value)));
 await app.show();
 await app.postMessage({ type: 'initialize', value: 1 });
 await app.waitUntilClosed();
+```
+
+## TrustedWindowHandle.show(options?)
+
+显示可信窗口，可在用户主动打开面板或从辅助窗口返回时请求键盘焦点。
+
+**签名**
+
+```ts
+handle.show(options?: { focus?: boolean }): Promise<WindowState>
+```
+
+**参数**
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `options.focus` | boolean | 否 | false | `true` 仅支持 macOS 上 `kind: "floating"` 且 `chrome: "none"` 的可信窗口。 |
+
+**返回值**
+
+窗口可见后的 `WindowState`。传入 `focus: true` 时，宿主还会确认面板已成为 key window，且第一响应者位于 WebKit 视图中。
+
+**行为与错误**
+
+省略选项或传入 `focus: false` 时使用 [WindowHandle.show](#windowhandleshow) 的行为。`focus: true` 请求面板接收键盘事件，无需激活宿主应用，页面自行管理具体 DOM 元素的焦点。其他窗口配置返回 `UNSUPPORTED_CAPABILITY`。参数无效时返回 `INVALID_SPEC`。需要配套的 Runtime 和 macOS UI Host。宿主未确认焦点时返回 `UI_DRIVER_FAILURE`，此时窗口可能已经显示。
+
+**示例**
+
+```js
+await panel.show({ focus: true });
 ```
 
 ## TrustedWindowHandle.postMessage(value)
@@ -531,6 +571,85 @@ const unsubscribe = window.OpenDeskApp.onMessage(value => {
   document.querySelector('#root').textContent = JSON.stringify(value);
 });
 unsubscribe();
+```
+
+## window.OpenDeskApp.showMenu(items)
+
+在可信 HTML 页面当前聚焦的按钮旁打开 macOS 原生菜单。
+
+**签名**
+
+```ts
+window.OpenDeskApp.showMenu(items: readonly (OpenDeskTrustedMenuItem | null)[]): Promise<string | null>
+```
+
+**参数**
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `items` | array | 是 | 无 | 1–24 行。用 `null` 分隔选项，分隔符不可位于首尾或连续出现。 |
+| `items[].id` | string | 是 | 无 | 菜单内唯一，1–64 个 UTF-16 码元。 |
+| `items[].title` | string | 是 | 无 | 1–128 个 UTF-16 码元，不含控制字符。 |
+| `items[].enabled` | boolean | 否 | true | 是否可选。 |
+| `items[].checked` | boolean | 否 | false | 是否显示选中勾。 |
+
+**返回值**
+
+选中项的 ID。菜单取消或无法呈现时返回 `null`。
+
+**行为与错误**
+
+需要支持此页面桥的 macOS UI Host。窗口须可见且拥有键盘焦点，当前 DOM 焦点须位于可见、可命中的 `button[aria-haspopup="menu"]`。宿主从页面读取锚点，在同一显示器的工作区向下或向上展开。移动窗口、改变大小、失去焦点或切换前台应用会取消菜单。每个窗口同时处理一份菜单。无效条目使 Promise 拒绝。输入超出可信 JSON 限制时同步抛错。
+
+**示例**
+
+在可信页面的点击或按键处理器中调用，先让对应按钮获得焦点。
+
+```js
+async function chooseSound(button) {
+  button.focus();
+  return window.OpenDeskApp.showMenu([
+    { id: 'system', title: '系统声音', checked: true },
+    null,
+    { id: 'settings', title: '声音设置…' },
+  ]);
+}
+```
+
+## window.OpenDeskApp.linkFocusOwner(ownerId)
+
+为隐藏的可信浮窗指定本次呈现的焦点归还目标。
+
+**签名**
+
+```ts
+window.OpenDeskApp.linkFocusOwner(ownerId: string): Promise<boolean>
+```
+
+**参数**
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `ownerId` | string | 是 | 无 | 同一 execution 中可见且拥有 WebKit 键盘焦点的无边框可信浮窗 ID。 |
+
+**返回值**
+
+创建关联后返回 `true`，调用方或归属窗口不满足条件时返回 `false`。
+
+**行为与错误**
+
+从隐藏且使用系统标题栏的可信浮窗页面调用。关联成功后，Runtime 调用浮窗的 `show()` 可使其获得键盘焦点，同时保留原前台应用。如果显示时归属窗已失去焦点，或前台应用曾切换，`show()` 返回 `INVALID_STATE`。浮窗关闭或隐藏时，宿主仅在浮窗仍有键盘焦点、归属窗仍可见且前台应用未切换时归还焦点。再次呈现需建立新的关联。
+
+**示例**
+
+在隐藏的可信浮窗页面接收 Runtime 传入的归属窗口 ID 时调用。
+
+```js
+window.OpenDeskApp.onMessage(async message => {
+  if (message?.type !== 'link') return;
+  const linked = await window.OpenDeskApp.linkFocusOwner(message.ownerId);
+  window.OpenDeskApp.postMessage({ type: 'focusLinked', linked });
+});
 ```
 
 ## ui.createWindow(spec)

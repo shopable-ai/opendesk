@@ -1,0 +1,832 @@
+diff --git a/electron/native/screencapturekit/Sources/OpenScreenCaptureCore/CameraPiPCompositor.swift b/electron/native/screencapturekit/Sources/OpenScreenCaptureCore/CameraPiPCompositor.swift
+new file mode 100644
+index 0000000..cf92971
+--- /dev/null
++++ b/electron/native/screencapturekit/Sources/OpenScreenCaptureCore/CameraPiPCompositor.swift
+@@ -0,0 +1,68 @@
++import CoreImage
++import CoreMedia
++import CoreVideo
++
++public enum CameraPiPPosition: String, Codable {
++	case topLeft = "top-left", topRight = "top-right", bottomLeft = "bottom-left", bottomRight = "bottom-right"
++
++	public func bounds(widthPercent: Int, in frame: CGRect) -> CGRect {
++		let margin = (min(frame.width, frame.height) * 0.03).rounded(.down)
++		let width = min((frame.width * Double(widthPercent) / 100).rounded(.down),
++			((frame.height - 2 * margin) * 4 / 3).rounded(.down))
++		let height = (width * 3 / 4).rounded(.down)
++		let right = self == .topRight || self == .bottomRight
++		let top = self == .topRight || self == .topLeft
++		return CGRect(x: right ? frame.maxX - margin - width : frame.minX + margin,
++		              y: top ? frame.maxY - margin - height : frame.minY + margin,
++		              width: width, height: height)
++	}
++}
++
++/// One reusable context and a bounded output pool per recording. Input surfaces remain read-only.
++public final class CameraPiPCompositor {
++	private let context = CIContext(options: [.cacheIntermediates: false])
++	private let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
++	private let pool: CVPixelBufferPool
++	private let frame: CGRect
++	private let pip: CGRect
++
++	public init?(width: Int, height: Int, position: CameraPiPPosition, widthPercent: Int) {
++		guard width > 0, height > 0, (15...45).contains(widthPercent) else { return nil }
++		frame = CGRect(x: 0, y: 0, width: width, height: height)
++		pip = position.bounds(widthPercent: widthPercent, in: frame)
++		guard pip.width > 0, pip.height > 0 else { return nil }
++		var pool: CVPixelBufferPool?
++		let attributes: [String: Any] = [kCVPixelBufferWidthKey as String: width,
++			kCVPixelBufferHeightKey as String: height, kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
++			kCVPixelBufferIOSurfacePropertiesKey as String: [:]]
++		guard CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool) == kCVReturnSuccess,
++			let pool else { return nil }
++		self.pool = pool
++	}
++
++	public func render(screen: CVPixelBuffer, camera: CVPixelBuffer, at time: CMTime) -> CMSampleBuffer? {
++		let background = CIImage(cvPixelBuffer: screen)
++		let face = CIImage(cvPixelBuffer: camera)
++		guard background.extent == frame, !face.extent.isEmpty else { return nil }
++		var pixel: CVPixelBuffer?
++		let limits = [kCVPixelBufferPoolAllocationThresholdKey as String: 8] as CFDictionary
++		guard CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool, limits, &pixel) == kCVReturnSuccess,
++			let pixel else { return nil }
++		let scale = max(pip.width / face.extent.width, pip.height / face.extent.height)
++		let scaled = face.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
++		let positioned = scaled.transformed(by: CGAffineTransform(translationX: pip.midX - scaled.extent.midX,
++		                                                         y: pip.midY - scaled.extent.midY))
++		context.render(positioned.cropped(to: pip).composited(over: background),
++		               to: pixel, bounds: frame, colorSpace: colorSpace)
++		CVBufferSetAttachment(pixel, kCVImageBufferCGColorSpaceKey, colorSpace, .shouldPropagate)
++		var format: CMVideoFormatDescription?
++		guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: pixel,
++		                                                  formatDescriptionOut: &format) == noErr,
++			let format else { return nil }
++		var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: time, decodeTimeStamp: .invalid)
++		var result: CMSampleBuffer?
++		guard CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: pixel,
++			formatDescription: format, sampleTiming: &timing, sampleBufferOut: &result) == noErr else { return nil }
++		return result
++	}
++}
+diff --git a/electron/native/screencapturekit/Sources/OpenScreenCaptureCore/RecordingWatermark.swift b/electron/native/screencapturekit/Sources/OpenScreenCaptureCore/RecordingWatermark.swift
+new file mode 100644
+index 0000000..eab6473
+--- /dev/null
++++ b/electron/native/screencapturekit/Sources/OpenScreenCaptureCore/RecordingWatermark.swift
+@@ -0,0 +1,178 @@
++import CoreImage
++import CoreMedia
++import CoreText
++import Darwin
++import Foundation
++import ImageIO
++
++public struct RecordingWatermark: Decodable {
++	private enum Kind: String, Decodable { case text, image }
++	private enum Position: String, Decodable { case topLeft, topRight, bottomLeft, bottomRight }
++	private let kind: Kind
++	private let position: Position
++	private let size: Int
++	private let opacity: Int
++	private let text: String?
++
++	public func makeCompositor(width: Int, height: Int, outputPath: String) throws -> WatermarkCompositor {
++		guard (12...48).contains(size), (10...100).contains(opacity), width > 0, height > 0 else {
++			throw WatermarkError("Invalid watermark size, opacity or frame dimensions.")
++		}
++		let bounds = CGRect(x: 0, y: 0, width: width, height: height)
++		let shortEdge = min(bounds.width, bounds.height)
++		let scale = max(1, shortEdge / 720)
++		let padding = min((16 * scale).rounded(), floor(shortEdge / 10))
++		let maxWidth = min(bounds.width - 2 * padding, floor(bounds.width * 0.75))
++		let maxHeight = min(bounds.height - 2 * padding, floor(bounds.height * 0.5))
++		let image: CGImage
++		switch kind {
++		case .text:
++			guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
++			      text.utf16.count <= 50, text.rangeOfCharacter(from: .newlines) == nil,
++			      !text.utf8.contains(0) else {
++				throw WatermarkError("Watermark text must contain 1–50 UTF-16 code units on one line.")
++			}
++			image = try Self.textImage(text, fontSize: CGFloat(size) * scale)
++		case .image:
++			let directory = URL(fileURLWithPath: outputPath).deletingLastPathComponent()
++			let imageSize = min(max(maxWidth, maxHeight), CGFloat(size * 3) * scale)
++			image = try Self.selectedImage(in: directory, maxSize: max(1, Int(ceil(imageSize))))
++		}
++
++		let fit = min(1, maxWidth / CGFloat(image.width), maxHeight / CGFloat(image.height))
++		guard fit > 0 else { throw WatermarkError("The final frame is too small for a watermark.") }
++		let stamp = CIImage(cgImage: image).transformed(by: CGAffineTransform(scaleX: fit, y: fit))
++		let x = position == .topLeft || position == .bottomLeft ? padding : floor(bounds.width - padding - stamp.extent.width)
++		let y = position == .bottomLeft || position == .bottomRight ? padding : floor(bounds.height - padding - stamp.extent.height)
++		let overlay = stamp.applyingFilter("CIColorMatrix", parameters: [
++			"inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(opacity) / 100),
++		]).transformed(by: CGAffineTransform(translationX: x, y: y))
++		return try WatermarkCompositor(overlay: overlay, bounds: bounds)
++	}
++
++	private static func textImage(_ text: String, fontSize: CGFloat) throws -> CGImage {
++		let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
++			NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica-Bold" as CFString, fontSize, nil),
++			NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 1, alpha: 1),
++		]))
++		let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds).integral.insetBy(dx: -3, dy: -3)
++		guard bounds.width > 6, bounds.height > 6,
++		      let context = CGContext(data: nil, width: Int(bounds.width), height: Int(bounds.height),
++		                               bitsPerComponent: 8, bytesPerRow: 0, space: cgSRGB,
++		                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
++			throw WatermarkError("Unable to rasterize watermark text.")
++		}
++		context.setShadow(offset: CGSize(width: 0, height: -1), blur: 2, color: CGColor(gray: 0, alpha: 0.85))
++		context.textPosition = CGPoint(x: -bounds.minX, y: -bounds.minY)
++		CTLineDraw(line, context)
++		guard let image = context.makeImage() else { throw WatermarkError("Unable to rasterize watermark text.") }
++		return image
++	}
++
++	private static func selectedImage(in directory: URL, maxSize: Int) throws -> CGImage {
++		let invalid = WatermarkError("Select a local PNG, JPEG or WebP image of at most 2 MiB and 4096 × 4096 pixels.")
++		let directoryFD = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
++		guard directoryFD >= 0 else { throw invalid }
++		defer { close(directoryFD) }
++		var dirInfo = stat()
++		guard fstat(directoryFD, &dirInfo) == 0, dirInfo.st_uid == getuid(), dirInfo.st_mode & 0o777 == 0o700 else {
++			throw invalid
++		}
++		let fd = openat(directoryFD, "watermark-source", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
++		guard fd >= 0 else { throw invalid }
++		let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
++		defer { try? file.close() }
++		let limit = 2 * 1024 * 1024
++		var info = stat()
++		guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
++		      info.st_uid == getuid(), info.st_mode & 0o777 == 0o600, (1...Int64(limit)).contains(info.st_size),
++		      let data = try file.read(upToCount: limit + 1), data.count == info.st_size,
++		      let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
++		      let type = CGImageSourceGetType(source), ["public.png", "public.jpeg", "org.webmproject.webp"].contains(type as String),
++		      CGImageSourceGetCount(source) == 1, CGImageSourceGetStatus(source) == .statusComplete,
++		      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
++		      let width = properties[kCGImagePropertyPixelWidth] as? Int, (1...4096).contains(width),
++		      let height = properties[kCGImagePropertyPixelHeight] as? Int, (1...4096).contains(height),
++		      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
++			kCGImageSourceCreateThumbnailFromImageAlways: true,
++			kCGImageSourceCreateThumbnailWithTransform: true,
++			kCGImageSourceThumbnailMaxPixelSize: maxSize,
++			kCGImageSourceShouldCacheImmediately: true,
++		      ] as CFDictionary), CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { throw invalid }
++		return image
++	}
++}
++
++private let cgSRGB = CGColorSpace(name: CGColorSpace.sRGB)!
++private let cg709 = CGColorSpace(name: CGColorSpace.itur_709)!
++
++private struct WatermarkError: LocalizedError {
++	let errorDescription: String?
++	init(_ message: String) { errorDescription = message }
++}
++
++/// The compositor is confined to the recorder's serial sample queue after construction.
++public final class WatermarkCompositor {
++	private let context = CIContext(options: [.cacheIntermediates: false])
++	private let pool: CVPixelBufferPool
++	private let format: CMVideoFormatDescription
++	private let overlay: CIImage
++	private let bounds: CGRect
++
++	fileprivate init(overlay: CIImage, bounds: CGRect) throws {
++		self.overlay = overlay
++		self.bounds = bounds
++		let attributes: [String: Any] = [
++			kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
++			kCVPixelBufferWidthKey as String: Int(bounds.width),
++			kCVPixelBufferHeightKey as String: Int(bounds.height),
++			kCVPixelBufferIOSurfacePropertiesKey as String: [:],
++		]
++		var pool: CVPixelBufferPool?
++		guard CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool) == kCVReturnSuccess, let pool else {
++			throw WatermarkError("Unable to initialize the watermark frame pool.")
++		}
++		self.pool = pool
++		let buffer = try Self.destination(from: pool)
++		var format: CMVideoFormatDescription?
++		guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: buffer,
++		                                                  formatDescriptionOut: &format) == noErr, let format else {
++			throw WatermarkError("Unable to initialize the watermark video format.")
++		}
++		self.format = format
++	}
++
++	private static func destination(from pool: CVPixelBufferPool) throws -> CVPixelBuffer {
++		var buffer: CVPixelBuffer?
++		guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let buffer else {
++			throw WatermarkError("Unable to allocate the composited video frame.")
++		}
++		CVBufferSetAttachment(buffer, kCVImageBufferCGColorSpaceKey, cg709, .shouldPropagate)
++		CVBufferSetAttachment(buffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
++		CVBufferSetAttachment(buffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, .shouldPropagate)
++		return buffer
++	}
++
++	public func composite(_ sample: CMSampleBuffer) throws -> CMSampleBuffer {
++		let invalid = WatermarkError("Unable to composite the captured video frame.")
++		guard let source = CMSampleBufferGetImageBuffer(sample),
++		      CVPixelBufferGetWidth(source) == Int(bounds.width), CVPixelBufferGetHeight(source) == Int(bounds.height) else {
++			throw invalid
++		}
++		let destination = try Self.destination(from: pool)
++		let frame = CIImage(cvPixelBuffer: source, options: [.colorSpace: cgSRGB])
++		let renderDestination = CIRenderDestination(pixelBuffer: destination)
++		// Preserve the capture transfer values outside the overlay. The writer tags the
++		// encoded track BT.709, as for its direct 420v input.
++		renderDestination.colorSpace = cgSRGB
++		try context.startTask(toRender: overlay.composited(over: frame).cropped(to: bounds),
++		                      to: renderDestination).waitUntilCompleted()
++		var timing = CMSampleTimingInfo()
++		var result: CMSampleBuffer?
++		guard CMSampleBufferGetSampleTimingInfo(sample, at: 0, timingInfoOut: &timing) == noErr,
++		      CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: destination, formatDescription: format,
++		                                               sampleTiming: &timing, sampleBufferOut: &result) == noErr,
++		      let result else { throw invalid }
++		return result
++	}
++}
+diff --git a/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/CameraPiPCapture.swift b/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/CameraPiPCapture.swift
+new file mode 100644
+index 0000000..0e74169
+--- /dev/null
++++ b/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/CameraPiPCapture.swift
+@@ -0,0 +1,68 @@
++import AVFoundation
++import Foundation
++
++/// The probe and recorder use the same executable and discovery rules. The probe never starts a session.
++final class CameraPiPCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
++	static let protocolVersion = 1
++
++	static func devices() -> [AVCaptureDevice] {
++		let types: [AVCaptureDevice.DeviceType]
++		if #available(macOS 14.0, *) {
++			types = [.builtInWideAngleCamera, .external, .continuityCamera, .deskViewCamera]
++		} else {
++			types = [.builtInWideAngleCamera, .externalUnknown]
++		}
++		return AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .unspecified)
++			.devices.filter { $0.isConnected && !$0.isSuspended }
++	}
++
++	static var authorization: String {
++		switch AVCaptureDevice.authorizationStatus(for: .video) {
++		case .authorized: return "authorized"
++		case .notDetermined: return "not-determined"
++		case .denied: return "denied"
++		case .restricted: return "restricted"
++		@unknown default: return "restricted"
++		}
++	}
++
++	private let session = AVCaptureSession()
++	private let output = AVCaptureVideoDataOutput()
++	private let receive: (CVPixelBuffer, CMTime) -> Void
++
++	init(deviceID: String, queue: DispatchQueue, receive: @escaping (CVPixelBuffer, CMTime) -> Void) throws {
++		guard Self.authorization == "authorized" else { throw HelperError.permissionDenied("CAMERA_PERMISSION_REQUIRED") }
++		guard let device = Self.devices().first(where: { $0.uniqueID == deviceID }) else {
++			throw HelperError.sourceNotFound("CAMERA_DEVICE_UNAVAILABLE")
++		}
++		self.receive = receive
++		super.init()
++		let input: AVCaptureDeviceInput
++		do { input = try AVCaptureDeviceInput(device: device) }
++		catch { throw HelperError.unsupportedFeature("CAMERA_INPUT_UNAVAILABLE") }
++		if session.canSetSessionPreset(.vga640x480) { session.sessionPreset = .vga640x480 }
++		output.alwaysDiscardsLateVideoFrames = true
++		output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
++		guard session.canAddInput(input) else { throw HelperError.unsupportedFeature("CAMERA_INPUT_UNAVAILABLE") }
++		session.addInput(input)
++		guard session.canAddOutput(output) else { throw HelperError.unsupportedFeature("CAMERA_OUTPUT_UNAVAILABLE") }
++		session.addOutput(output)
++		output.setSampleBufferDelegate(self, queue: queue)
++	}
++
++	func start() throws {
++		session.startRunning()
++		guard session.isRunning else { throw HelperError.unsupportedFeature("CAMERA_START_FAILED") }
++	}
++
++	func stop() {
++		output.setSampleBufferDelegate(nil, queue: nil)
++		session.stopRunning()
++	}
++
++	func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
++		guard let clock = session.synchronizationClock, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
++		let hostTime = CMSyncConvertTime(sampleBuffer.presentationTimeStamp, from: clock, to: CMClockGetHostTimeClock())
++		if hostTime.isNumeric { receive(pixels, hostTime) }
++	}
++}
+diff --git a/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/ScreenCaptureRecorder.swift b/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/ScreenCaptureRecorder.swift
+index 3c3c20d..1a317f5 100644
+--- a/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/ScreenCaptureRecorder.swift
++++ b/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/ScreenCaptureRecorder.swift
+@@ -60,6 +60,8 @@ struct RecordingRequest: Decodable {
+ 		let enabled: Bool
+ 		let deviceId: String?
+ 		let deviceName: String?
++		let position: CameraPiPPosition?
++		let widthPercent: Int?
+ 		let width: Int
+ 		let height: Int
+ 		let fps: Int
+@@ -85,6 +87,7 @@ struct RecordingRequest: Decodable {
+ 	let webcam: Webcam
+ 	let cursor: Cursor
+ 	let outputs: Outputs
++	let watermark: RecordingWatermark?
+ }
+
+ enum HelperError: Error, CustomStringConvertible {
+@@ -137,6 +140,9 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+ 	}
+
+ 	private let request: RecordingRequest
++	private var watermark: WatermarkCompositor?
++	// Sample queue only. A partial take must never be published after composition fails.
++	private var watermarkFailed = false
+ 	private let sampleQueue = DispatchQueue(label: "app.openscreen.sck-helper.samples")
+ 	private let stateQueue = DispatchQueue(label: "app.openscreen.sck-helper.state")
+ 	private var stream: SCStream?
+@@ -144,6 +150,14 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+ 	private var systemAudioStream: SCStream?
+ 	private var writer: AVAssetWriter?
+ 	private var videoInput: AVAssetWriterInput?
++	// Camera and ScreenCaptureKit deliveries share sampleQueue. Retain one screen surface.
++	private var camera: CameraPiPCapture?
++	private var cameraCompositor: CameraPiPCompositor?
++	private var cameraScreen: CVPixelBuffer?
++	private var cameraScreenObservedAt = CMTime.invalid
++	private var cameraLastSeen = 0.0
++	private var cameraNextFrame = CMTime.invalid
++	private var cameraWatchdog: DispatchSourceTimer?
+ 	// One AAC track, never one per source: the editor preview is an HTML5 <video>, which plays
+ 	// audio track 0 and nothing else. See AudioTrackMixer.
+ 	private var audioInput: AVAssetWriterInput?
+@@ -254,6 +268,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+ 		outputWidth = target.width
+ 		outputHeight = target.height
+ 		captureFrame = target.captureFrame
++		watermark = try request.watermark?.makeCompositor(width: outputWidth, height: outputHeight, outputPath: request.outputs.screenPath)
+ 		let configuration = makeStreamConfiguration(sourceRect: target.sourceRect)
+ 		let stream = SCStream(filter: target.filter, configuration: configuration, delegate: self)
+
+@@ -280,7 +295,13 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+ 		if request.source.type == "region", !regionDisplayMatches() {
+ 			throw HelperError.sourceNotFound("REGION_DISPLAY_CHANGED")
+ 		}
+-		try await stream.startCapture()
++		if request.webcam.enabled { try startCamera() }
++		do {
++			try await stream.startCapture()
++		} catch {
++			stopCamera()
++			throw error
++		}
+ 		// On an idle Mac the tap's device does not run until something plays, and a tap
+ 		// started before the stream's microphone held the microphone back with it until then
+ 		// (#1173). So a take with a microphone starts its tap on the first microphone buffer;
+@@ -348,6 +369,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+ 		try? await systemAudioStream?.stopCapture()
+ 		systemAudioStream = nil
+ 		stopSystemAudioTap()
++		stopCamera()
+
+ 		if isRegion {
+ 			let content = try? await shareableContent()
+@@ -513,17 +535,108 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+ 		}
+ 	}
+
++	private func startCamera() throws {
++		guard let id = request.webcam.deviceId, let position = request.webcam.position,
++			let widthPercent = request.webcam.widthPercent,
++			let compositor = CameraPiPCompositor(width: outputWidth, height: outputHeight,
++				position: position, widthPercent: widthPercent) else {
++			throw HelperError.unsupportedFeature("CAMERA_PIP_INVALID")
++		}
++		let capture = try CameraPiPCapture(deviceID: id, queue: sampleQueue) { [weak self] pixels, time in
++			self?.writeCameraFrame(pixels, hostTime: time)
++		}
++		try capture.start()
++		sampleQueue.sync {
++			camera = capture
++			cameraCompositor = compositor
++			cameraLastSeen = ProcessInfo.processInfo.systemUptime
++			let timer = DispatchSource.makeTimerSource(queue: sampleQueue)
++			timer.schedule(deadline: .now() + 1, repeating: .seconds(1))
++			timer.setEventHandler { [weak self] in
++				guard let self, ProcessInfo.processInfo.systemUptime - self.cameraLastSeen >= 5 else { return }
++				self.failCamera("CAMERA_FRAMES_UNAVAILABLE")
++			}
++			cameraWatchdog = timer
++			timer.activate()
++		}
++	}
++
++	private func stopCamera() {
++		let capture = sampleQueue.sync {
++			cameraWatchdog?.cancel()
++			cameraWatchdog = nil
++			cameraScreen = nil
++			cameraCompositor = nil
++			defer { camera = nil }
++			return camera
++		}
++		capture?.stop()
++	}
++
++	private func failCamera(_ code: String) {
++		guard cameraCompositor != nil else { return }
++		cameraCompositor = nil
++		emitError(code: code, message: "Camera PiP could not continue.")
++		Task { await stop() }
++	}
++
++	private func writeCameraFrame(_ pixels: CVPixelBuffer, hostTime: CMTime) {
++		cameraLastSeen = ProcessInfo.processInfo.systemUptime
++		guard let compositor = cameraCompositor, let screen = cameraScreen else { return }
++		let state = stateQueue.sync { (paused: isPaused || regionFailureReported, offset: totalPausedDuration,
++		                              resumedAt: latestResumeTime, stopping: shutdownTask != nil) }
++		guard !state.paused, !state.stopping else { return }
++		if let resumedAt = state.resumedAt, hostTime < resumedAt || cameraScreenObservedAt < resumedAt { return }
++		// Camera frames drive PiP even while ScreenCaptureKit reports an idle background.
++		let time = CMTimeSubtract(hostTime, state.offset)
++		let step = CMTime(value: 1, timescale: CMTimeScale(max(1, min(request.video.fps, 60))))
++		let tolerance = CMTime(value: 1, timescale: 500)
++		guard !cameraNextFrame.isNumeric || CMTimeAdd(time, tolerance) >= cameraNextFrame else { return }
++		if writer?.status == .failed {
++			reportWriterFailure("writer status")
++			return
++		}
++		if didStartWriting, videoInput?.isReadyForMoreMediaData != true {
++			droppedVideoFrames += 1
++			return
++		}
++		guard let composited = compositor.render(screen: screen, camera: pixels, at: time) else {
++			failCamera("CAMERA_COMPOSITION_FAILED")
++			return
++		}
++		let previousSlot = cameraNextFrame.isNumeric ? cameraNextFrame : time
++		cameraNextFrame = max(CMTimeAdd(previousSlot, step), CMTimeAdd(time, tolerance))
++		writeVideoSample(composited, pauseOffset: state.offset)
++	}
++
++	private func observeCameraBackground(_ sampleBuffer: CMSampleBuffer) {
++		let observedAt = sampleBuffer.presentationTimeStamp
++		guard observedAt.isNumeric else { return }
++		switch frameStatus(sampleBuffer) {
++		case .complete, nil:
++			guard CMSampleBufferDataIsReady(sampleBuffer) else { return }
++			cameraScreen = CMSampleBufferGetImageBuffer(sampleBuffer)
++		case .idle:
++			break // The previous screen image is still current.
++		default:
++			cameraScreen = nil
++		}
++		cameraScreenObservedAt = observedAt
++	}
++
+ 	func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+ 		if type.rawValue == microphoneOutputTypeRawValue {
+ 			startSystemAudioTapIfNeeded()
+ 		}
+-		guard CMSampleBufferDataIsReady(sampleBuffer) else {
+-			return
+-		}
+ 		if type == .screen, request.source.type == "region", !regionDisplayMatches() {
+ 			failRegionCapture(code: "REGION_DISPLAY_CHANGED")
+ 			return
+ 		}
++		if type == .screen && request.webcam.enabled {
++			if cameraCompositor != nil { observeCameraBackground(sampleBuffer) }
++			return
++		}
++		guard CMSampleBufferDataIsReady(sampleBuffer) else { return }
+ 		let pauseState = currentPauseState()
+ 		if !canAdmit(sampleBuffer, pauseState: pauseState) {
+ 			return
+@@ -548,9 +661,11 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+ 		guard isCompleteFrame(sampleBuffer) else {
+ 			return
+ 		}
+-		guard let videoInput, let writer else {
+-			return
+-		}
++		writeVideoSample(sampleBuffer, pauseOffset: pauseState.offset)
++	}
++
++	private func writeVideoSample(_ sampleBuffer: CMSampleBuffer, pauseOffset: CMTime) {
++		guard !watermarkFailed, let videoInput, let writer else { return }
+ 		let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+ 		// A frame that does not move the timeline forward fails the whole writer one append
+ 		// later (-16364), so it is dropped here instead. After a resume that is one frame the
+@@ -559,10 +674,10 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+ 		case .admit:
+ 			break
+ 		case .invalid:
+-			reportRefusedVideoFrame(presentationTime, previous: nil, pauseOffset: pauseState.offset)
++			reportRefusedVideoFrame(presentationTime, previous: nil, pauseOffset: pauseOffset)
+ 			return
+ 		case .notAfterPrevious(let previous):
+-			reportRefusedVideoFrame(presentationTime, previous: previous, pauseOffset: pauseState.offset)
++			reportRefusedVideoFrame(presentationTime, previous: previous, pauseOffset: pauseOffset)
+ 			return
+ 		}
+ 		if !didStartWriting {
+@@ -581,17 +696,31 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+ 		}
+
+ 		if videoInput.isReadyForMoreMediaData {
++			let writerSample: CMSampleBuffer
++			do {
++				// The camera path supplies an already composed sample to this same writer.
++				writerSample = try watermark?.composite(sampleBuffer) ?? sampleBuffer
++			} catch {
++				watermarkFailed = true
++				emitError(code: "watermark-composition-failed", message: "Recording stopped because the watermark could not be composited.")
++				Task { await stop() }
++				return
++			}
+ 			videoTimestampGate.record(presentationTime)
+-			let appended = videoInput.append(sampleBuffer)
++			let appended = videoInput.append(writerSample)
+ 			if appended, !didEmitRecordingStarted {
+ 				didEmitRecordingStarted = true
+-				emit([
++				var started: [String: Any] = [
+ 					"event": "recording-started",
+ 					"timestampMs": Int(Date().timeIntervalSince1970 * 1000),
+ 					"width": outputWidth,
+ 					"height": outputHeight,
+ 					"captureBounds": captureBoundsPayload(),
+-				])
++				]
++				if request.webcam.enabled { started["cameraPiPVersion"] = CameraPiPCapture.protocolVersion }
++				if watermark != nil { started["watermarkVersion"] = 1 }
++				if request.webcam.enabled && watermark != nil { started["cameraWatermarkVersion"] = 1 }
++				emit(started)
+ 			} else if !appended {
+ 				droppedVideoFrames += 1
+ 				reportWriterFailure("video append")
+@@ -1169,6 +1298,18 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+ 			return
+ 		}
+
++		if watermark != nil, sampleQueue.sync(execute: {
++			guard watermarkFailed else { return false }
++			audioTicker?.cancel()
++			audioTicker = nil
++			if writer.status == .writing { writer.cancelWriting() }
++			return true
++		}) {
++			try? FileManager.default.removeItem(atPath: request.outputs.screenPath)
++			emitError(code: "writer-failed", message: "The incomplete watermarked take was discarded.")
++			return
++		}
++
+ 		// A take that ended before its first frame -- a start that failed after the writer
+ 		// was set up, or a stop right away -- never called `startWriting`. Finishing (or
+ 		// even marking inputs finished on) a writer in that state raises an Objective-C
+@@ -1343,6 +1484,11 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+ 	}
+
+ 	private func isCompleteFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {
++		let status = frameStatus(sampleBuffer)
++		return status == nil || status == .complete
++	}
++
++	private func frameStatus(_ sampleBuffer: CMSampleBuffer) -> SCFrameStatus? {
+ 		guard let attachments = CMSampleBufferGetSampleAttachmentsArray(
+ 			sampleBuffer,
+ 			createIfNecessary: false
+@@ -1351,10 +1497,9 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+ 			let statusRawValue = attachment[SCStreamFrameInfo.status] as? Int,
+ 			let status = SCFrameStatus(rawValue: statusRawValue)
+ 		else {
+-			return true
++			return nil
+ 		}
+-
+-		return status == .complete
++		return status
+ 	}
+
+ 	/// One-window filters use `kCGWindowBounds`: a picker window's `contentRect` sits
+@@ -1484,6 +1629,17 @@ struct OpenScreenScreenCaptureKitHelper {
+
+ 	static func main() async {
+ 		do {
++			let argument = CommandLine.arguments.count == 2 ? CommandLine.arguments[1] : ""
++			if argument == "--camera-status" || argument == "--request-camera-access" {
++				if argument == "--request-camera-access", CameraPiPCapture.authorization == "not-determined",
++				   !CameraPiPCapture.devices().isEmpty {
++					_ = await AVCaptureDevice.requestAccess(for: .video)
++				}
++				emit(["event": "camera-status", "cameraPiPVersion": CameraPiPCapture.protocolVersion,
++				      "authorization": CameraPiPCapture.authorization,
++				      "devices": CameraPiPCapture.devices().map { ["id": $0.uniqueID, "label": $0.localizedName] }])
++				return
++			}
+ 			initializeCoreGraphicsWindowServerConnection()
+
+ 			// Answered from a process that exists for one read and then dies, because a FRESH
+@@ -1502,6 +1658,8 @@ struct OpenScreenScreenCaptureKitHelper {
+ 			if CommandLine.arguments.count == 2, CommandLine.arguments[1] == screenAccessStatusFlag {
+ 				emit([
+ 					"event": "screen-access",
++					"watermarkVersion": 1,
++					"cameraWatermarkVersion": 1,
+ 					"granted": CGPreflightScreenCaptureAccess(),
+ 					"guardedRegionVersion": 1,
+ 				])
+diff --git a/electron/native/screencapturekit/Tests/OpenScreenCaptureCoreTests/CameraPiPTests.swift b/electron/native/screencapturekit/Tests/OpenScreenCaptureCoreTests/CameraPiPTests.swift
+new file mode 100644
+index 0000000..f2c595c
+--- /dev/null
++++ b/electron/native/screencapturekit/Tests/OpenScreenCaptureCoreTests/CameraPiPTests.swift
+@@ -0,0 +1,171 @@
++import AVFoundation
++import CoreVideo
++import ImageIO
++import XCTest
++import OpenScreenCaptureCore
++
++final class CameraPiPTests: XCTestCase {
++	private func pixels(width: Int, height: Int, bgra: UInt32) throws -> CVPixelBuffer {
++		var result: CVPixelBuffer?
++		XCTAssertEqual(CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA,
++			[kCVPixelBufferIOSurfacePropertiesKey as String: [:]] as CFDictionary, &result), kCVReturnSuccess)
++		let buffer = try XCTUnwrap(result)
++		CVPixelBufferLockBaseAddress(buffer, [])
++		defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
++		let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(buffer))
++		for y in 0..<height {
++			let row = base.advanced(by: y * CVPixelBufferGetBytesPerRow(buffer)).assumingMemoryBound(to: UInt32.self)
++			for x in 0..<width { row[x] = bgra }
++		}
++		return buffer
++	}
++
++	private func color(_ buffer: CVPixelBuffer, x: Int, y: Int) throws -> (blue: Int, green: Int, red: Int) {
++		CVPixelBufferLockBaseAddress(buffer, .readOnly)
++		defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
++		let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(buffer))
++		let pixel = base.advanced(by: y * CVPixelBufferGetBytesPerRow(buffer) + x * 4).assumingMemoryBound(to: UInt8.self)
++		return (Int(pixel[0]), Int(pixel[1]), Int(pixel[2]))
++	}
++
++	private func blueScreen() throws -> CVPixelBuffer {
++		var result: CVPixelBuffer?
++		XCTAssertEqual(CVPixelBufferCreate(nil, 320, 180, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
++			[kCVPixelBufferIOSurfacePropertiesKey as String: [:]] as CFDictionary, &result), kCVReturnSuccess)
++		let buffer = try XCTUnwrap(result)
++		CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
++		CVBufferSetAttachment(buffer, kCVImageBufferCGColorSpaceKey, CGColorSpace(name: CGColorSpace.sRGB)!, .shouldPropagate)
++		CVPixelBufferLockBaseAddress(buffer, [])
++		defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
++		let luma = try XCTUnwrap(CVPixelBufferGetBaseAddressOfPlane(buffer, 0))
++		let chroma = try XCTUnwrap(CVPixelBufferGetBaseAddressOfPlane(buffer, 1))
++		luma.initializeMemory(as: UInt8.self, repeating: 32, count: CVPixelBufferGetBytesPerRowOfPlane(buffer, 0) * 180)
++		chroma.initializeMemory(as: UInt16.self, repeating: 118 << 8 | 240,
++		                        count: CVPixelBufferGetBytesPerRowOfPlane(buffer, 1) * 90 / 2)
++		return buffer
++	}
++
++	func testSourceGeometryAndAllCorners() throws {
++		let screen = try pixels(width: 320, height: 180, bgra: 0xFF0000FF)
++		let camera = try pixels(width: 64, height: 48, bgra: 0xFFFF0000)
++		let positions: [(CameraPiPPosition, Int, Int)] = [(.topLeft, 20, 20), (.topRight, 300, 20),
++			(.bottomLeft, 20, 160), (.bottomRight, 300, 160)]
++		let at = CMTime(value: 35, timescale: 30)
++		for (position, x, y) in positions {
++			let compositor = try XCTUnwrap(CameraPiPCompositor(width: 320, height: 180, position: position, widthPercent: 28))
++			let sample = try XCTUnwrap(compositor.render(screen: screen, camera: camera, at: at))
++			let composed = try XCTUnwrap(CMSampleBufferGetImageBuffer(sample))
++			XCTAssertEqual(sample.presentationTimeStamp, at)
++			XCTAssertGreaterThan(try color(composed, x: x, y: y).red, 240)
++			XCTAssertGreaterThan(try color(composed, x: 320 - x, y: 180 - y).blue, 240)
++			XCTAssertGreaterThan(try color(screen, x: x, y: y).blue, 240, "source buffer stays unchanged")
++		}
++		let wide = CGRect(x: 0, y: 0, width: 560, height: 30)
++		let region = CGRect(x: 0, y: 0, width: 560, height: 400)
++		XCTAssertTrue(wide.contains(CameraPiPPosition.bottomRight.bounds(widthPercent: 45, in: wide)))
++		XCTAssertEqual(CameraPiPPosition.bottomRight.bounds(widthPercent: 15, in: region).width, 84)
++		XCTAssertEqual(CameraPiPPosition.bottomRight.bounds(widthPercent: 45, in: region).width, 252)
++		XCTAssertNil(CameraPiPCompositor(width: 320, height: 180, position: .topLeft, widthPercent: 46))
++	}
++
++	func testSyntheticMP4HasPiPPixelsWithCameraChanges() async throws {
++		try await verifyMP4(watermarked: false)
++	}
++
++	func testSyntheticMP4HasWatermarkAboveChangingPiP() async throws {
++		try await verifyMP4(watermarked: true)
++	}
++
++	private func verifyMP4(watermarked: Bool) async throws {
++		guard let outputDirectory = ProcessInfo.processInfo.environment["OPENDESK_CAMERA_SYNTHETIC_DIR"] else {
++			throw XCTSkip("Set OPENDESK_CAMERA_SYNTHETIC_DIR for synthetic MP4 output.")
++		}
++		let directory = URL(fileURLWithPath: outputDirectory).appendingPathComponent(UUID().uuidString)
++		try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
++		defer { try? FileManager.default.removeItem(at: directory) }
++		let url = directory.appendingPathComponent("capture.mp4")
++		let watermark: WatermarkCompositor?
++		if watermarked {
++			let context = try XCTUnwrap(CGContext(data: nil, width: 30, height: 30, bitsPerComponent: 8,
++				bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
++			context.setFillColor(red: 0, green: 1, blue: 0, alpha: 1)
++			context.fill(CGRect(x: 0, y: 0, width: 30, height: 30))
++			let data = NSMutableData()
++			let png = try XCTUnwrap(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
++			CGImageDestinationAddImage(png, try XCTUnwrap(context.makeImage()), nil)
++			XCTAssertTrue(CGImageDestinationFinalize(png))
++			let sidecar = directory.appendingPathComponent("watermark-source")
++			try (data as Data).write(to: sidecar)
++			try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: sidecar.path)
++			let configuration = try JSONDecoder().decode(RecordingWatermark.self, from:
++				Data(#"{"kind":"image","position":"bottomRight","size":16,"opacity":100}"#.utf8))
++			watermark = try configuration.makeCompositor(width: 320, height: 180, outputPath: url.path)
++			try FileManager.default.removeItem(at: sidecar)
++		} else {
++			watermark = nil
++		}
++		let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
++		let track = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264,
++			AVVideoWidthKey: 320, AVVideoHeightKey: 180])
++		writer.add(track)
++		XCTAssertTrue(writer.startWriting())
++		writer.startSession(atSourceTime: .zero)
++		let compositor = try XCTUnwrap(CameraPiPCompositor(width: 320, height: 180, position: .bottomRight, widthPercent: 28))
++		let screen = try blueScreen()
++		let red = try pixels(width: 64, height: 48, bgra: 0xFFFF0000)
++		let blue = try pixels(width: 64, height: 48, bgra: 0xFF0000FF)
++		for frame in 0..<12 {
++			let at = CMTime(value: Int64(frame), timescale: 30)
++			let sample = try XCTUnwrap(compositor.render(screen: screen, camera: frame < 6 ? red : blue, at: at))
++			for _ in 0..<100 where !track.isReadyForMoreMediaData {
++				try await Task.sleep(nanoseconds: 10_000_000)
++			}
++			guard track.isReadyForMoreMediaData else { XCTFail("H.264 encoder did not become ready"); return }
++			let frameForWriter = try watermark?.composite(sample) ?? sample
++			XCTAssertEqual(frameForWriter.presentationTimeStamp, at)
++			XCTAssertEqual(CMTimeCompare(frameForWriter.duration, sample.duration), 0)
++			XCTAssertTrue(track.append(frameForWriter))
++		}
++		track.markAsFinished()
++		await writer.finishWriting()
++		XCTAssertEqual(writer.status, .completed, String(describing: writer.error))
++		let asset = AVURLAsset(url: url)
++		let tracks = try await asset.load(.tracks)
++		XCTAssertEqual(tracks.map { $0.mediaType }, [.video])
++		let video = try XCTUnwrap(tracks.first)
++		let formats = try await video.load(.formatDescriptions)
++		XCTAssertEqual(formats.map { CMFormatDescriptionGetMediaSubType($0) }, [kCMVideoCodecType_H264])
++		let reader = try AVAssetReader(asset: asset)
++		let output = AVAssetReaderTrackOutput(track: video, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
++		reader.add(output)
++		XCTAssertTrue(reader.startReading())
++		var decoded = 0
++		while let sample = output.copyNextSampleBuffer(), let buffer = CMSampleBufferGetImageBuffer(sample) {
++			XCTAssertEqual(sample.presentationTimeStamp.seconds, Double(decoded) / 30, accuracy: 0.001)
++			let pip = try color(buffer, x: 250, y: 150)
++			let overlap = try color(buffer, x: 290, y: 149)
++			if watermarked {
++				XCTAssertGreaterThan(overlap.green, 210)
++				XCTAssertLessThan(overlap.red, 40)
++				XCTAssertLessThan(overlap.blue, 40)
++			} else {
++				XCTAssertLessThan(overlap.green, 40)
++			}
++			let background = try color(buffer, x: 20, y: 20)
++			XCTAssertGreaterThan(background.blue, 210)
++			if sample.presentationTimeStamp.seconds < 0.2 {
++				XCTAssertGreaterThan(pip.red, 210)
++			} else {
++				XCTAssertGreaterThan(pip.blue, 210)
++			}
++			decoded += 1
++		}
++		XCTAssertEqual(reader.status, .completed)
++		XCTAssertEqual(decoded, 12)
++		let duration = try await asset.load(.duration)
++		XCTAssertEqual(duration.seconds, 0.4, accuracy: 0.04)
++		if watermarked && reader.status == .completed && decoded == 12 {
++			print("Combined MP4 full H.264 fixture decode complete: 12 frames, one H.264 track")
++		}
++	}
++}

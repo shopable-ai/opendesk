@@ -38,10 +38,51 @@ private func helperError(_ event: [String: Any]) -> BridgeError {
     return BridgeError("OpenScreen \(code.prefix(100)): \(message.prefix(600))")
 }
 
+struct CaptureDisplayGeometry: Codable, Equatable {
+    let x: Int
+    let y: Int
+    let width: Int
+    let height: Int
+    let pixelWidth: Int
+    let pixelHeight: Int
+    let scale: Double
+}
+
+struct CaptureRegion: Encodable {
+    let displayId: UInt32
+    let x: Int
+    let y: Int
+    let width: Int
+    let height: Int
+    let displayGeometry: CaptureDisplayGeometry
+
+    func isConfirmed(by event: [String: Any]) -> Bool {
+        guard let geometry = event["displayGeometry"] as? [String: Any],
+              let encoded = try? JSONSerialization.data(withJSONObject: geometry),
+              let decoded = try? JSONDecoder().decode(CaptureDisplayGeometry.self, from: encoded),
+              decoded == displayGeometry else { return false }
+        return integer(event["displayId"]) == Int(displayId) && integer(event["x"]) == x && integer(event["y"]) == y &&
+            integer(event["width"]) == width && integer(event["height"]) == height
+    }
+}
+
 struct CaptureSummary {
     let width: Int
     let height: Int
+    let confirmedExcludedWindowIds: [UInt32]
+    let confirmedRegion: CaptureRegion?
+    let cameraPiPVersion: Int?
+    let watermarkVersion: Int?
+    let cameraWatermarkVersion: Int?
     var droppedFrames = 0
+    var stopReason: StopReason?
+}
+
+struct CameraPiPStatus: Codable {
+    struct Device: Codable { let id: String; let label: String }
+    let cameraPiPVersion: Int
+    let authorization: String
+    let devices: [Device]
 }
 
 struct Helper {
@@ -62,8 +103,11 @@ struct Helper {
         throw systemError("Launch OpenScreen helper")
     }
 
-    func preflight() throws {
+    func screenAccessStatus() throws -> (granted: Bool, guardedRegionVersion: Int?, watermarkVersion: Int?, cameraWatermarkVersion: Int?) {
         var granted: Bool?
+        var guardedRegionVersion: Int?
+        var watermarkVersion: Int?
+        var cameraWatermarkVersion: Int?
         let deadline = now() + 10
         try run("--screen-access-status", deadline: {
             guard !interruption.requested else { throw BridgeError("Recording bridge interrupted.") }
@@ -75,12 +119,52 @@ struct Helper {
                 throw BridgeError("Invalid OpenScreen screen-access response.")
             }
             granted = value.boolValue
+            guardedRegionVersion = integer(event["guardedRegionVersion"])
+            watermarkVersion = integer(event["watermarkVersion"])
+            cameraWatermarkVersion = integer(event["cameraWatermarkVersion"])
         })
-        guard granted == true else { throw BridgeError("OpenScreen screen capture permission is unavailable.") }
+        guard let granted else { throw BridgeError("Missing OpenScreen screen-access response.") }
+        return (granted, guardedRegionVersion, watermarkVersion, cameraWatermarkVersion)
     }
 
-    func record(_ request: String, session: Session) throws -> CaptureSummary {
+    func preflight(requiresGuardedRegion: Bool, watermark: Bool, cameraPiP: Bool) throws {
+        let status = try screenAccessStatus()
+        guard status.granted else { throw BridgeError("OpenScreen screen capture permission is unavailable.") }
+        guard !requiresGuardedRegion || status.guardedRegionVersion == 1 else {
+            throw BridgeError("OPENSCREEN_REGION_HELPER_UNAVAILABLE")
+        }
+        if watermark, status.watermarkVersion != 1 { throw BridgeError("OPENSCREEN_WATERMARK_HELPER_UNAVAILABLE") }
+        if watermark && cameraPiP, status.cameraWatermarkVersion != 1 {
+            throw BridgeError("OPENSCREEN_CAMERA_WATERMARK_HELPER_UNAVAILABLE")
+        }
+    }
+
+    func cameraPiPStatus(requestAccess: Bool = false) throws -> CameraPiPStatus {
+        var result: CameraPiPStatus?
+        let deadline = now() + (requestAccess ? 90 : 4)
+        try run(requestAccess ? "--request-camera-access" : "--camera-status", deadline: {
+            guard !interruption.requested else { throw BridgeError("Recording bridge interrupted.") }
+            return deadline
+        }, event: { event, kind in
+            if kind == "error" { throw helperError(event) }
+            guard kind == "camera-status", result == nil,
+                  let status = try? JSONDecoder().decode(CameraPiPStatus.self, from: JSONSerialization.data(withJSONObject: event)),
+                  status.cameraPiPVersion == 1,
+                  ["authorized", "not-determined", "denied", "restricted"].contains(status.authorization) else {
+                throw BridgeError("CAMERA_PIP_HELPER_UNAVAILABLE")
+            }
+            result = status
+        })
+        guard let result else { throw BridgeError("CAMERA_PIP_HELPER_UNAVAILABLE") }
+        return result
+    }
+
+    func record(_ request: String, session: Session, excluding requiredExclusions: Set<UInt32>,
+                region: CaptureRegion?, systemAudio: Bool, microphone: Bool, cameraPiP: Bool, watermark: Bool,
+                windowExists: (() -> Bool?)?) throws -> CaptureSummary {
         var capture: CaptureSummary?
+        var exclusionsConfirmed = requiredExclusions.isEmpty
+        var regionSize: (width: Int, height: Int)?
         var stopped = false
         var stopSent = false
         var paused = false
@@ -88,6 +172,8 @@ struct Helper {
         var deadline: TimeInterval? = now() + 20
         var abortDeadline: TimeInterval?
         var nextStatusRead = now()
+        var nextWindowCheck = now()
+        var previousWindowMissing = false
         try run(request, deadline: { deadline }, tick: { input in
             let time = now()
             if interruption.requested && abortDeadline == nil {
@@ -99,7 +185,16 @@ struct Helper {
             guard capture != nil, !stopSent, time >= nextStatusRead || abortDeadline != nil else { return }
             nextStatusRead = time + 0.10
             let control = try session.control()
-            if abortDeadline != nil || control.stop {
+            if abortDeadline == nil, !control.stop, let windowExists, time >= nextWindowCheck {
+                nextWindowCheck = time + 0.20
+                let missing = windowExists() == false
+                if missing && previousWindowMissing {
+                    try session.update(.stopping, stopReason: .windowClosed)
+                    capture?.stopReason = .windowClosed
+                }
+                previousWindowMissing = missing
+            }
+            if abortDeadline != nil || control.stop || capture?.stopReason != nil {
                 try input.write(contentsOf: Data("stop\n".utf8))
                 stopSent = true
                 deadline = abortDeadline ?? (time + 20)
@@ -112,12 +207,49 @@ struct Helper {
         }, event: { event, kind in
             if kind == "error" || kind == "writer-failed" { throw helperError(event) }
             switch kind {
+            case "warning":
+                switch event["code"] as? String {
+                case "system-audio-unavailable" where systemAudio:
+                    throw helperError(event)
+                case "microphone-unavailable", "microphone-not-found", "microphone-defaulted":
+                    if microphone { throw helperError(event) }
+                default:
+                    break
+                }
+            case "capture-window-exclusion" where !requiredExclusions.isEmpty:
+                guard capture == nil, !exclusionsConfirmed,
+                      let requested = windowIDs(event["requestedWindowIds"]), requested == requiredExclusions,
+                      let resolved = windowIDs(event["resolvedWindowIds"]), requiredExclusions.isSubset(of: resolved) else {
+                    throw BridgeError("OPENSCREEN_WINDOW_EXCLUSION_NOT_CONFIRMED")
+                }
+                exclusionsConfirmed = true
+            case "capture-region":
+                guard let region, capture == nil, regionSize == nil, region.isConfirmed(by: event),
+                      let width = integer(event["pixelWidth"]), let height = integer(event["pixelHeight"]),
+                      width > 0, height > 0 else {
+                    throw BridgeError("OPENSCREEN_REGION_NOT_CONFIRMED")
+                }
+                regionSize = (width, height)
             case "recording-started":
+                let cameraPiPVersion = integer(event["cameraPiPVersion"])
+                let watermarkVersion = integer(event["watermarkVersion"])
+                let cameraWatermarkVersion = integer(event["cameraWatermarkVersion"])
+                if cameraPiP, cameraPiPVersion != 1 { throw BridgeError("CAMERA_PIP_NOT_CONFIRMED") }
+                if watermark, watermarkVersion != 1 { throw BridgeError("OPENSCREEN_WATERMARK_NOT_CONFIRMED") }
+                if cameraPiP && watermark, cameraWatermarkVersion != 1 {
+                    throw BridgeError("OPENSCREEN_CAMERA_WATERMARK_NOT_CONFIRMED")
+                }
+                guard exclusionsConfirmed else { throw BridgeError("OPENSCREEN_WINDOW_EXCLUSION_NOT_CONFIRMED") }
                 guard capture == nil, !stopped, let width = integer(event["width"]),
                       let height = integer(event["height"]), width > 0, height > 0 else {
                     throw BridgeError("Invalid or duplicate OpenScreen recording-started event.")
                 }
-                capture = CaptureSummary(width: width, height: height)
+                if region != nil, regionSize?.width != width || regionSize?.height != height {
+                    throw BridgeError("OPENSCREEN_REGION_NOT_CONFIRMED")
+                }
+                capture = CaptureSummary(width: width, height: height, confirmedExcludedWindowIds: requiredExclusions.sorted(),
+                                         confirmedRegion: region, cameraPiPVersion: cameraPiPVersion,
+                                         watermarkVersion: watermarkVersion, cameraWatermarkVersion: cameraWatermarkVersion)
                 deadline = nil
                 try session.update(.recording)
             case "recording-paused", "recording-resumed":
@@ -127,8 +259,10 @@ struct Helper {
                 }
                 paused = acknowledged
                 sentPause = nil
-                if !stopSent { deadline = nil }
-                try session.update(paused ? .paused : .recording)
+                if !stopSent {
+                    deadline = nil
+                    try session.update(paused ? .paused : .recording)
+                }
             case "recording-stopped":
                 guard capture != nil, stopSent, !stopped, event["screenPath"] as? String == session.output,
                       let drops = integer(event["droppedVideoFrames"]), drops >= 0 else {
@@ -143,6 +277,16 @@ struct Helper {
         guard abortDeadline == nil, !interruption.requested else { throw BridgeError("Recording bridge interrupted.") }
         guard let capture, stopped else { throw BridgeError("OpenScreen exited without finalizing the requested recording.") }
         return capture
+    }
+
+    private func windowIDs(_ value: Any?) -> Set<UInt32>? {
+        guard let entries = value as? [Any] else { return nil }
+        var ids = Set<UInt32>()
+        for entry in entries {
+            guard let number = integer(entry), let id = UInt32(exactly: number), id > 0 else { return nil }
+            ids.insert(id)
+        }
+        return ids
     }
 
     private func run(

@@ -125,14 +125,16 @@ function startBridge(config, hosts, port) {
   function result(attempt, response, query = false) {
     const {status, body} = response;
     const sameDelivery = body?.version === 1 && typeof body.receiptId === 'string' && idPattern.test(body.receiptId) &&
-      [...peerFields, 'deliveryId', 'segmentId', 'sequence', 'payloadHash']
+      [...peerFields, 'deliveryId', 'segmentId', 'sequence', 'payloadHash', 'bindingId']
         .every(key => body[key] === attempt.delivery[key]);
     if (sameDelivery) {
       const base = {http: status, receiptId: body.receiptId};
       if ((status === 200 || (!query && status === 202)) && body.revision === 2 &&
           body.state === 'APPLIED' && body.applyStatus === 'PROVED') return {...base, state: 'applied'};
       if ((status === 200 || (!query && status === 202)) && body.revision === 1 &&
-          body.state === 'RECEIVED' && body.applyStatus === 'NOT_REQUESTED') return {...base, state: 'cached'};
+          body.state === 'RECEIVED' && body.applyStatus === 'NOT_REQUESTED') {
+        return {...base, state: 'cached', code: body.cacheReason};
+      }
       if (status === (query ? 200 : 503) && body.revision === 2 &&
           body.state === 'UNKNOWN' && body.applyStatus === 'UNCONFIRMED') {
         return {...base, state: 'unknown', code: 'UNCONFIRMED'};
@@ -156,23 +158,26 @@ function startBridge(config, hosts, port) {
       const health = await receiver('GET', '/v1/health');
       const authenticated = health.status === 200 && health.body?.version === 1 &&
         peerFields.every(key => health.body[key] === config.peer[key]) && typeof health.body.applyReady === 'boolean';
-      return [200, {...view(), ready: authenticated ? health.body.applyReady : null}];
+      return [200, {...view(), ready: authenticated ? (health.body.receiveReady ?? health.body.applyReady) : null,
+        bindingId: authenticated && idPattern.test(health.body.bindingId) ? health.body.bindingId : null}];
     }
     if (busy) return [409, {error: 'BUSY', ...view()}];
     if (path === '/api/send') {
       const payload = body.text;
       if (typeof body.id !== 'string' || !idPattern.test(body.id) || typeof payload !== 'string' ||
-          !payload || !payload.isWellFormed() || payload.includes('\0') || Buffer.byteLength(payload) > 65536) {
+          !payload || !payload.isWellFormed() || payload.includes('\0') || Buffer.byteLength(payload) > 65536 ||
+          (body.bindingId != null && (typeof body.bindingId !== 'string' || !idPattern.test(body.bindingId)))) {
         return [400, {error: 'INVALID_TEXT', ...view()}];
       }
       const hash = createHash('sha256').update(payload).digest('hex');
       const previous = recent.get(body.id);
-      if (previous) return previous.delivery.payloadHash === hash
+      if (previous) return previous.delivery.payloadHash === hash && previous.delivery.bindingId === (body.bindingId ?? undefined)
         ? [200, view(undefined, previous)] : [409, {error: 'ID_CONFLICT', ...view()}];
       if (body.previousId !== (latest?.delivery.deliveryId ?? null)) return [409, {error: 'CHANGED', ...view()}];
       if (latest?.result.state === 'unknown') return [409, {error: 'UNRESOLVED', ...view()}];
       const delivery = {
         version: 1, deliveryId: body.id, segmentId: randomUUID(), ...config.peer, sequence: nextSequence++,
+        ...(body.bindingId ? {bindingId: body.bindingId} : {}),
         kind: 'segment', formatVersion: 1, payload, payloadHash: hash,
       };
       if (latest) delete latest.delivery.payload;

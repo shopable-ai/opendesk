@@ -29,6 +29,11 @@ require (
 	modernc.org/sqlite v1.57.0
 )
 
+require (
+	filippo.io/edwards25519 v1.1.1 // indirect
+	github.com/gtank/ristretto255 v0.2.0 // indirect
+)
+
 replace github.com/go-vgo/robotgo => ./third_party/robotgo
 
 replace github.com/kbinani/screenshot => ./third_party/kbinani-screenshot
@@ -53,6 +58,7 @@ require (
 	github.com/kbinani/screenshot v0.0.0-20240820160931-a8a2c5d0e191 // indirect
 	github.com/klauspost/compress v1.17.11 // indirect
 	github.com/lufia/plan9stats v0.0.0-20240909124753-873cd0166683 // indirect
+	github.com/mendsec/cpace v0.1.0
 	github.com/ncruces/go-strftime v1.0.0 // indirect
 	github.com/nu7hatch/gouuid v0.0.0-20131221200532-179d4d0c4d8d // indirect
 	github.com/otiai10/gosseract v2.2.1+incompatible // indirect
@@ -80,3 +86,5 @@ require (
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
 )
+
+replace github.com/mendsec/cpace => ./third_party/cpace

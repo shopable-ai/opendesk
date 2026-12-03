@@ -12,6 +12,7 @@ const noStart=code=>({actionState:'not_started',code});
 function fixture(options,insertAtFocus=()=>noStart('TARGET_NOT_FOUND')){
   const buffer=createBuffer(options),receiver=createService(core,randomUUID,buffer,insertAtFocus);
   const {peer}=receiver.enable(),sessionId=randomUUID();
+  receiver.setBound(true);
   let clip='',failCopy=false,allowed=true;
   const ops=operations({receiver,buffer,sessionId,writeText:s=>{if(failCopy)throw Error('COPY_FAILED');clip=s;}});
   const host={clientId:clientAPI.clientId,scopes:['metadata.read','content.read'],
@@ -20,6 +21,7 @@ function fixture(options,insertAtFocus=()=>noStart('TARGET_NOT_FOUND')){
   const status=()=>invoke('voiceBuffer.status');
   const copy=()=>{const {sessionId,revision}=status();return invoke('voiceBuffer.copy',{sessionId,revision});};
   const delivery=(sequence,payload='中文 🕊\r\n')=>({version:1,formatVersion:1,...peer,
+    bindingId:receiver.configuration().bindingId,
     deliveryId:randomUUID(),segmentId:randomUUID(),sequence,kind:'segment',payload,payloadHash:core.sha256(payload)});
   const send=d=>receiver.route({body:{method:'POST',path,senderId:peer.senderId,pairingEpoch:peer.pairingEpoch,body:d}});
   return {buffer,receiver,host,status,copy,invoke,send,delivery,clip:()=>clip,setClip:s=>clip=s,
@@ -43,7 +45,7 @@ test('only eligible not-started deliveries enter the current connection buffer',
   assert.equal((await f.send(d)).body.state,'RECEIVED');assert.equal(f.status().count,1);
   f.receiver.togglePause();assert.equal((await f.send(f.delivery(2))).body.error.code,'PAUSED');
   f.receiver.togglePause();
-  outcome={actionState:'acknowledged'};
+  outcome={actionState:'acknowledged',verified:true};
   assert.equal((await f.send(f.delivery(2))).body.state,'APPLIED');
   outcome={actionState:'unknown'};
   assert.equal((await f.send(f.delivery(3))).body.state,'UNKNOWN');

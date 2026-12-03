@@ -74,6 +74,7 @@ type WindowSpec struct {
 	Bounds           Bounds           `json:"bounds"`
 	AlwaysOnTop      bool             `json:"alwaysOnTop,omitempty"`
 	Draggable        bool             `json:"draggable,omitempty"`
+	ResizableWidth   bool             `json:"resizableWidth,omitempty"`
 	Placement        *WindowPlacement `json:"placement,omitempty"`
 	KeyEvents        bool             `json:"keyEvents,omitempty"`
 	InteractionGroup string           `json:"interactionGroup,omitempty"`

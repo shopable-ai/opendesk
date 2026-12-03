@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>摄像头</title>
+<style>
+:root{color-scheme:dark;background:#292b30;color:#f4f4f5;font:14px -apple-system,system-ui,sans-serif;--line:#41444c}
+*{box-sizing:border-box}body{margin:0}[hidden]{display:none!important}
+main{height:100vh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;padding:16px;gap:10px}
+header,footer,.field,.actions{display:flex;align-items:center;gap:8px}header,.field{justify-content:space-between}
+header{padding-bottom:8px;border-bottom:1px solid var(--line)}h1{margin:0;font-size:17px}
+footer{justify-content:flex-end;border-top:1px solid var(--line);padding-top:10px}
+.scroll{overflow:auto;padding:2px}.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.field{min-height:40px;border-bottom:1px solid var(--line);padding:4px 0}.field span{min-width:0}
+button,select,input{font:inherit;color:inherit}button,select{min-height:34px;padding:5px 10px;background:#383a40;border:1px solid #585b65;border-radius:7px}select{min-width:0;max-width:62%;text-overflow:ellipsis}
+input{accent-color:#9ce4cf}input[type=range]{width:46%;min-width:0}output{white-space:nowrap;font-variant-numeric:tabular-nums}
+:focus-visible{outline:2px solid #9ce4cf;outline-offset:2px}:disabled{opacity:.55}#apply{background:#ad2e3d;color:#fff}
+.preview{position:relative;aspect-ratio:16/9;overflow:hidden;border-radius:7px;border:1px solid #4c5969;background:#202c3b}
+#pip{position:absolute;aspect-ratio:4/3;display:grid;place-items:center;background:#294943;color:#a8eed8;border:1px solid currentColor}svg{width:20px;max-width:60%;fill:none;stroke:currentColor;stroke-width:1.6}
+figcaption,p{font-size:12px;color:#c1c5ca;line-height:1.5;margin:8px 0}#notice{color:#ffd2d9}figure{margin:0}.actions{flex-wrap:wrap}
+@media(max-width:610px){.layout{grid-template-columns:minmax(0,1fr);gap:12px}.preview{width:min(100%,320px)}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>摄像头</h1><button type="button" id="dismiss" aria-label="关闭">×</button></header>
+<div class="scroll">
+<label class="field"><span>启用摄像头</span><input id="enabled" type="checkbox" disabled></label>
+<div class="layout"><section aria-label="画中画设置">
+<label class="field"><span>摄像头设备</span><select id="device" disabled></select></label>
+<label class="field"><span>画中画位置</span><select id="position" disabled><option value="top-left">左上</option><option value="top-right">右上</option><option value="bottom-left">左下</option><option value="bottom-right">右下</option></select></label>
+<label class="field"><span>画面宽度</span><input type="range" id="width" min="15" max="45" value="28" disabled><output for="width" id="percent" aria-hidden="true">28%</output></label>
+</section><figure aria-label="画中画布局预览"><div class="preview"><div id="pip" aria-hidden="true" hidden><svg viewBox="0 0 24 24"><path d="M3 6h11v12H3zM14 10l7-4v12l-7-4"/></svg></div></div><figcaption>布局预览 · 录制开始时才打开摄像头</figcaption></figure></div>
+<p id="notice" role="status" aria-live="polite"></p>
+<div class="actions"><button type="button" id="request" hidden>授权摄像头</button><button type="button" id="refresh" disabled>重新检测</button></div>
+</div>
+<footer><button type="button" id="cancel">取消</button><button type="button" id="apply" disabled>应用</button></footer>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const bridge = window.OpenDeskApp;
+const send = (action, value) => bridge.postMessage({action, value: value ?? null});
+const enabled = $('enabled'), device = $('device'), position = $('position'), width = $('width');
+let state = null;
+let busy = true;
+let missingDevice = '';
+function render() {
+  const ready = enabled.checked && device.value !== '' && state?.authorization === 'authorized' && !state?.unsupported;
+  const canChoose = !state?.unsupported && state?.devices.length > 0;
+  enabled.disabled = busy || (!enabled.checked && !canChoose);
+  device.disabled = busy || !enabled.checked || !canChoose;
+  position.disabled = width.disabled = busy || !ready;
+  $('apply').disabled = busy || (enabled.checked && !ready);
+  $('request').hidden = !enabled.checked || state?.authorization !== 'not-determined' || !canChoose;
+  $('request').disabled = busy;
+  $('refresh').disabled = busy || state?.unsupported === true;
+  $('percent').textContent = width.value + '%';
+  width.setAttribute('aria-valuetext', width.value + '%');
+  $('pip').hidden = !ready;
+  $('pip').style.width = width.value + '%';
+  $('pip').style.inset = 'auto';
+  $('pip').style[position.value.startsWith('top') ? 'top' : 'bottom'] = '3%';
+  $('pip').style[position.value.endsWith('left') ? 'left' : 'right'] = '1.6875%';
+  $('notice').textContent = state?.reason || (enabled.checked && !device.value ? '请选择仍可用的摄像头。' : '');
+}
+function selectDevices(devices, selected) {
+  device.replaceChildren(new Option(devices.length ? '选择摄像头' : '无可用摄像头', ''),
+    ...devices.map(item => new Option(item.label, item.id)));
+  if (devices.some(item => item.id === selected)) { device.value = selected; missingDevice = ''; }
+  else if (selected) { missingDevice = selected; }
+  else if (devices.length === 1) { device.value = devices[0].id; }
+}
+bridge.onMessage(message => {
+  if (message.type !== 'state') return;
+  const selected = message.settings?.deviceId || device.value || missingDevice;
+  if (message.settings) {
+    enabled.checked = message.settings.enabled;
+    position.value = message.settings.position;
+    width.value = String(message.settings.widthPercent);
+  }
+  state = message;
+  busy = message.busy === true;
+  selectDevices(state.devices, selected);
+  render();
+  if (!busy && enabled.checked && !device.value && !device.disabled) device.focus();
+});
+function action(name, value) {
+  if (busy) return;
+  busy = true;
+  render();
+  send(name, value);
+}
+for (const control of [enabled, device, position, width]) control.addEventListener('input', render);
+$('refresh').onclick = () => action('refresh');
+$('request').onclick = () => action('request');
+$('apply').onclick = () => action('apply', {enabled: enabled.checked, deviceId: device.value || missingDevice,
+  position: position.value, widthPercent: Number(width.value)});
+$('cancel').onclick = $('dismiss').onclick = () => send('close');
+document.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); send('close'); } });
+</script>
+</body>
+</html>

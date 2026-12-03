@@ -48,6 +48,9 @@ var allowedInputTypes = map[string]bool{
 // Normalize validates a public declaration, loads local HTML/CSS files, and
 // produces the stable control order consumed by every platform driver.
 func Normalize(spec WindowSpec, baseDir string) (WindowSpec, error) {
+	if spec.ResizableWidth && (spec.Trusted == nil || spec.Kind != "floating" || strings.TrimSpace(spec.Chrome) != "none") {
+		return WindowSpec{}, invalidSpec("resizableWidth requires a trusted floating window with chrome none")
+	}
 	if spec.Trusted != nil {
 		fixed := spec.Trusted
 		if spec.Content.File != "" || spec.Content.HTML != "" || spec.Content.CSS != "" || spec.Content.CSSFile != "" || spec.Content.BasePath != "" || spec.Content.Assets != nil || spec.Controls != nil || spec.Toolbar != nil || spec.Notification != nil || spec.Measurement != nil || spec.ReferenceSelection != nil {
@@ -56,7 +59,9 @@ func Normalize(spec WindowSpec, baseDir string) (WindowSpec, error) {
 		if len(fixed.HTML) > MaxTrustedHTMLBytes || !utf8.ValidString(fixed.HTML) {
 			return WindowSpec{}, invalidSpec("invalid trusted HTML")
 		}
+		resizableWidth := spec.ResizableWidth
 		spec.Trusted = nil
+		spec.ResizableWidth = false
 		spec.Content = ContentSpec{HTML: "<div></div>"}
 		normalized, err := Normalize(spec, baseDir)
 		if err != nil {
@@ -65,6 +70,7 @@ func Normalize(spec WindowSpec, baseDir string) (WindowSpec, error) {
 		normalized.Content = ContentSpec{}
 		normalized.Controls = nil
 		normalized.Trusted = fixed
+		normalized.ResizableWidth = resizableWidth
 		return normalized, nil
 	}
 

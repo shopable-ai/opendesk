@@ -1,11 +1,13 @@
 'use strict';
 
-function createService(core, randomUUID, buffer, insertTextAtFocus) {
+function createService(core, randomUUID, buffer, insertBoundText) {
   const segments = '/v1/voice-input/segments';
   const unconfirmedPath = '/v1/voice-input/unconfirmed/';
   const bufferable = new Set(['TARGET_NOT_FOUND', 'STALE_TARGET', 'ELEMENT_DISABLED', 'ACTION_NOT_SUPPORTED',
-    'NOT_SUPPORTED', 'CAPABILITY_DISABLED', 'PERMISSION_DENIED', 'STATE_UNKNOWN']);
+    'NOT_SUPPORTED', 'CAPABILITY_DISABLED', 'PERMISSION_DENIED', 'STATE_UNKNOWN', 'BINDING_REQUIRED',
+    'TARGET_BINDING_CHANGED', 'RESOURCE_LIMIT', 'DRAFT_FULL']);
   let peer = null;
+  let bindingId = null;
   let paused = false;
   let activeDelivery = null;
   let lastSequence = 0;
@@ -22,7 +24,11 @@ function createService(core, randomUUID, buffer, insertTextAtFocus) {
   }
 
   function configuration() {
-    return {peer, nextSequence: lastSequence + 1};
+    return {peer, bindingId, nextSequence: lastSequence + 1};
+  }
+
+  function setBound(bound) {
+    bindingId = bound ? randomUUID() : null;
   }
 
   function togglePause() {
@@ -41,7 +47,7 @@ function createService(core, randomUUID, buffer, insertTextAtFocus) {
   }
 
   function state() {
-    return {enabled: !!peer, paused, applyReady: !!peer && !paused, buffer: buffer.summary(),
+    return {enabled: !!peer, paused, applyReady: !!peer && !paused && !!bindingId, buffer: buffer.summary(),
       latestUnconfirmed};
   }
 
@@ -57,9 +63,9 @@ function createService(core, randomUUID, buffer, insertTextAtFocus) {
         core.fail(400, 'INVALID_REQUEST');
       }
       if (query.method === 'GET' && query.path === '/v1/health') {
-        const ready = state().applyReady;
         return response(200, {version: 1, ...session, deviceId: session.targetDeviceId,
-          receiveReady: ready, applyReady: ready, capabilities: ['bound-textedit', 'controlled-draft']});
+          receiveReady: !paused, applyReady: state().applyReady, bindingId,
+          capabilities: ['bound-textedit', 'controlled-draft', 'targetBindingV1']});
       }
       if (query.method === 'GET' && query.path.startsWith(segments + '/')) {
         const previous = results.get(query.path.slice(segments.length + 1));
@@ -100,14 +106,16 @@ function createService(core, randomUUID, buffer, insertTextAtFocus) {
         let outcome;
         if (controller.signal.aborted) {
           outcome = {actionState: 'not_started', code: 'CANCELED'};
+        } else if (!delivery.bindingId || delivery.bindingId !== bindingId) {
+          outcome = {actionState: 'not_started', code: delivery.bindingId ? 'TARGET_BINDING_CHANGED' : 'BINDING_REQUIRED'};
         } else {
           try {
-            outcome = await insertTextAtFocus(delivery.payload, controller.signal);
+            outcome = await insertBoundText(delivery.payload, controller.signal);
           } catch (error) {
             outcome = error;
           }
         }
-        if (outcome && outcome.actionState === 'acknowledged') {
+        if (outcome?.actionState === 'acknowledged' && outcome.verified === true) {
           receipt = core.changed(receipt, 'APPLIED', 'PROVED');
         } else if (outcome && outcome.actionState === 'not_started') {
           if (controller.signal.aborted || outcome.code === 'CANCELED') {
@@ -116,6 +124,8 @@ function createService(core, randomUUID, buffer, insertTextAtFocus) {
             rejection = failure(409, 'EDITOR_NOT_READY');
           } else if (!buffer.append(delivery.deliveryId, delivery.payload, bytes, session.pairingEpoch)) {
             rejection = failure(507, 'BUFFER_FULL');
+          } else {
+            receipt.cacheReason = outcome.code;
           }
           if (rejection) receipt = core.changed(receipt, 'CANCELLED', 'CANCELLED');
         } else {
@@ -139,7 +149,7 @@ function createService(core, randomUUID, buffer, insertTextAtFocus) {
     }
   }
 
-  return {configuration, enable, revoke, route, state, togglePause};
+  return {configuration, enable, revoke, route, setBound, state, togglePause};
 }
 
 if (typeof module === 'object' && module.exports) module.exports = createService;

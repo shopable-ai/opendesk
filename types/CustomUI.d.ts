@@ -84,14 +84,39 @@ declare global {
   }
 
   type ClawdeskUITrustedJSON = null | boolean | number | string | ClawdeskUITrustedJSON[] | { [key: string]: ClawdeskUITrustedJSON };
+  interface OpenDeskTrustedMenuItem {
+    id: string;
+    title: string;
+    enabled?: boolean;
+    checked?: boolean;
+  }
+  interface OpenDeskTrustedPageBridge {
+    postMessage(value: ClawdeskUITrustedJSON): void;
+    onMessage(handler: (value: ClawdeskUITrustedJSON) => void): () => void;
+    showMenu(items: readonly (OpenDeskTrustedMenuItem | null)[]): Promise<string | null>;
+    linkFocusOwner(ownerId: string): Promise<boolean>;
+  }
+  interface Window {
+    /** Injected only in trusted Custom UI HTML pages. */
+    readonly OpenDeskApp?: OpenDeskTrustedPageBridge;
+  }
+
   interface ClawdeskUITrustedWindowSpec {
     id: string;
     kind?: "normal" | "floating";
     title?: string;
+    /** Defaults to system. None requires kind floating. */
+    chrome?: "system" | "none";
+    /** Enables data-opendesk-drag regions. Requires chrome none when true. */
+    draggable?: boolean;
+    /** Enables native width-only resizing for floating windows with chrome none. Defaults to false. */
+    resizableWidth?: boolean;
     position: ClawdeskUIInitialPosition;
     content: { file: string; basePath?: string; sha256: string };
   }
   interface ClawdeskUITrustedWindowHandle extends ClawdeskUIWindowHandle {
+    /** Focus is opt-in and requires a macOS trusted floating window with chrome none. */
+    show(options?: { focus?: boolean }): Promise<ClawdeskUIWindowState>;
     /** Data only: UTF-8 JSON <=64 KiB, depth <=32, <=4096 values. */
     postMessage(value: ClawdeskUITrustedJSON): Promise<void>;
   }

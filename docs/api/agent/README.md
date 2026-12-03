@@ -15,7 +15,7 @@ OpenDesk 可观察和操作桌面、处理本地数据、调用网络/模型、�
 | 应用身份、窗口、就绪与坐标 | [应用、窗口与几何](targets.md) |
 | 定位目标、读取值、等待或操作外部 UI | [桌面目标与取值](elements.md) |
 | 图片、OCR、颜色、显示器与录屏 | [图像与显示器](vision.md) |
-| 键鼠、剪贴板、快捷键、事件 | [输入与事件](input-events.md) |
+| 键鼠、外接实体键盘（HardwareKeyboard）、剪贴板、快捷键、事件 | [输入与事件](input-events.md) |
 | 文件、JSON、路径、键值、SQL、数据处理库 | [文件与数据](data.md) |
 | 执行上下文、计时/取消、系统/进程、音频 | [执行与系统](runtime.md) |
 | OpenDesk 提示、Dialog、自定义窗口、App Mode | [界面与交互](presentation.md) |

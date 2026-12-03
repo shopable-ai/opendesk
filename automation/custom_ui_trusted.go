@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"opendesk/pkg/customui"
@@ -14,11 +15,14 @@ import (
 const trustedWindowAcknowledgmentTimeout = 1500 * time.Millisecond
 
 type customUITrustedDeclaration struct {
-	Kind     string                  `json:"kind,omitempty"`
-	ID       string                  `json:"id"`
-	Title    string                  `json:"title,omitempty"`
-	Position *customUIWindowPosition `json:"position"`
-	Content  customui.TrustedFile    `json:"content"`
+	Kind           string                  `json:"kind,omitempty"`
+	ID             string                  `json:"id"`
+	Title          string                  `json:"title,omitempty"`
+	Chrome         string                  `json:"chrome,omitempty"`
+	Draggable      bool                    `json:"draggable,omitempty"`
+	ResizableWidth bool                    `json:"resizableWidth,omitempty"`
+	Position       *customUIWindowPosition `json:"position"`
+	Content        customui.TrustedFile    `json:"content"`
 }
 
 func (u *CustomUIRuntime) jsCreateTrustedWindow(call goja.FunctionCall) goja.Value {
@@ -29,11 +33,19 @@ func (u *CustomUIRuntime) jsCreateTrustedWindow(call goja.FunctionCall) goja.Val
 	if err := exportCustomUIValue(call.Argument(0), &declaration); err != nil {
 		fail(&customui.Error{Code: customui.CodeInvalidSpec, Message: "invalid trusted window declaration", Cause: err})
 	}
-	spec, err := (customUIWindowDeclaration{ID: declaration.ID, Kind: declaration.Kind, Title: declaration.Title, Position: declaration.Position}).windowSpec()
+	chrome := strings.TrimSpace(declaration.Chrome)
+	if declaration.Draggable && chrome != "none" {
+		fail(&customui.Error{Code: customui.CodeInvalidSpec, Message: "initial draggable requires chrome none on trusted windows"})
+	}
+	spec, err := (customUIWindowDeclaration{
+		ID: declaration.ID, Kind: declaration.Kind, Title: declaration.Title, Position: declaration.Position,
+		Chrome: chrome, Draggable: declaration.Draggable,
+	}).windowSpec()
 	if err != nil {
 		fail(err)
 	}
 	spec = u.appWindowSpec(spec)
+	spec.ResizableWidth = declaration.ResizableWidth
 	return u.startAsync("createTrustedWindow", func(ctx context.Context) (any, error) {
 		caps := u.driver.Capabilities(ctx)
 		if caps.Platform != "darwin" || !caps.Window["trustedWindow"] {
@@ -53,6 +65,22 @@ func (u *CustomUIRuntime) jsCreateTrustedWindow(call goja.FunctionCall) goja.Val
 		}
 		object := u.jsWindowObject(window)
 		object["controls"] = func() any { return []customui.Control{} }
+		object["show"] = func(call goja.FunctionCall) goja.Value {
+			var options struct {
+				Focus bool `json:"focus"`
+			}
+			if value := call.Argument(0); !goja.IsUndefined(value) {
+				if err := exportCustomUIValue(value, &options); err != nil {
+					panic(customUIJSError(u.runtime, &customui.Error{Code: customui.CodeInvalidSpec, Operation: "show", WindowID: window.ID(), Message: "invalid trusted window show options", Cause: err}))
+				}
+			}
+			return u.startAsync("show", func(ctx context.Context) (any, error) {
+				if options.Focus {
+					return window.ShowFocused(ctx)
+				}
+				return window.Show(ctx)
+			}, nil)
+		}
 		object["getState"] = func(goja.FunctionCall) goja.Value {
 			return u.startAcknowledged("getState", trustedWindowAcknowledgmentTimeout, func(ctx context.Context) (any, error) {
 				return window.State(ctx)

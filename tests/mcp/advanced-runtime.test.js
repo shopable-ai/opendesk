@@ -257,6 +257,19 @@ test('advanced MCP real binary and formal Runtime contracts', {
       assert.deepEqual(reports(value), [{ test: 'mcp-advanced', scenario: 'sqlite-disabled', sqliteEnabled: false }]);
     }));
 
+  for (const enabled of [false, true]) {
+    const name = enabled ? 'esp32-hid-authorized' : 'esp32-hid-disabled';
+    const args = ['--allow-script-execution', ...(enabled ? ['--script-capabilities=native-extensions'] : [])];
+    await t.test(name, () => session(name, args, async client => {
+      const caps = await call(client, 'tm_runtime_capabilities');
+      assert.equal(caps.scripts.capabilities['native-extensions'], enabled);
+      const value = await waitStatus(client, await start(client, { scenario: 'esp32-hid-authority', enabled }));
+      assert.equal(value.status, 'succeeded', JSON.stringify(value));
+      assert.deepEqual(reports(value), [{ test: 'mcp-advanced', scenario: 'esp32-hid-authority', enabled }]);
+      recorder.writeJSON(name + '-result.json', value);
+    }));
+  }
+
   await t.test('summary persistence failure retains its ID, terminates and releases the active slot', () =>
     session('finalize-error', authorized, async (client, cwd) => {
       const id = await start(client, { scenario: 'finalize-error' });

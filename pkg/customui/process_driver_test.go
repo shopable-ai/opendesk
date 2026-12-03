@@ -473,6 +473,39 @@ func TestProcessDriverClosesDeliveredCreateWithMissingResponse(t *testing.T) {
 	}
 }
 
+func TestProcessDriverTrustedShowFocusConfirmation(t *testing.T) {
+	for _, mode := range []string{"confirm-show-focus", "legacy-show-focus"} {
+		t.Run(mode, func(t *testing.T) {
+			driver := newFailureProcessDriver(mode)
+			driver.opts.Platform = "darwin"
+			t.Cleanup(func() { _ = driver.Close() })
+			ctx := context.Background()
+			session, err := NewSession("show-focus", t.TempDir(), driver, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec := WindowSpec{ID: "panel", Kind: "floating", Chrome: "none", Bounds: Bounds{Width: 580, Height: 244},
+				Trusted: &TrustedContent{HTML: "<div></div>"}}
+			window, err := session.Create(ctx, spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state, err := window.Show(ctx); err != nil || !state.Visible {
+				t.Fatalf("plain show: %+v, %v", state, err)
+			}
+			state, err := window.ShowFocused(ctx)
+			if mode == "legacy-show-focus" {
+				var uiErr *Error
+				if !errors.As(err, &uiErr) || uiErr.Code != CodeDriverFailure || uiErr.Capability != "focus" {
+					t.Fatalf("unconfirmed focus: %v", err)
+				}
+			} else if err != nil || !state.Visible {
+				t.Fatalf("confirmed focus: %+v, %v", state, err)
+			}
+		})
+	}
+}
+
 func TestProcessDriverTrustedSendTimeoutReleasesWindow(t *testing.T) {
 	driver := NewProcessDriver(ProcessDriverOptions{
 		Platform: "darwin", StartupTimeout: 2 * time.Second,
@@ -913,6 +946,15 @@ func helperUIHost() {
 			states[key] = state
 			if mode == "drop-show-response" {
 				continue
+			}
+			if mode == "confirm-show-focus" || mode == "legacy-show-focus" {
+				var payload map[string]bool
+				_ = json.Unmarshal(request.Payload, &payload)
+				response.Result, _ = json.Marshal(struct {
+					WindowState
+					FocusConfirmed bool `json:"focusConfirmed,omitempty"`
+				}{state, mode == "confirm-show-focus" && payload["focus"]})
+				break
 			}
 			response.Result, _ = json.Marshal(state)
 			_ = encoder.Encode(response)

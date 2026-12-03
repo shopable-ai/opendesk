@@ -298,6 +298,23 @@ func (w *Window) Show(ctx context.Context) (WindowState, error) {
 }
 
 func (w *Window) show(ctx context.Context) (WindowState, error) {
+	return w.showWith(ctx, func(ctx context.Context) (WindowState, error) { return w.driver.Show(ctx) })
+}
+
+func (w *Window) ShowFocused(ctx context.Context) (WindowState, error) {
+	return w.showWith(ctx, func(ctx context.Context) (WindowState, error) {
+		driver, ok := w.driver.(interface {
+			ShowFocused(context.Context) (WindowState, error)
+		})
+		if !ok || w.spec.Trusted == nil || w.spec.Kind != "floating" || w.spec.Chrome != "none" {
+			return WindowState{}, &Error{Code: CodeUnsupportedCapability, Operation: "show", WindowID: w.ID(), Capability: "focus",
+				Message: "focused show requires a trusted frameless floating window on macOS"}
+		}
+		return driver.ShowFocused(ctx)
+	})
+}
+
+func (w *Window) showWith(ctx context.Context, show func(context.Context) (WindowState, error)) (WindowState, error) {
 	if err := w.operation.lock(ctx, "show", w.ID()); err != nil {
 		return WindowState{}, err
 	}
@@ -305,7 +322,7 @@ func (w *Window) show(ctx context.Context) (WindowState, error) {
 	if err := w.requireOpen("show"); err != nil {
 		return WindowState{}, err
 	}
-	state, err := w.driver.Show(ctx)
+	state, err := show(ctx)
 	if err != nil {
 		return WindowState{}, wrapDriver("show", w.ID(), err)
 	}

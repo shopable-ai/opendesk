@@ -7,6 +7,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
 $root = Split-Path -Parent $PSScriptRoot
 $versionFile = Join-Path $root 'VERSION'
 if ([string]::IsNullOrWhiteSpace($Version)) {
@@ -54,6 +55,14 @@ if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne [Runtime.In
     throw 'The verified win-x64 application build currently requires an x64 Windows builder so Go/CGO/native dependencies cannot be mixed across architectures.'
 }
 
+$go = Get-Command go -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if (!$go) { throw 'Go is required. Install the version specified in go.mod and add go.exe to PATH.' }
+$dotnet = Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if (!$dotnet) { throw 'The .NET 8 SDK is required to build the Windows UI host. Install the SDK and add dotnet.exe to PATH.' }
+if (!(Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) {
+    throw 'Git is required for Windows UI host build provenance. Add git.exe to PATH.'
+}
+
 if (!$OutputDirectory) {
     $OutputDirectory = Join-Path $root 'dist'
 } elseif (![IO.Path]::IsPathRooted($OutputDirectory)) {
@@ -69,7 +78,6 @@ if ($OutputDirectory.TrimEnd('\') -eq [IO.Path]::GetFullPath($root).TrimEnd('\')
 $runtimePath = Join-Path $OutputDirectory 'opendesk.exe'
 $desktopRuntimePath = Join-Path $OutputDirectory 'opendesk-desktop.exe'
 $uiOutputDirectory = Join-Path $OutputDirectory 'ui-host'
-New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
 
 $desktopLdflags = "$runtimeVersionLdflags -H=windowsgui"
 if ($AppModePackage) {
@@ -85,13 +93,29 @@ if ($AppModePackage) {
 
 $previousGOOS = $env:GOOS
 $previousGOARCH = $env:GOARCH
+$previousCGOEnabled = $env:CGO_ENABLED
 
 Push-Location $root
 try {
     $env:GOOS = 'windows'
     $env:GOARCH = 'amd64'
+    $env:CGO_ENABLED = '1'
 
-    & go build -trimpath -ldflags $runtimeVersionLdflags -o $runtimePath ./cmd/opendesk
+    $dotnetVersion = & $dotnet.Source --version
+    if ($LASTEXITCODE -ne 0 -or $dotnetVersion -notmatch '^(?:[89]|[1-9][0-9]+)\.') {
+        throw 'The Windows UI host requires .NET SDK 8 or newer. Install the SDK and verify dotnet --version from the repository root.'
+    }
+    $compiler = & $go.Source env CC
+    if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the Go C compiler. Run go env CC from the repository root.' }
+    # Let Go interpret CC, including quoted executable paths and target arguments.
+    & $go.Source build -trimpath ./internal/esp32usbhid
+    if ($LASTEXITCODE -ne 0) {
+        throw "Windows CGO preflight failed with CC='$compiler' (exit $LASTEXITCODE). Install an x64 Windows GCC-compatible toolchain with WinUSB and SetupAPI headers and libraries, then put it on PATH or set CC."
+    }
+
+    New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
+
+    & $go.Source build -trimpath -ldflags $runtimeVersionLdflags -o $runtimePath ./cmd/opendesk
     if ($LASTEXITCODE -ne 0) {
         throw "OpenDesk main Windows build failed ($LASTEXITCODE)."
     }
@@ -99,7 +123,7 @@ try {
         throw "OpenDesk runtime was not produced at $runtimePath"
     }
 
-    & go build -trimpath -ldflags $desktopLdflags -o $desktopRuntimePath ./cmd/opendesk
+    & $go.Source build -trimpath -ldflags $desktopLdflags -o $desktopRuntimePath ./cmd/opendesk
     if ($LASTEXITCODE -ne 0) {
         throw "OpenDesk desktop Windows build failed ($LASTEXITCODE)."
     }
@@ -110,6 +134,17 @@ try {
     $desktopSubsystem = Get-PESubsystem -Path $desktopRuntimePath
     if ($cliSubsystem -ne 3 -or $desktopSubsystem -ne 2) {
         throw "Windows entry subsystem mismatch: opendesk.exe=$cliSubsystem (want 3), opendesk-desktop.exe=$desktopSubsystem (want 2)."
+    }
+    $capabilityProbe = @'
+const capability = ESP32HID.getCapabilities();
+if (capability.platform !== 'windows' || capability.enabled !== true || capability.supported !== true) {
+    throw new Error('Expected the Windows ESP32 HID backend: ' + JSON.stringify(capability));
+}
+console.log('Windows ESP32 HID capabilities: ' + JSON.stringify(capability));
+'@
+    & $runtimePath -no-ui -timeout 1 -console-mode script -script-text $capabilityProbe
+    if ($LASTEXITCODE -ne 0) {
+        throw "Built Windows CLI failed the ESP32HID.getCapabilities() check ($LASTEXITCODE)."
     }
 
     & ./scripts/build_windows_ui.ps1 -Runtime 'win-x64' -OutputDirectory $uiOutputDirectory
@@ -131,7 +166,7 @@ try {
             throw "App Mode package must contain opendesk.app.json: $AppModePackage"
         }
         $appModeOutput = Join-Path $OutputDirectory 'app-mode'
-        & go run ./scripts/tools/app-mode-payload -source $AppModePackage -destination $appModeOutput
+        & $go.Source run ./scripts/tools/app-mode-payload -source $AppModePackage -destination $appModeOutput
         if ($LASTEXITCODE -ne 0) {
             throw "App Mode release payload staging failed ($LASTEXITCODE)."
         }
@@ -140,7 +175,7 @@ try {
 
     $inspectorWebSource = Join-Path $root 'apps/inspector_web'
     $inspectorWebOutput = Join-Path $OutputDirectory 'inspector_web'
-    & go run ./scripts/tools/inspector-web-payload -source $inspectorWebSource -destination $inspectorWebOutput
+    & $go.Source run ./scripts/tools/inspector-web-payload -source $inspectorWebSource -destination $inspectorWebOutput
     if ($LASTEXITCODE -ne 0) {
         throw "Inspector frontend staging failed ($LASTEXITCODE)."
     }
@@ -160,6 +195,11 @@ try {
         Remove-Item Env:GOARCH -ErrorAction SilentlyContinue
     } else {
         $env:GOARCH = $previousGOARCH
+    }
+    if ($null -eq $previousCGOEnabled) {
+        Remove-Item Env:CGO_ENABLED -ErrorAction SilentlyContinue
+    } else {
+        $env:CGO_ENABLED = $previousCGOEnabled
     }
     Pop-Location
 }

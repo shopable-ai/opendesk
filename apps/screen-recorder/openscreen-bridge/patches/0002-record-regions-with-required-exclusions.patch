@@ -1,0 +1,405 @@
+diff --git a/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/ScreenCaptureRecorder.swift b/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/ScreenCaptureRecorder.swift
+--- a/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/ScreenCaptureRecorder.swift
++++ b/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/ScreenCaptureRecorder.swift
+@@ -14,11 +14,22 @@
+ 
+ struct RecordingRequest: Decodable {
+ 	struct Source: Decodable {
++		struct DisplayGeometry: Decodable {
++			let x: Double
++			let y: Double
++			let width: Double
++			let height: Double
++			let pixelWidth: Int
++			let pixelHeight: Int
++			let scale: Double
++		}
++
+ 		let type: String
+ 		let sourceId: String
+ 		let displayId: UInt32?
+ 		let windowId: UInt32?
+ 		let bounds: Rectangle?
++		let displayGeometry: DisplayGeometry?
+ 	}
+ 
+ 	struct Video: Decodable {
+@@ -121,6 +132,8 @@
+ 		let height: Int
+ 		// Global frame (points, top-left origin) the cursor is normalised against.
+ 		let captureFrame: CGRect
++		var sourceRect: CGRect? = nil
++		var excludedWindowIDs: Set<UInt32> = []
+ 	}
+ 
+ 	private let request: RecordingRequest
+@@ -146,11 +159,14 @@
+ 	/// the command loop exits the process as soon as `stop()` returns, which would cut
+ 	/// `finishWriter()` off before its terminal event.
+ 	private var shutdownTask: Task<Void, Never>?
+-	/// Direct display captures only. See `startExclusionRefresh`.
++	/// Display and region captures. See `startExclusionRefresh`.
+ 	private var exclusionRefreshTask: Task<Void, Never>?
+ 	private var isPaused = false
+ 	private var pauseStartedAt: CMTime?
+ 	private var totalPausedDuration = CMTime.zero
++	private var latestResumeTime: CMTime?
++	private var regionStopping = false
++	private var regionFailureReported = false
+ 	/// Sample queue only. See `VideoTimestampGate` for the failure it exists to prevent.
+ 	private var videoTimestampGate = VideoTimestampGate()
+ 	/// Sample queue only. Frames the writer input was not ready for, or refused, reported in
+@@ -238,7 +254,7 @@
+ 		outputWidth = target.width
+ 		outputHeight = target.height
+ 		captureFrame = target.captureFrame
+-		let configuration = makeStreamConfiguration()
++		let configuration = makeStreamConfiguration(sourceRect: target.sourceRect)
+ 		let stream = SCStream(filter: target.filter, configuration: configuration, delegate: self)
+ 
+ 		try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: sampleQueue)
+@@ -261,6 +277,9 @@
+ 			"event": "ready",
+ 			"schemaVersion": 1,
+ 		])
++		if request.source.type == "region", !regionDisplayMatches() {
++			throw HelperError.sourceNotFound("REGION_DISPLAY_CHANGED")
++		}
+ 		try await stream.startCapture()
+ 		// On an idle Mac the tap's device does not run until something plays, and a tap
+ 		// started before the stream's microphone held the microphone back with it until then
+@@ -287,8 +306,8 @@
+ 				])
+ 			}
+ 		}
+-		if picked == nil, request.source.type == "display", let displayID = request.source.displayId {
+-			startExclusionRefresh(displayID: displayID)
++		if picked == nil, ["display", "region"].contains(request.source.type), let displayID = request.source.displayId {
++			startExclusionRefresh(displayID: displayID, initialWindowIDs: target.excludedWindowIDs)
+ 		}
+ 	}
+ 
+@@ -297,6 +316,7 @@
+ 			if let shutdownTask {
+ 				return shutdownTask
+ 			}
++			if request.source.type == "region" { regionStopping = true }
+ 			let task = Task {
+ 				await self.performStop()
+ 			}
+@@ -307,10 +327,17 @@
+ 	}
+ 
+ 	private func performStop() async {
+-		exclusionRefreshTask?.cancel()
++		let isRegion = request.source.type == "region"
++		if isRegion {
++			// Let an already issued exclusion check report its result before committing.
++			await exclusionRefreshTask?.value
++		} else {
++			exclusionRefreshTask?.cancel()
++		}
+ 		do {
+ 			try await stream?.stopCapture()
+ 		} catch {
++			if isRegion { failRegionCapture(code: "REGION_CAPTURE_STOP_FAILED") }
+ 			emit([
+ 				"event": "warning",
+ 				"code": "stop-capture-failed",
+@@ -322,6 +349,12 @@
+ 		systemAudioStream = nil
+ 		stopSystemAudioTap()
+ 
++		if isRegion {
++			let content = try? await shareableContent()
++			if let issue = regionIntegrityIssue(in: content) {
++				failRegionCapture(code: issue)
++			}
++		}
+ 		await finishWriter()
+ 	}
+ 
+@@ -392,7 +425,7 @@
+ 			return
+ 		}
+ 		let pauseState = currentPauseState()
+-		if pauseState.paused {
++		if !canAdmit(sampleBuffer, pauseState: pauseState) {
+ 			return
+ 		}
+ 		guard let sampleBuffer = retimedSampleBuffer(sampleBuffer, subtracting: pauseState.offset) else {
+@@ -426,13 +459,14 @@
+ 				return false
+ 			}
+ 
++			let now = CMClockGetTime(hostClock)
+ 			if let pauseStartedAt {
+-				let now = CMClockGetTime(hostClock)
+ 				totalPausedDuration = CMTimeAdd(
+ 					totalPausedDuration,
+ 					CMTimeSubtract(now, pauseStartedAt)
+ 				)
+ 			}
++			latestResumeTime = now
+ 			isPaused = false
+ 			pauseStartedAt = nil
+ 			return true
+@@ -486,8 +520,12 @@
+ 		guard CMSampleBufferDataIsReady(sampleBuffer) else {
+ 			return
+ 		}
++		if type == .screen, request.source.type == "region", !regionDisplayMatches() {
++			failRegionCapture(code: "REGION_DISPLAY_CHANGED")
++			return
++		}
+ 		let pauseState = currentPauseState()
+-		if pauseState.paused {
++		if !canAdmit(sampleBuffer, pauseState: pauseState) {
+ 			return
+ 		}
+ 		guard let sampleBuffer = retimedSampleBuffer(sampleBuffer, subtracting: pauseState.offset) else {
+@@ -718,37 +756,101 @@
+ 		)
+ 	}
+ 
++	private func regionDisplayMatches(filter: SCContentFilter? = nil) -> Bool {
++		guard let id = request.source.displayId, let expected = request.source.displayGeometry,
++			CGDisplayIsActive(id) != 0, let mode = CGDisplayCopyDisplayMode(id),
++			mode.width > 0, mode.height > 0, expected.scale.isFinite, expected.scale > 0
++		else { return false }
++		let bounds = CGDisplayBounds(id)
++		let xScale = Double(mode.pixelWidth) / Double(mode.width)
++		let yScale = Double(mode.pixelHeight) / Double(mode.height)
++		guard bounds == CGRect(x: expected.x, y: expected.y, width: expected.width, height: expected.height),
++			abs(xScale - expected.scale) < 0.000001, abs(yScale - expected.scale) < 0.000001,
++			(bounds.width * xScale).rounded() == Double(expected.pixelWidth),
++			(bounds.height * yScale).rounded() == Double(expected.pixelHeight)
++		else { return false }
++		if #available(macOS 14.0, *), let filter {
++			return abs(Double(filter.pointPixelScale) - expected.scale) < 0.000001
++		}
++		return true
++	}
++
++	private func failRegionCapture(code: String) {
++		let didReport = stateQueue.sync {
++			guard !regionFailureReported else { return false }
++			regionFailureReported = true
++			emitError(code: code, message: code)
++			return true
++		}
++		if didReport {
++			Task { await stop() }
++		}
++	}
++
++	private func regionIntegrityIssue(in content: SCShareableContent?) -> String? {
++		guard let content, let id = request.source.displayId,
++			content.displays.contains(where: { $0.displayID == id }) else { return "REGION_CAPTURE_LOOKUP_FAILED" }
++		guard regionDisplayMatches() else { return "REGION_DISPLAY_CHANGED" }
++		let current = Set(content.windows.map(\.windowID))
++		guard (request.excludedWindowIds ?? []).allSatisfy(current.contains) else {
++			return "OPENSCREEN_WINDOW_EXCLUSION_NOT_CONFIRMED"
++		}
++		return nil
++	}
++
+ 	/// A filter excludes windows, not apps, and a notification banner is a window that did
+ 	/// not exist when the take started. So the exclusion is re-read while recording and the
+ 	/// filter swapped whenever it changes. ponytail: a 250 ms poll, so a banner can show for
+ 	/// up to a quarter second as it slides in; the picker path excludes Notification Center
+ 	/// by bundle id and has no such gap.
+-	private func startExclusionRefresh(displayID: CGDirectDisplayID) {
++	private func startExclusionRefresh(displayID: CGDirectDisplayID, initialWindowIDs: Set<UInt32>) {
++		let required = Set(request.excludedWindowIds ?? [])
+ 		exclusionRefreshTask = Task { [weak self] in
+-			var current: [UInt32] = []
++			var current = initialWindowIDs
+ 			while !Task.isCancelled {
+-				try? await Task.sleep(nanoseconds: 250_000_000)
+-				guard let self, let stream = self.stream,
+-					let content = try? await self.shareableContent(),
++				do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
++				guard let self, let stream = self.stream else { return }
++				let region = self.request.source.type == "region"
++				if region, self.stateQueue.sync(execute: { self.regionStopping }) { return }
++				let content = try? await self.shareableContent()
++				if region, let issue = self.regionIntegrityIssue(in: content) {
++					self.failRegionCapture(code: issue)
++					return
++				}
++				guard !Task.isCancelled else { return }
++				guard let content,
+ 					let display = content.displays.first(where: { $0.displayID == displayID })
+ 				else {
+ 					continue
+ 				}
+ 				let next = self.excludedWindowIDs(in: content)
+-				guard Set(next) != Set(current) else {
+-					continue
++				let ids = Set(next)
++				guard required.isSubset(of: ids), ids != current else { continue }
++				let filter = self.displayFilter(display, in: content, excluding: next)
++				if region && !self.regionDisplayMatches(filter: filter) {
++					self.failRegionCapture(code: "REGION_DISPLAY_CHANGED")
++					return
+ 				}
+-				current = next
+-				try? await stream.updateContentFilter(
+-					self.displayFilter(display, in: content, excluding: next)
+-				)
++				do {
++					try await stream.updateContentFilter(filter)
++					current = ids
++				} catch {
++					guard !Task.isCancelled else { return }
++					if region {
++						self.failRegionCapture(code: "REGION_CAPTURE_FILTER_UPDATE_FAILED")
++						return
++					}
++					emitError(code: "capture-exclusion-update-failed", message: "Could not maintain the window exclusion filter: \(error)")
++					await self.stop()
++					return
++				}
+ 			}
+ 		}
+ 	}
+ 
+ 	private func makeCaptureTarget(from content: SCShareableContent) throws -> CaptureTarget {
+ 		switch request.source.type {
+-		case "display":
++		case "display", "region":
+ 			guard let displayId = request.source.displayId else {
+ 				throw HelperError.sourceNotFound("Display capture requires source.displayId.")
+ 			}
+@@ -757,7 +859,26 @@
+ 			}
+ 			let requestedWindowIDs = request.excludedWindowIds ?? []
+ 			let resolvedWindowIDs = excludedWindowIDs(in: content)
++			guard Set(requestedWindowIDs).isSubset(of: Set(resolvedWindowIDs)) else {
++				throw HelperError.sourceNotFound("OPENSCREEN_WINDOW_EXCLUSION_NOT_CONFIRMED")
++			}
+ 			let filter = displayFilter(display, in: content, excluding: resolvedWindowIDs)
++			let globalCrop: CGRect?
++			let displayBounds = CGDisplayBounds(displayId)
++			if request.source.type == "region" {
++				guard regionDisplayMatches(filter: filter) else {
++					throw HelperError.sourceNotFound("REGION_DISPLAY_CHANGED")
++				}
++				guard let bounds = request.source.bounds,
++					[bounds.x, bounds.y, bounds.width, bounds.height].allSatisfy({ Int(exactly: $0) != nil }),
++					bounds.width >= 24, bounds.height >= 24
++				else { throw HelperError.sourceNotFound("REGION_OUTSIDE_DISPLAY") }
++				let crop = CGRect(x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height)
++				guard displayBounds.contains(crop) else { throw HelperError.sourceNotFound("REGION_OUTSIDE_DISPLAY") }
++				globalCrop = crop
++			} else {
++				globalCrop = nil
++			}
+ 			emit([
+ 				"event": "capture-window-exclusion",
+ 				"requestedWindowIds": requestedWindowIDs,
+@@ -767,13 +888,28 @@
+ 			let size = captureSize(
+ 				for: filter,
+ 				fallbackPointSize: display.frame.size,
+-				fallbackDisplayId: display.displayID
++				fallbackDisplayId: display.displayID,
++				explicitPointSize: globalCrop?.size
+ 			)
++			if let crop = globalCrop, let display = request.source.displayGeometry {
++				emit([
++					"event": "capture-region",
++					"displayId": displayId,
++					"x": Int(crop.minX), "y": Int(crop.minY),
++					"width": Int(crop.width), "height": Int(crop.height),
++					"pixelWidth": size.width, "pixelHeight": size.height,
++					"displayGeometry": ["x": display.x, "y": display.y, "width": display.width,
++						"height": display.height, "pixelWidth": display.pixelWidth,
++						"pixelHeight": display.pixelHeight, "scale": display.scale] as [String: Any],
++				])
++			}
+ 			return CaptureTarget(
+ 				filter: filter,
+ 				width: size.width,
+ 				height: size.height,
+-				captureFrame: captureContentFrame(for: filter, fallback: display.frame)
++				captureFrame: globalCrop ?? captureContentFrame(for: filter, fallback: display.frame),
++				sourceRect: globalCrop?.offsetBy(dx: -displayBounds.minX, dy: -displayBounds.minY),
++				excludedWindowIDs: Set(resolvedWindowIDs)
+ 			)
+ 		case "window":
+ 			guard let windowId = request.source.windowId else {
+@@ -820,10 +956,11 @@
+ 		return configuration
+ 	}
+ 
+-	private func makeStreamConfiguration() -> SCStreamConfiguration {
++	private func makeStreamConfiguration(sourceRect: CGRect?) -> SCStreamConfiguration {
+ 		let configuration = SCStreamConfiguration()
+ 		configuration.width = outputWidth
+ 		configuration.height = outputHeight
++		if let sourceRect { configuration.sourceRect = sourceRect }
+ 		// Belt and braces for the defect `captureOutputSize` exists to prevent. Left at its
+ 		// default of `false`, ScreenCaptureKit "only scales down" (SDK header), so any frame
+ 		// smaller than the buffer is drawn at native size in a corner and the rest stays
+@@ -1094,6 +1231,9 @@
+ 			}
+ 		}
+ 
++		if writer.status == .completed && stateQueue.sync(execute: { regionFailureReported }) {
++			return  // The integrity error is terminal. The bridge discards the staged take.
++		}
+ 		if writer.status == .completed {
+ 			emit([
+ 				"event": "recording-stopped",
+@@ -1126,10 +1266,19 @@
+ 		return input
+ 	}
+ 
+-	private func currentPauseState() -> (paused: Bool, offset: CMTime) {
++	private typealias PauseState = (acceptsSamples: Bool, offset: CMTime, resumedAt: CMTime?)
++
++	private func currentPauseState() -> PauseState {
+ 		stateQueue.sync {
+-			(isPaused, totalPausedDuration)
+-		}
++			(!isPaused && !regionFailureReported, totalPausedDuration, latestResumeTime)
++		}
++	}
++
++	private func canAdmit(_ sampleBuffer: CMSampleBuffer, pauseState: PauseState) -> Bool {
++		guard pauseState.acceptsSamples else { return false }
++		guard let resumedAt = pauseState.resumedAt else { return true }
++		let captureTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
++		return captureTime.isNumeric && CMTimeCompare(captureTime, resumedAt) >= 0
+ 	}
+ 
+ 	private func retimedSampleBuffer(_ sampleBuffer: CMSampleBuffer, subtracting offset: CMTime) -> CMSampleBuffer? {
+@@ -1248,7 +1397,8 @@
+ 	private func captureSize(
+ 		for filter: SCContentFilter,
+ 		fallbackPointSize: CGSize,
+-		fallbackDisplayId: CGDirectDisplayID
++		fallbackDisplayId: CGDirectDisplayID,
++		explicitPointSize: CGSize? = nil
+ 	) -> (width: Int, height: Int) {
+ 		let contentSize: CGSize
+ 		let pointPixelScale: CGFloat
+@@ -1260,7 +1410,7 @@
+ 			pointPixelScale = CGFloat(Self.scaleFactor(for: fallbackDisplayId))
+ 		}
+ 		return captureOutputSize(
+-			contentSize: contentSize,
++			contentSize: explicitPointSize ?? contentSize,
+ 			pointPixelScale: pointPixelScale,
+ 			maxWidth: request.video.width,
+ 			maxHeight: request.video.height
+@@ -1353,6 +1503,7 @@
+ 				emit([
+ 					"event": "screen-access",
+ 					"granted": CGPreflightScreenCaptureAccess(),
++					"guardedRegionVersion": 1,
+ 				])
+ 				exit(0)
+ 			}

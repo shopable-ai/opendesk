@@ -22,6 +22,25 @@ order: 22
 | 一次性日志、截图、运行输出 | `.runtime/` | 不提交。 |
 | 历史资料 | `.archive/` | 不作为活跃实现。 |
 
+## 本地测试产物留存
+
+- 每次运行单独建目录，分开记录证据和临时构建。OpenDesk 使用 `.runtime/tests/<domain>/`，Browser 使用 `artifacts/<domain>/`。退出时先结束并等待本次启动的子进程，再移除同一运行拥有的临时 Profile、展开的工具链和构建目录。脚本应为正常退出和失败都设清理入口。副作用未知时先把复核所需的现场留在证据目录。
+- 验收完成后保留候选身份和签名指纹、源码提交与差量、锁文件摘要、可复验命令、结果回执，以及解释失败或边界场景所需的原始日志和截图。保留仍用于验收或回滚的签名包。同一输入的旧试次有完整旁证时，可以回收其重复构建和下载。已被报告链接的证据要保留在可解析的位置。
+- 隔离构建使用 `git archive <commit>` 或明确列出的输入文件。将实际使用的工作区差量和必要的未跟踪输入列入同一份清单。整仓拷贝会把工作流证据、旧候选、依赖以及下一层测试快照一并复制。
+- 清理旧试次先预览明确路径、占用、删除依据和恢复命令。应用前重查 Git 跟踪路径、登记及嵌套 worktree、持有该试次的进程和文档引用。可恢复性需要锁定输入、可复验的归档或逐项校验的副本。按批记录删除结果，并用 `du -x -k` 和 `df -k /System/Volumes/Data` 核对。用户录制、产品数据和配对状态保留在原处。
+
+下面的 Bash 片段从仓库根目录运行。实际测试命令放在同一个脚本内，使用 `scratch_dir` 存放可重建输出，使用 `evidence_dir` 留存净化后的回执和必要原始证据。会启动子进程的测试先在自己的清理函数内停止并等待这些进程，再删除 `scratch_dir`。
+
+```bash
+artifact_parent=.runtime/tests/my-domain  # 在 Browser 仓库使用 artifacts/my-domain
+mkdir -p -- "$artifact_parent" || exit 1
+run_dir=$(mktemp -d "$artifact_parent/run.XXXXXXXX") || exit 1
+evidence_dir="$run_dir/evidence"
+scratch_dir="$run_dir/scratch"
+mkdir -p -- "$evidence_dir" "$scratch_dir" || exit 1
+trap 'rm -rf -- "$scratch_dir"' EXIT
+```
+
 ## Repository / Distribution Boundary
 
 源码仓库中的资产归属与正式发行 Payload 是两套不同边界：

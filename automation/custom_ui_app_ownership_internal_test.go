@@ -6,11 +6,45 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dop251/goja"
 	"opendesk/pkg/appshell"
 	"opendesk/pkg/customui"
 )
+
+func TestCustomUIInternalAppWindowHiddenDispatchesPublicHide(t *testing.T) {
+	runtime := goja.New()
+	u := &CustomUIRuntime{runtime: runtime, queue: customui.NewEventQueue(8), listeners: map[uint64]customUIListener{}}
+	if err := runtime.Set("subscribe", func(call goja.FunctionCall) goja.Value {
+		return u.addListener(call.Argument(0).String(), "", call.Argument(1).String(), call.Argument(2))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.RunString(
+		`const received = [];
+		subscribe("main", "hide", event => received.push([event.type, event.reason, event.windowId, event.sessionId, event.sequence, event.timestamp]));
+		subscribe("other", "hide", () => received.push("wrong window"));
+		subscribe("main", "close", () => received.push("close"));
+		subscribe("", "*", event => received.push(event.type));`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.queue.Push(customui.Event{
+		Type: "appWindowHidden", Reason: "user", WindowID: "main", SessionID: "session", Sequence: 7,
+		Timestamp: time.Date(2026, time.December, 3, 0, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	u.drainEvents(runtime)
+	result, err := runtime.RunString(`JSON.stringify(received)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := result.String(), `[["hide","user","main","session",7,"2026-12-03T00:00:00Z"],"hide"]`; got != want {
+		t.Fatalf("public events = %s, want %s", got, want)
+	}
+}
 
 // These tests inject a native-only event into the private owner queue. Public
 // JavaScript cannot construct this transport event or the AppOwned marker.

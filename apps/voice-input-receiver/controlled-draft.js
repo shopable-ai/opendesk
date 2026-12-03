@@ -14,7 +14,7 @@ function createControlledDraft(control, byteLength) {
       if (byteLength(after) > capacity) return {actionState: 'not_started', code: 'DRAFT_FULL'};
       submitted = true;
       await control.update({value: after});
-      if ((await control.getState()).value === after) return {actionState: 'acknowledged'};
+      if ((await control.getState()).value === after) return {actionState: 'acknowledged', verified: true};
     } catch (_) {
       if (!submitted) return {actionState: 'not_started', code: 'STATE_UNKNOWN'};
     }

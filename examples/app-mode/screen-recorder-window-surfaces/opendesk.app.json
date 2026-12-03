@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "com.opendesk.example.recorder-window-surfaces",
+  "name": "录屏窗口 Demo",
+  "version": "0.2.0",
+  "runtime": {
+    "minVersion": "2.8.0"
+  },
+  "entry": "main.js",
+  "singleInstance": true,
+  "window": {
+    "mainId": "demoConsole",
+    "closeBehavior": "quit"
+  },
+  "capabilities": [
+    "custom-ui"
+  ]
+}

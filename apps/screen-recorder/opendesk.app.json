@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
   "id": "com.opendesk.screen-recorder",
-  "version": "0.9.0-dev",
+  "version": "0.12.0-dev",
   "name": "OpenDesk Screen Recorder",
   "runtime": {
-    "minVersion": "2.8.0"
+    "minVersion": "2.10.0"
   },
   "entry": "native-app.js",
   "singleInstance": true,
   "window": {
     "mainId": "screenRecorder",
-    "closeBehavior": "quit"
+    "closeBehavior": "hide"
   },
   "tray": {
     "enabled": true,
@@ -19,7 +19,21 @@
       "macos": "assets/tray-template.png"
     },
     "tooltip": "OpenDesk Screen Recorder",
-    "primaryAction": "opendesk.open"
+    "primaryAction": "opendesk.open",
+    "menu": [
+      {
+        "id": "tray.pause",
+        "label": "暂停录制",
+        "action": "recorder.pause",
+        "visible": false
+      },
+      {
+        "id": "tray.stop",
+        "label": "停止并保存录屏",
+        "action": "recorder.stop",
+        "visible": false
+      }
+    ]
   },
   "capabilities": [
     "custom-ui"

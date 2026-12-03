@@ -242,6 +242,7 @@ function prose(text) {
 }
 const first = (s, n = 95) => s.length > n ? `${s.slice(0, n)}…（摘要）` : s;
 function effects(name) {
+  if (name === 'HardwareKeyboard.status') return '设备查询；推进共享协议序列，不提交按键';
   if (/^(Geometry|path)\.|^File\.(cwd|path|join|getExtension|getName|getNameWithoutExtension|getHumanReadableSize|getSimplifiedPath)$/.test(name)) return '纯计算/路径；不提交外部输入';
   if (/^Execution\.|^Flow\./.test(name)) return '读取当前执行/资源上下文';
   if (/\.(waitForFunction|waitForAll|on|once|register|listen)$/.test(name)) return '等待/订阅；回调副作用由调用方决定，须清理';
@@ -267,6 +268,7 @@ const conditions = {
   ui: '小写 ui 不是外部 UI；平台/host/授权和句柄生命周期按正文。',
   'automation-app': '仅当前 App Mode execution；不是外部应用 App。',
   'native-extension': '真实已安装插件及 manifest 决定能力；不把示例插件当作内置 API。',
+  'esp32-usb-hid': '内建原生接口。只在可信本机执行中调用，先确认设备、权限和账本状态。',
 };
 function methodEntries(root, d, ledger = []) {
   const listed = d.id === 'libs' ? new Map() : overview(d), typed = typeMethods(root, d.id, ledger);
@@ -322,6 +324,7 @@ function catalog(root, groupId, ledger = []) {
     }
     out.push('| 精确方法；主要输入 → 输出（签名） | 解决的问题 | 副作用；适用限制 | 契约获取 |\n| --- | --- | --- | --- |');
     for (const e of methodEntries(root, d, ledger)) {
+      if (config.compatibilitySurfaces.has(e.name.split('.')[0])) continue;
       const signature = e.signature.length > 260 ? `${e.signature.slice(0, 260)}…〔长签名需 read --types〕` : e.signature;
       const target = e.section ? `#${e.section.anchor}` : '';
       const note = e.mode === 'missing-contract' ? ' **正文缺口：禁止据类型直接生成调用**' : (e.mode === 'shared-page' || config.wholePages.has(id)) ? ' 共享整页兜底' : '';

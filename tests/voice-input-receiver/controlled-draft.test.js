@@ -29,6 +29,7 @@ test('visible draft preserves the original through no binding, replay and reconn
   const {peer} = receiver.enable();
   function build(payload, sequence) {
     const body = {version: 1, formatVersion: 1, ...peer, deliveryId: randomUUID(), segmentId: randomUUID(),
+      ...(receiver.configuration().bindingId ? {bindingId: receiver.configuration().bindingId} : {}),
       sequence, kind: 'segment', payload, payloadHash: core.sha256(payload)};
     return {body: {method: 'POST', path: '/v1/voice-input/segments', senderId: peer.senderId,
       pairingEpoch: peer.pairingEpoch, body}};
@@ -37,6 +38,7 @@ test('visible draft preserves the original through no binding, replay and reconn
   assert.equal((await receiver.route(build('等待授权的合成文本', 1))).body.state, 'RECEIVED');
   assert.equal(fixture.read(), original);
   destination = createDraft(fixture.control, Buffer.byteLength);
+  receiver.setBound(true);
   const fragments = ['# 第一段 English 🧪\n', '- 第二段 **Markdown**\n', '> 第三段 ✅\n'];
   let lastRequest;
   let lastReceipt;

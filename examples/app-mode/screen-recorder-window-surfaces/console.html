@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>录屏窗口 Demo</title>
+<style>
+  :root { color-scheme: light dark; font: 13px -apple-system, BlinkMacSystemFont, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 14px 16px; color: CanvasText; background: Canvas; }
+  header, .controls { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h1 { margin: 0; font-size: 15px; }
+  output { display: block; margin-top: 9px; color: light-dark(#51565c, #b6bec9); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .controls { justify-content: flex-start; margin-top: 12px; }
+  #sound-label { font-weight: 600; white-space: nowrap; }
+  button { font: inherit; min-height: 28px; white-space: nowrap; }
+  #sound { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 112px; padding: 0 8px; }
+  #sound::after { content: ""; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); }
+  #hide { margin-inline-start: auto; }
+  :focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+</style>
+<header><h1>录屏控制台</h1><span>模拟待机</span></header>
+<output id="status" aria-live="polite"></output>
+<div class="controls">
+  <span id="sound-label">录制声音</span>
+  <button type="button" id="sound" aria-labelledby="sound-label sound-value" aria-haspopup="menu"><span id="sound-value">系统声音</span></button>
+  <button type="button" id="hide">收起</button>
+</div>
+<script>
+  const sound = document.querySelector('#sound');
+  const soundValue = document.querySelector('#sound-value');
+  const status = document.querySelector('#status');
+  const labels = { none: '不录制声音', system: '系统声音', microphone: '麦克风' };
+  let preference = { source: 'system', name: '默认预设' };
+  let restoreFocus = false;
+
+  function render() {
+    soundValue.textContent = labels[preference.source];
+    status.textContent = '声音预设 · ' + preference.name;
+  }
+
+  function focusSound() {
+    if (restoreFocus && document.hasFocus()) {
+      sound.focus({ preventScroll: true });
+      restoreFocus = false;
+    }
+  }
+
+  render();
+  function openSoundMenu(event) {
+    if (!event.isTrusted) return;
+    sound.focus({ preventScroll: true });
+    OpenDeskApp.postMessage({ type: 'demoSoundMenu', source: preference.source });
+  }
+
+  sound.addEventListener('click', openSoundMenu);
+  sound.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    if (!event.repeat) openSoundMenu(event);
+  });
+  document.querySelector('#hide').addEventListener('click', () => OpenDeskApp.postMessage({ type: 'hide' }));
+  window.addEventListener('focus', focusSound);
+  OpenDeskApp.onMessage(value => {
+    if (value.type === 'preference') {
+      preference = value.preference;
+      render();
+    }
+    if (value.type === 'restoreFocus') {
+      restoreFocus = true;
+      focusSound();
+    }
+  });
+</script>
+</html>

@@ -84,6 +84,7 @@ macos_signing_requirement() {
 
 macos_signing_sign_one() {
   local target="$1" identifier="$2" args=(--force --sign "${CODESIGN_IDENTITY}" --identifier "$2")
+  if [[ -n "${3:-}" ]]; then args+=(--entitlements "$3"); fi
   [[ -z "${CODESIGN_KEYCHAIN:-}" ]] || args+=(--keychain "${CODESIGN_KEYCHAIN}")
   if [[ "${MACOS_SIGNING_MODE}" == development ]]; then
     args+=(--timestamp=none --requirements "=designated => $(macos_signing_requirement "${identifier}")")
@@ -94,7 +95,7 @@ macos_signing_sign_one() {
 }
 
 macos_signing_sign_app() {
-  local app="$1" bundle_id="$2" target relative identifier
+  local app="$1" bundle_id="$2" camera_entitlements="${3:-}" target relative identifier entitlements
   [[ "${bundle_id}" =~ ^[A-Za-z0-9][A-Za-z0-9.-]+$ ]] || { macos_signing_fail 'invalid signing identifier'; return 1; }
   case "${MACOS_SIGNING_MODE}" in
     unsigned) return 0 ;;
@@ -106,11 +107,13 @@ macos_signing_sign_app() {
     case "$(file -b "${target}")" in Mach-O*) ;; *) continue ;; esac
     relative="${target#"${app}/Contents/"}"
     identifier="${bundle_id}.$(printf '%s' "${relative}" | tr '/ ' '..')"
+    entitlements=''
     case "${relative}" in
       'Helpers/OpenDesk UI.app/Contents/MacOS/opendesk-ui-host') identifier="${bundle_id}.ui-host" ;;
       'Helpers/opendesk-linked-app') identifier="${bundle_id}.linked-app" ;;
+      'Resources/AppMode/bin/macos/openscreen-screencapturekit-helper') entitlements="${camera_entitlements}" ;;
     esac
-    macos_signing_sign_one "${target}" "${identifier}" || return 1
+    macos_signing_sign_one "${target}" "${identifier}" "${entitlements}" || return 1
     codesign --verify --strict "${target}" || return 1
     if [[ "${MACOS_SIGNING_MODE}" == development ]]; then
       codesign --verify -R "=$(macos_signing_requirement "${identifier}")" "${target}" || return 1
@@ -125,7 +128,7 @@ macos_signing_sign_app() {
       codesign --verify -R "=$(macos_signing_requirement "${bundle_id}.ui-host")" "${ui_app}" || return 1
     fi
   fi
-  macos_signing_sign_one "${app}" "${bundle_id}" || return 1
+  macos_signing_sign_one "${app}" "${bundle_id}" "${camera_entitlements}" || return 1
   macos_signing_verify_app "${app}" "${bundle_id}"
 }
 

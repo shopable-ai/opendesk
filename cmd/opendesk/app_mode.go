@@ -836,6 +836,7 @@ func executeAppMode(config *Config) error {
 		// App Mode intentionally has no implicit 30-minute CLI deadline.
 		TimeoutMinutes:                  0,
 		EnableNativeExtensions:          true,
+		EnableESP32HID:                  true,
 		EnableUnsafeNativeExtensionCall: config.ExperimentalUnsafeNativeExtensionCall,
 		EnableCommand:                   true,
 		EnableDownload:                  true,

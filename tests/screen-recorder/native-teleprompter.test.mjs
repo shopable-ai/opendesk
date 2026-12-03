@@ -133,9 +133,16 @@ test('pause, resume and replay change the same native window without replacing i
   assert.equal(service.getState().paused, false);
   await service.pause();
   await overlay.click('restart');
-  assert.deepEqual(updates.slice(-3).map(({id, patch}) => [id, patch]), [
-    ['script', {classes: []}], ['script', {classes: started}], ['toggle', {text: '暂停'}],
+  assert.deepEqual(updates.slice(-2).map(({id, patch}) => [id, patch]), [
+    ['script', {classes: [...started, 'replaying']}], ['toggle', {text: '暂停'}],
   ]);
+  assert.match(overlay.spec.content.css, /#script.running.replaying{animation-name:replay-script}/);
+  await service.pause();
+  assert.deepEqual(overlay.values.get('script').classes, [...started, 'replaying', 'paused']);
+  await service.resume();
+  assert.deepEqual(overlay.values.get('script').classes, [...started, 'replaying']);
+  await overlay.click('restart');
+  assert.deepEqual(overlay.values.get('script').classes, started);
   assert.equal(service.getState().nativeWindowId, id);
   assert.equal(overlay.shows, 1);
   assert.equal(windows.length, 2);

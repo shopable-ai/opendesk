@@ -104,6 +104,19 @@ docType: index
 | `Notifications.waitFor(options?: OpenDeskNotificationWaitOptions): Promise<OpenDeskNotificationRecord>;` | `id`、`title`、`message` 是精确匹配；可组合使用。 - 默认不匹配调用前已经存在的通知；`includeExisting: true` 才允许返回旧记…（摘要） | 观察/查询；可能读取敏感数据，不等于业务完成；继承本节限制 | [Notifications.waitFor](../notifications.md#notificationswaitforoptions)；`read notifications Notifications.waitFor` |
 
 
+## HardwareKeyboard
+
+内建原生接口。只在可信本机执行中调用，先确认设备、权限和账本状态。
+
+来源：[esp32-usb-hid.md](../esp32-usb-hid.md)。
+
+| 精确方法；主要输入 → 输出（签名） | 解决的问题 | 副作用；适用限制 | 契约获取 |
+| --- | --- | --- | --- |
+| `HardwareKeyboard.getCapabilities(): OpenDeskHardwareKeyboardCapabilities;` | 读取当前执行和制品的静态支持状态。 | 观察/查询；可能读取敏感数据，不等于业务完成；继承本节限制 | [HardwareKeyboard.getCapabilities](../esp32-usb-hid.md#hardwarekeyboardgetcapabilities)；`read esp32-usb-hid HardwareKeyboard.getCapabilities` |
+| `HardwareKeyboard.status(params?: Record<string, never>, options?: { timeoutMs?: number }): OpenDeskHardwareKeyboardStatusResult;` | 查询设备和空闲状态，取得可用于下一次输入的游标。 | 设备查询；推进共享协议序列，不提交按键；继承本节限制 | [HardwareKeyboard.status](../esp32-usb-hid.md#hardwarekeyboardstatusparams-options)；`read esp32-usb-hid HardwareKeyboard.status` |
+| `HardwareKeyboard.tap(params: OpenDeskHardwareKeyboardTapParams, options?: { timeoutMs?: number }): OpenDeskHardwareKeyboardTapResult;` | 检查目标和设备状态，执行一次单键按下与释放。 | 有：输入/应用或系统状态改变；继承本节限制 | [HardwareKeyboard.tap](../esp32-usb-hid.md#hardwarekeyboardtapparams-options)；`read esp32-usb-hid HardwareKeyboard.tap` |
+
+
 ## 生成依据
 
 维护命令：`node scripts/api-docs.js generate`；校验：`node scripts/api-docs.js check`。不能手工改本表；修改 canonical 正文/类型后重生成。下面是内容版本，不把旧行号当成当前定位。
@@ -134,3 +147,9 @@ docType: index
 - `docs/api/notifications.md` SHA-256 `f2561d00ac28111cf5edc6760b31e4c5ce9bd3b84badcc8048abaf82d3db4f5d`
 
 - `types/Notifications.d.ts` SHA-256 `76f24f532177796125f00f8690ae2f22245a7141266bf6cb5a8ed70ca798deac`
+
+- `docs/api/esp32-usb-hid.md` SHA-256 `8c9c78cd65397ec4d563eccbdb1c6a707cdea3096ca7c4f0a9b8936693b633fc`
+
+- `types/HardwareKeyboard.d.ts` SHA-256 `59d558a6d221b54d3470abd7e926f93123724b14df10df4fa348a65801abbee0`
+
+- `types/ESP32HID.d.ts` SHA-256 `112ed01408607c8f2112c410a200dc9df54bd1bbac4ad139c3a8e7c96be2585f`

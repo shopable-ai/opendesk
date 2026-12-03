@@ -25,7 +25,7 @@ declare global {
     readonly id: string;
     readonly version: string;
     readonly namespace: string;
-    readonly rootKind: "portable" | "app_bundled";
+    readonly rootKind: "portable" | "app_bundled" | "builtin";
     readonly methods: readonly string[];
     readonly executableSha256: string;
   }
@@ -45,7 +45,7 @@ declare global {
   interface OpenDeskNativeExtensionEvidence {
     readonly pluginId: string;
     readonly namespace: string;
-    readonly rootKind: "portable" | "app_bundled" | "test";
+    readonly rootKind: "portable" | "app_bundled" | "test" | "builtin";
     readonly executable: string;
     readonly executableSha256: string;
     readonly method: string;
@@ -57,6 +57,7 @@ declare global {
     readonly status: "succeeded" | "failed" | "timed_out" | "canceled";
     readonly errorCode: string;
     readonly extensionErrorCode?: string;
+    readonly actionState?: string;
     readonly extensionMessageBytes?: number;
     readonly extensionMessageSha256?: string;
     readonly stderrCapturedBytes?: number;

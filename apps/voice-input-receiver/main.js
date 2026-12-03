@@ -5,7 +5,7 @@ const caps = app.getCapabilities();
 if (!caps.available || caps.packageId !== 'com.opendesk.voice-input-receiver') {
   throw Error('Use OpenDesk -app with this package');
 }
-for (const name of ['core.js', 'voice-buffer.js', 'service.js', 'external-target.js', 'controlled-draft.js', 'buffer-automation.js']) {
+for (const name of ['core.js', 'voice-buffer.js', 'service.js', 'external-target.js', 'controlled-draft.js', 'buffer-automation.js', 'pairing-panel.js']) {
   (0, eval)(File.read(File.join(Execution.scriptDir, name)) + '\n//# sourceURL=' + name);
 }
 const buffer = VoiceReceiverBuffer();
@@ -37,8 +37,9 @@ try {
 } catch (_) { console.log('VOICE_BUFFER_AUTOMATION_UNAVAILABLE'); }
 
 const panel = await ui.createWindow({id: caps.mainWindowId, title: 'Voice Input Receiver',
-  position: {mode: 'anchor', size: {width: 640, height: 580}, horizontal: 'center', vertical: 'center', display: 'primary'},
+  position: {mode: 'anchor', size: {width: 540, height: 460}, horizontal: 'center', vertical: 'center', display: 'primary'},
   content: {file: 'panel.html', cssFile: 'panel.css'}});
+const pairingPanel = VoiceReceiverPairingPanel(panel, app.voiceInputPairing);
 const draft = VoiceReceiverControlledDraft(panel.control('draft'), value => VoiceReceiverCore.utf8(value).length);
 const external = VoiceReceiverExternalTarget();
 const sample = '# 输入自测 Voice input 🧪\n- 中文和 English\n> **Markdown 原文** ✅\n';
@@ -72,6 +73,7 @@ async function writeToTarget(text, signal) {
     else if (destination !== draftTarget && ['STALE_TARGET', 'PERMISSION_DENIED'].includes(result?.code)) {
       targetIssue = resultMessage(result).replace('自测失败 · ', '');
     }
+    if (targetIssue) receiver.setBound(false);
     return result;
   } finally {
     writing = false;
@@ -84,6 +86,7 @@ function selectTarget(destination) {
   if (writing) return '有一条写入正在处理，请稍后重试。';
   const previous = target;
   target = destination;
+  receiver.setBound(!!destination);
   if (previous && previous !== target && previous.release) previous.release().catch(() => {});
   targetIssue = '';
   choosing = false;
@@ -106,17 +109,18 @@ async function render() {
     panel.control('buffer').update({text: '复制语音缓存 (' + s.buffer.count + ')', disabled: !s.buffer.count}),
     panel.control('clear').update({disabled: !s.buffer.count}),
     panel.control('target-status').update({text: targetIssue ? '需要重新绑定' : target ? '已绑定' : '未绑定'}),
-    panel.control('target-detail').update({text: targetIssue || (target ? target.label :
-      '在本面板确认目标。未绑定时，已授权的投递只进入缓存。')}),
+    panel.control('target-detail').update({text: target ? [target.label, targetIssue].filter(Boolean).join('。') :
+      '确认一份 TextEdit 纯文本文稿。未绑定时，已授权的投递只进入缓存。'}),
     panel.control('find-external').update({disabled: writing || findingTarget}),
     panel.control('capture-external').update({disabled: writing || findingTarget}),
-    panel.control('external-chooser').update({visible: choosing}),
-    panel.control('bind-external').update({visible: choosing, disabled: !choosing || writing}),
+    panel.control('external-window').update({disabled: !choosing || writing,
+      ...(!choosing && !findingTarget ? {value: ''} : {})}),
+    panel.control('bind-external').update({disabled: !choosing || writing}),
     panel.control('unbind').update({visible: !!target, disabled: writing}),
     panel.control('run-test').update({disabled: !target || writing || selfTesting || !!targetIssue}),
     panel.control('test-status').update({text: testStatus ||
       '绑定后可向该文稿插入一段测试文字，并核对写入结果。'}),
-    panel.control('delivery-status').update({text: deliveryStatus}),
+    panel.control('delivery-status').update({text: deliveryStatus || (s.latestUnconfirmed ? '' : '尚未收到投递。')}),
     panel.control('unconfirmed').update({text: s.latestUnconfirmed ?
       '写入结果未知，请核对正文，勿重发。最近一条投递 ID ' + s.latestUnconfirmed : ''}),
   ]);
@@ -129,7 +133,10 @@ function openConnection() {
       const result = await receiver.route(request);
       if (hook === listener) {
         if (result.status === 202 && result.body.state === 'RECEIVED') {
-          deliveryStatus = '最近一条已缓存，未写入。';
+          const reason = result.body.cacheReason;
+          deliveryStatus = reason === 'TARGET_BINDING_CHANGED' || reason === 'BINDING_REQUIRED'
+            ? '最近一条已缓存，未写入。请让发送端核对当前接收目标。'
+            : '最近一条已缓存，未写入。请检查目标焦点、选区或权限。';
         } else if (result.status === 202 && result.body.state === 'APPLIED') {
           deliveryStatus = '最近一条已写入。';
         } else if (result.status === 503 && result.body.state === 'UNKNOWN') {
@@ -165,6 +172,7 @@ function revoke() {
 async function quit() {
   if (quitting) return;
   quitting = true;
+  pairingPanel.stop();
   try {
     revoke();
   } finally {
@@ -284,6 +292,8 @@ app.onAction(async event => {
     await render();
   } else if (event.id === 'opendesk.open' && !quitting) {
     await render();
+    await pairingPanel.resetDisclosures();
+    await pairingPanel.refresh();
     await panel.show();
   }
 }, {guardQuit: true});
@@ -291,5 +301,6 @@ app.onAction(async event => {
 const startupNotice = openConnection();
 if (startupNotice) await panel.control('notice').update({text: startupNotice});
 await render();
+await pairingPanel.refresh();
 await panel.show();
 console.log('VOICE_RECEIVER_DIRECT_APP_LOADED');

@@ -241,7 +241,10 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
       if(prepared){
         emit('prepared-editor');
         ({ref,target:preparedTarget}=prepared);prepared=null;
-        if(!same(preparedTarget,target,windowKeys))stop('TARGET_CHANGED');
+        if(!same(preparedTarget,target,windowKeys)){
+          preparedTarget=null;
+          stop('TARGET_CHANGED');
+        }
       }else if(pinEditor)stop('SCENE_CHANGED');
       else{emit('find-start');ref=await Accessibility.find(selector,{within:target,timeout:3000,maxDepth:searchDepth,maxNodes:2000});}
       if(!ref)stop('MISSING_FIELD');emit('editor');
@@ -481,8 +484,11 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
         }
       }
       if(ref){
+        // A Codex window guard can miss a single foreground sample. Retain
+        // the same editor for the next gesture, which must pass fresh guards.
         const retryableState=recheckDraft&&outcome?.status==='rejected'&&
-          !['STALE_TARGET','SCENE_CHANGED','TARGET_CHANGED'].includes(outcome.code);
+          !['STALE_TARGET','SCENE_CHANGED'].includes(outcome.code)&&
+          (outcome.code!=='TARGET_CHANGED'||codex&&clipboardIndependent&&preparedTarget);
         if(pinEditor&&!disposed&&(blocked&&clipboardIndependent||!blocked&&
             (outcome?.status==='inserted'||outcome?.code==='NO_INPUT_FOCUS'||retryableState)))
           prepared={ref,target:preparedTarget};

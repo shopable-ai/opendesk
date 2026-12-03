@@ -552,3 +552,18 @@ OPENDESK_LIVE_CLIPBOARD_TEST=1 go test ./automation -run '^TestDarwinRichClipboa
 | `internal/appautomation/storage_darwin_test.go` | `KEEP_PACKAGE` | 是：授权凭据轮换及发布顺序 | 授权凭据轮换及发布顺序 | 隔离文件和写入、同步与关闭故障注入 | 失败后原授权仍可用 | 保留私有凭据持久化白盒测试。 |
 | `pkg/mcpserver/app_automation_test.go` | `KEEP_PACKAGE` | 是：stdio 注册工具和结果编码 | stdio 注册工具和结果编码 | 内存 stdio 与合成应用回执 | 验证结果边界、信封及无 ID 请求零派发 | 保留 stdio adapter 白盒，实际二进制另验。 |
 | `cmd/opendesk/app_mini_marketplace_test.go` | `KEEP_PACKAGE` | 是：私有 URL 分发、目录解码和核对候选 | 验证安装意图、来源约束、ZIP 快照、身份、同版本和并发替换 | 测试 HTTPS 服务器、临时 ZIP 与本地安装记录 | 拒绝越界请求和错误包，确认时不重取 ZIP，过期核对不能覆盖记录 | Go 白盒验证，浏览器与原生窗口另行验收。 |
+
+### Screen Recorder MOV 保存验证（2026-12-03）
+
+| 文件 | 分类 | 私有访问 | 业务边界 | 依赖 | 断言价值 | 保留理由 |
+|---|---|---|---|---|---|---|
+| `automation/mov_metadata_darwin_test.go` | `KEEP_PACKAGE` | 是：私有 AVFoundation 媒体读取 | 暂存 MOV 的格式、时长和首帧验证 | AVFoundation、合成视频 | 拒绝伪成片及样本数据截断，读取实际像素尺寸和时长 | 私有存储边界。真实录制和完整媒体播放另验。 |
+
+### ESP32 USB HID 扩展（2026-12-03）
+
+| 文件 | 分类 | 私有访问 | 业务边界 | 依赖 | 断言价值 | 保留理由 |
+|---|---|---|---|---|---|---|
+| `extensions/esp32-usb-hid/windows/ledger_darwin_test.go` | `KEEP_PACKAGE` | 是：macOS 维护命令的账本文件操作 | 合成账本的原位推进 | 临时目录、文件身份及文件锁 | 往返维护后保留 inode 和单调高水位 | 私有文件操作无法直接由公开 JS 观察。 |
+| `extensions/esp32-usb-hid/windows/ledger_native_windows_test.go` | `KEEP_PACKAGE` | 是：Windows 本机账本实现 | 合成账本的文件身份、锁和原位更新 | Windows 文件 API、临时目录 | 验证维护流程使用同一目的文件 | 私有持久化测试，真机 USB 另验。 |
+| `extensions/esp32-usb-hid/windows/ledger_review_test.go` | `KEEP_PACKAGE` | 是：私有审阅与账本状态迁移 | 证据摘要、未决结案与双向高水位交接 | 合成证据和账本快照 | 拒绝失效审阅、回退、重放与未决交接 | 覆盖独立于公开 JS 的维护决策。 |
+| `extensions/esp32-usb-hid/windows/wire_test.go` | `KEEP_PACKAGE` | 是：私有封包及命令参数 | WinUSB 扩展响应与账本维护命令解析 | 合成请求及原始响应数据 | 拒绝越界输入，保留诊断及状态字段 | 私有解析测试，公开契约另由 Runtime JS 验证。 |

@@ -189,6 +189,7 @@ func (s *ScriptService) start(args map[string]any, prepare func(string, string, 
 		EnableWebhook: s.capabilities["webhook"], EnableAccessibility: s.capabilities["accessibility"],
 		EnableSQLite: s.capabilities["sqlite"], EnableCustomUI: s.capabilities["custom-ui"],
 		EnableNativeExtensions: s.capabilities["native-extensions"],
+		EnableESP32HID:         s.capabilities["native-extensions"],
 	}
 	go func() {
 		defer cancel()

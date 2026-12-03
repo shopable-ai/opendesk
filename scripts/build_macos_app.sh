@@ -216,6 +216,7 @@ cp "${BUILD_STAGE}/opendesk-ui-host" "${UI_HOST_PATH}"
 cp "${BUILD_STAGE}/opendesk-status" "${STATUS_HELPER_PATH}"
 cp "${APP_ICON_SOURCE}" "${RESOURCES_DIR}/${APP_ICON_NAME}"
 cp "${APP_ICON_SOURCE}" "${UI_HOST_APP}/Contents/Resources/${APP_ICON_NAME}"
+install -m 644 "${ROOT_DIR}/internal/esp32usbhid/codec/LICENSE.codec" "${RESOURCES_DIR}/ESP32-C2-CODEC-LICENSE.txt"
 # Use plutil string insertion so custom app names remain valid XML.
 UI_HOST_PLIST="${UI_HOST_APP}/Contents/Info.plist"
 plutil -create xml1 "${UI_HOST_PLIST}"
@@ -460,6 +461,8 @@ if [[ "$SCREEN_RECORDER" == true ]]; then
   plutil -replace NSScreenCaptureUsageDescription -string 'OpenDesk Screen Recorder captures the display or window you select when you start a recording or screenshot.' "${PLIST_PATH}"
   plutil -replace NSAudioCaptureUsageDescription -string 'OpenDesk Screen Recorder saves system audio with your video when you select a system-audio mode.' "${PLIST_PATH}"
   plutil -insert NSMicrophoneUsageDescription -string 'OpenDesk Screen Recorder saves microphone audio with your video when you select a microphone mode.' "${PLIST_PATH}"
+  plutil -insert NSCameraUsageDescription -string 'OpenDesk Screen Recorder includes video from the camera you select when camera picture-in-picture is enabled.' "${PLIST_PATH}"
+  plutil -insert NSCameraUseContinuityCameraDeviceType -bool true "${PLIST_PATH}"
 fi
 
 if [[ "${MINI_APP_DEMO}" == 1 ]]; then
@@ -484,7 +487,11 @@ if [[ -e "${HELPERS_DIR}/clawdesk-ui-host" ]]; then
   exit 1
 fi
 
-macos_signing_sign_app "${APP_ROOT}" "${BUNDLE_ID}"
+if [[ "${SCREEN_RECORDER}" == true ]]; then
+  macos_signing_sign_app "${APP_ROOT}" "${BUNDLE_ID}" "${SCREEN_RECORDER_PACKAGE}/openscreen-bridge/CameraPiP.entitlements"
+else
+  macos_signing_sign_app "${APP_ROOT}" "${BUNDLE_ID}"
+fi
 
 # Keep the previous verified app until the new app is fully signed. Never
 # patch the contents of a running installed app as a build shortcut.

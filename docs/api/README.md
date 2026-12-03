@@ -161,7 +161,7 @@ localhost URL 与认证 header 配置给真实调用方；它不同于通过 HTT
 2. [Page](page.md) — screenshot、open URL/App、wait、permissions
 3. [Geometry](geometry.md) — logical coordinate 与可重算区域
 4. [Desktop UI](desktop-ui.md) — 大写 `UI` 文本/图像/菜单
-5. [Mouse](mouse.md) / [Input](input.md) — 输入
+5. [Mouse](mouse.md) / [Input](input.md) / [HardwareKeyboard](esp32-usb-hid.md) — 输入与外接实体键盘
 6. [Window](window.md) / [Screen](screen.md) — 窗口与显示器
 7. [Accessibility](accessibility.md) — 显式 scope 的 AX/UIA Experimental API
 8. [Vision](vision.md) / [ImageColor](image-color.md) — OCR 与图像辅助

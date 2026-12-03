@@ -6,6 +6,7 @@
 #import <unistd.h>
 #import <math.h>
 #import <stdlib.h>
+#import <string.h>
 #import "native_darwin.h"
 #import "floating_toolbar_darwin.h"
 #import "notification_darwin.h"
@@ -501,6 +502,7 @@ static NSString *CDBridgeSource(NSArray *controls, NSString *css, BOOL draggable
 @interface CDDragOverlayView : NSView
 @property(nonatomic, weak) id<CDDragOverlayDelegate> dragDelegate;
 @property(nonatomic, copy) NSArray<NSDictionary *> *regions;
+@property(nonatomic) NSSize trustedViewportSize;
 @property(nonatomic) BOOL enabled;
 @property(nonatomic) NSUInteger debugDragEvents;
 @end
@@ -524,6 +526,9 @@ static NSString *CDBridgeSource(NSArray *controls, NSString *css, BOOL draggable
 
 - (NSView *)hitTest:(NSPoint)point {
 	if (!self.enabled || self.hidden) return nil;
+	NSSize viewport = self.trustedViewportSize;
+	if (viewport.width > 0 && (fabs(viewport.width - NSWidth(self.bounds)) > 1 ||
+		fabs(viewport.height - NSHeight(self.bounds)) > 1 || !NSPointInRect(point, self.bounds))) return nil;
 	for (NSDictionary *region in self.regions) {
 		NSRect rect = NSMakeRect([region[@"x"] doubleValue], [region[@"y"] doubleValue],
 			[region[@"width"] doubleValue], [region[@"height"] doubleValue]);
@@ -798,6 +803,46 @@ static NSArray *CDVisibleAccessibilityChildren(NSArray<NSView *> *children) {
 - (BOOL)canBecomeMainWindow { return NO; }
 @end
 
+@interface CDTrustedFloatingPanel : NSPanel
+@property(nonatomic) BOOL routesAppClose;
+@end
+
+@implementation CDTrustedFloatingPanel
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return NO; }
+
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+	NSEventModifierFlags chord = NSEventModifierFlagCommand | NSEventModifierFlagShift |
+		NSEventModifierFlagControl | NSEventModifierFlagOption;
+	if (self.routesAppClose && self.isKeyWindow && self.visible &&
+		(event.modifierFlags & chord) == NSEventModifierFlagCommand &&
+		[event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"w"]) {
+		// A borderless panel has no close button for performClose: to use.
+		if (!event.isARepeat && [self.delegate windowShouldClose:self]) [self close];
+		return YES;
+	}
+	return [super performKeyEquivalent:event];
+}
+
+- (BOOL)accessibilityIsAttributeSettable:(NSAccessibilityAttributeName)attribute {
+	if ((self.styleMask & NSWindowStyleMaskResizable) && [attribute isEqualToString:NSAccessibilitySizeAttribute]) return YES;
+	return [super accessibilityIsAttributeSettable:attribute];
+}
+
+- (void)accessibilitySetValue:(id)value forAttribute:(NSAccessibilityAttributeName)attribute {
+	if (!(self.styleMask & NSWindowStyleMaskResizable) || ![attribute isEqualToString:NSAccessibilitySizeAttribute]) {
+		[super accessibilitySetValue:value forAttribute:attribute];
+		return;
+	}
+	if (![value isKindOfClass:NSValue.class] || strcmp([value objCType], @encode(NSSize)) != 0) return;
+	CGFloat width = [value sizeValue].width;
+	if (!isfinite(width) || width <= 0) return;
+	NSRect frame = self.frame;
+	frame.size.width = MIN(self.maxSize.width, MAX(self.minSize.width, width));
+	[self setFrame:frame display:YES];
+}
+@end
+
 @interface CDKeyboardToolbarPanel : NSPanel
 @end
 
@@ -979,7 +1024,7 @@ static NSArray *CDVisibleAccessibilityChildren(NSArray<NSView *> *children) {
 
 @end
 
-@interface CDWindowController : NSObject <WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate, CDDragOverlayDelegate, CDWebAccessibilityButtonProxyDelegate, CDWebAccessibilityInputProxyDelegate, CDFloatingToolbarDelegate, CDFileDropDelegate>
+@interface CDWindowController : NSObject <WKScriptMessageHandler, WKScriptMessageHandlerWithReply, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate, CDDragOverlayDelegate, CDWebAccessibilityButtonProxyDelegate, CDWebAccessibilityInputProxyDelegate, CDFloatingToolbarDelegate, CDFileDropDelegate>
 @property(nonatomic, copy) NSString *sessionID;
 @property(nonatomic, copy) NSString *windowID;
 @property(nonatomic, copy) NSString *kind;
@@ -991,6 +1036,18 @@ static NSArray *CDVisibleAccessibilityChildren(NSArray<NSView *> *children) {
 @property(nonatomic, strong) CDAssetSchemeHandler *assetSchemeHandler;
 @property(nonatomic, strong) CDTrustedSchemeHandler *trustedSchemeHandler;
 @property(nonatomic, copy) NSString *trustedNonce;
+@property(nonatomic, copy) void (^trustedMenuReply)(id, NSString *);
+@property(nonatomic, strong) NSUUID *trustedMenuRequest;
+@property(nonatomic, strong) NSMenu *trustedMenu;
+@property(nonatomic, copy) NSString *trustedMenuSelection;
+@property(nonatomic) BOOL trustedMenuCanceled;
+@property(nonatomic, weak) CDWindowController *trustedFocusOwner;
+@property(nonatomic) pid_t trustedFocusFrontmost;
+@property(nonatomic) BOOL trustedFocusOriginalKeyPolicy;
+@property(nonatomic, strong) NSUUID *trustedFocusLink;
+@property(nonatomic, strong) id trustedFocusActivationObserver;
+@property(nonatomic, strong) id trustedMenuActivationObserver;
+@property(nonatomic) BOOL trustedFrameless;
 @property(nonatomic, strong) CDDragOverlayView *dragOverlay;
 @property(nonatomic, strong) CDWebIconOverlayView *webIconOverlay;
 @property(nonatomic, strong) CDToolbarView *floatingToolbarView;
@@ -1059,7 +1116,11 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 	return NO;
 }
 
+static BOOL CDWebViewHasFirstResponder(CDWindowController *controller);
+
 @implementation CDWindowController
+
+#include "trusted_menu_darwin.h"
 
 - (void)setHiddenByOwner:(BOOL)hiddenByOwner {
 	_hiddenByOwner = hiddenByOwner;
@@ -1336,6 +1397,11 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 			double heightValue = height.doubleValue;
 			if (!isfinite(xValue) || !isfinite(yValue) || !isfinite(widthValue) ||
 				!isfinite(heightValue) || widthValue <= 0 || heightValue <= 0) continue;
+			if (self.trustedFrameless) {
+				NSSize viewport = self.dragOverlay.trustedViewportSize;
+				if (xValue < 0 || yValue < 0 || widthValue > viewport.width - xValue ||
+					heightValue > viewport.height - yValue) continue;
+			}
 			[regions addObject:@{@"x": @(xValue), @"y": @(yValue),
 				@"width": @(widthValue), @"height": @(heightValue)}];
 		}
@@ -1456,14 +1522,23 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 
 - (void)userContentController:(WKUserContentController *)userContentController didReceiveScriptMessage:(WKScriptMessage *)message {
     if (self.trustedSchemeHandler) {
-     WKSecurityOrigin *origin=message.frameInfo.securityOrigin;
-     NSURL *url=self.trustedSchemeHandler.url;
-     if (self.closed || message.webView != self.webView || !message.frameInfo.mainFrame ||
-         ![message.name isEqualToString:@"opendeskTrusted"] ||
-         ![message.frameInfo.request.URL.absoluteString isEqualToString:url.absoluteString] ||
-         ![origin.protocol isEqualToString:url.scheme] || ![origin.host isEqualToString:url.host] || origin.port != 0 ||
-         ![message.body isKindOfClass:NSDictionary.class]) return;
+     if (![self isTrustedMessage:message]) return;
      NSDictionary *body=message.body;
+     if (self.trustedFrameless && [message.name isEqualToString:@"opendeskTrustedDrag"]) {
+      id width = body[@"width"], height = body[@"height"], regions = body[@"regions"];
+      if (![width isKindOfClass:NSNumber.class] || ![height isKindOfClass:NSNumber.class] ||
+          ![regions isKindOfClass:NSArray.class] || [regions count] > 128) {
+       [self setDragRegionsFromValue:nil]; return;
+      }
+      double w = [width doubleValue], h = [height doubleValue];
+      if (!isfinite(w) || !isfinite(h) || w <= 0 || h <= 0 || w > INT_MAX || h > INT_MAX) {
+       [self setDragRegionsFromValue:nil]; return;
+      }
+      self.dragOverlay.trustedViewportSize = NSMakeSize(w, h);
+      [self setDragRegionsFromValue:regions];
+      return;
+     }
+     if (![message.name isEqualToString:@"opendeskTrusted"]) return;
      if (![body[@"nonce"] isEqual:self.trustedNonce]) return;
      if ([body[@"kind"] isEqual:@"ready"]) { self.bridgeReady=YES; [self completeCreateIfReady]; return; }
      if (![body[@"kind"] isEqual:@"message"] || ![body[@"json"] isKindOfClass:NSString.class]) return;
@@ -1537,6 +1612,7 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 }
 
 - (void)windowDidMove:(NSNotification *)notification {
+    [self cancelTrustedMenu];
     [self.floatingToolbarView invalidateTooltips];
     if (!self.dragActive && !self.closed && !self.replacingToolbar) {
         self.revision += 1;
@@ -1544,7 +1620,25 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
     }
 }
 
+- (void)windowWillMove:(NSNotification *)notification {
+    [self cancelTrustedMenu];
+}
+
+- (void)windowDidChangeScreen:(NSNotification *)notification {
+    [self cancelTrustedMenu];
+}
+
+- (NSSize)windowWillResize:(NSWindow *)window toSize:(NSSize)size {
+    [self cancelTrustedMenu];
+	// The direct setFrame:display: used by setBounds bypasses this delegate.
+	if ([window isKindOfClass:CDTrustedFloatingPanel.class] && (window.styleMask & NSWindowStyleMaskResizable)) {
+		size.height = NSHeight(window.frame);
+	}
+	return size;
+}
+
 - (void)windowDidResize:(NSNotification *)notification {
+    [self cancelTrustedMenu];
     [self.floatingToolbarView invalidateTooltips];
     if (!self.closed && !self.dialogLayoutFitting && !self.replacingToolbar) {
         self.revision += 1;
@@ -1554,6 +1648,7 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 }
 
 - (void)windowDidResignKey:(NSNotification *)notification {
+    [self cancelTrustedMenu];
 	[self.floatingToolbarView redrawKeyboardFocus];
 	if (self.closed || !self.interactionGroup.length || !self.window.visible) return;
 	dispatch_async(dispatch_get_main_queue(), ^{
@@ -1570,6 +1665,7 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 }
 
 - (void)windowWillMiniaturize:(NSNotification *)notification {
+    [self cancelTrustedMenu];
 	// Promote before the animation so an accessory NSPanel has a Dock owner.
 	self.miniaturizing = YES;
 	self.presentationOrder = ++CDPresentationSequence;
@@ -1593,7 +1689,9 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 }
 
 - (void)windowWillClose:(NSNotification *)notification {
+    [self cancelTrustedMenu];
 	if (self.closed) return;
+	[self clearTrustedFocusOwner];
 	self.closed = YES;
 	self.miniaturizing = NO;
 	CDSyncDockPresentation();
@@ -1611,6 +1709,10 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
     self.revision += 1;
  [self.webView stopLoading];
  [self.webView.configuration.userContentController removeScriptMessageHandlerForName:@"opendeskTrusted" contentWorld:WKContentWorld.pageWorld];
+ [self.webView.configuration.userContentController removeScriptMessageHandlerForName:@"opendeskTrustedMenu" contentWorld:WKContentWorld.pageWorld];
+	if (self.trustedFrameless) {
+		[self.webView.configuration.userContentController removeScriptMessageHandlerForName:@"opendeskTrustedDrag" contentWorld:WKContentWorld.defaultClientWorld];
+	}
  [self.webView.configuration.userContentController removeAllUserScripts];
  self.trustedSchemeHandler.html=nil;
  self.trustedNonce=nil;
@@ -1624,6 +1726,7 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 }
 
 - (BOOL)windowShouldClose:(NSWindow *)sender {
+    [self cancelTrustedMenu];
 	if (!self.programmaticClose && self.managedClose) {
 		[self.webView callAsyncJavaScript:@"window.__opendeskTrustedReceive(nonce,json);"
 			arguments:@{@"nonce":self.trustedNonce, @"json":@"{\"v\":1,\"type\":\"closeRequest\"}"}
@@ -1636,6 +1739,7 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 		[self emitType:@"appQuit" target:nil body:@{} reason:@"window-close"];
 		return NO;
 	}
+	[self restoreTrustedOwnerFocus];
 	if (![self.appCloseBehavior isEqualToString:@"hide"]) return YES;
 	// A user X in App Mode hide policy keeps this exact NSWindow and its WKWebView
 	// alive. Programmatic/session close paths set programmaticClose and bypass it.
@@ -1649,12 +1753,21 @@ static BOOL CDInteractionGroupContainsWindow(CDWindowController *controller, NSW
 }
 
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView {
+    [self cancelTrustedMenu];
+    BOOL linked = self.trustedFocusActivationObserver != nil;
+    [self restoreTrustedOwnerFocus];
+	if (self.trustedFrameless) [self setDragRegionsFromValue:nil];
 	if (self.createRequestID.length) {
 		[self failInitialNavigation:[NSError errorWithDomain:@"OpenDeskTrusted" code:2 userInfo:@{NSLocalizedDescriptionKey:@"Web content process terminated during initialization"}]];
-	} else if (self.managedClose) {
+	} else if (self.managedClose || linked) {
 		self.programmaticClose = YES;
 		[self.window close];
 	}
+}
+
+- (void)webView:(WKWebView *)webView didStartProvisionalNavigation:(WKNavigation *)navigation {
+    [self cancelTrustedMenu];
+    [self clearTrustedFocusOwner];
 }
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
@@ -1778,18 +1891,31 @@ static CDWindowController *CDFindWindow(NSDictionary *request, NSString *request
     return controller;
 }
 
-static void CDRespondWhenVisible(CDWindowController *controller, NSString *requestID, NSUInteger attempt) {
+static BOOL CDWebViewHasFirstResponder(CDWindowController *controller) {
+	NSResponder *responder = controller.window.firstResponder;
+	return responder == controller.webView || ([responder isKindOfClass:NSView.class] &&
+		[(NSView *)responder isDescendantOf:controller.webView]);
+}
+
+static void CDRespondWhenVisible(CDWindowController *controller, NSString *requestID, BOOL focus, NSUInteger attempt) {
 	NSDictionary *state = controller.state;
-	if ([state[@"onScreen"] boolValue] && [state[@"alpha"] doubleValue] > 0) {
+	BOOL onScreen = [state[@"onScreen"] boolValue] && [state[@"alpha"] doubleValue] > 0;
+	if (onScreen && (!focus || (controller.window.isKeyWindow && CDWebViewHasFirstResponder(controller)))) {
+		if (focus) {
+			NSMutableDictionary *confirmedState = state.mutableCopy;
+			confirmedState[@"focusConfirmed"] = @YES;
+			state = confirmedState;
+		}
 		CDRespond(requestID, state);
 		return;
 	}
 	if (attempt >= 100) {
-		CDFail(requestID, @"UI_DRIVER_FAILURE", @"show", controller.windowID, nil, @"WindowServer did not report the custom UI window on screen");
+		CDFail(requestID, @"UI_DRIVER_FAILURE", @"show", controller.windowID, nil,
+			onScreen ? @"the trusted panel did not become key with WebKit as first responder" : @"WindowServer did not report the custom UI window on screen");
 		return;
 	}
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-		CDRespondWhenVisible(controller, requestID, attempt + 1);
+		CDRespondWhenVisible(controller, requestID, focus, attempt + 1);
 	});
 }
 
@@ -2106,6 +2232,9 @@ static void CDHandleCreate(NSDictionary *request, NSString *requestID) {
 	BOOL isMeasurement = [kind isEqualToString:@"measurement"];
 	BOOL isReferenceSelection = [kind isEqualToString:@"reference-selection"];
 	BOOL frameless = [spec[@"chrome"] isEqualToString:@"none"];
+	BOOL trusted = [spec[@"trustedContent"] isKindOfClass:NSDictionary.class];
+	BOOL trustedFrameless = trusted && frameless && [kind isEqualToString:@"floating"];
+	BOOL resizableWidth = trustedFrameless && [spec[@"resizableWidth"] boolValue];
     NSWindowStyleMask style = frameless ? NSWindowStyleMaskBorderless : (NSWindowStyleMaskTitled | NSWindowStyleMaskClosable);
 	if (!frameless && !isHostDialog) style |= NSWindowStyleMaskMiniaturizable;
 	if (!frameless && !isHostDialog && !isNativeToolbar) style |= NSWindowStyleMaskResizable;
@@ -2140,13 +2269,15 @@ static void CDHandleCreate(NSDictionary *request, NSString *requestID) {
 		window = panel;
 	} else if ([kind isEqualToString:@"floating"]) {
 		NSWindowStyleMask panelStyle = frameless
-			? (NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel)
+			? (NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel |
+				(resizableWidth ? NSWindowStyleMaskResizable : 0))
 			: ((toolbarNeedsKeyboard || keyboardNavigation) ? style : (style | NSWindowStyleMaskNonactivatingPanel));
-		Class panelClass = keyboardNavigation ? CDKeyboardToolbarPanel.class : NSPanel.class;
+		Class panelClass = trustedFrameless ? CDTrustedFloatingPanel.class :
+			(keyboardNavigation ? CDKeyboardToolbarPanel.class : NSPanel.class);
 		NSPanel *panel = [[panelClass alloc] initWithContentRect:frame styleMask:panelStyle backing:NSBackingStoreBuffered defer:NO];
         panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
 		panel.floatingPanel = YES;
-		panel.becomesKeyOnlyIfNeeded = !keyboardNavigation;
+		panel.becomesKeyOnlyIfNeeded = !keyboardNavigation && !trustedFrameless;
 		panel.hidesOnDeactivate = NO;
 		if (frameless) {
 			panel.titleVisibility = NSWindowTitleHidden;
@@ -2211,8 +2342,13 @@ static void CDHandleCreate(NSDictionary *request, NSString *requestID) {
     controller.sessionID = sessionID;
     controller.windowID = windowID;
 	controller.kind = kind;
+	controller.trustedFrameless = trustedFrameless;
 	controller.appOwned = [spec[@"appOwned"] boolValue];
 	controller.appCloseBehavior = [spec[@"appCloseBehavior"] isKindOfClass:NSString.class] ? spec[@"appCloseBehavior"] : @"";
+	if (trustedFrameless && controller.appOwned) {
+		((CDTrustedFloatingPanel *)window).routesAppClose = [controller.appCloseBehavior isEqualToString:@"hide"] ||
+			[controller.appCloseBehavior isEqualToString:@"quit"];
+	}
 	controller.measurementTarget = [spec[@"measurement"] isKindOfClass:NSDictionary.class] ? spec[@"measurement"][@"targetId"] : nil;
     controller.window = window;
 	controller.nativeWindowID = (CGWindowID)window.windowNumber;
@@ -2290,7 +2426,6 @@ static void CDHandleCreate(NSDictionary *request, NSString *requestID) {
     controller.basePath = [content[@"basePath"] stringByStandardizingPath] ?: @"";
 	controller.createRequestID = requestID;
 	WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
- BOOL trusted=[spec[@"trustedContent"] isKindOfClass:NSDictionary.class];
  if (trusted) { if (@available(macOS 11.0, *)) {} else { CDFail(requestID,@"UNSUPPORTED_CAPABILITY",@"createTrustedWindow",windowID,nil,@"trusted windows require macOS 11 or later"); window.delegate = nil; [window close]; return; } }
  if (trusted) {
   // Window following and AX calibration use the actual outer frame. AppKit's
@@ -2308,8 +2443,16 @@ static void CDHandleCreate(NSDictionary *request, NSString *requestID) {
   configuration.defaultWebpagePreferences.allowsContentJavaScript=YES;
   configuration.preferences.javaScriptCanOpenWindowsAutomatically=NO;
   [configuration.userContentController addScriptMessageHandler:controller contentWorld:WKContentWorld.pageWorld name:@"opendeskTrusted"];
+  [configuration.userContentController addScriptMessageHandlerWithReply:controller contentWorld:WKContentWorld.pageWorld name:@"opendeskTrustedMenu"];
   WKUserScript *script=[[WKUserScript alloc] initWithSource:CDTrustedBridgeSource(controller.trustedNonce) injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES inContentWorld:WKContentWorld.pageWorld];
   [configuration.userContentController addUserScript:script];
+		if (trustedFrameless) {
+			WKContentWorld *world = WKContentWorld.defaultClientWorld;
+			[configuration.userContentController addScriptMessageHandler:controller contentWorld:world name:@"opendeskTrustedDrag"];
+			[configuration.userContentController addUserScript:[[WKUserScript alloc]
+				initWithSource:CDTrustedDragSource() injectionTime:WKUserScriptInjectionTimeAtDocumentEnd
+				forMainFrameOnly:YES inContentWorld:world]];
+		}
  } else {
 	configuration.defaultWebpagePreferences.allowsContentJavaScript = NO;
 	configuration.preferences.javaScriptCanOpenWindowsAutomatically = NO;
@@ -2339,7 +2482,7 @@ static void CDHandleCreate(NSDictionary *request, NSString *requestID) {
 	dragOverlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 	dragOverlay.accessibilityElement = NO;
 	dragOverlay.accessibilityHidden = YES;
-	dragOverlay.enabled = controller.draggable;
+	dragOverlay.enabled = controller.draggable && (!trusted || trustedFrameless);
 	dragOverlay.dragDelegate = controller;
 	controller.dragOverlay = dragOverlay;
 	contentView.webView = webView;
@@ -2349,6 +2492,7 @@ static void CDHandleCreate(NSDictionary *request, NSString *requestID) {
 	[contentView addSubview:webIconOverlay positioned:NSWindowAbove relativeTo:webView];
 	[contentView addSubview:dragOverlay positioned:NSWindowAbove relativeTo:webView];
 	window.contentView = contentView;
+	if (trustedFrameless) window.initialFirstResponder = webView;
     NSURL *baseURL = controller.basePath.length ? [NSURL URLWithString:@"opendesk-asset://local/"] : nil;
     CDWindows[key] = controller;
 	NSString *policy = @"default-src 'none'; img-src data: opendesk-asset:; style-src 'unsafe-inline'; script-src 'none'; connect-src 'none'; media-src 'none'; font-src 'none'; child-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
@@ -2639,6 +2783,20 @@ static void CDHandleRequest(NSDictionary *request) {
   }]; return;
  }
 	if ([operation isEqualToString:@"show"]) {
+		NSDictionary *payload = [request[@"payload"] isKindOfClass:NSDictionary.class] ? request[@"payload"] : nil;
+		BOOL focus = [payload[@"focus"] isEqual:@YES];
+		if (focus && !controller.trustedFrameless) {
+			CDFail(requestID, @"UNSUPPORTED_CAPABILITY", operation, controller.windowID, nil,
+				@"focused show requires a trusted frameless floating window");
+			return;
+		}
+		BOOL linkedFocus = controller.trustedFocusLink != nil && !controller.window.visible;
+		if (linkedFocus && ![controller canShowWithTrustedFocusOwner]) {
+			[controller clearTrustedFocusOwner];
+			CDFail(requestID, @"INVALID_STATE", operation, controller.windowID, nil,
+				@"Trusted focus owner is no longer key in the same foreground application");
+			return;
+		}
 		controller.hiddenByOwner = NO;
 		controller.presentationOrder = ++CDPresentationSequence;
 		if ([controller.kind isEqualToString:@"measurement"]) {
@@ -2655,7 +2813,12 @@ static void CDHandleRequest(NSDictionary *request) {
 			[controller.window displayIfNeeded];
 		} else if ([controller.kind isEqualToString:@"floating"] || controller.notificationView) {
 			if (controller.window.isMiniaturized) [controller.window deminiaturize:nil];
+			if (linkedFocus) ((NSPanel *)controller.window).becomesKeyOnlyIfNeeded = NO;
             [controller.window orderFrontRegardless];
+			if (focus || linkedFocus) {
+				[controller.window makeKeyWindow];
+				if (!CDWebViewHasFirstResponder(controller)) [controller.window makeFirstResponder:controller.webView];
+			}
 			[controller.floatingToolbarView setAnimationsActive:YES];
             [controller.notificationView start];
 			[controller.notificationView displayIfNeeded];
@@ -2686,8 +2849,10 @@ static void CDHandleRequest(NSDictionary *request) {
         }
         controller.revision += 1;
 		CDSyncDockPresentation();
-		CDRespondWhenVisible(controller, requestID, 0);
+		CDRespondWhenVisible(controller, requestID, focus || linkedFocus, 0);
 	} else if ([operation isEqualToString:@"hide"]) {
+		[controller cancelTrustedMenu];
+		[controller restoreTrustedOwnerFocus];
 		controller.hiddenByOwner = YES;
 		uint64_t generation = controller.ownerVisibilityGeneration;
 		CGWindowID windowID = controller.nativeWindowID;
@@ -2706,6 +2871,7 @@ static void CDHandleRequest(NSDictionary *request) {
 		}
     } else if ([operation isEqualToString:@"close"]) {
         if (!controller.closed) {
+            [controller restoreTrustedOwnerFocus];
 			controller.programmaticClose = YES;
 			[controller.window close];
 		}
@@ -2765,8 +2931,8 @@ static void CDHandleRequest(NSDictionary *request) {
 	} else if ([operation isEqualToString:@"setDraggable"]) {
   if (controller.trustedSchemeHandler) {
    controller.draggable=[request[@"payload"][@"enabled"] boolValue];
-   controller.dragOverlay.enabled=NO;
-   controller.window.movableByWindowBackground=controller.draggable;
+   controller.dragOverlay.enabled=controller.trustedFrameless && controller.draggable;
+   controller.window.movableByWindowBackground=!controller.trustedFrameless && controller.draggable;
    controller.revision+=1;
    CDRespond(requestID,controller.state); return;
   }

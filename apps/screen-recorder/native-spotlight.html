@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>聚光灯</title>
+<style>
+  :root{color-scheme:dark;background:#292b30;color:#f4f4f5;font:14px -apple-system,system-ui,sans-serif}
+  *{box-sizing:border-box}body{margin:0}main{height:100vh;display:flex;flex-direction:column;padding:16px;gap:12px}
+  header,footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none}
+  header{border-bottom:1px solid #41444c;padding-bottom:8px}h1{font-size:17px;margin:0}
+  footer{justify-content:flex-end;border-top:1px solid #41444c;padding-top:8px}
+  button,select,input{font:inherit;color:inherit}button,select{border:1px solid #51555f;background:#363a41;border-radius:7px;min-height:36px;padding:4px 12px}
+  button{cursor:pointer}button:disabled,input:disabled,select:disabled{opacity:.55;cursor:default}
+  :focus-visible{outline:2px solid #9ce4cf;outline-offset:2px}
+  #dismiss{background:transparent;border-color:transparent;font-size:20px}#apply{background:#b92738;border-color:#a13240;font-weight:650}
+  #body{min-height:0;flex:1;overflow:auto;padding:4px;margin:-4px}
+  #enabled,input[type=range]{accent-color:#83d7c4}fieldset{border:0;padding:0;margin:0;min-width:0}
+  .layout{display:grid;grid-template-columns:minmax(205px,2fr) minmax(0,3fr);gap:16px;margin-top:8px}
+  .field{display:flex;align-items:center;gap:8px;justify-content:space-between;min-height:44px;border-bottom:1px solid #41444c}
+  .field input{min-width:0;width:40%;margin:0}output{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
+  .preview{position:relative;display:grid;place-items:center;isolation:isolate;overflow:hidden;aspect-ratio:16/9;
+    border:1px solid #657385;border-radius:7px;background:linear-gradient(135deg,#425f75,#263749 65%,#484b62)}
+  .preview[data-fixed=true]{cursor:crosshair}.preview:focus-visible{outline-offset:-4px}
+  .sample{width:60%;height:60%;border:1px solid #8398aa;border-radius:6px;background:#597080;
+    box-shadow:inset 0 17px 0 #3e5063;pointer-events:none}
+  #mask{position:absolute;inset:0;pointer-events:none}
+  p{font-size:12px;line-height:1.5;color:#c0c5cc;margin:8px 0 0}#error{color:#ffb4b4}#error:empty{display:none}
+  @media(max-width:640px){.layout{grid-template-columns:1fr;gap:12px}.preview{max-height:180px}}
+</style>
+<main>
+  <header><h1>聚光灯</h1><button id="dismiss" type="button" aria-label="关闭聚光灯设置">×</button></header>
+  <div id="body">
+    <label><input id="enabled" type="checkbox" disabled> 启用聚光灯</label>
+    <div class="layout">
+      <fieldset id="controls" aria-label="光斑设置" disabled>
+        <label class="field">定位<select id="mode"><option value="follow">跟随鼠标</option><option value="fixed">固定区域</option></select></label>
+        <label class="field">光斑半径<input id="radius" type="range" min="8" max="45" value="23"><output id="radiusValue" aria-hidden="true">23%</output></label>
+        <label class="field">遮罩浓度<input id="opacity" type="range" min="10" max="90" value="65"><output id="opacityValue" aria-hidden="true">65%</output></label>
+      </fieldset>
+      <section aria-label="聚光灯预览">
+        <div id="preview" class="preview" tabindex="-1"><span class="sample" aria-hidden="true"></span><div id="mask" aria-hidden="true"></div></div>
+        <p id="hint">预览</p>
+      </section>
+    </div>
+    <p id="scope">手动开始 MP4 整屏或区域录制时显示，并随画面录制。光斑半径按录制画面高度计算。设置在本次应用会话内保留。</p>
+    <p id="error" role="alert"></p>
+  </div>
+  <footer><button type="button" id="cancel">取消</button><button type="button" id="apply" disabled>应用</button></footer>
+</main>
+<script>
+'use strict';
+const element = id => document.getElementById(id);
+const enabled = element('enabled'), mode = element('mode'), radius = element('radius'), opacity = element('opacity');
+const view = element('preview'), mask = element('mask'), apply = element('apply'), error = element('error');
+const bridge = window.OpenDeskApp;
+const clamp = value => Math.min(1, Math.max(0, value));
+let fixed = {x: 0.5, y: 0.5}, follow = {x: 0.5, y: 0.5};
+let initialized = false, available = false;
+const editingFixed = () => available && enabled.checked && mode.value === 'fixed';
+function render() {
+  element('controls').disabled = !available || !enabled.checked;
+  const fixedMode = editingFixed(), center = fixedMode ? fixed : follow;
+  const radiusPx = view.clientHeight * Number(radius.value) / 100;
+  mask.style.background = available && enabled.checked
+    ? 'radial-gradient(circle at ' + center.x * 100 + '% ' + center.y * 100 + '%, transparent ' + radiusPx +
+      'px, rgba(0,0,0,' + Number(opacity.value) / 100 + ') ' + (radiusPx + 1) + 'px)' : '';
+  view.dataset.fixed = String(fixedMode);
+  view.tabIndex = fixedMode ? 0 : -1;
+  if (fixedMode) {
+    view.setAttribute('role', 'group');
+    view.setAttribute('aria-label', '固定位置，横向 ' + Math.round(fixed.x * 100) + '%，纵向 ' + Math.round(fixed.y * 100) + '%');
+    view.setAttribute('aria-describedby', 'hint');
+  } else {
+    for (const attr of ['role', 'aria-label', 'aria-describedby']) view.removeAttribute(attr);
+  }
+  for (const input of [radius, opacity]) {
+    element(input.id + 'Value').textContent = input.value + '%';
+    input.setAttribute('aria-valuetext', input.value + '%');
+  }
+  element('hint').textContent = fixedMode ? '点击或用方向键移动固定位置，Shift + 方向键加快。' : '移动鼠标查看跟随效果。';
+}
+function position(event) {
+  const rect = view.getBoundingClientRect();
+  return {x: clamp((event.clientX - rect.left) / rect.width), y: clamp((event.clientY - rect.top) / rect.height)};
+}
+view.addEventListener('pointermove', event => { if (enabled.checked && mode.value === 'follow') { follow = position(event); render(); } });
+view.addEventListener('click', event => { if (editingFixed()) { fixed = position(event); render(); } });
+view.addEventListener('keydown', event => {
+  const direction = new Map([['ArrowLeft', [-1, 0]], ['ArrowRight', [1, 0]], ['ArrowUp', [0, -1]], ['ArrowDown', [0, 1]]]).get(event.key);
+  if (!editingFixed() || !direction) return;
+  event.preventDefault();
+  const step = event.shiftKey ? 0.1 : 0.02;
+  fixed = {x: clamp(fixed.x + direction[0] * step), y: clamp(fixed.y + direction[1] * step)};
+  render();
+});
+for (const input of [enabled, mode, radius, opacity]) input.addEventListener('input', render);
+new ResizeObserver(render).observe(view);
+const cancel = () => bridge.postMessage({type: 'cancel'});
+element('dismiss').onclick = element('cancel').onclick = cancel;
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !event.defaultPrevented && !event.repeat) { event.preventDefault(); cancel(); }
+});
+apply.onclick = () => {
+  apply.disabled = true;
+  error.textContent = '';
+  bridge.postMessage({type: 'apply', settings: {enabled: enabled.checked, mode: mode.value, radius: Number(radius.value),
+    opacity: Number(opacity.value), ...fixed}});
+};
+bridge.onMessage(message => {
+  if (message.type === 'error') {
+    error.textContent = '无法应用聚光灯设置，请在录制结束后重试。';
+    apply.disabled = false;
+    apply.focus();
+  }
+  if (message.type !== 'initialize' || initialized) return;
+  initialized = true;
+  const settings = message.settings;
+  available = message.available;
+  enabled.checked = available && settings.enabled;
+  enabled.disabled = !available;
+  apply.disabled = false;
+  mode.value = settings.mode;
+  radius.value = settings.radius;
+  opacity.value = settings.opacity;
+  fixed = {x: settings.x, y: settings.y};
+  if (!available) element('scope').textContent = '当前录制引擎不支持聚光灯。选择「应用」可关闭此前启用的聚光灯。';
+  render();
+  (available ? enabled : apply).focus();
+});
+</script>
+</html>

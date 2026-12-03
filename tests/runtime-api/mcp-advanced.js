@@ -53,6 +53,31 @@ async function main() {
     report({ scenario, sqliteEnabled: false });
     return;
   }
+  if (scenario === 'esp32-hid-authority') {
+    const { enabled } = input;
+    check(ESP32HID.getCapabilities().enabled === enabled, 'ESP32 authorization must follow the local host');
+    check(HardwareKeyboard.getCapabilities().enabled === enabled, 'hardware keyboard authorization must follow the local host');
+    if (enabled) {
+      const legacy = NativeExtensions.esp32UsbHid;
+      check(typeof legacy.status === 'function' && typeof legacy.tap === 'function', 'V1 methods are present');
+      check(NativeExtensions.get('org.opendesk.esp32-usb-hid') === legacy, 'V1 ID uses the built-in binding');
+      check(NativeExtensions.list().some(entry => entry.namespace === 'esp32UsbHid' && entry.rootKind === 'builtin'),
+        'V1 discovery identifies the Runtime binding');
+      let failure;
+      try { legacy.status(null); } catch (error) { failure = error; }
+      check(failure?.name === 'NativeExtensionsError' && failure.code === 'invalid_params', 'V1 status validates inside Runtime');
+      failure = undefined;
+      try { HardwareKeyboard.status(null); } catch (error) { failure = error; }
+      check(failure?.name === 'HardwareKeyboardError' && failure.code === 'invalid_params', 'hardware keyboard status validates inside Runtime');
+    } else {
+      check(typeof NativeExtensions === 'undefined', 'default MCP must not inject NativeExtensions');
+      check(ESP32HID.status().state === 'disabled', 'default MCP must not open the HID transport');
+      check(HardwareKeyboard.status().state === 'disabled', 'default MCP must not open the keyboard transport');
+      check(HardwareKeyboard.tap({}).state === 'disabled', 'default MCP must refuse tap before parameter parsing');
+    }
+    report({ scenario, enabled });
+    return;
+  }
   if (scenario === 'rejection') await Promise.reject(new Error('mcp-advanced-rejection'));
   if (scenario === 'timeout') {
     while (true) {} // Deliberately requires host deadline interruption.

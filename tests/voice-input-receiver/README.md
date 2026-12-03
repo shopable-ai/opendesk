@@ -1,6 +1,8 @@
 # Voice Input Receiver 验收
 
-所有命令从 OpenDesk 仓库根运行。
+所有命令从 OpenDesk 仓库根运行。手机配对界面改版按 [配对码直显目标与关键 UI 验收](../../apps/voice-input-receiver/PAIRING-UI-ACCEPTANCE.zh-CN.md) 执行。下文是本机接收与投递测试入口。
+
+接收器 0.8.0 的「测试与缓存」提供「复制本机配置」、本机暂停、撤销与面板自测。「绑定接收文稿」提供 TextEdit 选择和确认。
 
 ## 浏览器手测（Mac 接收，同机或局域网发送）
 
@@ -31,7 +33,7 @@
    node tests/voice-input-receiver/tools/manual-page/server.js --config .runtime/tests/voice-input-receiver/web-session.private.json --lan 192.168.28.244
    ~~~
 
-4. 在发送端打开地址，用启动终端显示的**本轮网页访问码**解锁。看到「连接正常 · 接收中」后填好下方合成文字。在接收 Mac 的 TextEdit 两行之间放好插入光标，再从另一台设备点击「发送」。看到「已插入」后，逐字核对插入点、换行、原有前后文和旁侧文稿。用同一台 Mac 测试时，使用下方直发命令并让 TextEdit 保持前台。点击同机网页会让浏览器获得焦点。
+4. 在发送端打开地址，用启动终端显示的**本轮网页访问码**解锁。看到「连接正常 · 接收中」后填好下方合成文字。在接收 Mac 的 TextEdit 两行之间放好插入光标，再从另一台设备点击「发送」。换绑后在 Mac 核对新目标，再刷新发送页的连接状态。看到「已插入」后，逐字核对插入点、换行、原有前后文和旁侧文稿。用同一台 Mac 测试时，使用下方直发命令并让 TextEdit 保持前台。点击同机网页会让浏览器获得焦点。
 
    ~~~text
    # 语音手测 Voice 🧪
@@ -64,7 +66,7 @@
 
 ### curl 直发诊断
 
-从仓库根执行。停止网页服务再复制一份最新连接配置，避免两个发送者同时使用同一序号。下面直接向本机 Webhook 投递一段合成文字。终端只打印状态和回执标识。若没有返回可核对的回执，先核对 TextEdit，避免重复执行这段命令。
+从仓库根执行。先确认绑定目标，再停止网页服务并复制一份最新连接配置，避免两个发送者同时使用同一序号。下面用配置中当时的绑定向本机 Webhook 投递一段合成文字。终端只打印状态和回执标识。若没有返回可核对的回执，先核对 TextEdit，避免重复执行这段命令。
 
 ~~~sh
 bash <<'BASH'
@@ -84,6 +86,7 @@ wire() {
     } else {
       const payload = "curl 手测 Hello 🧪\n";
       const body = {version: 1, deliveryId: randomUUID(), segmentId: randomUUID(), ...c.peer,
+        ...(c.bindingId ? {bindingId: c.bindingId} : {}),
         sequence: c.nextSequence, kind: "segment", formatVersion: 1, payload,
         payloadHash: createHash("sha256").update(payload).digest("hex")};
       console.log(JSON.stringify({method: "POST", path: "/v1/voice-input/segments",

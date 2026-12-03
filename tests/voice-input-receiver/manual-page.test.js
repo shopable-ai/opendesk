@@ -208,8 +208,9 @@ test('bridge requires the configured host, a valid session and same-origin API r
 test('bridge sends consecutive deliveries and exact retry does not write twice', async t => {
   const {calls, inserted, unlock} = await fixture(t);
   const api = await unlock();
-  const first = {id: randomUUID(), previousId: null, text: '你好, bridge 🧪\n**Markdown**'};
-  const second = {id: randomUUID(), previousId: first.id, text: '第二段'};
+  const bindingId = randomUUID();
+  const first = {id: randomUUID(), bindingId, previousId: null, text: '你好, bridge 🧪\n**Markdown**'};
+  const second = {id: randomUUID(), bindingId, previousId: first.id, text: '第二段'};
   for (const [index, input] of [first, second].entries()) {
     const sent = await api('send', input);
     assert.equal(sent.status, 200);
@@ -222,6 +223,7 @@ test('bridge sends consecutive deliveries and exact retry does not write twice',
     assert.equal(method, 'POST');
     assert.equal(path, segments);
     assert.equal(body.deliveryId, input.id);
+    assert.equal(body.bindingId, bindingId);
     assert.equal(body.sequence, index + 1);
     assert.equal(body.payload, input.text);
     assert.equal(body.payloadHash, createHash('sha256').update(input.text, 'utf8').digest('hex'));
@@ -229,6 +231,10 @@ test('bridge sends consecutive deliveries and exact retry does not write twice',
 
   const repeatedClick = await api('send', second);
   assert.equal(repeatedClick.body.delivery.id, second.id);
+  assert.equal(calls.length, 2);
+  const changedBinding = await api('send', {...second, bindingId: randomUUID()});
+  assert.equal(changedBinding.status, 409);
+  assert.equal(changedBinding.body.error, 'ID_CONFLICT');
   assert.equal(calls.length, 2);
 
   const retry = await api('retry', {id: second.id});

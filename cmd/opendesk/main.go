@@ -1048,6 +1048,7 @@ func executeScript(config *Config) error {
 		// leave this capability false; the unsafe V0 surface remains separately
 		// gated below.
 		EnableNativeExtensions:          true,
+		EnableESP32HID:                  true,
 		EnableUnsafeNativeExtensionCall: config.ExperimentalUnsafeNativeExtensionCall,
 		EnableCommand:                   true,
 		EnableDownload:                  true,

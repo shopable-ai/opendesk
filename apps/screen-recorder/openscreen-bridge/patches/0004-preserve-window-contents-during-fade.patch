@@ -1,0 +1,74 @@
+--- a/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/ScreenCaptureRecorder.swift
++++ b/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/ScreenCaptureRecorder.swift
+@@ -28,6 +28,7 @@
+ 		let sourceId: String
+ 		let displayId: UInt32?
+ 		let windowId: UInt32?
++		let windowOwnerPid: Int32?
+ 		let bounds: Rectangle?
+ 		let displayGeometry: DisplayGeometry?
+ 	}
+@@ -193,6 +194,41 @@
+ 	private let microphoneOutputTypeRawValue = 2
+ 	private let hostClock = CMClockGetHostTimeClock()
+ 	private let picked: PickedSource?
++	// Set before the stream starts, then only accessed on the sample queue.
++	private var windowOpacity: WindowOpacity?
++
++	private struct WindowOpacity {
++		let id: CGWindowID
++		let owner: pid_t
++		let initial: Double
++		var last: Double
++		var stableSamples = 0
++
++		static func read(id: CGWindowID, owner: pid_t) -> Double? {
++			let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]] ?? []
++			guard let row = rows.first(where: {
++				($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id &&
++					($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == owner
++			}), (row[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true,
++				let alpha = (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue,
++				alpha.isFinite, alpha > 0 else { return nil }
++			return alpha
++		}
++
++		mutating func canAdmit() -> Bool {
++			guard let alpha = Self.read(id: id, owner: owner) else {
++				stableSamples = 0
++				return false
++			}
++			defer { last = alpha }
++			if alpha >= initial { return true }
++			// The WindowServer fade still delivers complete ScreenCaptureKit frames.
++			// Keep the last window content during a fade, but accept a stable visible opacity.
++			if alpha != last { stableSamples = 0 }
++			else if stableSamples < 3 { stableSamples += 1 }
++			return stableSamples >= 3 && alpha >= min(0.01, initial / 10)
++		}
++	}
+ 	/// A `SystemAudioTap` (macOS 14.2+), held untyped so this class keeps its macOS 13 floor.
+ 	/// Sample queue only, like the microphone buffers whose arrival starts it.
+ 	private var systemAudioTap: AnyObject?
+@@ -632,6 +668,7 @@
+ 			failRegionCapture(code: "REGION_DISPLAY_CHANGED")
+ 			return
+ 		}
++		if type == .screen, windowOpacity?.canAdmit() == false { return }
+ 		if type == .screen && request.webcam.enabled {
+ 			if cameraCompositor != nil { observeCameraBackground(sampleBuffer) }
+ 			return
+@@ -1046,6 +1083,13 @@
+ 			}
+ 			guard let window = content.windows.first(where: { $0.windowID == windowId }) else {
+ 				throw HelperError.sourceNotFound("No ScreenCaptureKit window found for id \(windowId).")
++			}
++			if let owner = request.source.windowOwnerPid {
++				guard window.owningApplication?.processID == owner,
++					let alpha = WindowOpacity.read(id: windowId, owner: owner) else {
++					throw HelperError.sourceNotFound("The selected window is no longer visible.")
++				}
++				windowOpacity = WindowOpacity(id: windowId, owner: owner, initial: alpha, last: alpha)
+ 			}
+ 			let candidateDisplay = content.displays.first {
+ 				$0.frame.intersects(window.frame) || $0.frame.contains(CGPoint(x: window.frame.midX, y: window.frame.midY))

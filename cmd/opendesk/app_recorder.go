@@ -140,6 +140,7 @@ func (r *appRecorder) request(ctx context.Context, executionID string) (pkgExecu
 		Environment:                     env,
 		TimeoutMinutes:                  0,
 		EnableNativeExtensions:          true,
+		EnableESP32HID:                  true,
 		EnableUnsafeNativeExtensionCall: r.config.ExperimentalUnsafeNativeExtensionCall,
 		EnableCommand:                   true,
 		EnableDownload:                  true,

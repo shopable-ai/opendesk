@@ -18,6 +18,7 @@ __debug*
 .opendesk.env
 
 # runtime and build output
+# ESP32 USB HID staged runtime and independent receipts live under .runtime/tests/esp32-usb-hid/.
 .runtime/
 /apps/screen-recorder/bin/macos/
 # Secure Tunnel prepared runs, profiles, nonce proofs and synthetic regression evidence stay under .runtime/tests/mcp-chatgpt-web/.

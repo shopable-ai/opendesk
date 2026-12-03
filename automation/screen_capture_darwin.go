@@ -3,12 +3,13 @@
 package automation
 
 import (
-	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,6 +48,11 @@ func (b *darwinScreenCaptureBackend) SelectRegion(ctx context.Context, options R
 }
 
 func (b *darwinScreenCaptureBackend) StartRecording(ctx context.Context, options ScreenRecordingOptions) (ScreenRecordingBackendSession, error) {
+	stagingDir, err := os.MkdirTemp(filepath.Dir(options.Output), ".opendesk-recording-")
+	if err != nil {
+		return nil, captureOperationError("", ScreenCaptureOutputFailed, "recording staging directory could not be created", err)
+	}
+	stagedOutput := filepath.Join(stagingDir, "capture.mov")
 	args := []string{"-x", "-v", "-D" + strconv.Itoa(options.Target.DisplayIndex)}
 	if options.ShowCursor {
 		args = append(args, "-C")
@@ -54,11 +60,12 @@ func (b *darwinScreenCaptureBackend) StartRecording(ctx context.Context, options
 	if options.Target.Type == "region" {
 		args = append(args, fmt.Sprintf("-R%d,%d,%d,%d", options.Target.X, options.Target.Y, options.Target.Width, options.Target.Height))
 	}
-	args = append(args, options.Output)
+	args = append(args, stagedOutput)
 	cmd := exec.Command("/usr/sbin/screencapture", args...)
 	output := &boundedCaptureBuffer{limit: 4096}
 	cmd.Stdout, cmd.Stderr = output, output
 	if err := cmd.Start(); err != nil {
+		removeStagedRecording(stagedOutput)
 		return nil, mapDarwinCaptureError(err, "recording process could not start", "")
 	}
 	done := make(chan error, 1)
@@ -67,30 +74,33 @@ func (b *darwinScreenCaptureBackend) StartRecording(ctx context.Context, options
 	defer timer.Stop()
 	select {
 	case waitErr := <-done:
+		removeStagedRecording(stagedOutput)
 		return nil, mapDarwinCaptureError(waitErr, "recording process exited during startup", output.snapshot())
 	case <-ctx.Done():
 		_ = cmd.Process.Kill()
 		<-done
+		removeStagedRecording(stagedOutput)
 		return nil, captureOperationError("", ScreenCaptureCanceled, "recording start was canceled", ctx.Err())
 	case <-timer.C:
 	}
 	id := fmt.Sprintf("recording-%d", captureRecordingSequence.Add(1))
 	return &darwinScreenRecordingSession{
 		id: id, options: options, startedAt: time.Now(), cmd: cmd,
-		done: done, stopDone: make(chan struct{}),
+		stagedOutput: stagedOutput, done: done, stopDone: make(chan struct{}),
 	}, nil
 }
 
 type darwinScreenRecordingSession struct {
-	id         string
-	options    ScreenRecordingOptions
-	startedAt  time.Time
-	cmd        *exec.Cmd
-	done       chan error
-	stopOnce   sync.Once
-	stopDone   chan struct{}
-	stopResult ScreenRecordingResult
-	stopErr    error
+	id           string
+	options      ScreenRecordingOptions
+	startedAt    time.Time
+	cmd          *exec.Cmd
+	stagedOutput string
+	done         chan error
+	stopOnce     sync.Once
+	stopDone     chan struct{}
+	stopResult   ScreenRecordingResult
+	stopErr      error
 }
 
 func (s *darwinScreenRecordingSession) ID() string                      { return s.id }
@@ -123,36 +133,105 @@ func (s *darwinScreenRecordingSession) stop(ctx context.Context) (ScreenRecordin
 		}
 		select {
 		case <-s.done:
+			removeStagedRecording(s.stagedOutput)
+			return ScreenRecordingResult{}, captureEndedError(captureOperationError("", ScreenCaptureTimeout, "recording process did not stop before timeout", ctx.Err()))
 		case <-time.After(time.Second):
+			go func() {
+				<-s.done
+				removeStagedRecording(s.stagedOutput)
+			}()
 		}
 		return ScreenRecordingResult{}, captureOperationError("", ScreenCaptureTimeout, "recording process did not stop before timeout", ctx.Err())
 	}
+	keepStaged := false
+	defer func() {
+		if !keepStaged {
+			removeStagedRecording(s.stagedOutput)
+		}
+	}()
 	if waitErr != nil {
-		return ScreenRecordingResult{}, mapDarwinCaptureError(waitErr, "recording process exited without finalizing", s.helperOutput())
+		return ScreenRecordingResult{}, captureEndedError(mapDarwinCaptureError(waitErr, "recording process exited without finalizing", s.helperOutput()))
 	}
-	info, statErr := os.Stat(s.options.Output)
-	if statErr != nil || info.Size() == 0 {
-		return ScreenRecordingResult{}, captureOperationError("", ScreenCaptureOutputFailed, "recording output is missing or empty", statErr)
+	info, statErr := os.Lstat(s.stagedOutput)
+	if statErr != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return ScreenRecordingResult{}, captureEndedError(captureOperationError("", ScreenCaptureOutputFailed, "recording output is missing or invalid", statErr))
 	}
-	file, openErr := os.Open(s.options.Output)
+	file, openErr := os.Open(s.stagedOutput)
 	if openErr != nil {
-		return ScreenRecordingResult{}, captureOperationError("", ScreenCaptureOutputFailed, "recording output cannot be read", openErr)
+		return ScreenRecordingResult{}, captureEndedError(captureOperationError("", ScreenCaptureOutputFailed, "recording output cannot be read", openErr))
 	}
-	header := make([]byte, 64)
-	n, readErr := file.Read(header)
+	valid := validQuickTimeRecording(file, info.Size())
 	_ = file.Close()
-	if readErr != nil && readErr != io.EOF {
-		return ScreenRecordingResult{}, captureOperationError("", ScreenCaptureOutputFailed, "recording header cannot be read", readErr)
+	if !valid {
+		return ScreenRecordingResult{}, captureEndedError(captureOperationError("", ScreenCaptureOutputFailed, "recording output is not a QuickTime media container", nil))
 	}
-	if !bytes.Contains(header[:n], []byte("ftyp")) {
-		return ScreenRecordingResult{}, captureOperationError("", ScreenCaptureOutputFailed, "recording output is not a QuickTime media container", nil)
+	metadata, metadataErr := readDarwinMOVMetadata(s.stagedOutput)
+	if metadataErr != nil {
+		return ScreenRecordingResult{}, captureEndedError(captureOperationError("", ScreenCaptureOutputFailed, "recording video could not be validated", metadataErr))
+	}
+	if err := os.Link(s.stagedOutput, s.options.Output); err != nil {
+		keepStaged = true
+		message := fmt.Sprintf("recording could not be published to the requested path; validated recording retained at %q", s.stagedOutput)
+		failure := captureEndedError(captureOperationError("", ScreenCaptureOutputFailed, message, err))
+		failure.Recovery = &screenRecordingRecovery{path: s.stagedOutput, sizeBytes: info.Size()}
+		return ScreenRecordingResult{}, failure
 	}
 	return ScreenRecordingResult{
-		ID: s.id, Output: s.options.Output, Container: "video/quicktime", Codec: "H.264",
-		FPS: s.options.FPS, DurationMS: time.Since(s.startedAt).Milliseconds(), SizeBytes: info.Size(),
-		PixelWidth: s.options.Target.PixelWidth, PixelHeight: s.options.Target.PixelHeight,
+		ID: s.id, Output: s.options.Output, Container: "video/quicktime", Codec: metadata.Codec,
+		FPS: s.options.FPS, DurationMS: metadata.DurationMS, SizeBytes: info.Size(),
+		PixelWidth: metadata.PixelWidth, PixelHeight: metadata.PixelHeight,
 		Target: s.options.Target, Finalized: true,
 	}, nil
+}
+
+func validQuickTimeRecording(file io.ReaderAt, size int64) bool {
+	var fileType, movie, media bool
+	for pos := int64(0); pos < size; {
+		var box [16]byte
+		if _, err := file.ReadAt(box[:8], pos); err != nil {
+			return false
+		}
+		header := int64(8)
+		length := uint64(binary.BigEndian.Uint32(box[:4]))
+		switch length {
+		case 0:
+			length = uint64(size - pos)
+		case 1:
+			if _, err := file.ReadAt(box[8:], pos+8); err != nil {
+				return false
+			}
+			header = 16
+			length = binary.BigEndian.Uint64(box[8:])
+		}
+		if length < uint64(header) || length > uint64(size-pos) {
+			return false
+		}
+		if payloadSize := length - uint64(header); payloadSize > 0 {
+			switch string(box[4:8]) {
+			case "ftyp":
+				fileType = payloadSize >= 8
+			case "moov":
+				movie = payloadSize >= 8
+			case "mdat":
+				media = true
+			}
+		}
+		pos += int64(length)
+	}
+	return fileType && movie && media
+}
+
+func captureEndedError(err *ScreenCaptureError) *ScreenCaptureError {
+	err.CaptureEnded = true
+	return err
+}
+
+func removeStagedRecording(path string) {
+	if path == "" {
+		return
+	}
+	_ = os.Remove(path)
+	_ = os.Remove(filepath.Dir(path))
 }
 
 func (s *darwinScreenRecordingSession) helperOutput() string {
@@ -165,7 +244,7 @@ func (s *darwinScreenRecordingSession) helperOutput() string {
 	return ""
 }
 
-func mapDarwinCaptureError(err error, message string, helperOutput string) error {
+func mapDarwinCaptureError(err error, message string, helperOutput string) *ScreenCaptureError {
 	if err == nil {
 		return captureOperationError("", ScreenCaptureBackendFailed, message, nil)
 	}

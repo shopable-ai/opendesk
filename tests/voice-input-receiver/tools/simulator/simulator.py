@@ -73,6 +73,7 @@ class Client:
     def __init__(self, config):
         self.c = config
         self.peer = config["peer"]
+        self.binding_id = None
         self.transport = config["transport"]
         self.url = urllib.parse.urlsplit(config["url"])
         require(not self.url.username and not self.url.password and not self.url.query and not self.url.fragment, "invalid endpoint")
@@ -153,18 +154,19 @@ class Client:
 
     def delivery(self,sequence,payload,kind="segment"):
         return {"version":1,"deliveryId":str(uuid.uuid4()),"segmentId":str(uuid.uuid4()),**self.peer,
+                **({"bindingId": self.binding_id} if self.binding_id else {}),
                 "sequence":sequence,"kind":kind,"formatVersion":1,"payload":payload,"payloadHash":digest(payload)}
 
     def verify_receipt(self,d,r,state="APPLIED",status="PROVED",revision=None):
         for k in ("version","deliveryId","segmentId","senderId","targetDeviceId","pairingEpoch","sequence","payloadHash"):
             require(d[k]==r[k],"receipt identity/hash mismatch: "+k)
+        require(d.get("bindingId") == r.get("bindingId"), "receipt binding mismatch")
         require(r["state"]==state and r["applyStatus"]==status,"unexpected receipt state or apply status")
         require(r["revision"]>=2 if revision is None else r["revision"]==revision,"unexpected receipt revision")
 
 def run_basic(client, sequence):
     client.health()
     payloads = ["# Heading 标题\nHello, 你好🕊\n\n",
-                "- 列表 item\n- [ ] 待办\n- [x] Done ✅\n> 引用\n**加粗**\n",
                 "- 列表 item\n- [ ] 待办\n- [x] Done ✅\n> 引用\n**加粗**\n",
                 "尾段 after lost response 🔚\n"]
     receipts = []
@@ -211,6 +213,8 @@ def main():
     if args.report:
         require(not pathlib.Path(args.report).exists(), "--report path already exists")
     client = Client(private_json(args.config))
+    if args.scenario != "closed" and client.transport == "loopback-webhook":
+        client.binding_id = client.health(apply=False).get("bindingId")
     sequence = args.sequence if args.sequence is not None else client.c["nextSequence"]
     if args.scenario == "health":
         health = client.health(apply=False)

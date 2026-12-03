@@ -39,7 +39,7 @@ const CSS = `
   .note,.key{color:var(--muted);font-size:13px}.note{margin:8px 0;line-height:1.5}
   .shortcut{min-height:49px}.key{min-width:104px;text-align:center;white-space:nowrap;
     border:1px solid var(--line);border-radius:6px;background:#202226;padding:4px 8px}
-  #settingsError{color:#ffb5ba;margin:8px 0 0;line-height:1.5;overflow-wrap:anywhere}
+  #settingsError{color:#ffb5ba;flex:none;margin:8px 0 0;line-height:1.5;overflow-wrap:anywhere}
   #settingsError:empty{display:none}
   footer{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line);
     margin-top:8px;padding-top:8px}
@@ -92,14 +92,21 @@ function windowSpec(initialTab, canConfigureVideo, canSelectFormat, shortcutsAva
           <div class="field shortcut"><strong>开始 / 停止</strong><span class="key">⌘⇧⌥R</span></div>
           <div class="field shortcut"><strong>暂停 / 继续</strong><span class="key">⌘⇧⌥P</span></div>
           <p class="note">窗口内可用 Tab 切换控件，按回车执行。</p>`)}
-        <p id="settingsError" role="alert"></p>
       </div>
+      <p id="settingsError" role="alert"></p>
       <footer><button id="cancel" type="button">取消</button><button id="apply" type="button" class="primary">应用</button></footer>
     </main>`},
   };
 }
 
 function applyError(error) {
+  if (error?.operation === 'globalShortcut.register') {
+    switch (error.code) {
+      case 'ALREADY_REGISTERED': return '全局快捷键已被占用，请释放该组合键后重试。';
+      case 'REGISTRATION_FAILED': return '无法注册全局快捷键，请检查 OpenDesk Screen Recorder 的辅助功能和输入监控权限。';
+      case 'NOT_SUPPORTED': return '当前 Runtime 无法注册系统全局快捷键。';
+    }
+  }
   switch (error?.code || error?.message) {
     case 'RECORDING_BUSY': return '正在录制，录制结束后可应用设置。';
     case 'INVALID_FILE_PREFIX': return '文件名前缀需为 1 至 40 个汉字、英文字母、数字、下划线或连字符。';

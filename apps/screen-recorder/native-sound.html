@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>声音设置</title>
+<style>
+:root{color-scheme:dark;font:14px -apple-system,BlinkMacSystemFont,sans-serif;color:#f1f1f2;background:#242629;--line:#41444c;--secondary:#bdc1c9;--on:#9ce4cf}
+*{box-sizing:border-box}body{margin:0} [hidden]{display:none!important}
+form{height:100dvh;display:flex;flex-direction:column;padding:14px 18px 12px;gap:12px}
+#fields{min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding:4px}
+.sound-sources{display:grid;gap:8px}.sound-sources section{min-width:0;border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:#222428}
+h2{font-size:14px;margin:0 0 2px}.field{display:flex;justify-content:space-between;align-items:center;min-height:40px;gap:8px;padding:3px 0;border-bottom:1px solid var(--line)}
+input,select,button{font:inherit;color:inherit}input{accent-color:#83d7c4}select,.percent{min-height:32px;border:1px solid #51535c;border-radius:6px;background:#202226;padding:4px 8px}
+select{max-width:66%}.gain{display:flex;justify-content:flex-end;align-items:center;gap:6px;width:68%;min-width:0}.gain input[type=range]{flex:1;min-width:38px}.percent{width:4ch;box-sizing:content-box;min-height:22px;text-align:right;font-variant-numeric:tabular-nums}
+.sound-level{height:5px;margin:9px 0 4px;border-radius:4px;background:#17191c}.sound-caption{display:flex;justify-content:space-between;gap:8px;color:var(--secondary);font-size:12px}
+.note,.error{line-height:1.45;font-size:12px}.note{margin:0 0 10px;color:var(--secondary)}.warning,.error{margin:8px 0 0;color:#ffbec4}.error:empty{display:none}.warning{border:1px solid #6f4e44;border-radius:7px;background:#302823;padding:8px 10px;color:#f1c272}
+footer{flex:none;display:flex;justify-content:flex-end;align-items:center;gap:8px;padding-top:10px;border-top:1px solid var(--line)}
+button{border:0;border-radius:7px;background:#363a41;min-width:72px;min-height:36px;padding:7px 12px;cursor:pointer}button:hover:not(:disabled){background:#444851}.primary{background:#b92738;color:#fff;font-weight:650}.primary:hover:not(:disabled){background:#ce3042}button:disabled{opacity:.45;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--on);outline-offset:-2px}
+</style>
+</head>
+<body>
+<form aria-label="声音设置" novalidate>
+  <div id="fields">
+    <p class="note">系统输出设备与音量在 macOS 中调整。</p>
+    <div class="sound-sources">
+      <section aria-labelledby="system-sound-title">
+        <h2 id="system-sound-title">系统声音</h2>
+        <label class="field">启用<input id="sound-system" type="checkbox" aria-label="启用系统声音"></label>
+        <label class="field">设备<select aria-label="系统声音设备" disabled><option>系统输出</option></select></label>
+        <div class="field"><span>音量</span><span>由 macOS 控制</span></div>
+        <div class="sound-level" aria-hidden="true"></div>
+        <div class="sound-caption"><span>实时信号不可用</span><span id="sound-system-state"></span></div>
+      </section>
+      <section aria-labelledby="microphone-title">
+        <h2 id="microphone-title">麦克风</h2>
+        <label class="field">启用<input id="sound-microphone" type="checkbox" aria-label="启用麦克风"></label>
+        <label class="field">设备<select id="sound-device" aria-label="麦克风设备"></select></label>
+        <div class="field"><label for="sound-gain">音量</label><div class="gain">
+          <input id="sound-gain" aria-label="麦克风音量" type="range" min="0" max="200" step="1">
+          <input id="sound-percent" class="percent" aria-label="麦克风音量百分比" type="text" inputmode="numeric" maxlength="3"><span aria-hidden="true">%</span>
+        </div></div>
+        <div class="sound-level" aria-hidden="true"></div>
+        <div class="sound-caption"><span>实时信号不可用</span><span id="sound-microphone-state"></span></div>
+        <p id="sound-note" class="note warning" role="status" hidden></p>
+        <p id="sound-error" class="error" role="alert"></p>
+      </section>
+    </div>
+  </div>
+  <footer><button type="button" id="sound-cancel">取消</button><button id="sound-apply" class="primary" disabled>应用</button></footer>
+</form>
+<script>
+'use strict';
+const bridge = window.OpenDeskApp;
+const $ = id => document.getElementById(id);
+const form = document.querySelector('form');
+const fields = $('fields'), footer = document.querySelector('footer');
+const system = $('sound-system'), microphone = $('sound-microphone'), device = $('sound-device');
+const gain = $('sound-gain'), percent = $('sound-percent'), apply = $('sound-apply'), error = $('sound-error');
+let initialized = false;
+let originalGain;
+const send = (type, value = null) => bridge.postMessage({type, value});
+function measure() {
+  const naturalHeight = Math.ceil(fields.firstElementChild.getBoundingClientRect().height +
+    fields.lastElementChild.getBoundingClientRect().height + 10 + footer.offsetHeight + 38);
+  return {naturalHeight, viewportHeight: innerHeight, footerBottom: footer.getBoundingClientRect().bottom,
+    fieldsOverflow: fields.scrollHeight - fields.clientHeight};
+}
+function updateSourceStatus() {
+  for (const control of [system, microphone]) {
+    $(control.id + '-state').textContent = control.disabled ? '不可用' : control.checked ? '已启用' : '已关闭';
+  }
+}
+system.onchange = microphone.onchange = updateSourceStatus;
+const validPercent = () => /^[0-9]{1,3}$/.test(percent.value) && Number(percent.value) <= 200;
+gain.oninput = () => { percent.value = gain.value; error.textContent = ''; };
+percent.oninput = () => {
+  if (validPercent()) gain.value = percent.value;
+  error.textContent = '';
+};
+form.onsubmit = event => {
+  event.preventDefault();
+  if (!initialized || apply.disabled) return;
+  if (!percent.disabled && !validPercent()) {
+    error.textContent = '请输入 0–200 的整数百分比。';
+    percent.focus();
+    return;
+  }
+  apply.disabled = true;
+  const audioMode = microphone.checked ? (system.checked ? 'mixed' : 'microphone') : (system.checked ? 'system' : 'none');
+  send('soundApply', {audioMode, device: Number(device.value), gain: percent.disabled ? originalGain : Number(percent.value) / 100});
+};
+$('sound-cancel').onclick = () => send('cancel');
+document.addEventListener('keydown', event => {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.key === 'Escape') { event.preventDefault(); send('escape'); return; }
+  if (event.key !== 'Tab') return;
+  const controls = Array.from(form.elements).filter(control => !control.disabled && control.tabIndex >= 0);
+  const index = controls.indexOf(document.activeElement);
+  const next = index < 0 ? (event.shiftKey ? controls.length - 1 : 0)
+    : (index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length;
+  event.preventDefault();
+  controls[next]?.focus();
+});
+bridge.onMessage(async message => {
+  if (message.type === 'initialize' && !initialized) {
+    system.checked = ['mixed','system'].includes(message.audioMode);
+    microphone.checked = ['mixed','microphone'].includes(message.audioMode);
+    system.disabled = !message.modes.includes('system');
+    microphone.disabled = !message.modes.includes('microphone');
+    updateSourceStatus();
+    device.replaceChildren(new Option('系统默认设备', '-1'), ...message.devices.map((label, index) => new Option(label, String(index))));
+    device.value = String(message.selected);
+    device.disabled = gain.disabled = percent.disabled = !message.deviceEditable;
+    originalGain = message.gain;
+    gain.value = percent.value = String(Math.round(message.gain * 100));
+    const note = $('sound-note');
+    note.textContent = message.note;
+    note.hidden = !message.note;
+    let linked = false;
+    try { linked = await bridge.linkFocusOwner(message.owner); } catch { /* The owner can lose focus during launch. */ }
+    initialized = true;
+    apply.disabled = false;
+    send('initialized', {linked, ...measure()});
+  } else if (message.type === 'present') {
+    (system.disabled ? (microphone.disabled ? $('sound-cancel') : microphone) : system).focus();
+    send('layout', measure());
+  } else if (message.type === 'error') {
+    error.textContent = message.text;
+    apply.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

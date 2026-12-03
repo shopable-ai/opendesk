@@ -18,10 +18,13 @@ struct Publication: Codable {
     let size: Int64
 }
 
+enum StopReason: String, Codable { case windowClosed = "window-closed" }
+
 struct SessionState: Codable {
-    enum Phase: String, Codable { case pending, recording, paused, stopped, failed }
+    enum Phase: String, Codable { case pending, recording, paused, stopping, stopped, failed }
     var phase: Phase = .pending
     var error: String?
+    var stopReason: StopReason?
     var claimed = false
     var stopRequested = false
     var requestedPaused: Bool?
@@ -31,6 +34,7 @@ struct SessionState: Codable {
 struct SessionStatus: Encodable {
     let phase: SessionState.Phase
     let error: String?
+    let stopReason: StopReason?
 }
 
 final class Session {
@@ -39,7 +43,8 @@ final class Session {
     private static let stateName = "state.json"
     private static let nextName = "state.next"
     private static let captureName = "capture.mp4"
-    private static let knownFiles: Set<String> = [tokenName, stateName, nextName, captureName]
+    private static let watermarkName = "watermark-source"
+    private static let knownFiles: Set<String> = [tokenName, stateName, nextName, captureName, watermarkName]
 
     let directory: String
     var output: String { "\(directory)/\(Self.captureName)" }
@@ -267,11 +272,12 @@ final class Session {
         }
     }
 
-    func update(_ phase: SessionState.Phase, error: String? = nil) throws {
+    func update(_ phase: SessionState.Phase, error: String? = nil, stopReason: StopReason? = nil) throws {
         try locked {
             var state = try readState()
             state.phase = phase
             state.error = error
+            if let stopReason { state.stopReason = stopReason }
             try writeState(state)
         }
     }
@@ -282,6 +288,15 @@ final class Session {
         try locked {
             let state = try readState()
             return (state.stopRequested, state.requestedPaused)
+        }
+    }
+
+    func keyDisplayPhase() throws -> SessionState.Phase {
+        try locked {
+            let state = try readState()
+            if state.stopRequested { return .stopping }
+            if state.phase == .recording && state.requestedPaused == true { return .paused }
+            return state.phase
         }
     }
 
@@ -309,17 +324,17 @@ final class Session {
     func status() throws -> SessionStatus {
         try locked {
             var state = try readState()
-            if state.claimed && (state.phase == .pending || state.phase == .recording || state.phase == .paused), try takeLease() {
+            if state.claimed && [.pending, .recording, .paused, .stopping].contains(state.phase), try takeLease() {
                 defer { _ = flock(fd, LOCK_UN) }
                 state.phase = .failed
                 state.error = "Recording bridge exited before finalizing the session."
                 try writeState(state)
             }
-            return SessionStatus(phase: state.phase, error: state.error)
+            return SessionStatus(phase: state.phase, error: state.error, stopReason: state.stopReason)
         }
     }
 
-    func publish(to destination: String) throws {
+    private func withDestination(_ destination: String, body: (Int32, String) throws -> Void) throws {
         guard destination.hasPrefix("/"), let slash = destination.lastIndex(of: "/") else {
             throw BridgeError("Publish destination must be an absolute .mp4 path.")
         }
@@ -328,48 +343,67 @@ final class Session {
             throw BridgeError("Publish destination must be an absolute .mp4 path.")
         }
         let parent = slash == destination.startIndex ? "/" : String(destination[..<slash])
-        try locked {
-            guard try takeLease() else { throw BridgeError("Recording session is still active.") }
-            defer { _ = flock(fd, LOCK_UN) }
-            var state = try readState()
-            guard state.phase == .stopped else {
-                throw BridgeError("Only a stopped session can be published.")
-            }
+        let target = open(parent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard target >= 0 else { throw systemError("Open publish destination directory") }
+        defer { close(target) }
+        var info = stat()
+        guard fstat(target, &info) == 0 else { throw systemError("Inspect publish destination directory") }
+        var sessionInfo = stat()
+        guard fstat(fd, &sessionInfo) == 0 else { throw systemError("Inspect session directory") }
+        guard info.st_dev == sessionInfo.st_dev else {
+            throw BridgeError("Publish destination must be on the same volume as the staged MP4.")
+        }
+        guard info.st_ino != sessionInfo.st_ino else {
+            throw BridgeError("Publish destination must be outside the session directory.")
+        }
+        try body(target, filename)
+    }
 
-            let target = open(parent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            guard target >= 0 else { throw systemError("Open publish destination directory") }
-            defer { close(target) }
-            var info = stat()
-            guard fstat(target, &info) == 0 else { throw systemError("Inspect publish destination directory") }
-            guard let capture = try fileInfo(Self.captureName) else {
-                // A command may lose its response after the exclusive rename has succeeded.
-                var published = stat()
-                guard let prior = state.publication, prior.path == destination,
-                      fstatat(target, filename, &published, AT_SYMLINK_NOFOLLOW) == 0,
-                      published.st_dev == prior.device, published.st_ino == prior.inode,
-                      published.st_size == prior.size else {
-                    throw BridgeError("No matching staged or published MP4.")
+    func preflightPublish(to destination: String) throws {
+        try withDestination(destination) { target, filename in
+            guard faccessat(target, ".", W_OK | X_OK, AT_EACCESS) == 0 else {
+                throw systemError("Publish destination directory is not writable")
+            }
+            var existing = stat()
+            guard fstatat(target, filename, &existing, AT_SYMLINK_NOFOLLOW) != 0 else {
+                throw BridgeError("Publish destination already exists.")
+            }
+            guard errno == ENOENT else { throw systemError("Inspect publish destination") }
+        }
+    }
+
+    func publish(to destination: String) throws {
+        try withDestination(destination) { target, filename in
+            try locked {
+                guard try takeLease() else { throw BridgeError("Recording session is still active.") }
+                defer { _ = flock(fd, LOCK_UN) }
+                var state = try readState()
+                guard state.phase == .stopped else {
+                    throw BridgeError("Only a stopped session can be published.")
                 }
-                try Self.checkFile(published, Self.captureName)
-                return
-            }
-            guard capture.st_size > 0 else { throw BridgeError("Staged MP4 is empty.") }
-            guard info.st_dev == capture.st_dev else {
-                throw BridgeError("Publish destination must be on the same volume as the staged MP4.")
-            }
-            var sessionInfo = stat()
-            guard fstat(fd, &sessionInfo) == 0 else { throw systemError("Inspect session directory") }
-            guard info.st_ino != sessionInfo.st_ino else {
-                throw BridgeError("Publish destination must be outside the session directory.")
-            }
-            state.publication = Publication(path: destination, device: capture.st_dev,
-                                            inode: capture.st_ino, size: capture.st_size)
-            try writeState(state)
-            guard renameatx_np(fd, Self.captureName, target, filename, UInt32(RENAME_EXCL)) == 0 else {
-                switch errno {
-                case EEXIST, ENOTEMPTY: throw BridgeError("Publish destination already exists. The staged MP4 was retained.")
-                case EXDEV: throw BridgeError("Publish destination must be on the same volume as the staged MP4.")
-                default: throw systemError("Publish staged MP4")
+
+                guard let capture = try fileInfo(Self.captureName) else {
+                    // A command may lose its response after the exclusive rename has succeeded.
+                    var published = stat()
+                    guard let prior = state.publication, prior.path == destination,
+                          fstatat(target, filename, &published, AT_SYMLINK_NOFOLLOW) == 0,
+                          published.st_dev == prior.device, published.st_ino == prior.inode,
+                          published.st_size == prior.size else {
+                        throw BridgeError("No matching staged or published MP4.")
+                    }
+                    try Self.checkFile(published, Self.captureName)
+                    return
+                }
+                guard capture.st_size > 0 else { throw BridgeError("Staged MP4 is empty.") }
+                state.publication = Publication(path: destination, device: capture.st_dev,
+                                                inode: capture.st_ino, size: capture.st_size)
+                try writeState(state)
+                guard renameatx_np(fd, Self.captureName, target, filename, UInt32(RENAME_EXCL)) == 0 else {
+                    switch errno {
+                    case EEXIST, ENOTEMPTY: throw BridgeError("Publish destination already exists. The staged MP4 was retained.")
+                    case EXDEV: throw BridgeError("Publish destination must be on the same volume as the staged MP4.")
+                    default: throw systemError("Publish staged MP4")
+                    }
                 }
             }
         }
@@ -399,7 +433,7 @@ final class Session {
                 guard Self.knownFiles.contains(entryName) else { throw BridgeError("Unexpected file in session directory.") }
                 _ = try fileInfo(entryName)
             }
-            for file in [Self.captureName, Self.nextName, Self.stateName, Self.tokenName] {
+            for file in [Self.captureName, Self.watermarkName, Self.nextName, Self.stateName, Self.tokenName] {
                 try removeFile(file)
             }
             guard unlinkat(base, name, AT_REMOVEDIR) == 0 else { throw systemError("Remove session directory") }

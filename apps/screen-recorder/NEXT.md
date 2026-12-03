@@ -1,6 +1,48 @@
-# 唯一接续入口 · Screen Recorder R1.3 — 开源原生录屏引擎独立验证、直接复用既有 UI 与薄适配集成
+# Screen Recorder 接续入口
+
+## R1.5 macOS 功能收口（2026-12-03）
+
+最新签名候选 candidate-r15-integrated-17 已通过无应用参数的 Launch Services 启动、签名、载荷检查、app validate 和 app doctor。常规区域实测有效数字写回、无效数字拒绝、Tab／Shift+Tab、方向键移动左边手柄、720p 预设及 Esc 回焦。区域自动停止和指定窗口 A 手停分别保存唯一原片，两份均完整解码并从结果界面打开自然播完。修复已以最小补丁合入当前 master 工作树。干净整屏、第二种显示条件、关 A 自动保存、全部正式功能和最终独立验收仍待通过。[候选 17 证据](../../.runtime/tests/screen-recorder/r15/closure-066f379b/goal-01a237fa/MATRIX.md#候选-17-的-launch-services-回归)
+
+候选 17 后续补验了固定聚光灯、红色画笔和提词器覆盖选区时的原生排除，以及视频列表的真实搜索和精确原片播放。关闭指定 A 后等待 25 秒，画面仍显示录制中。单窗 ScreenCaptureKit 对照显示最小化和保留式关闭均可产生相同状态，候选的辅助功能权限仍需复查。双宽待命设置入口比预览宽 54／62 pt，两位独立 UI 暂评各 60/100。[实际批次和复审](../../.runtime/tests/screen-recorder/r15/closure-066f379b/goal-01a237fa/MATRIX.md#候选-17-的-launch-services-回归) · [UI 索引](../../.runtime/tests/screen-recorder/r15/ui-parity/INDEX.md)
+
+候选 candidate-r15-integrated-15 修复提词器「从头播放」。候选 14 独立像素复审发现动作后仍显示第 04 行。候选 15 切换滚动动画名称，通过同一无应用参数 Launch Services 实窗确认第 01 行重新出现及随后继续滚动，重新跑过物理编辑、运行、暂停、继续、关闭和重开。严格签名、载荷及 221 项 Node 测试通过。候选 15 仍需整套同签名验收。[实窗及动作矩阵](../../.runtime/tests/screen-recorder/r15/closure-066f379b/goal-01a237fa/MATRIX.md#候选-15-的-launch-services-回归)
+
+候选 15 另有提词浮层实际盖住 290×132 pt 专用选区的排除录制。同包原生回执确认控制台和浮层 ID，隔离配置中的十秒自动停后仅保存一份 580×264 H.264，287 帧全解码，物理点击「打开视频」后 QuickTime 播完精确原片。媒体与反方独立复审通过。浮层字号和速度，以及不支持排除的模式边界仍待实测。[排除、成片和播放](../../.runtime/tests/screen-recorder/r15/closure-066f379b/goal-01a237fa/MATRIX.md#候选-15-的-launch-services-回归)
+
+同候选 15 的桌面点选 A 两次独立批次均验证手停、唯一成片全解码和精确原片自然播放。其中普通停止点击的批次在停止前只读确认控制台焦点，原片为 1070×824、9.498 秒、274 帧。较早的手停超时批保留为失败，退出控制台后才保存。仓库文档的开发直跑在 dist Runtime 2.8.0 核对了实际脚本快照和待命实窗。[指定窗口、开发入口及保留失败](../../.runtime/tests/screen-recorder/r15/closure-066f379b/goal-01a237fa/MATRIX.md#候选-15-的-launch-services-回归)
+
+候选 15 同包区域复跑从界面配置十秒自动停，真实取消倒计时后重新录制，暂停标志在 294 帧均未出现。常规区域固定聚光及涂鸦合成取得新的实录。两份独立 UI 评分均为 58/100。双宽设置入口超差 54／62 pt，区域数字键未改变字段值。文字水印在物理点位核实焦点后重新发出 HID 键码，区域原片可见水印、286 帧全解码并从 UI 自然播完。图片水印仍待实测。完整资格待干净整屏、第二显示器、辅助功能与输入监控相关路径、实际设备及剩余正式功能。 [同候选资格和复审](../../.runtime/tests/screen-recorder/r15/closure-066f379b/goal-01a237fa/MATRIX.md#候选-15-的-launch-services-回归)
+
+此前签名候选 candidate-r15-integrated-14 修复了提词器创建窗口失败。正式宿主要求拖动区域使用容器，旧浮层在正文提交后返回 INVALID_SPEC。真实 Runtime 对照证实修正后可以创建。无应用参数 Launch Services 实测 14 行物理输入、鼠标显示浮层、同一窗口 AX 暂停和继续、滚动像素、关闭和重开恢复。签名、完整载荷、app validate、app doctor 和 221 项 Node 测试通过。字号、速度、鼠标暂停点击及录制排除仍待验。候选 14 需重新取得整套同候选验收证据。[实际窗口和输入](../../.runtime/tests/screen-recorder/r15/closure-066f379b/goal-01a237fa/MATRIX.md#候选-14-的-launch-services-回归)
+
+候选 12 单次定时区域录制已通过独立媒体和反方子场景复审。08:17 按计划开录，物理点击停止后只有一份 580×264 H.264，253 帧完整解码，QuickTime 打开精确原片并自然播至 9.065 秒。另一批在 08:29 到期前停用，跨过到期时刻未启动捕获或生成文件，随即从任务列表移除并退出。同签名候选另有一分钟时长物理键盘输入、到时开录并自动停止闭环。唯一 580×264 H.264 成片完整解码 1,692 帧，QuickTime 自然播完，媒体与反方独立复审通过。每天重复及跨系统状态恢复仍待实测。[定时及停用矩阵](../../.runtime/tests/screen-recorder/r15/closure-066f379b/goal-01a237fa/MATRIX.md#候选-12-的-launch-services-回归)
+
+此前签名实测 candidate-r15-integrated-12。严格签名、载荷、app validate、app doctor 和 221 项录屏 Node 测试通过。无应用参数的 Launch Services 实窗在 860／580 pt 均显示「窗口 · MP4」，长中文标题完整保留于 AX。同包复跑选窗取消、A 被 B 遮挡、常规区域取消和重选、手停唯一成片、全量解码及精确原片自然播放。独立 UI 初评均为 56/100。整屏的获准干净布景、第二显示器、设置入口的正式对照、区域键盘及其余资格仍待验证。[候选、运行身份与批次](../../.runtime/tests/screen-recorder/r15/closure-066f379b/goal-01a237fa/MATRIX.md#候选-12-的-launch-services-回归)
+
+候选 12 的桌面点选 A、物理手停、唯一成片全解码和精确原片自然播放已通过独立媒体复审。另一批点选后、开始前关闭 A，已确认提示重选且零媒体。双宽声音菜单已实测四种模式切换、顺序及唯一勾选。按键显示在输入监控未授权时禁用实际录制并可切换示例。独立 UI 补审 A 为 66/100，B 为 61/100。提词器编辑入口和 14 行物理键盘输入已实测。提交正文后编辑器仍然打开，原生窗口创建返回 INVALID_SPEC。实际音轨、按键叠层及提词器浮层仍待验证。[新增证据矩阵](../../.runtime/tests/screen-recorder/r15/closure-066f379b/goal-01a237fa/MATRIX.md#候选-12-的-launch-services-回归)
+
+历史签名候选 candidate-r15-integrated-11，已通过签名、载荷、app validate、app doctor 和 220 项录屏 Node 测试。修复启动状态隐藏倒计时秒数的问题。无应用参数的 Launch Services 实窗已见「5 秒」，物理取消回待命且零文件。第二次录制物理暂停和继续，按十秒有效时长自动停止，唯一 580×264 成片，285 帧完整解码，暂停标记逐帧零命中，QuickTime 精确原片自然播放。批次、身份及其余硬门槛见 R1.5 主矩阵。
+
+候选 11 另有指定 A 窗在 B 遮挡下手停、最小化后同一 A 恢复、录中关闭控制台、保存失败后再次录制、区域截图与单次定时录制，均保留真实批次证据。目标 A 关闭后未自动停，Finder 同一身份实读辅助功能未授权。独立 UI 研判为 55/100 与 63/100，双宽「录制设置」宽度超差，声音菜单 Escape 未通过。干净整屏、第二屏与混合缩放、正式规格剩余闭环和完整独立复审仍待验。现有 master 保留未提交进度。
+
+历史签名候选 candidate-r15-integrated-10，已通过签名、载荷、app validate、app doctor 和 219 项录屏 Node 测试。修复了新建定时任务的空 ID 导致界面等待的问题。无应用参数的 Launch Services 实测三次到点启动区域录制。06:25 批通过物理手停保存唯一 580×264 H.264，ffprobe 9.808 秒、271 帧完整解码，点击「打开视频」后 QuickTime 从精确原片自然播到 9.862 秒。任务已消费，应用已正常退出。配置时长到达后自动停、取消和复启仍待验证。[签名候选与分批证据](../../.runtime/tests/screen-recorder/r15/closure-066f379b/goal-01a237fa/MATRIX.md)
+
+历史候选 09 的 860 和 580 pt 待命实窗主要控件几何与预览差值在 1 pt 内，文字版「录制设置」单列。常规区域有鼠标手停、键盘手停、暂停排除、倒计时取消、自动停止、保存失败恢复及录制中关闭控制台保存证据。指定 A 窗在 B 遮挡下手停保存 1070×824 H.264 并完整解码和自然播放。另一批关闭 A 后 25 秒未自动保存，同入口 Bridge 读得辅助功能未授权。画笔、固定聚光灯、文字水印有实际合成原件。精确 Finder 目录、干净布景整屏、选窗生命周期、第二显示条件和两份正式 UI 评分仍待通过。
+
+较早实测候选 `candidate-r15-integrated-06` 基于 master `066f379b`，包含 Runtime 2.9.0、Script App 0.10.0-dev 和固定 OpenScreen v2.4.0。严格签名、全载荷、无应用参数的 Launch Services 启动及同实例唤回已核验。常规区域手停、倒计时取消、暂停排除、自动停止、原片自然播放与独立媒体复审已通过。真实保存失败会显示可恢复的暂存片，恢复目录权限后可再次录制和保存。指定窗口截图已通过原始 PNG 打开验证。选窗搜索、取消和遮挡已实测，但目标关闭后未自动停止，退出时生成的成片完整解码且无黑尾。该次实际启动身份获准屏幕录制，辅助功能未授权。干净布景整屏、选窗生命周期、第二显示条件及完整同候选复审待验。[候选矩阵及原始证据](../../.runtime/tests/screen-recorder/r15/closure-066f379b/goal-01a237fa/MATRIX.md)
+
+候选 06 的区域截图已核验 Retina 选区和 Preview 精确原件。文字水印已用物理开始和停录得到唯一 580×264 H.264，实际文字入片且全量解码。部分运输栏的 AXChildren 快照缺少 WebArea 子项，同窗点位命中仍返回命名停止按钮。区域键盘测试两批均未取得停止焦点。图片水印和文字水印片原片播放待验。固定聚光灯已在同一签名包完成设置、实际遮罩、手停和全量解码。摄像头设置识别到真实设备，授权和画中画待验。
+
+候选 06 已验证视频列表搜索和精确原片播放、改名与删除的取消及确认。区域画笔已通过实窗绘制、撤销、清除、实际入片、全量解码和原片自然播放，独立媒体复审覆盖真末帧。该候选也验证了定时任务空态和区域任务草稿。
+
+最终签名候选需在获准的非敏感场景重跑三种来源，检查首中尾、完整解码、原片播放和正常退出。区域 MP4 走 OpenScreen 裁切并核对控制窗排除。区域 MOV 使用系统备用路径，需给控制栏留出可见位置。Windows 另行真机验收。[三源取证步骤](../../.runtime/tests/screen-recorder/r15/closure-066f379b/finder-three-source.md)
+
+## R1.3 引擎与早期验收记录
 
 更新：2026-12-02。本合同采用 OpenScreen 原生引擎优先路线，保留 UI 直接复用要求、真实验收与系统录屏备用实现。此前合同见 Git 提交 3734ee1c5a8bf71361abf55904ffafcacc26d619，已有证据见 [R1.2-VERIFICATION.md](R1.2-VERIFICATION.md)，研究见 [RESEARCH.md](RESEARCH.md)。
+
+当前控制台的三页设置和桌面点选验收见 [UI-QUALITY.md](UI-QUALITY.md#录制设置目标与验收)。以下 2026-12-02 记录中的菜单、下拉选窗和 AppKit 选择器描述对应当时版本。
 
 ## macOS 整屏、区域、选窗验收（2026-12-02）
 
@@ -51,7 +93,7 @@ open "$PWD/.runtime/screen-recorder/capture-scopes-20261202/finder/OpenDesk Scre
 
 目前桌面仍有日常窗口，同机也有并行录屏验收，尚未取得可安全截图和录制的桌面时段。本轮未启动录屏小应用、抓取任何桌面画面或生成成片。Finder／Launch Services 实录权限未验证。并行打包任务对独立基线包取得无参数启动、载入和退出证据，见 `.runtime/screen-recorder/macos-delivery/launch-verified.txt`。这份回执对应基线包。离线日志包括 58 项 JS 用例、Swift Bridge 构建及 16 项协议用例、Python smoke，公开主 `dist` 及已安装主应用由其原任务保留。
 
-### 接续实录
+### 当时候选的接续实录步骤
 
 1. 等待空闲且无敏感内容的 macOS 桌面。退出应用全屏模式，菜单栏、状态图标和 Dock 保持可见，保留一个无敏感名称的真实桌面图标。从仓库根目录启动 `.runtime/screen-recorder/capture-scopes-20261202/scope-fixture`，唯一参数为本批次证据目录。它创建两扇非最大化测试窗口并更新时间标记，输出窗口 ID、Retina 参数和建议选区到 `scene.json`。设置整批 5 分钟单调时钟截止，预留正常停止和退出时间。
 2. 在仓库根目录执行 `./dist/development/opendesk -app .runtime/screen-recorder/capture-scopes-20261202/baseline -console-mode script`，先验证基线整屏。开录前保存真实桌面参考图，录约 10 秒后用工具栏停止。保存请求中的 source 和排除 ID、实际加载脚本与 UI host PID。出现画面缺失才用同桌面做短系统录屏对照。

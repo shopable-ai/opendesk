@@ -74,3 +74,37 @@ func TestTrustedNormalizeKeepsSeparateSurface(t *testing.T) {
 		t.Fatal("ordinary window accepted scripts")
 	}
 }
+
+func TestTrustedResizableWidth(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, chrome string
+		trusted, enabled   bool
+		valid              bool
+	}{
+		{name: "default", kind: "floating", chrome: "none", trusted: true, valid: true},
+		{name: "borderless", kind: "floating", chrome: "none", trusted: true, enabled: true, valid: true},
+		{name: "system chrome", kind: "floating", trusted: true, enabled: true},
+		{name: "normal", kind: "normal", chrome: "none", trusted: true, enabled: true},
+		{name: "ordinary HTML", kind: "floating", chrome: "none", enabled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := WindowSpec{ID: "test", Kind: tc.kind, Chrome: tc.chrome, ResizableWidth: tc.enabled,
+				Bounds: Bounds{Width: 468, Height: 54}}
+			if tc.trusted {
+				spec.Trusted = &TrustedContent{HTML: "<div></div>"}
+			} else {
+				spec.Content.HTML = "<div></div>"
+			}
+			normalized, err := Normalize(spec, "")
+			if !tc.valid {
+				if err == nil {
+					t.Fatal("invalid resize opt-in was accepted")
+				}
+				return
+			}
+			if err != nil || normalized.ResizableWidth != tc.enabled || normalized.Bounds != spec.Bounds {
+				t.Fatalf("unexpected normalization: %+v, %v", normalized, err)
+			}
+		})
+	}
+}

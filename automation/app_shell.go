@@ -14,6 +14,7 @@ import (
 	"github.com/dop251/goja"
 	"github.com/dop251/goja_nodejs/eventloop"
 	"opendesk/internal/appautomation"
+	"opendesk/internal/voiceinputingress"
 	"opendesk/pkg/appshell"
 )
 
@@ -199,22 +200,23 @@ type AppShellRuntime struct {
 	eventSink    EventSink
 	onAsyncError func(error)
 
-	queueMu         sync.Mutex
-	queue           []appshell.ActionEvent
-	eventScheduled  atomic.Bool
-	closing         atomic.Bool
-	workers         customUIWorkers
-	asyncPending    atomic.Int64
-	pending         map[uint64]appShellPending // EventLoop owner only
-	nextPendingID   uint64
-	listeners       map[uint64]goja.Callable // EventLoop owner only
-	quitListener    uint64                   // EventLoop owner only
-	nextListenerID  uint64
-	openPending     bool // EventLoop owner only
-	mainReady       bool // EventLoop owner only
-	beginCloseOnce  sync.Once
-	finishCloseOnce sync.Once
-	promptManager   productPromptManager
+	queueMu           sync.Mutex
+	queue             []appshell.ActionEvent
+	eventScheduled    atomic.Bool
+	closing           atomic.Bool
+	workers           customUIWorkers
+	asyncPending      atomic.Int64
+	pending           map[uint64]appShellPending // EventLoop owner only
+	nextPendingID     uint64
+	listeners         map[uint64]goja.Callable // EventLoop owner only
+	quitListener      uint64                   // EventLoop owner only
+	nextListenerID    uint64
+	openPending       bool // EventLoop owner only
+	mainReady         bool // EventLoop owner only
+	beginCloseOnce    sync.Once
+	finishCloseOnce   sync.Once
+	promptManager     productPromptManager
+	voiceInputPairing *voiceinputingress.PairingHost
 
 	automationHost                   *appautomation.Host
 	automationRegistrationInProgress bool
@@ -559,7 +561,7 @@ func disabledAutomationApp(runtime *goja.Runtime) map[string]any {
 }
 
 func (a *AppShellRuntime) jsObject() map[string]any {
-	return map[string]any{
+	object := map[string]any{
 		"automation": a.automationAPI(),
 		"getCapabilities": func() any {
 			manifest := a.shell.Manifest()
@@ -685,6 +687,8 @@ func (a *AppShellRuntime) jsObject() map[string]any {
 			return a.runtime.ToValue(promise)
 		},
 	}
+	a.addVoiceInputPairing(object)
+	return object
 }
 
 func decodeMenuItemPatch(value goja.Value) (appshell.MenuItemPatch, error) {
@@ -1001,6 +1005,9 @@ func (a *AppShellRuntime) BeginCancel() {
 	}
 	a.beginCloseOnce.Do(func() {
 		a.closing.Store(true)
+		if a.voiceInputPairing != nil {
+			a.voiceInputPairing.Close()
+		}
 		a.automationHost.Close()
 		a.promptManager.close()
 		a.shell.UnbindActionSink()

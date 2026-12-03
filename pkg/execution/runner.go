@@ -83,6 +83,8 @@ type Request struct {
 	// EnableNativeExtensions opts a trusted local execution into the
 	// manifest-generated registry. It never enables arbitrary executable paths.
 	EnableNativeExtensions bool
+	// EnableESP32HID allows trusted local scripts to open the built-in C2 transport.
+	EnableESP32HID bool
 	// EnableUnsafeNativeExtensionCall separately enables the V0 low-level
 	// NativeExtension.call compatibility surface for explicit local diagnostics.
 	EnableUnsafeNativeExtensionCall bool
@@ -421,6 +423,7 @@ func runJavaScript(req Request, emitter *Emitter) error {
 				WorkDir:                         req.WorkDir,
 				Environment:                     req.Environment,
 				EnableNativeExtensions:          req.EnableNativeExtensions,
+				EnableESP32HID:                  req.EnableESP32HID,
 				EnableUnsafeNativeExtensionCall: req.EnableUnsafeNativeExtensionCall,
 				NativeExtensionRoots:            req.NativeExtensionRoots,
 				EnableCustomUI:                  req.EnableCustomUI,

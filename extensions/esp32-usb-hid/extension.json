@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "org.opendesk.esp32-usb-hid",
+  "version": "0.2.1",
+  "protocol": {
+    "name": "opendesk-native-extension",
+    "version": 1
+  },
+  "executable": "bin/esp32-usb-hid",
+  "javascript": {
+    "namespace": "esp32UsbHid"
+  },
+  "methods": {
+    "status": {
+      "wireMethod": "status",
+      "timeoutMs": 12000
+    },
+    "tap": {
+      "wireMethod": "tap",
+      "timeoutMs": 25000
+    }
+  }
+}

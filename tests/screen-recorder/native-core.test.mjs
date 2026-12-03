@@ -4,7 +4,7 @@ import {makeNativeRecorder} from '../../apps/screen-recorder/native-core.mjs';
 function fixture(options={}) {
   const stats=new Map(), calls=[], timers=new Map(), autoEvents=[];
   let now=1000, timerId=0, stopCount=0, leaseCount=0, releaseCount=0;
-  const display={id:options.fallback?'primary':'d-1',hardwareId:options.fallback?'unknown:primary':'hardware-1',index:1,x:-200,y:0,width:800,height:600,pixelWidth:1600,pixelHeight:1200,isPrimary:true};
+  const display={id:options.fallback?'primary':'d-1',hardwareId:options.fallback?'unknown:primary':'hardware-1',index:1,x:-200,y:0,width:800,height:600,pixelWidth:1600,pixelHeight:1200,scale:2,isPrimary:true};
   const target={type:'display',displayIndex:1,displayId:'d-1'};
   const deps={
     capabilities:()=>({selector:{supported:options.unsupported!==true},windowAvailable:options.windowAvailable===true,
@@ -12,9 +12,12 @@ function fixture(options={}) {
     displays:()=>[display],
     checkPermission:async()=>{calls.push('permission');if(options.denied)throw new Error('PERMISSION_DENIED');},
     acquire:()=>{calls.push('acquire');if(options.locked)throw new Error('RECORDING_BUSY');leaseCount++;return{close(){releaseCount++;}};},
-    visible:async()=>options.windowAvailable ? {visible: true, nativeWindowId: 8} : options.hidden!==true,
+    visible:async()=>{
+      options.onVisible?.(display);
+      return options.windowAvailable ? {visible: true, nativeWindowId: 8} : options.hidden!==true;
+    },
     stat:p=>stats.get(p)||null,
-    newOutput:()=>'/safe/recording.mov',
+    newOutput:()=>'/safe/recording-'+leaseCount+'.mov',
     selectRegion:async()=>{calls.push('select');if(options.cancel)throw Object.assign(new Error('CANCELED'),{code:'CANCELED'});return{displayId:'d-1',displayIndex:1,x:-100,y:20,width:400,height:300};},
     selectWindow:async indicator=>{check(indicator===8);return options.windowSelection;},
     start:async o=>{calls.push('start');if(options.startGate)await options.startGate; if(options.startFailure)throw new Error('NATIVE_START_FAILED');
@@ -25,7 +28,7 @@ function fixture(options={}) {
     now:()=>now
   };
   const recorder=makeNativeRecorder(deps);
-  return {recorder,target,calls,stats,timers,autoEvents, fireTimer:()=>{const [id, t]=timers.entries().next().value;timers.delete(id);return t.callback();},advance:ms=>{now+=ms;},counts:()=>({stopCount,leaseCount,releaseCount})};
+  return {recorder,target,display,calls,stats,timers,autoEvents, fireTimer:()=>{const [id, t]=timers.entries().next().value;timers.delete(id);return t.callback();},advance:ms=>{now+=ms;},counts:()=>({stopCount,leaseCount,releaseCount})};
 }
 
 function check(condition,message='assertion failed'){if(!condition)throw new Error(message);}
@@ -45,9 +48,10 @@ test("stale display id and region outside display rejected", async()=>{const f=f
 test("native region selection cancels without capture", async()=>{const f=fixture({cancel:true});await rejects(()=>f.recorder.selectRegion(),'CANCELED');check(f.recorder.status().phase==='canceled');check(!f.calls.includes('start'));});
 
 test('window selection and finalization preserve native window identity', async () => {
-  const selected = {windowId: 42, windowOwnerPid: 123};
+  const selected = {windowId: 42, windowOwnerPid: 123, label: 'Fixture'};
   const f = fixture({windowAvailable: true, windowSelection: selected});
-  const target = await f.recorder.selectWindow();
+  const {target, label} = await f.recorder.selectWindow();
+  check(label === selected.label);
   check(target.type === 'window' && target.windowId === 42 && target.windowOwnerPid === 123);
   await rejects(() => f.recorder.start({confirmed: true, target: {...target, windowOwnerPid: 0}}), 'WINDOW_IDENTITY_REQUIRED');
   await f.recorder.start({confirmed: true, target});
@@ -56,6 +60,66 @@ test('window selection and finalization preserve native window identity', async 
 });
 
 test("selected region plus manual stop yields verified metadata only", async()=>{const f=fixture();const target=await f.recorder.selectRegion();check(target.x===-100&&target.type==='region');await f.recorder.start({confirmed:true,target});f.advance(420);check(f.recorder.status().elapsedMs===420);const r=await f.recorder.stop();check(r.finalized&&r.playbackVerified===false&&r.sizeBytes===1000);check(f.recorder.status().phase==='saved');check(f.recorder.result().output===r.output);});
+
+test('each display geometry change rejects the selected region before acquiring a lease', async () => {
+  const changes = {x: -180, y: 10, width: 780, height: 560, pixelWidth: 1560, pixelHeight: 1120, scale: 1};
+  for (const [field, value] of Object.entries(changes)) {
+    const f = fixture();
+    const target = await f.recorder.selectRegion();
+    f.display[field] = value;
+    await rejects(() => f.recorder.start({confirmed: true, target}), 'TARGET_UNAVAILABLE');
+    check(f.counts().leaseCount === 0 && !f.calls.includes('start'), field);
+  }
+});
+
+test('observed geometry changes invalidate old selection through restoration and identical reselection', async () => {
+  const f = fixture();
+  const old = await f.recorder.selectRegion();
+  f.display.x = -180;
+  f.recorder.displays();
+  f.display.x = -200;
+  await rejects(() => f.recorder.start({confirmed: true, target: old}), 'TARGET_UNAVAILABLE');
+  const current = await f.recorder.selectRegion();
+  check(JSON.stringify(current) === JSON.stringify(old));
+  await rejects(() => f.recorder.start({confirmed: true, target: old}), 'TARGET_UNAVAILABLE');
+  await f.recorder.start({confirmed: true, target: current});
+  check((await f.recorder.stop()).finalized);
+});
+
+test('structured region coordinates remain usable on the current display', async () => {
+  const f = fixture();
+  const selected = await f.recorder.selectRegion();
+  const target = JSON.parse(JSON.stringify(selected));
+  f.display.x = -180;
+  await rejects(() => f.recorder.start({confirmed: true, target: selected}), 'TARGET_UNAVAILABLE');
+  await f.recorder.start({confirmed: true, target});
+  check((await f.recorder.stop()).finalized);
+});
+
+test('geometry changes while preparing the indicator still prevent capture', async () => {
+  const f = fixture({onVisible: display => { display.y = 10; }});
+  const target = await f.recorder.selectRegion();
+  await rejects(() => f.recorder.start({confirmed: true, target}), 'TARGET_UNAVAILABLE');
+  check(f.counts().leaseCount === 1 && f.counts().releaseCount === 1 && !f.calls.includes('start'));
+});
+
+test('canceling a reselection keeps the last saved result and committed region', async () => {
+  const options = {};
+  const f = fixture(options);
+  const target = await f.recorder.selectRegion();
+  await f.recorder.start({confirmed: true, target});
+  const saved = await f.recorder.stop();
+  const committed = await f.recorder.selectRegion();
+  check(f.recorder.status().phase === 'saved');
+  options.cancel = true;
+  await rejects(() => f.recorder.selectRegion(), 'CANCELED');
+  check(f.recorder.status().phase === 'canceled' && f.recorder.result().output === saved.output);
+  await f.recorder.start({confirmed: true, target: committed});
+  const latest = await f.recorder.stop();
+  f.display.scale = 1;
+  await rejects(() => f.recorder.start({confirmed: true, target: committed}), 'TARGET_UNAVAILABLE');
+  check(latest.output !== saved.output && f.recorder.result().output === latest.output);
+});
 
 test("display start rejects another start; duplicate stop shares one finalization", async()=>{const f=fixture();await f.recorder.start({confirmed:true,target:f.target});await rejects(()=>f.recorder.start({confirmed:true,target:f.target}),'BUSY');const [a,b]=await Promise.all([f.recorder.stop(),f.recorder.stop()]);check(a.output===b.output);await f.recorder.stop();check(f.counts().stopCount===1&&f.counts().releaseCount===1);});
 
@@ -145,6 +209,24 @@ test('manual stop and unexpected engine exit disarm auto-stop and ignore stale q
     check(f.timers.size === 0 && f.autoEvents.length === 0);
     check(f.counts().stopCount === (unexpected ? 0 : 1));
   }
+});
+
+test('window closure while paused converges with parallel stop and shutdown', async () => {
+  const completion = Promise.withResolvers();
+  const stopGate = Promise.withResolvers();
+  const f = fixture({transport: true, windowAvailable: true, completion: completion.promise, stopGate: stopGate.promise});
+  const target = {type: 'window', windowId: 42, windowOwnerPid: 123};
+  await f.recorder.start({confirmed: true, target, autoStopSeconds: 3});
+  await f.recorder.pause();
+  completion.resolve({stopReason: 'window-closed'});
+  await completion.promise;
+  check(f.recorder.status().phase === 'stopping');
+  const manual = f.recorder.stop();
+  const quit = f.recorder.shutdown();
+  stopGate.resolve();
+  await Promise.all([manual, quit]);
+  check(f.recorder.result().target.windowId === 42);
+  check(f.counts().stopCount === 1 && f.counts().releaseCount === 1 && f.autoEvents.length === 1);
 });
 
 test('auto-stop reports actual stop failures and does not issue a success receipt', async () => {

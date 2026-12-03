@@ -339,7 +339,7 @@ async function harness(initial = library(), follow = true, mode, shared, executi
         role:'textField',identifier:'fixture-composer',enabled:true,children:[],
         bounds:{x:env.active.x+100,y:env.active.y+env.active.height-130,width:600,height:100,coordinateSpace:'screen'}}]}};
     }},
-    System: { getPlatformInfo:()=>({processId:901}),delay: async ms => { if (hooks.delay) await hooks.delay(ms); } },
+    System: { getPlatformInfo:()=>({processId:901,os:hooks.windowPlatform}),delay: async ms => { if (hooks.delay) await hooks.delay(ms); } },
     App: { list: () => clone(env.applications), get: target => {
       calls.appGets.push(clone(target));
       if(hooks.appGet)return hooks.appGet(target);
@@ -461,7 +461,9 @@ async function harness(initial = library(), follow = true, mode, shared, executi
       };
       context.Accessibility.read=async ref=>{
         const saved=refs.get(ref);assert.ok(saved&&!saved.released);assert.equal(saved.id,env.active?.id);
-        return {properties:clone(editors.get(saved.id).field)};
+        const {field}=editors.get(saved.id);
+        await hooks.editorRead?.(field,ref);
+        return {properties:clone(field)};
       };
       context.Accessibility.release=async ref=>{
         const saved=refs.get(ref);assert.ok(saved&&!saved.released);saved.released=true;return true;
@@ -1875,22 +1877,53 @@ test('desktop App Mode leaves the clipboard alone on a stale click and after the
   assert.equal(bar.state.visible,true);
   await h.api.closeRecovery();
 });
-test('desktop App Mode offers manual entry without touching an unfocused draft or the clipboard', async () => {
-  const h=await harness(library(),null,undefined,undefined,{},{external:true,
+for(const [scenario,code,shouldCopy] of [
+  ['non-text focus','NO_INPUT_FOCUS',true],
+  ['unverified focus','FOCUS_UNVERIFIED',true],
+  ['focus changes during preflight','FOCUS_CHANGED',true],
+  ['newer clipboard revision','FOCUS_UNVERIFIED',false],
+  ['window changes during preflight','TARGET_CHANGED',false],
+])test('desktop App Mode settles an unfocused Codex first click: '+scenario, async t => {
+  const doc=library(),draft='原草稿 😀 ',sentinel='original clipboard';
+  const first='  完整正文 🚀 e\u0301\n第二行  ',second=' 后续词条';
+  doc.prompts[0].body=first;
+  doc.prompts.push({...prompt,id:'ps_second',name:'第二条',body:second,order:1});
+  const h=await harness(doc,null,undefined,undefined,{},{external:true,
     appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
-  h.installCodexEditor('prefix ').focused=false;
-  h.env.clipboard='original clipboard';
+  t.after(()=>h.api.closeRecovery());
+  const field=h.installCodexEditor(draft,'inactive');
+  field.focused=false;h.env.clipboard=sentinel;
   await h.api.main(false);
-  await h.api.bar().click('p0');
-  assert.equal(h.env.editorText,'prefix ');
-  assert.equal(h.env.clipboard,'original clipboard');
+  const bar=h.api.bar();
+  let snapshots=0;
+  h.hooks.composer=()=>{
+    snapshots++;
+    if(scenario==='newer clipboard revision')h.env.clipboardRevision=1;
+    if(scenario==='window changes during preflight')h.env.active={...codex(),id:'other',handle:302};
+    const nonText=scenario==='non-text focus'||scenario==='focus changes during preflight'&&snapshots===1||
+      scenario==='window changes during preflight';
+    return {complete:true,truncated:false,root:{role:'window',children:nonText?
+      [{role:'button',nativeRole:'AXButton',focused:true,children:[]}]:[]}};
+  };
+  await bar.click('p0');
+  assert.equal(h.env.editorText,draft);
+  assert.equal(h.env.clipboard,shouldCopy?first:sentinel);
   assert.deepEqual(h.calls.editorTypes??[],[]);
   assert.deepEqual(h.calls.editorKeys??[],[]);
   assert.deepEqual(h.calls.editorFocus??[],[]);
-  assert.deepEqual(h.calls.copies,[]);
-  assert.ok(h.calls.logs.some(log=>log.includes('FOCUS_UNVERIFIED')&&log.includes('not_started')));
-  assert.ok(h.calls.toasts.some(toast=>toast.message.includes('可在管理器')));
-  await h.api.closeRecovery();
+  assert.deepEqual(h.calls.copies,shouldCopy?[first]:[]);
+  assert.ok(h.calls.logs.some(log=>log.startsWith('CODEX_SHORTCUT_INSERT=')&&log.includes(code)&&log.includes('not_started')));
+  assert.equal(h.calls.toasts.some(toast=>toast.message==='已复制，可手动粘贴'),shouldCopy);
+  if(shouldCopy){
+    assert.equal(h.calls.toasts.some(toast=>toast.message.includes('本次未自动填写')),false);
+    field.focused=true;
+    await bar.click('p0');
+    await bar.click('p1');
+    assert.equal(h.env.editorText,draft+first+second);
+    assert.equal(field.textInputState.selection.location,(draft+first+second).length);
+    assert.deepEqual(h.calls.editorTypes,[first,second]);
+    assert.deepEqual(h.calls.copies,[first]);
+  }
 });
 test('desktop App Mode preserves the clipboard when a later click follows an unknown input result',async()=>{
   const doc=library();
@@ -2015,6 +2048,106 @@ test('a complete Codex editor miss copies only with a current clipboard, newer='
   assert.deepEqual(h.calls.copies,newerClipboard?[]:[prompt.body]);
   assert.equal(h.env.clipboard,newerClipboard?'original':prompt.body);
   assert.equal(h.calls.toasts.some(t=>t.message==='已复制，可手动粘贴'),!newerClipboard);
+  await h.api.closeRecovery();
+});
+test('desktop App Mode recovers from a transient Codex window miss on a new click in the same window',async()=>{
+  const doc=library();
+  doc.prompts.push({...prompt,id:'ps_12345679',name:'第二条',body:' 后续\n第二行',order:1});
+  const first=doc.prompts[0].body,second=doc.prompts[1].body;
+  const h=await harness(doc,null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  const field=h.installCodexEditor('草稿 😀','inactive');
+  h.env.clipboard='synthetic sentinel';
+  h.hooks.windowPlatform='darwin';
+  let missNextWindowRead=false;
+  h.hooks.scoped=()=>{
+    if(missNextWindowRead){missNextWindowRead=false;return null;}
+    return clone(h.env.active);
+  };
+  await h.api.main(false);
+  const bar=h.api.bar();
+  await bar.click('p0');
+  const firstDraft='草稿 😀'+first;
+  assert.equal(field.value,firstDraft);
+
+  h.hooks.editorRead=()=>{missNextWindowRead=true;delete h.hooks.editorRead;};
+  await bar.click('p1');
+  assert.ok(h.calls.logs.some(log=>log.startsWith('CODEX_SHORTCUT_INSERT=')&&
+    log.includes('TARGET_CHANGED')&&log.includes('not_started')));
+  assert.equal(field.value,firstDraft);
+  assert.deepEqual(h.calls.editorTypes,[first]);
+
+  await bar.click('p1');
+  const finalDraft=firstDraft+second;
+  assert.equal(field.value,finalDraft);
+  assert.deepEqual(field.textInputState.selection,{location:finalDraft.length,length:0});
+  assert.equal(field.focused,true);
+  assert.equal(h.calls.editorFinds.length,1);
+  assert.deepEqual(h.calls.editorTypes,[first,second]);
+  assert.deepEqual(h.calls.editorKeys??[],[]);
+  assert.deepEqual(h.calls.copies,[]);
+  assert.equal(h.env.clipboard,'synthetic sentinel');
+  await h.api.closeRecovery();
+});
+test('desktop App Mode retires the retained Codex editor when switching to OpenCode and back',async()=>{
+  const doc=library();
+  const first=doc.prompts[0].body,second=' 下一步 😀';
+  doc.prompts.push({...prompt,id:'ps_12345679',name:'第二条',body:second,order:1});
+  const h=await harness(doc,null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  const cx={...codex(),model:'codex',exePath:'/Applications/ChatGPT.app/Contents/MacOS/ChatGPT'};
+  const oc={...codex(),id:'mac:102:502',pid:102,handle:502,x:225,model:'opencode',
+    exePath:'/Applications/OpenCode.app/Contents/MacOS/OpenCode'};
+  const {editors,refs}=h.installEditors([cx,oc]);
+  const cxEditor=editors.get(cx.id),ocEditor=editors.get(oc.id);
+  const cxBase=cxEditor.body,ocBase=ocEditor.body;
+  h.env.active=cx;
+  h.env.clipboard='synthetic sentinel';
+  h.hooks.windowPlatform='darwin';
+  h.hooks.appGet=({bundleId})=>{
+    const win={'com.openai.codex':cx,'ai.opencode.desktop':oc}[bundleId];
+    return win?{identity:{kind:'bundleId',value:bundleId},pids:[win.pid],instances:[{pid:win.pid}]}:null;
+  };
+  let missNextWindowRead=false;
+  h.hooks.scoped=({pid})=>{
+    if(missNextWindowRead){missNextWindowRead=false;return null;}
+    return pid===h.env.active.pid?clone(h.env.active):null;
+  };
+
+  await h.api.main(false);
+  const bar=h.api.bar();
+  await bar.click('p0');
+  h.hooks.editorRead=()=>{missNextWindowRead=true;delete h.hooks.editorRead;};
+  await bar.click('p1');
+  assert.equal(cxEditor.body,cxBase+first);
+  assert.equal(ocEditor.body,ocBase);
+  assert.deepEqual(h.calls.multiPastes,[cx.id]);
+  const failed=h.calls.logs.filter(log=>log.startsWith('CODEX_SHORTCUT_INSERT=')).at(-1);
+  assert.match(failed,/"code":"TARGET_CHANGED".*"actionState":"not_started"/);
+  const retained=Array.from(refs.values()).find(ref=>ref.id===cx.id);
+  assert.equal(retained?.released,false);
+
+  h.env.active=oc;
+  await bar.click('p1');
+  assert.deepEqual(h.calls.multiPastes,[cx.id]);
+  await h.api.sync(false,null,true);
+  assert.equal(retained.released,true);
+  await bar.click('p0');
+  assert.equal(cxEditor.body,cxBase+first);
+  assert.equal(ocEditor.body,ocBase+first);
+
+  h.env.active=cx;
+  await h.api.sync(false,null,true);
+  await bar.click('p1');
+  assert.equal(cxEditor.body,cxBase+first+second);
+  assert.equal(ocEditor.body,ocBase+first);
+  for(const {body,field} of [cxEditor,ocEditor]){
+    assert.equal(field.focused,true);
+    assert.deepEqual(field.textInputState.selection,{location:body.length,length:0});
+  }
+  assert.deepEqual(h.calls.multiPastes,[cx.id,oc.id,cx.id]);
+  assert.deepEqual(h.calls.copies,[]);
+  assert.equal(h.env.clipboard,'synthetic sentinel');
   await h.api.closeRecovery();
 });
 test('desktop App Mode does not rediscover a recycled process after its presentation ref goes stale',async()=>{

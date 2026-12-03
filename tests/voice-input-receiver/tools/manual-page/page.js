@@ -6,6 +6,7 @@ const accessCode = byId('access-code');
 const pendingKey = 'voice-manual-pending';
 let waiting = false;
 let ready = null;
+let bindingId = null;
 let delivery = null;
 let latestId = null;
 let blocked = false;
@@ -45,7 +46,9 @@ function render() {
     : '连接不可用 · 检查接收器与临时配置';
   const unresolved = pendingId && (delivery?.id !== pendingId || delivery?.state === 'pending');
   const state = unresolved ? (waiting ? 'pending' : 'unknown') : delivery?.state;
-  const [title, hint] = messages[state] ?? ['尚未发送', '在 Mac 的目标编辑区点出插入光标，再从发送端点击发送。'];
+  const [title, hint] = delivery?.state === 'cached' && delivery.code === 'TARGET_BINDING_CHANGED' && !unresolved
+    ? ['只缓存', '目标已变更。请在 Mac 核对目标，刷新后再发起新的投递。']
+    : messages[state] ?? ['尚未发送', '在 Mac 的目标编辑区点出插入光标，再从发送端点击发送。'];
   byId('result').dataset.state = state || '';
   byId('result-title').textContent = title;
   byId('result-hint').textContent = hint;
@@ -93,6 +96,7 @@ async function run(path, body) {
       return;
     }
     if ('ready' in data) ready = data.ready;
+    if ('bindingId' in data) bindingId = data.bindingId;
     if ('delivery' in data) delivery = data.delivery;
     if ('latestId' in data) latestId = data.latestId;
     if ('blocked' in data) blocked = data.blocked;
@@ -147,7 +151,7 @@ byId('send-form').addEventListener('submit', event => {
   if (byId('send').disabled) return;
   const id = newId();
   remember(id);
-  run('send', {id, previousId: latestId, text: payload.value});
+  run('send', {id, previousId: latestId, text: payload.value, bindingId});
 });
 payload.addEventListener('input', render);
 byId('refresh').addEventListener('click', () => run('status'));

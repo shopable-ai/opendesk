@@ -469,6 +469,7 @@ Screen.startRecording(options: OpenDeskScreenRecordingOptions): Promise<OpenDesk
 **行为与错误**
 
 **Experimental / macOS**。需要 Screen Recording 权限。display identity 变化可抛 `TARGET_UNAVAILABLE`。`stop()` 可重复安全调用；teardown 会 finalize 活动录制。
+macOS 先写入目标目录中的私有临时目录，验证 H.264 视频及首帧后发布到请求的路径。像素尺寸与时长来自成片。发布失败且保留了已校验的视频时，错误的 `recovery` 属性给出 `{path, sizeBytes}`，其中 `path` 是暂存文件的绝对路径。`stop()` 拒绝时，错误上的 `captureEnded: true` 表示宿主已经确认录制进程结束，可在修正保存问题后重新录制。
 
 **示例**
 ```js

@@ -334,7 +334,7 @@ func run(args []string, stdout, _ io.Writer) int {
 		ScriptPath: lease.Entry, Ext: source.Ext, ScriptHash: scriptHash, ScriptContent: source.Content,
 		WorkDir: workDir, Environment: environment.Values, Timeout: *timeout,
 		Flow:                   &pkgExecution.FlowContext{Root: lease.Root, DataDir: lease.DataDir},
-		EnableNativeExtensions: true, EnableCommand: true, EnableDownload: true, EnableWebhook: true,
+		EnableNativeExtensions: true, EnableESP32HID: true, EnableCommand: true, EnableDownload: true, EnableWebhook: true,
 		EnableAccessibility: true, EnableSQLite: true,
 		EnableCustomUI: activation.Enabled, CustomUIActivationSource: activation.Source,
 		CustomUIBaseDir: lease.Root, Meta: meta, Artifacts: artifacts,

@@ -36,6 +36,7 @@ type InitJSOptions struct {
 	// is intentional for remote executions and must not fall back to os.Environ.
 	Environment                     map[string]string
 	EnableNativeExtensions          bool
+	EnableESP32HID                  bool
 	EnableUnsafeNativeExtensionCall bool
 	NativeExtensionRoots            []nativeextension.DiscoveryRoot
 	EnableCustomUI                  bool
@@ -1171,8 +1172,12 @@ func InitJSWithOptions(runtime *goja.Runtime, opts InitJSOptions) error {
 	desktopVision := NewDesktopVision()
 	runtime.Set("DesktopVision", AutoMapObject(runtime, desktopVision))
 
+	esp32HID, err := registerESP32HID(runtime, opts)
+	if err != nil {
+		return fmt.Errorf("failed to register ESP32HID: %w", err)
+	}
 	if opts.EnableNativeExtensions {
-		if err := registerNativeExtensions(runtime, opts.Context, opts.EventSink, opts.NativeExtensionRoots); err != nil {
+		if err := registerNativeExtensionsWithESP32(runtime, opts.Context, opts.EventSink, opts.NativeExtensionRoots, esp32HID); err != nil {
 			return fmt.Errorf("failed to register NativeExtensions: %w", err)
 		}
 	}

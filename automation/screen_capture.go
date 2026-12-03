@@ -37,10 +37,17 @@ const (
 
 // ScreenCaptureError intentionally excludes captured pixels and helper output.
 type ScreenCaptureError struct {
-	Code      ScreenCaptureErrorCode
-	Operation string
-	Message   string
-	Cause     error
+	Code         ScreenCaptureErrorCode
+	Operation    string
+	Message      string
+	Cause        error
+	CaptureEnded bool
+	Recovery     *screenRecordingRecovery
+}
+
+type screenRecordingRecovery struct {
+	path      string
+	sizeBytes int64
 }
 
 func (e *ScreenCaptureError) Error() string {
@@ -249,7 +256,14 @@ func (s *ScreenCaptureRuntime) recordingObject(session ScreenRecordingBackendSes
 		return s.startAsync("Screen.Recording.stop", func(context.Context) (interface{}, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), captureStopTimeout)
 			defer cancel()
-			return session.Stop(ctx)
+			result, err := session.Stop(ctx)
+			var failure *ScreenCaptureError
+			if errors.As(err, &failure) && failure.CaptureEnded {
+				s.mu.Lock()
+				delete(s.sessions, session.ID())
+				s.mu.Unlock()
+			}
+			return result, err
 		}, func(value interface{}) goja.Value {
 			s.mu.Lock()
 			delete(s.sessions, session.ID())
@@ -586,7 +600,7 @@ func captureFiniteInteger(value interface{}) (int, bool) {
 	return int(number), true
 }
 
-func captureOperationError(operation string, code ScreenCaptureErrorCode, message string, cause error) error {
+func captureOperationError(operation string, code ScreenCaptureErrorCode, message string, cause error) *ScreenCaptureError {
 	return &ScreenCaptureError{Code: code, Operation: operation, Message: message, Cause: cause}
 }
 
@@ -609,6 +623,12 @@ func screenCaptureJSError(runtimeValue *goja.Runtime, err error) *goja.Object {
 	if errors.As(err, &captureErr) {
 		_ = object.Set("code", string(captureErr.Code))
 		_ = object.Set("operation", captureErr.Operation)
+		if captureErr.CaptureEnded {
+			_ = object.Set("captureEnded", true)
+		}
+		if recovery := captureErr.Recovery; recovery != nil {
+			_ = object.Set("recovery", map[string]interface{}{"path": recovery.path, "sizeBytes": recovery.sizeBytes})
+		}
 	}
 	return object
 }
