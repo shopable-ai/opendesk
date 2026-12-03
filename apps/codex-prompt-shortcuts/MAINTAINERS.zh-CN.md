@@ -23,8 +23,10 @@ macOS 和 Windows 使用共同的产品判据，分别按平台和用例编号�
 
 1. [tool.js](tool.js)通过 `targetWindow` 核对前台应用、PID 和路径，再由 Runtime 的 [AX 精确窗口查询](../../automation/window_app_scoped_darwin.go)读取实际焦点窗并复核 PID。默认跟随中，延迟或合并的失活提示使在途观察过期，并唤醒新的前台核对。进程终止、身份失效或窗体销毁仍撤销旧绑定。浮栏宿主的层叠窗口可触发对已呈现外部目标的独立前台核对。输入需要独立复核外部目标，宽查询若返回宿主浮层，只允许屏上当前浮栏的宿主 PID 和原生窗 ID 精确吻合时复查输入目标。
 2. [targets.js](targets.js)定义应用身份、编辑器策略和 Claude Code 场景。Claude 需要同一文档中的唯一 Prompt 及 Code 结构，支持主 pane 模式和现有的 Code 专用控件组。`tool.js` 用确认的窗口身份和几何管理绑定。点同窗及单纯平移保持栏可见；确认换窗、失焦、尺寸变化或打开管理器时撤下旧位置并作废旧输入绑定。迟到的查询不可恢复旧绑定。窗口查验和位置写入经过 [UI bridge](../../automation/custom_ui.go) 与 [进程驱动](../../pkg/customui/process_driver.go)，非激活浮栏及层级由 [AppKit UI host](../../pkg/customui/machost/native_darwin.m)负责。
-3. 桌面 App Mode 快捷按钮先复制全文并读回系统剪贴板。随后 `currentInserter` 重新查验浮栏原来绑定的前台、窗口、场景、编辑器、草稿及 UTF-16 选区。[insert.js](insert.js) 在 `auto` 模式下为 OpenCode 和多行正文优先粘贴，其他情况键入可用时优先直接键入。粘贴前复核本次复制的剪贴板版本，保留外部较新的复制。旧 CLI 仍按[临时剪贴板接口](../../docs/api/clipboard.md#clipboardstagetexttext)暂存正文及恢复，维护时可通过 `OPENDESK_SHORTCUTS_INPUT_METHOD=type` 或 `paste` 选择输入方式。
-4. `VERIFIED_TEXT` 表示通过正文读回条件，`TEXT_OBSERVED` 表示观察到变化。读回或派发结果未知时，本 Execution 置 `insertionBlocked`，后续回调仍可复制正文，输入返回 `INPUT_BLOCKED`。旧 CLI 保留仅同窗、同剪贴板版本下的复制回退。常规输入使用键鼠和结果读回，严格的编辑器事务、可证明的 IME inactive、跨重启未知结果日志均待实现或资格验证。[输入接口](../../docs/api/accessibility.md)
+3. 桌面 App Mode 的填写按钮通过 `currentInserter` 查验原来绑定的前台、窗口、场景、编辑器、草稿及 UTF-16 选区。跟窗填写采用直接键入，剪贴板用于显式复制和满足条件的复制回退。旧 CLI 可通过 `OPENDESK_SHORTCUTS_INPUT_METHOD` 选择传输方式。`auto` 为 OpenCode 和多行正文优先使用粘贴。粘贴前用[临时剪贴板接口](../../docs/api/clipboard.md#clipboardstagetexttext)暂存正文，派发前再核对版本，恢复时保留外部较新的复制。
+4. `VERIFIED_TEXT` 表示完成精确读回。兼容路径的 `TEXT_OBSERVED` 表示观察到变化。若未知结果可能涉及在途粘贴，整个 Execution 暂停填写和快捷复制，保留剪贴板。常规输入经由键鼠和结果读回，严格的编辑器事务、可证明的 IME inactive 和跨重启未知结果日志仍待资格验证。 [输入接口](../../docs/api/accessibility.md)
+5. macOS Codex 的编辑器可能在完整搜索中缺失。快捷栏为已绑定的原窗口请求渲染器无障碍树，Runtime 按应用身份使用 AXEnhancedUserInterface，等待树异步发布。这条发现路径需要包含该修复的 Runtime（2.8.1）。Codex 26.1123.92249 的原生读回显示，ProseMirror 文本区的名称为「随心输入」或「和 Codex 一起工作」时，空稿都可投影为单个 LF、UTF-16 选区 [0,0]。0.3.6-dev 在同一个已绑定的输入区按完整词条和精确末尾光标识别该投影，同时保留真实 LF 参与拼接等正常验证路径。 [Accessibility.find](../../docs/api/accessibility.md#accessibilityfindselector-options)
+6. Codex 与 OpenCode 已绑定的直接键入若结果未知，下次手势先读同一个编辑器，以先前的完整期望正文和光标对账。达到原期望后才按当次手势填写新词条。未达到时继续限制键入，满足前台窗口和剪贴板版本检查时，该手势可安全复制。仍有在途粘贴时保留其剪贴板。 [填写与复制回归排查](docs/continuous-write-release.zh-CN.md#填写与复制回归排查)
 
 ### 目标配置
 
@@ -65,6 +67,10 @@ OPENDESK_SHORTCUTS_TARGET_CONFIG=.runtime/apps/codex-prompt-shortcuts/targets.js
 - [preview.js](preview.js)保留空操作组件演示。旧 CLI 的本地广告演示在 [message-demo.json](message-demo.json) 中默认关闭，手动开启时使用右下角和同包图片。普通操作提示使用右上角，退出时清理通知。
 
 ## 回归与取证
+
+快捷栏出现已填却报错、后续按钮失效或草稿与剪贴板均无变化时，按应用逐项定位首次失败，并在同一安装版本上复跑受影响应用及已通过的应用。 [排查顺序](docs/continuous-write-release.zh-CN.md#填写与复制回归排查) · [macOS 实窗回归](docs/continuous-write-tests.zh-CN.md#macos-实窗回归)
+
+共享 Mac 上的屏幕共享输入也会送达新建的测试窗口。正式点击前启用独立输入监听，把测试点击和 Runtime 键入与各自的事件来源关联。发现外部输入或目标稿变化时结束该试次，保留窗口，待桌面交接后新建空稿。 [桌面预检](docs/continuous-write-release.zh-CN.md#平台入口与无输入预检)
 
 下表命令从仓库根目录执行。依据实际改动追加相应原生验证。文档改动可核对命令、链接、源码与 `git diff --check`。
 

@@ -121,6 +121,24 @@ async function pasteHarness(draft='') {
   return h;
 }
 
+test('the pinned macOS OpenCode direct path can discover a late renderer composer', async () => {
+  const h = await pasteHarness('draft ');
+  h.field.nativeRole = 'AXTextArea';
+  h.runtime.System.getPlatformInfo = () => ({ os: 'darwin' });
+  const find = h.runtime.Accessibility.find;
+  h.runtime.Accessibility.find = (selector, options) => {
+    assert.equal(options.enableRendererAccessibility, true);
+    return find(selector, options);
+  };
+  const inserter = h.createRuntimeInserter({ ...h.options, inputMode: 'paste', inputMethod: 'type',
+    editorModel: 'opencode', nativeRole: 'AXTextArea', pinEditor: true, recheckDraft: true });
+  await inserter.prepare();
+  assert.equal((await inserter.insert('内容')).code, 'VERIFIED_TEXT');
+  assert.equal(h.field.value, 'draft 内容');
+  assert.deepEqual(mutations(h), [['type', '内容']]);
+  await inserter.dispose();
+});
+
 async function transportHarness(inputMethod, editorModel='plain') {
   const h=editorModel==='opencode'?await opencodePasteHarness():await pasteHarness('draft ');
   h.state.clipboard='original';
@@ -471,6 +489,58 @@ test('Codex consecutive middle-caret inserts do not move the caret or add separa
   assert.deepEqual(mutations(h),[['type','BODY'],['type',' NEXT']]);
 });
 
+for(const name of ['随心输入','和 Codex 一起工作'])
+for(const literalLine of [false,true])
+test('pinned macOS Codex verifies LF at zero against the exact text and UTF-16 caret '+JSON.stringify({name,literalLine}),async()=>{
+  const h=await codexPasteHarness('\n',name);
+  h.runtime.System.getPlatformInfo=()=>({os:'darwin'});
+  h.state.clipboard='original';
+  h.field.textInputState.selection={location:0,length:0};
+  const find=h.runtime.Accessibility.find;
+  h.runtime.Accessibility.find=(selector,options)=>{
+    assert.equal(options.enableRendererAccessibility,true);
+    return find(selector,options);
+  };
+  const inserter=h.createRuntimeInserter({...h.options,layout:undefined,inputMode:'paste',inputMethod:'type',
+    editorModel:'codex',nativeRole:'AXTextArea',searchDepth:64,pinEditor:true,recheckDraft:true});
+  await inserter.prepare();
+  if(!literalLine)h.logical='';
+  const bodies=['正文 😀','第二条','第三条'];
+  let text='';
+  for(const body of bodies){
+    text+=body;
+    assert.equal((await inserter.insert(body)).code,'VERIFIED_TEXT');
+    assert.equal(h.field.value,text+(literalLine?'\n':''));
+    assert.deepEqual(h.field.textInputState.selection,{location:text.length,length:0});
+  }
+  assert.deepEqual(mutations(h),bodies.map(body=>['type',body]));
+  assert.equal(h.state.clipboard,'original');
+  await inserter.dispose();
+});
+
+test('pinned macOS Codex reconciles the prior blank-draft delivery only after the caret matches',async()=>{
+  const h=await codexPasteHarness('\n','和 Codex 一起工作');
+  h.runtime.System.getPlatformInfo=()=>({os:'darwin'});
+  h.field.textInputState.selection={location:0,length:0};
+  const inserter=h.createRuntimeInserter({...h.options,layout:undefined,inputMode:'paste',inputMethod:'type',
+    editorModel:'codex',nativeRole:'AXTextArea',searchDepth:64,pinEditor:true,recheckDraft:true});
+  await inserter.prepare();
+  const first='第一条 😀',next='下一条';
+  h.hooks.paste=text=>{h.field.value=text;h.logical=text;};
+  assert.deepEqual({...await inserter.insert(first)},{
+    status:'blocked',code:'CARET_UNVERIFIED',actionState:'unknown',clipboardIndependent:true,phase:'readback',
+  });
+  assert.equal((await inserter.insert(next)).code,'INPUT_BLOCKED');
+  assert.deepEqual(mutations(h),[['type',first]]);
+  h.field.textInputState.selection={location:first.length,length:0};
+  delete h.hooks.paste;
+  assert.equal((await inserter.insert(next)).code,'VERIFIED_TEXT');
+  assert.equal(h.field.value,first+next);
+  assert.deepEqual(h.field.textInputState.selection,{location:(first+next).length,length:0});
+  assert.deepEqual(mutations(h),[['type',first],['type',next]]);
+  await inserter.dispose();
+});
+
 test('Codex literal placeholder text at caret zero is never stripped from the draft',async()=>{
   const h=await codexPasteHarness('随心输入\n');h.field.textInputState.selection.location=0;
   assert.equal((await h.inserter.insert('BODY')).verified,true);
@@ -737,6 +807,51 @@ test('macOS OpenCode verifies a first insert that replaces the native empty plac
   };
   assert.equal((await inserter.insert(body)).code,'VERIFIED_TEXT');
   assert.deepEqual(mutations(h),[['type',body]]);
+});
+
+for(const {initial,location} of [{initial:'\n',location:0},{initial:'\u200b',location:0}])
+test('macOS OpenCode verifies a blank composer with leading AX marker '+JSON.stringify(initial),async()=>{
+  const h=await transportHarness('type','opencode');
+  const body='请用三条要点总结以上内容。';
+  h.field.value=initial;
+  h.field.textInputState.selection={location,length:0};
+  h.hooks.paste=text=>{
+    h.field.value=text;
+    h.field.textInputState.selection={location:text.length,length:0};
+  };
+  const inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',inputMethod:'type',
+    editorModel:'opencode',recheckDraft:true,pinEditor:true});
+  await inserter.prepare();
+  assert.equal((await inserter.insert(body)).code,'VERIFIED_TEXT');
+  h.hooks.paste=text=>{
+    h.field.value+=text;
+    h.field.textInputState.selection.location=h.field.value.length;
+  };
+  assert.equal((await inserter.insert('下一条')).code,'VERIFIED_TEXT');
+  assert.deepEqual(mutations(h),[['type',body],['type','下一条']]);
+});
+
+test('macOS OpenCode waits for its prior keyboard readback before typing a new prompt',async()=>{
+  const h=await transportHarness('type','opencode');
+  const inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',inputMethod:'type',
+    editorModel:'opencode',recheckDraft:true,pinEditor:true});
+  await inserter.prepare();
+  const publish=text=>{
+    h.field.value=text;
+    h.field.textInputState.selection={location:text.length,length:0};
+  };
+  h.hooks.paste=()=>publish('第一');
+  const first=await inserter.insert('第一条');
+  assert.equal(first.code,'READBACK_MISMATCH');
+  assert.equal(first.actionState,'unknown');
+  assert.equal(first.clipboardIndependent,true);
+  assert.equal((await inserter.insert('第二条')).code,'INPUT_BLOCKED');
+  assert.deepEqual(mutations(h),[['type','第一条']]);
+  publish('第一条');
+  h.hooks.paste=text=>publish(h.field.value+text);
+  assert.equal((await inserter.insert('第三条')).code,'VERIFIED_TEXT');
+  assert.equal(h.field.value,'第一条第三条');
+  assert.deepEqual(mutations(h),[['type','第一条'],['type','第三条']]);
 });
 
 test('macOS OpenCode preserves internal line breaks with soft breaks instead of Unicode LF',async()=>{

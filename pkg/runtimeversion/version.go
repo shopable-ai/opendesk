@@ -8,4 +8,4 @@ package runtimeversion
 //
 // Keep this source fallback aligned with VERSION so tests and un-stamped local
 // builds report the same product version.
-var Current = "2.8.0"
+var Current = "2.8.1"

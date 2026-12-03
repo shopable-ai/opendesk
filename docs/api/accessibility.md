@@ -224,7 +224,7 @@ Accessibility.find(
 | `options.timeout` | `number` | 否 | `3000` ms | 包含启用和重查的总 deadline。 |
 | `options.maxDepth` | `number` | 否 | `8` | 最大深度。 |
 | `options.maxNodes` | `number` | 否 | `1000` | 最大节点数。 |
-| `options.enableRendererAccessibility` | `boolean` | 否 | `false` | macOS 上，仅在前台 `WindowInfo` 的完整搜索无结果时，允许启用该 Electron 进程的无障碍树并重查。 |
+| `options.enableRendererAccessibility` | `boolean` | 否 | `false` | macOS 上，仅在前台 `WindowInfo` 的完整搜索无结果时，允许启用受支持进程的渲染器无障碍树并重查。 |
 
 **返回值**
 
@@ -234,7 +234,7 @@ Accessibility.find(
 
 多个候选抛 `AMBIGUOUS_TARGET`；达到限制而无法证明唯一性时抛 `SEARCH_INCOMPLETE`；deadline 到达抛 `TIMEOUT`。不会看到第一个候选就提前宣称唯一。
 
-默认不等待元素出现，也不修改目标。显式启用选项后，macOS 只对支持 `AXManualAccessibility` 的进程请求启用渲染器无障碍树，在总 deadline 内重新验证原窗口并有限重查。这是进程状态的变更，不会在调用结束后关闭该树；不激活窗口、不移动编辑器焦点，也不发送输入。其他平台及不支持该属性的应用仍返回原搜索结果。只读或限定单一窗口授权的 execution 不允许启用此选项（`CAPABILITY_DISABLED`）；选项开启时必须传入 `WindowInfo`，否则返回 `INVALID_ARGUMENT`。
+默认不等待元素出现，也不修改目标。显式启用选项后，macOS 对支持 `AXManualAccessibility` 的进程请求启用渲染器无障碍树。ChatGPT（Codex）桌面应用（`com.openai.codex`）使用 `AXEnhancedUserInterface`。在总 deadline 内重新验证原窗口并有限重查。这是进程状态的变更，不会在调用结束后关闭该树；不激活窗口、不移动编辑器焦点，也不发送输入。其他平台及不支持对应属性的应用仍返回原搜索结果。只读或限定单一窗口授权的 execution 不允许启用此选项（`CAPABILITY_DISABLED`）；选项开启时必须传入 `WindowInfo`，否则返回 `INVALID_ARGUMENT`。
 
 **示例**
 

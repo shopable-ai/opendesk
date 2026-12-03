@@ -115,16 +115,26 @@ async function harness(initial = library(), follow = true, mode, shared, executi
           'separator must be between buttons');
       assert.ok(buttons.size<=82,'native vertical button capacity');
     };
-    const {show,close}=panel;
+    const {show,close,setPosition}=panel;
     const nativeWindowId=panel.state.nativeWindowId;
     let shown=false;
+    let anchor=options.position.mode==='anchor'?options.position:null;
+    const applyPlacement=placement=>{
+      const {width,height}=panel.state.bounds;
+      const margin=placement.margin??0;
+      const x={left:margin,center:(1920-width)/2,right:1920-width-margin};
+      const y={top:margin,center:(1080-height)/2,bottom:1080-height-margin};
+      Object.assign(panel.state.bounds,{x:x[placement.horizontal],y:y[placement.vertical]});
+    };
     panel.state.nativeWindowId=null;
     panel.show=async()=>{
       checkStructure();
+      if(!shown&&anchor)applyPlacement(anchor);
       shown=true;
       panel.state.nativeWindowId=nativeWindowId;
       return show();
     };
+    panel.setPosition=async(x,y)=>{anchor=null;return setPosition(x,y);};
     panel.close=async()=>{
       // The Runtime unregisters a fixed ID on native close events only.
       if(shown)toolbarIds.delete(options.id);
@@ -181,7 +191,13 @@ async function harness(initial = library(), follow = true, mode, shared, executi
       items.push({id,separator:true});
       updateHeight();
     };
-    panel.setPlacement = async placement => { panel.placement = clone(placement); };
+    panel.setPlacement = async placement => {
+      anchor=clone(placement);
+      panel.placement=anchor;
+      if(!shown)return clone(anchor);
+      applyPlacement(anchor);
+      return panel.getState();
+    };
     panel.updateButton = async (id, patch) => {
       assert.ok(buttons.has(id));
       if ('label' in patch) assert.ok(Array.from(patch.label).length > 0 &&
@@ -1898,6 +1914,26 @@ test('desktop App Mode preserves the clipboard when a later click follows an unk
   assert.ok(h.calls.toasts.some(t=>t.message.includes('填写结果未确认')));
   await h.api.closeRecovery();
 });
+test('desktop App Mode permits a new copy while direct input awaits readback, then resumes filling',async()=>{
+  const doc=library(),second={...prompt,id:'ps_second',body:'第二个词条',order:1};
+  doc.prompts.push(second);
+  const h=await harness(doc,null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  await h.api.main(false);
+  const block=code=>({status:'blocked',code,actionState:'unknown',clipboardIndependent:true});
+  h.hooks.insert=()=>block('READBACK_MISMATCH');
+  await h.api.bar().click('p0');
+  assert.deepEqual(h.calls.copies,[]);
+  h.hooks.insert=()=>block('INPUT_BLOCKED');
+  await h.api.bar().click('p1');
+  assert.deepEqual(h.calls.copies,[second.body]);
+  assert.equal(h.env.clipboard,second.body);
+  h.hooks.insert=()=>({status:'inserted',code:'VERIFIED_TEXT',verified:true,actionState:'acknowledged'});
+  await h.api.bar().click('p0');
+  assert.deepEqual(h.calls.inserts,[prompt.body,second.body,prompt.body]);
+  assert.deepEqual(h.calls.copies,[second.body]);
+  await h.api.closeRecovery();
+});
 for(const newerClipboard of [false,true]){
   test('desktop App Mode copies a rejected literal tab only with the original clipboard revision '+newerClipboard,async()=>{
     const doc=library();doc.prompts[0].body='  第一行 🚀\n\t第二行  ';
@@ -1946,18 +1982,39 @@ test('desktop App Mode presents the next Codex window while its editor binding i
   const sync=h.api.sync(false,null,true);
   await started;
   let visible,position;
+  let click;
   try{
     await new Promise(setImmediate);
     ({visible,bounds:{x:position}}=bar.state);
-    await bar.click('p0');
+    click=bar.click('p0');
+    await new Promise(setImmediate);
     assert.deepEqual(h.calls.editorTypes??[],[]);
   }finally{
     finishBinding();await sync;
   }
   assert.equal(visible,true);
   assert.equal(position,541);
-  await bar.click('p0');
+  await click;
   assert.deepEqual(h.calls.editorTypes,[prompt.body]);
+  await h.api.closeRecovery();
+});
+for(const newerClipboard of [false,true])
+test('a complete Codex editor miss copies only with a current clipboard, newer='+newerClipboard,async()=>{
+  const h=await harness(library(),null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  h.env.clipboard='original';
+  let prepares=0;
+  h.hooks.preparePinned=()=>{
+    if(++prepares>1&&newerClipboard)h.env.clipboardRevision=1;
+    throw error('MISSING_FIELD');
+  };
+  await h.api.main(false);
+  await h.api.bar().click('p0');
+  assert.ok(prepares>1);
+  assert.deepEqual(h.calls.inserts,[]);
+  assert.deepEqual(h.calls.copies,newerClipboard?[]:[prompt.body]);
+  assert.equal(h.env.clipboard,newerClipboard?'original':prompt.body);
+  assert.equal(h.calls.toasts.some(t=>t.message==='已复制，可手动粘贴'),!newerClipboard);
   await h.api.closeRecovery();
 });
 test('desktop App Mode does not rediscover a recycled process after its presentation ref goes stale',async()=>{
@@ -2017,7 +2074,7 @@ test('closing the desktop manager reactivates its original native window or foll
   await h.api.main(false);
   await h.api.openManager();
   h.env.active=other;
-  h.hooks.current=target=>({...target,isForeground:false});
+  h.hooks.current=target=>({...target,isForeground:h.env.active.handle===target.handle});
   await managerActions.hide();
   assert.deepEqual(activations.map(win=>win.handle),[original.handle]);
   assert.equal(h.api.bar().state.bounds.x,416);
@@ -5940,7 +5997,7 @@ test('fallback copy exception never claims copied and a later click remains usab
   assert.deepEqual(toast.position,{mode:'anchor',horizontal:'right',vertical:'top',margin:24,display:'active'});
 });
 
-async function followTransitionFixture(voiceBuffer = false) {
+async function followTransitionFixture(voiceBuffer = false, initial = library(), active = codex()) {
   const appMode = {
     desktopFollow: true,
     voiceBuffer,
@@ -5949,12 +6006,47 @@ async function followTransitionFixture(voiceBuffer = false) {
     mainId: 'promptToolbar',
     attach() {},
   };
-  const h = await harness(library(), null, undefined, undefined, {}, { external: true, appMode }, {});
-  h.env.active = codex();
+  const h = await harness(initial, null, undefined, undefined, {}, { external: true, appMode }, {});
+  h.env.active = active;
   await h.api.main(false);
   await h.api.mainWindowReady;
   return h;
 }
+
+test('menu follow remembers the last native drag for standalone copy and reloads it', async t => {
+  const h = await followTransitionFixture();
+  t.after(() => h.api.closeRecovery());
+  const bar = h.api.bar(), start = clone(bar.state.bounds);
+  await settlePositionDrag(h, start.x + 60, start.y + 30);
+  const drag = { x: start.x + 60, y: start.y + 30 };
+  assert.deepEqual(h.disk().settings.standalonePosition, drag);
+  const old = Array.from(bar.buttons.values())[1];
+  const unsupported = { id: 'other', pid: 999, handle: 888 };
+  h.env.active = unsupported;
+  await h.api.sync(false, null, true);
+  assert.equal(h.api.bar(), bar);
+  assert.equal(bar.state.visible, true);
+  const detached = Array.from(bar.buttons.values())[1];
+  assert.match(detached.label, /复制全文/);
+  await old.callback();
+  assert.deepEqual(h.calls.copies, []);
+
+  const moved = { x: 90, y: 110 };
+  const settings = h.disk().settings;
+  await settlePositionDrag(h, moved.x, moved.y);
+  assert.deepEqual(h.disk().settings, { ...settings, standalonePosition: moved });
+  const restarted = await followTransitionFixture(false, h.disk(), unsupported);
+  t.after(() => restarted.api.closeRecovery());
+  const current = restarted.api.bar();
+  assert.deepEqual({ x: current.state.bounds.x, y: current.state.bounds.y }, moved);
+  h.env.active = codex();
+  await h.api.sync(false, null, true);
+  await detached.callback();
+  assert.deepEqual(h.calls.copies, []);
+  assert.equal(bar.state.bounds.x, drag.x);
+  assert.equal(bar.state.bounds.y, drag.y);
+  assert.deepEqual(h.disk().settings.standalonePosition, moved);
+});
 
 test('menu follow: same-window recheck and saving a drag keep the toolbar and its button usable', async t => {
   const h = await followTransitionFixture();

@@ -3,6 +3,7 @@
 'use strict';
 let nextSessionId=0;
 const openCodePasteRequired=new Set(['OPENCODE_LINE_ENDING_REQUIRES_PASTE','OPENCODE_TAB_REQUIRES_PASTE']);
+const codexCopyableRejections=new Set(['MISSING_FIELD','EDITOR_BINDING_UNAVAILABLE']);
 const copyableInputRejections=new Set([
   'MISSING_FIELD','FIELD_UNAVAILABLE','EDITOR_EVIDENCE_REQUIRED','CODEX_EDITOR_UNQUALIFIED',
   'CALIBRATION_REQUIRED','DIRECTED_APPEND_UNAVAILABLE','INPUT_UNAVAILABLE',
@@ -101,6 +102,10 @@ function verified(x){
     return {id:p.id,body:p.body,name:p.name,label:p.label,enabled:p.enabled,order:i};
   });
   let positions;
+  const standalonePosition=s.standalonePosition;
+  if(standalonePosition!==undefined&&(!own(standalonePosition)||
+      !Number.isFinite(standalonePosition.x)||!Number.isFinite(standalonePosition.y)))
+    throw failure('INVALID_SETTINGS','独立栏位置无效');
   if(s.positions!==undefined){
     if(!own(s.positions)||Object.keys(s.positions).length>64)
       throw failure('INVALID_SETTINGS','应用位置设置无效');
@@ -116,7 +121,8 @@ function verified(x){
     }
   }
   return {schemaVersion:1,revision:x.revision,prompts,
-    settings:{appBundleId:s.appBundleId,offsetX:s.offsetX,offsetY:s.offsetY,...(positions?{positions}:{})}};
+    settings:{appBundleId:s.appBundleId,offsetX:s.offsetX,offsetY:s.offsetY,...(positions?{positions}:{}),
+      ...(standalonePosition?{standalonePosition:{x:standalonePosition.x,y:standalonePosition.y}}:{})}};
 }
 function importBackup(value){
   if(!own(value)||value.format!=='opendesk.prompt-shortcuts'||
@@ -373,6 +379,7 @@ const copiesFromToolbar=()=>copyOnly||desktopFollow&&!following||detachedPanel==
 let menuReveal=!appMode&&(external||hostManaged),detachedPanel=null;
 let spaceLimitedTarget=null;
 const detachedPlacement={horizontal:'right',vertical:'center',margin:24,display:'active'};
+let launchDisplay=null,lastDraggedPosition=null,saveDrag=null;
 // Two reusable native channels; each keeps at most one pending replacement.
 const notices={feedback:{handle:null,pending:null,running:null},ad:{handle:null,pending:null,running:null}};
 const feedbackPosition={mode:'anchor',horizontal:'right',vertical:'top',margin:24,display:'active'};
@@ -1175,19 +1182,49 @@ function placement(win,h,offset=targetOffset(),clip=true,scene=codeScene){
 function cancelDrag(){
   dragVersion++;
   dragAcceptedRead=++dragReadId;dragReads.clear();
-  if(dragTimer)clearTimeout(dragTimer);
-  dragTimer=null;dragTarget=null;
+  // Loss of the target cancels its relative offset, but the verified global
+  // drag location remains valid for the independent toolbar.
+  if(!desktopFollow){
+    if(dragTimer)clearTimeout(dragTimer);
+    dragTimer=null;
+  }
+  dragTarget=null;
+}
+function containingDisplay(displays,position,width=0,height=0){
+  return displays.find(d=>{
+    const b=d.bounds||d;
+    return position.x>=b.x&&position.x<b.x+b.width&&position.y>=b.y&&position.y<b.y+b.height&&
+      position.x+width<=b.x+b.width&&position.y+height<=b.y+b.height;
+  });
 }
 async function showDetached(panel,state,current){
   presentedTarget=null;
-  if(detachedPanel!==panel&&state.visible){
+  const displays=desktopFollow?Screen.getDisplays():[];
+  const fits=position=>containingDisplay(displays,position,state.bounds.width,state.bounds.height);
+  const reposition=detachedPanel!==panel||!state.visible||desktopFollow&&!fits(state.bounds);
+  if(reposition&&state.visible){
     await hideInvalidatedFollow(panel);
     if(!current())return;
     state=await panel.getState();
     if(!current())return;
   }
-  if(detachedPanel!==panel||!state.visible){
-    await panel.setPlacement(detachedPlacement);
+  if(reposition){
+    const saved=desktopFollow&&(lastDraggedPosition||data.settings.standalonePosition);
+    if(saved&&fits(saved)){
+      expectedPosition=saved;
+      await panel.setPosition(saved.x,saved.y);
+    }else{
+      const launch=launchDisplay&&displays.find(d=>d.id===launchDisplay.id);
+      let display=desktopFollow?'primary':'active';
+      if(launch&&state.nativeWindowId){
+        const b=launch.bounds||launch;
+        await panel.setPosition(b.x+(b.width-state.bounds.width)/2,b.y+(b.height-state.bounds.height)/2);
+        if(!current())return;
+        display='current';
+      }else if(launch&&!launch.isPrimary)display='active';
+      const placed=await panel.setPlacement({...detachedPlacement,display});
+      expectedPosition=placed?.bounds??null;
+    }
     if(!current())return;
   }
   detachedPanel=panel;
@@ -1499,8 +1536,9 @@ async function sync(retry=false,sample=null,join=false){
   try{await syncWork;}finally{syncing=false;syncWork=null;}
 }
 async function drag(event,epoch){
-  if(!following||detachedPanel===bar)return; // No target-relative writes in standalone mode.
-  if(epoch!==barId||!event?.bounds||!originalWin||stopping)return;
+  const standalone=desktopFollow&&detachedPanel===bar;
+  if(!standalone&&(!following||detachedPanel===bar||!originalWin))return;
+  if(epoch!==barId||!event?.bounds||stopping)return;
   const b=event.bounds;
   if(!Number.isFinite(b.x)||!Number.isFinite(b.y))return;
   // Ignore programmatic and stale event frames, not every user drag during a
@@ -1509,13 +1547,16 @@ async function drag(event,epoch){
       Math.abs(b.y-expectedPosition.y)<2)return;
   const panel=bar,target=originalWin,owner=originalTarget;
   if(!panel)return;
+  const bindingEpoch=followEpoch;
+  const samePlacement=()=>epoch===barId&&panel===bar&&bindingEpoch===followEpoch&&!stopping&&
+    !openingManager&&!calibrating&&(standalone?detachedPanel===panel:
+      following&&detachedPanel!==panel&&sameWindow(originalWin,target));
   // Hold follow while reading, but only a verified frame may supersede a
   // pending save. A delayed programmatic receipt must not cancel a user drag.
   const read=++dragReadId;dragReads.set(read,target);
   try{
   const native=await panel.getState();
-  if(!dragReads.has(read)||read<=dragAcceptedRead||epoch!==barId||panel!==bar||!following||stopping||
-      openingManager||calibrating||!sameWindow(originalWin,target)||!native.visible||!native.onScreen||
+  if(!dragReads.has(read)||read<=dragAcceptedRead||!samePlacement()||!native.visible||!native.onScreen||
       Math.abs(native.bounds.x-b.x)>1||Math.abs(native.bounds.y-b.y)>1)return;
   dragAcceptedRead=read;
   traceFollowing('toolbar-drag-observed',target,{bounds:{x:b.x,y:b.y}});
@@ -1524,23 +1565,44 @@ async function drag(event,epoch){
   // This verified user frame supersedes the previous programmatic position.
   // Otherwise dragging back there (even before debounce) is ignored forever.
   expectedPosition={x:b.x,y:b.y};
-  dragTimer=setTimeout(()=>{void safe(async()=>{
+  const position={x:b.x,y:b.y};
+  if(desktopFollow)lastDraggedPosition=position;
+  const save=async()=>{
+    if(saveDrag!==save)return;
+    saveDrag=null;
+    if(dragTimer)clearTimeout(dragTimer);
     dragTimer=null;
-    const current=()=>version===dragVersion&&epoch===barId&&following&&!stopping&&
+    const relativeCurrent=()=>!standalone&&version===dragVersion&&epoch===barId&&following&&!stopping&&
       !openingManager&&!calibrating&&sameWindow(originalWin,target)&&sameApplication(originalTarget,owner);
+    const globalCurrent=()=>desktopFollow&&lastDraggedPosition===position&&!stopping;
     try{
-    if(!current())return;
-    const win=await targetWindow();
-    if(!current()||!win||win.handle!==target.handle||
-       win.x!==target.x||win.y!==target.y||win.width!==target.width||win.height!==target.height)return;
-    const state=await bar.getState();
-    if(!current())return;
-    if(Math.abs(state.bounds.x-b.x)>1||Math.abs(state.bounds.y-b.y)>1)return;
-    const base=placement(win,state.bounds.height,{...data.settings,offsetX:0,offsetY:0},false);
-    await persist(next=>{if(!current())throw failure('CANCELED_DRAG','旧拖动已取消');
-      saveOffset(next.settings,owner,Math.round(b.x-base.x),Math.round(b.y-base.y));},current,true);
+      let base=null;
+      if(relativeCurrent()){
+        const win=await targetWindow();
+        if(relativeCurrent()&&sameWindow(win,target)){
+          const state=await bar.getState();
+          if(relativeCurrent()&&Math.abs(state.bounds.x-b.x)<=1&&Math.abs(state.bounds.y-b.y)<=1)
+            base=placement(win,state.bounds.height,{...data.settings,offsetX:0,offsetY:0},false);
+        }
+      }
+      let includesRelative=false;
+      const current=()=>includesRelative?relativeCurrent():globalCurrent()||base!==null&&relativeCurrent();
+      if(!current())return;
+      const saveGlobal=next=>{if(globalCurrent())next.settings.standalonePosition=position;};
+      try{
+        await persist(next=>{
+          includesRelative=base!==null&&relativeCurrent();
+          if(includesRelative)saveOffset(next.settings,owner,Math.round(b.x-base.x),Math.round(b.y-base.y));
+          saveGlobal(next);
+        },current,true);
+      }catch(error){
+        if(!includesRelative||!globalCurrent()||relativeCurrent()||!['CANCELED_DRAG','DENIED'].includes(error.code))throw error;
+        await persist(saveGlobal,globalCurrent,true);
+      }
     }finally{if(version===dragVersion)dragTarget=null;await sync();}
-  })();},160);
+  };
+  saveDrag=save;
+  dragTimer=setTimeout(()=>{void safe(save)();},160);
   }finally{dragReads.delete(read);}
 }
 function copyVerified(item,reason=''){
@@ -1684,6 +1746,14 @@ async function currentInserter(onPhase){
   }
   if(desktopFollow){
     const entry=presented?.insertion;
+    const model=editorModel(selectedProfile);
+    if(entry&&entry===preparedInsertion&&!entry.ready&&['opencode','codex'].includes(model)){
+      // A Chromium renderer may publish its composer after the first show.
+      // Join preparation or recheck a complete miss before dispatch.
+      try{await entry.inserter.prepare();entry.ready=true;}
+      catch(e){throw Object.assign(e,{actionState:'not_started'});}
+      if(!valid())throw Object.assign(failure('TARGET_CHANGED','快捷栏绑定已变化'),{actionState:'not_started'});
+    }
     if(!entry?.ready||entry!==preparedInsertion)
       throw Object.assign(failure('EDITOR_BINDING_UNAVAILABLE','快捷栏未绑定可核验的输入区'),{actionState:'not_started'});
     entry.inserter.setOnPhase(onPhase);return entry.inserter;
@@ -1727,6 +1797,7 @@ async function insertPrompt(id,dispatch=fn=>fn()){
   }
   copying=true;
   const clickEpoch=followEpoch,clickView=viewVersion,clickPanel=bar,clickWindow=presentedTarget?.win||originalWin;
+  const clickModel=editorModel(presentedTarget?.match?.profile||originalTarget?.profile);
   sceneVersion++; // Fence any background scene read already in flight.
   if(syncing)pendingSync=true;
   const startedAt=Date.now();
@@ -1775,11 +1846,16 @@ async function insertPrompt(id,dispatch=fn=>fn()){
     const uncertain=result?.status==='blocked'&&unverified&&result.actionState==='unknown';
     if(!confirmed&&!observed&&!untouched&&!uncertain)
       result={status:'blocked',code:'INVALID_RECEIPT',actionState:'unknown'};
+    const directUnknown=desktopFollow&&uncertain&&result.clipboardIndependent===true;
+    const copyableRejection=desktopFollow?
+      openCodePasteRequired.has(result.code)||clickModel==='codex'&&codexCopyableRejections.has(result.code):
+      copyableInputRejections.has(result.code);
     console.log('CODEX_SHORTCUT_INSERT='+JSON.stringify({id,status:result.status,code:result.code,verified:result.verified,
-      actionState:result.actionState,phase:result.phase,clipboardRestore:result.clipboardRestore}));
+      actionState:result.actionState,phase:result.phase,clipboardRestore:result.clipboardRestore,
+      clipboardIndependent:result.clipboardIndependent}));
     if(confirmed||observed){
       // Feedback failure cannot change the acknowledged input fact.
-    }else if(result.status!=='rejected'||result.actionState==='unknown'){
+    }else if(result.status!=='rejected'&&!directUnknown){
       // Unknown input cannot authorize copying or another dispatch. Preserve
       // the clipboard even if a future helper uses asynchronous paste input.
       insertionBlocked=true;
@@ -1787,8 +1863,10 @@ async function insertPrompt(id,dispatch=fn=>fn()){
       staleMenu=true;
       revokeOpenCodeMenuEditor(openCodeMenuBinding);
       if(bar)await bar.hide();
-    }else if(untouched&&!copyAttempted&&(result.phase===undefined||result.phase==='preflight')&&
-        (desktopFollow?openCodePasteRequired:copyableInputRejections).has(result.code)){
+    }else if(!copyAttempted&&(result.phase===undefined||result.phase==='preflight')&&
+        (directUnknown&&result.code==='INPUT_BLOCKED'||untouched&&copyableRejection)){
+      // A new gesture may copy while the pinned editor's keyboard readback
+      // is unresolved. A pending paste keeps the global protection.
       try{
         const fresh=await targetWindow(false);
         if(fresh?.isForeground===true&&matchesClickWindow(fresh))copyForPaste(result.code);
@@ -1818,7 +1896,7 @@ async function insertPrompt(id,dispatch=fn=>fn()){
     await toast('剪贴板已有新内容，可在管理器中复制提示词。');return;
   }
   if(desktopFollow){
-    if(insertionBlocked){await uncertainDesktopInput();return;}
+    if(insertionBlocked||result.actionState==='unknown'){await uncertainDesktopInput();return;}
     const advice=['NO_INPUT_FOCUS','FOCUS_UNVERIFIED','IME_ACTIVE','IME_UNVERIFIABLE'].includes(result.code)?
       '请先聚焦草稿并结束输入法组合。':'';
     await toast('本次未自动填写。'+advice+'可在管理器中打开词条并选择正文手动粘贴。','warning');return;
@@ -3056,6 +3134,11 @@ async function prepareDisplay(){
     if(!caps.enabled||!caps.available)
       throw failure('NO_UI','请使用 -ui 启动；'+(caps.reason||'UI 不可用'));
     if(!browserBridge)console.log('CODEX_SHORTCUT_DATA='+FILE);
+    if(desktopFollow){
+      const displays=Screen.getDisplays();
+      try{launchDisplay=containingDisplay(displays,mouse.getPos());}catch(_){}
+      launchDisplay=launchDisplay||displays.find(d=>d.isPrimary)||null;
+    }
     await initializeRecovery();
     if(desktopFollow&&appMode.readPermission()===true)await setFollowing(true);
     console.log('CODEX_SHORTCUT_MODE='+(appMode?(following?'APP_TOOLBAR_FOLLOW':'APP_TOOLBAR_COPY'):hostManaged?'MENU_FOLLOW':following?'FOLLOW':'DETACHED_COPY'));
@@ -3120,6 +3203,7 @@ async function allowAppQuit(){
   // A quit queued immediately after Open must wait for startup and recovery.
   try{await startup;}catch(_){return true;}
   await openingManager;
+  if(saveDrag)await saveDrag().catch(logError);
   if(stopping){await closeToolWindows();return true;}
   if(manager)return (await closeEditor(manager,true))===true;
   if(closing)return false;
