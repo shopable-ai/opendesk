@@ -21,7 +21,7 @@ const CSS = `
     padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--line)}
   header strong{font-size:16px}
   button,select,input{font:inherit;color:inherit;border:1px solid var(--line);border-radius:6px}
-  button{background:#363a41;min-height:32px;padding:4px 10px;cursor:pointer}
+  button{background:#363a41;min-height:32px;padding:4px 10px;cursor:default}
   button:hover:not(:disabled){background:#41454d}
   :is(button,select,input):focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   :is(button,select,input):disabled{opacity:.55;cursor:default}
@@ -29,6 +29,7 @@ const CSS = `
     padding:4px;background:#202226;border-radius:8px}
   .tabs button{background:transparent;border-color:transparent;font-size:13px;padding:5px;min-width:0}
   .tabs button[aria-pressed=true]{background:#393d46;color:#f3f4f5;font-weight:650}
+  .tabs button[aria-pressed=true]:hover:not(:disabled){background:#494e58}
   .pages{min-height:0;overflow:auto;margin:0 -4px;padding:0 4px 4px;scroll-padding-block:6px}
   .field{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:43px;
     padding:5px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
@@ -43,12 +44,14 @@ const CSS = `
   #settingsError:empty{display:none}
   footer{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line);
     margin-top:8px;padding-top:8px}
-  .primary,.primary:hover:not(:disabled){background:#b92738;border-color:#a13240;font-weight:650}
+  .primary{background:#b92738;border-color:#a13240;font-weight:650}
+  .primary:hover:not(:disabled){background:#ce3042}
   @media(max-width:390px){main{padding:12px}.field{gap:6px}.key{min-width:88px}}
 `;
 
-function select(id, label, options) {
-  return `<label class="field" for="${id}"><span>${label}</span><select id="${id}" aria-label="${label}">${
+function select(id, label, options, description) {
+  return `<label class="field" for="${id}"><span>${label}</span><select id="${id}" aria-label="${label}"${
+    description ? ' aria-describedby="' + description + '"' : ''}>${
     options.map(([value, title]) => `<option value="${value}">${title}</option>`).join('')
   }</select></label>`;
 }
@@ -72,15 +75,17 @@ function windowSpec(initialTab, canConfigureVideo, canSelectFormat, shortcutsAva
       <div class="pages">
         <div class="tabs" role="group" aria-label="设置分类">${tabs}</div>
         ${page('recording', `
-          ${select('fps', '帧率', FPS)}
+          ${select('fps', '帧率', FPS, canConfigureVideo ? undefined : 'videoUnavailable')}
           <div class="field"><span>画质</span><span class="note">由录制引擎控制</span></div>
-          ${select('maxHeight', '分辨率上限（保持比例）', RESOLUTIONS)}
+          ${select('maxHeight', '分辨率上限（保持比例）', RESOLUTIONS, canConfigureVideo ? undefined : 'videoUnavailable')}
           ${checkbox('showCursor', '显示鼠标指针')}
-          ${select('countdown', '倒计时', COUNTDOWNS)}
-          ${canConfigureVideo ? '' : '<p class="note">当前录制引擎无法调整帧率或分辨率。</p>'}`)}
+          ${select('countdown', '开始前倒计时', COUNTDOWNS)}
+          ${canConfigureVideo ? '' : '<p id="videoUnavailable" class="note">当前录制引擎无法调整帧率或分辨率。</p>'}`)}
         ${page('storage', `
-          ${select('format', '格式', FORMATS)}
-          ${canSelectFormat ? '' : '<p class="note">当前系统无法切换录制格式。</p>'}
+          ${select('format', '默认录制格式', FORMATS, 'formatNote')}
+          <p id="formatNote" class="note">${canSelectFormat
+            ? 'MP4 使用 OpenScreen，MOV 使用 macOS 系统录制。更改并应用后将切回主显示器。'
+            : '当前录制不支持区域选择，无法切换格式。'}本次格式见控制台来源摘要。</p>
           <label class="field full-width" for="folder"><span>保存目录</span>
             <input id="folder" type="text" aria-label="保存目录" maxlength="1024"
               placeholder="默认：影片 / OpenDesk Screen Recorder"></label>
@@ -187,7 +192,8 @@ async function openNativePreferences({
         if (!choice) throw new Error('INVALID_PREFERENCES_CONTROL_STATE');
         [value] = choice;
       } else {
-        value = state.value.trim();
+        value = state.value;
+        if (value !== field.value) value = value.trim();
       }
       if (value !== field.value) patch[field.id] = value;
     }

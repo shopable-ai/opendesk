@@ -81,7 +81,7 @@ test('manual start consumes one opt-in, canceled countdown clears it, schedule l
   const target = {type: 'display', displayId: '1'}, requests = [];
   const context = {target, keyDisplay: {...settings, enabled: true}, waitCountdown: async () => false,
     closed: false, quitting: false, startingCapture: false, selected: target, consoleEditing: false,
-    consoleEditGeneration: 0, scheduledAutoStopSeconds: 0, profile: {countdown: 3},
+    consoleEditGeneration: 0, nextAutoStopSeconds: 0, captureAutoStopSeconds: 0, profile: {countdown: 3},
     render: async () => {}, scheduledTargetReady: async () => true, sameTarget: () => true,
     spotlightEditor: null, keyDisplayEditor: null, spotlight: {enabled: false}, watermark: null,
     libraryWindow: null, teleprompter: null, presentation: true, capabilities: {engine: 'openscreen'},
@@ -92,7 +92,7 @@ test('manual start consumes one opt-in, canceled countdown clears it, schedule l
   assert.equal(context.keyDisplay.enabled, false);
   assert.equal(requests.length, 0);
   context.keyDisplay.enabled = true;
-  assert.equal(await start(target, {target}, 0, () => true), true);
+  assert.equal(await start(target, {target, durationMs: 60_000}, 0, () => true), true);
   assert.equal(context.keyDisplay.enabled, true);
   assert.equal(requests[0].keyDisplay, undefined);
   context.profile.countdown = 0;

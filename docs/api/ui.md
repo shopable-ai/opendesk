@@ -410,6 +410,7 @@ ui.createTrustedWindow(spec: TrustedWindowSpec): Promise<TrustedWindowHandle>
 | `spec.chrome` | "system" \| "none" | 否 | "system" | `none` 仅用于 `kind: "floating"`，隐藏系统标题栏及窗口按钮。 |
 | `spec.draggable` | boolean | 否 | false | `true` 仅用于 `chrome: "none"`，启用页面声明的拖动区。 |
 | `spec.resizableWidth` | boolean | 否 | false | `true` 仅用于 `kind: "floating"` 且 `chrome: "none"`，启用原生窗口边缘和 AXSize 的宽度调整。 |
+| `spec.cornerRadius` | number | 否 | 0 | 原生窗口四角的圆角半径，单位为 pt，范围为 0–32。正值仅用于 `kind: "floating"` 且 `chrome: "none"`。 |
 | `spec.position` | ClawdeskUIInitialPosition | 是 | 无 | 与普通窗口相同的 absolute/anchor 初始位置。 |
 | `spec.content.file` | string | 是 | 无 | `.html`/`.htm` 文件，必须位于内容根内。 |
 | `spec.content.basePath` | string | 否 | 脚本目录 | 在脚本目录内解析的内容根；file 相对于该根解析。 |
@@ -426,6 +427,8 @@ ui.createTrustedWindow(spec: TrustedWindowSpec): Promise<TrustedWindowHandle>
 无标题栏的浮动面板在用户点击后可以接收键盘输入。页面负责提供关闭入口。配置了关闭策略的 App Mode 主浮窗在拥有键盘焦点时也可用 Cmd+W 执行该策略。用 `data-opendesk-drag` 标记独立、可见的矩形区域，并与交互控件并列放置。宿主随布局更新拖动区，避开重叠的已识别控件和对话框。原生 HTML 对话框打开时，或可见元素声明 `aria-modal="true"` 时，拖动区暂停。可通过 [setDraggable](#windowhandlesetdraggableenabled) 切换拖动。使用系统标题栏的可信窗口沿用原有的窗口背景拖动行为。
 
 `resizableWidth: true` 保留调整时的窗口高度。页面仍可用 [setBounds](#windowhandlesetboundsbounds) 同时调整宽度和高度。该选项要求包含对应实现的 Runtime 与 macOS UI Host；其他窗口组合使用 `true` 会返回 `INVALID_SPEC`。
+
+正值 `cornerRadius` 会裁切原生内容和窗口背景。窗口调整尺寸时继续使用设定的半径。参数越界或窗口组合无效时返回 `INVALID_SPEC`。该选项需要 Runtime 2.12.1 及配套的 macOS UI Host。
 
 文件只读取一次，限制为 8 MiB UTF-8；摘要不符、越界路径、未知字段及混入 `html/css/assets/controls/trust/trustedContent` 等字段均为 `INVALID_SPEC`。内容须自包含：脚本与样式内联，图片可用 data URL；不提供相邻文件资源加载。普通 `ui.createWindow()` 仍拒绝脚本与所有 trusted 标记。
 

@@ -9,7 +9,7 @@ function fixture(options={}) {
   const deps={
     capabilities:()=>({selector:{supported:options.unsupported!==true},windowAvailable:options.windowAvailable===true,
       recording:{supported:options.unsupported!==true,targets:{display:true,region:true,window:options.windowAvailable===true}}}),
-    displays:()=>[display],
+    displays:()=>[display, ...(options.displays || [])],
     checkPermission:async()=>{calls.push('permission');if(options.denied)throw new Error('PERMISSION_DENIED');},
     acquire:()=>{calls.push('acquire');if(options.locked)throw new Error('RECORDING_BUSY');leaseCount++;return{close(){releaseCount++;}};},
     visible:async()=>{
@@ -18,7 +18,7 @@ function fixture(options={}) {
     },
     stat:p=>stats.get(p)||null,
     newOutput:()=>'/safe/recording-'+leaseCount+'.mov',
-    selectRegion:async()=>{calls.push('select');if(options.cancel)throw Object.assign(new Error('CANCELED'),{code:'CANCELED'});return{displayId:'d-1',displayIndex:1,x:-100,y:20,width:400,height:300};},
+    selectRegion:async opts=>{calls.push('select');options.onSelectRegion?.(opts);if(options.cancel)throw Object.assign(new Error('CANCELED'),{code:'CANCELED'});return{displayId:'d-1',displayIndex:1,x:-100,y:20,width:400,height:300};},
     selectWindow:async indicator=>{check(indicator===8);return options.windowSelection;},
     start:async o=>{calls.push('start');if(options.startGate)await options.startGate; if(options.startFailure)throw new Error('NATIVE_START_FAILED');
       return {...(options.transport ? {pause: async () => calls.push('engine-pause'), resume: async () => calls.push('engine-resume')} : {}),completion:options.completion,output:options.badHandleOutput?'/other.mov':o.output,stop:options.syncStopFailure?()=>{throw new Error('SYNC_STOP_FAILURE');}:async()=>{stopCount++;calls.push('stop');if(options.stopGate)await options.stopGate;if(options.stopFailure)throw new Error('TIMEOUT');const path=options.badHandleOutput?'/other.mov':o.output;stats.set(path,{type:'file',size:options.badSize?999:1000});return {id:'native-1',output:path,container:'video/quicktime',codec:'H.264',fps:30,durationMs:1000,sizeBytes:1000,pixelWidth:800,pixelHeight:600,target:options.badReceiptTarget?{...o.target,displayId:'wrong'}:o.target,finalized:!options.invalidReceipt};}};},
@@ -60,6 +60,23 @@ test('window selection and finalization preserve native window identity', async 
 });
 
 test("selected region plus manual stop yields verified metadata only", async()=>{const f=fixture();const target=await f.recorder.selectRegion();check(target.x===-100&&target.type==='region');await f.recorder.start({confirmed:true,target});f.advance(420);check(f.recorder.status().elapsedMs===420);const r=await f.recorder.stop();check(r.finalized&&r.playbackVerified===false&&r.sizeBytes===1000);check(f.recorder.status().phase==='saved');check(f.recorder.result().output===r.output);});
+
+test('window selection seeds the largest visible display and returns the edited region', async () => {
+  const bounds = {x: -120, y: 20, width: 990, height: 250};
+  let pickerOptions;
+  const f = fixture({windowAvailable: true, windowSelection: {windowId: 12, windowOwnerPid: 3, bounds},
+    displays: [{id: 'd-2', index: 2, x: 600, y: 0, width: 800, height: 600}],
+    onSelectRegion: options => { pickerOptions = options; }});
+  const picked = await f.recorder.selectWindow(undefined, undefined, {includeBounds: true});
+  check(picked.bounds === bounds);
+  check(JSON.stringify(picked.target) === JSON.stringify({type: 'window', windowId: 12, windowOwnerPid: 3}));
+  const edited = await f.recorder.selectRegion({windowBounds: picked.bounds});
+  check(JSON.stringify(pickerOptions.initialRegion) === JSON.stringify({displayId: 'd-1', x: -120, y: 20, width: 720, height: 250}));
+  check(pickerOptions.movable && pickerOptions.resizable && edited.x === -100 && edited.width === 400);
+  await rejects(() => f.recorder.selectRegion({windowBounds: null}), 'WINDOW_REGION_UNAVAILABLE');
+  await rejects(() => f.recorder.selectRegion({windowBounds: {x: 1400, y: 0, width: 100, height: 100}}), 'WINDOW_REGION_UNAVAILABLE');
+  check(f.calls.filter(call => call === 'select').length === 1);
+});
 
 test('each display geometry change rejects the selected region before acquiring a lease', async () => {
   const changes = {x: -180, y: 10, width: 780, height: 560, pixelWidth: 1560, pixelHeight: 1120, scale: 1};

@@ -219,7 +219,31 @@ test('explicit bundle with conflicting layout profiles is rejected before queryi
   const h=fixture([profile('one',alpha),profile('two',alpha)]);
   h.groups.set(key(alpha),group(alpha,[7]));
   assert.equal(h.registry.matchPid(7,alpha.bundleId),null);
+  assert.equal(h.registry.matchBundle(alpha.bundleId,alpha.bundleId),null);
   assert.equal(h.calls.length,0);
+});
+
+test('WorkBuddy uses the same position identity for automatic and configured matching',()=>{
+  const h=fixture(),bundleId='com.tencent.workbuddy.mac',app={bundleId};
+  const other={bundleId:'test.fixture.unknown'};
+  h.groups.set(key(app),group(app,[7]));
+  h.groups.set(key(other),group(other,[8]));
+  const positionKey=({positionProfileId,identity})=>[positionProfileId,identity.kind,identity.value];
+  const expected=['workbuddy','bundleId',bundleId];
+  for(const match of [h.registry.matchPid(7),h.registry.matchBundle(bundleId,'')]){
+    assert.equal(match.profileId,'workbuddy');
+    assert.deepEqual(positionKey(match),expected);
+  }
+  for(const match of [h.registry.matchPid(7,bundleId),h.registry.matchBundle(bundleId,bundleId)]){
+    assert.equal(match.profileId,'configured');
+    assert.equal(match.profile.id,'configured');
+    assert.equal(match.profile.inputMode,'paste');
+    assert.deepEqual(positionKey(match),expected);
+  }
+  for(const match of [h.registry.matchPid(8,other.bundleId),h.registry.matchBundle(other.bundleId,other.bundleId)]){
+    assert.equal(match.profileId,'configured');
+    assert.deepEqual(positionKey(match),['configured','bundleId',other.bundleId]);
+  }
 });
 
 test('default Codex retains its user-accepted window-relative layout',()=>{
@@ -236,6 +260,26 @@ test('default Codex retains its user-accepted window-relative layout',()=>{
     {width:331,height:600},{width:900,height:31},{width:-1,height:-1},
     {width:NaN,height:600},{width:900,height:Infinity},{width:'900',height:600}])
     assert.equal(match.profile.contentArea(value),null);
+});
+
+test('WorkBuddy protects the measured composer and send button in window logical points',async()=>{
+  const helper=load(),win={x:144,y:80,width:1160,height:740};
+  const rect=(x,y,width,height)=>({x,y,width,height,coordinateSpace:'screen'});
+  const node=(nativeRole,name,bounds,children=[])=>({nativeRole,name,bounds,children});
+  const editor=node('AXTextArea','',rect(476,295,751,156));
+  const send=node('AXButton','发送',rect(1214,463,32,32));
+  const root={...node('AXWindow','WorkBuddy',null,[node('AXWebArea','',null,[editor,send])]),
+    nativeSubrole:'AXStandardWindow'};
+  const Accessibility={snapshot:async options=>{
+    assert.equal(options.within,win);
+    return {root,complete:true,truncated:false};
+  }};
+  assert.deepEqual(plain(await helper.inspectWorkBuddyLayout({Accessibility,window:win})),
+    {avoid:{left:312,top:199,right:1122,bottom:431},draft:null});
+  send.bounds=null;
+  await assert.rejects(helper.inspectWorkBuddyLayout({Accessibility,window:win}),{code:'COMPOSER_UNAVAILABLE'});
+  root.nativeSubrole='AXDialog';
+  assert.equal(await helper.inspectWorkBuddyLayout({Accessibility,window:win}),null);
 });
 
 test('invalid profiles fail closed before any query, including duplicate IDs',()=>{
@@ -353,7 +397,7 @@ test('descriptor validation rejects malformed identity, labels and layouts befor
     ...['', ' ', 'bad\nlabel',7,null].flatMap(value=>[
       {...good,id:value},{...good,name:value}]),
     {...good,contentArea:null},{...good,contentArea:7},
-    ...[undefined,null,[],{},Object.create(layout),{...layout,extra:0},
+    ...[null,[],{},Object.create(layout),{...layout,extra:0},
       {...layout,[Symbol('extra')]:0},
       Object.defineProperty({...layout},'gap',{value:16,enumerable:false}),
       {...layout,sidebarWidth:Number.MAX_VALUE,gap:Number.MAX_VALUE},
@@ -403,8 +447,14 @@ test('duplicate descriptors fail closed for identical or conflicting layouts',()
 
 test('descriptor legacy functions remain callable and invalid optional layouts are rejected',()=>{
   const area=()=>({x:1,y:2,width:3,height:4});
-  const h=fixture([descriptor('alpha',alpha,{contentArea:area})]);
-  assert.equal(h.registry.getProfile('alpha').contentArea,area);
+  for(const inputMode of [undefined,'strict','paste']){
+    const legacy={id:'alpha',name:'Alpha',app:alpha,inputMode};
+    assert.throws(()=>fixture([legacy]),{name:'TypeError'});
+    const h=fixture([{...legacy,contentArea:area}]);
+    const stored=h.registry.getProfile('alpha');
+    assert.equal(stored.contentArea,area);
+    assert.equal(Object.hasOwn(stored,'layout'),false);
+  }
   assert.throws(()=>fixture([descriptor('alpha',alpha,{contentArea:area,layout:{}})]),
     {name:'TypeError'});
   const zero=fixture([descriptor('zero',alpha,{layout:{sidebarWidth:0,gap:0,top:0,bottom:0,right:0}})]);
@@ -813,12 +863,13 @@ test('built-in OpenCode carries explicit read-only discovery metadata and paste 
     {role:'textField',nativeRole:'AXTextArea',maxDepth:64});
 });
 
-test('default profiles match three stable app identities and retain metadata through bundle overrides',()=>{
+test('default profiles match stable app identities and retain metadata through bundle overrides',()=>{
   const h=fixture(undefined);
   const expected=[
     ['codex','com.openai.codex','paste'],
     ['claude-code','com.anthropic.claudefordesktop','paste'],
     ['opencode','ai.opencode.desktop','paste'],
+    ['workbuddy','com.tencent.workbuddy.mac','paste'],
   ];
   assert.deepEqual(plain(h.helper.defaultProfiles.map(p=>p.id)),expected.map(([id])=>id));
   assert.equal(Object.isFrozen(h.helper.defaultProfiles),true);
@@ -855,12 +906,12 @@ test('default profiles match three stable app identities and retain metadata thr
   for(const [id,,mode] of expected)assert.equal(roundtrip.registry.getProfile(id).inputMode,mode);
 });
 
-test('inputMode validates before App access and snapshots a frozen strict or paste policy',()=>{
+test('inputMode validates before App access and snapshots the delivery policy',()=>{
   for(const inputMode of [null,'','Paste',' paste','paste ','atomic',false,0,[],{},new String('paste')])
     assert.throws(()=>load().createRegistry({App:noAppAccess(),
       scopes:[{pid:11,exePath:'/fixture/Alpha',profile:'alpha'}],
       profiles:[descriptor('alpha',alpha,{inputMode})]}),{name:'TypeError'});
-  for(const inputMode of [undefined,'strict','paste']){
+  for(const inputMode of [undefined,'strict','paste','copy']){
     const input=descriptor('alpha',alpha,{inputMode}),h=fixture([input]);
     const stored=h.registry.getProfile('alpha');
     input.inputMode=inputMode==='paste'?'strict':'paste';
@@ -871,8 +922,19 @@ test('inputMode validates before App access and snapshots a frozen strict or pas
     assert.equal(h.registry.matchPid(11,alpha.bundleId).profile.inputMode,stored.inputMode);
     const other={bundleId:'test.fixture.unknown'};
     h.groups.set(key(other),group(other,[12]));
-    assert.equal(h.registry.matchPid(12,other.bundleId).profile.inputMode,'strict');
+    assert.equal(h.registry.matchPid(12,other.bundleId).profile.inputMode,'copy');
   }
+});
+
+test('geometry-only profile supplies default margins and rejects conflicting editor rules',()=>{
+  const minimal={id:'alpha',name:'Alpha',app:alpha,inputMode:'copy'};
+  const h=fixture([minimal]);
+  const stored=h.registry.getProfile('alpha');
+  assert.deepEqual(plain(stored.contentArea({width:900,height:700})),
+    {x:16,y:16,width:868,height:668,source:'window-relative-fallback',composerMeasured:false});
+  for(const configuration of [{editorSelector:{role:'textField',name:'Draft'}},
+    {editorDiscovery:{role:'textField',nativeRole:'AXTextArea',maxDepth:12}},{scene:'claude-code'}])
+    assert.throws(()=>fixture([{...minimal,...configuration}]),{name:'TypeError'});
 });
 
 test('scoped defaults and supplementation retain paste while explicit replacement keeps its chosen policy',()=>{

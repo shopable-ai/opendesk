@@ -111,6 +111,8 @@ declare global {
     draggable?: boolean;
     /** Enables native width-only resizing for floating windows with chrome none. Defaults to false. */
     resizableWidth?: boolean;
+    /** Native corner radius in points, from 0 to 32. Positive values require a floating window with chrome none. */
+    cornerRadius?: number;
     position: ClawdeskUIInitialPosition;
     content: { file: string; basePath?: string; sha256: string };
   }

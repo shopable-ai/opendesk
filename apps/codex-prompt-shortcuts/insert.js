@@ -60,7 +60,6 @@ async function snapshotNodes(Accessibility, target, maxDepth=24, requested=prope
 }
 const matchesSelector = (node, selector) => Object.keys(selector).every(k => node[k] === selector[k]);
 const nonTextFocus = new Set(['AXButton','AXCheckBox','AXRadioButton','AXPopUpButton','AXLink','AXMenuItem']);
-
 /** Read-only user-pointer calibration; throws an Error with code on rejection.
  * Caller instructs the user to point at the composer before invoking this.
  * Returns Promise<{editorSelector, layout}>; no click, focus, clipboard or input.
@@ -269,7 +268,7 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
       const canPaste=pasteModifier&&typeof clipboard?.stageText==='function';
       const canType=typeof keyboard?.type==='function';
       const paste=inputMethod==='paste'||inputMethod==='auto'&&(!canType||editorModel==='opencode'||/[\r\n]/.test(body));
-      const exactReadback=!web||recheckDraft&&!paste;
+      const exactReadback=!web||Boolean(recheckDraft)&&!paste;
       const checkComposition=s=>{
         if(s?.composition==='active'||s?.markedRange?.length>0)stop('IME_ACTIVE');
       };
@@ -403,8 +402,9 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
         // Keep the raw AX value for guards, but exclude an empty line we
         // observed the composer projecting after this click's soft break.
         const beforeText=openCodeTrailingMarker?previous.slice(0,-1):previous;
-        const expected=beforeText.slice(0,previousRange.location)+chunk+beforeText.slice(previousRange.location+previousRange.length);
-        const expectedCaret=previousRange.location+chunk.length;
+        const start=previousRange.location;
+        const expected=beforeText.slice(0,start)+chunk+beforeText.slice(start+previousRange.length);
+        const expectedCaret=start+chunk.length;
         // Chromium can project an empty OpenCode composer as a newline or
         // zero-width character. Keep the regular splice for a literal marker.
         const openCodeEmptyMarker=openCodeSoftBreak&&!paste&&previousRange.length===0&&
@@ -423,7 +423,7 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
             matchingText&&range.location===expectedCaret||markerReplaced&&range.location===chunk.length:changed);
           return {complete,matchingText:matchingText||markerReplaced,trailingEmptyLine};
         };
-        await dispatch(()=>{
+        const send=()=>{
           if(staged&&!staged.isCurrent())stop('CLIPBOARD_CHANGED');
           pendingReadback=clipboardIndependent?readback:null;
           attempted=true;phase=paste?'paste':'type';emit(phase+'-start');
@@ -433,7 +433,8 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
           }
           if(openCodeSoftBreak&&lineBreak)return keyboard.combination('Shift','Enter');
           return keyboard.type(chunk);
-        });
+        };
+        await dispatch(send);
         emit(phase+'-dispatched');phase='readback';
         for(let i=0;i<readbackAttempts;i++){
           actual=await read();
@@ -517,6 +518,12 @@ function createInserter({ getTarget, editorSelector, nativeRole, searchDepth=24,
   if(editorModel==='codex'&&inputMode!=='paste')return {async prepare(){},async dispose(){},async insert(){
     return {status:'rejected',code:'CODEX_EDITOR_UNQUALIFIED',actionState:'not_started'};
   }};
+  // WorkBuddy's Electron editor advertises AXSelectedText as writable, but
+  // its native setter does not edit the draft. A global key event can target
+  // a different draft and the editor exposes no qualified composition state.
+  if(editorModel==='workbuddy')return {async prepare(){},setOnPhase(){},async dispose(){},async insert(){
+    return {status:'rejected',code:'WORKBUDDY_DIRECT_UNAVAILABLE',actionState:'not_started'};
+  }};
   if(inputMode==='paste')return createPasteInserter({getTarget,editorSelector,nativeRole,searchDepth,layout,expectedWindow,pinEditor,enableRendererAccessibility,
     window,Accessibility,scope,editorModel,inputMethod,pasteModifier,openCodeSoftBreak,codexEmptyLine,clipboard,verifyContext,focusEditor,recheckDraft,mouse,keyboard,delay,onPhase});
   const selector = {...editorSelector};
@@ -599,7 +606,7 @@ function createRuntimeInserter({ getTarget, editorSelector, nativeRole, searchDe
   const openCodeSoftBreak=editorModel==='opencode'&&os==='darwin';
   const codexEmptyLine=editorModel==='codex'&&os==='darwin'&&pinEditor===true&&recheckDraft===true;
   return createInserter({ getTarget, editorSelector, nativeRole, searchDepth, layout, expectedWindow, pinEditor, window: runtime.window, scope,
-    enableRendererAccessibility:pinEditor===true&&(openCodeSoftBreak||codexEmptyLine),
+    enableRendererAccessibility:pinEditor===true&&(openCodeSoftBreak||codexEmptyLine&&os==='darwin'),
     inputMode, editorModel, inputMethod, pasteModifier, openCodeSoftBreak, codexEmptyLine,
     verifyContext, focusEditor, recheckDraft, onPhase, Accessibility: runtime.Accessibility, mouse:runtime.mouse,
     clipboard:runtime.clipboard,keyboard:runtime.keyboard,delay:runtime.System?.delay?.bind(runtime.System) });

@@ -5,6 +5,9 @@
   const layoutKeys=['sidebarWidth','gap','top','bottom','right'];
   const defaultLayout=Object.freeze({sidebarWidth:300,gap:16,top:16,bottom:16,right:16});
   const fallbackLayout=Object.freeze({sidebarWidth:0,gap:16,top:16,bottom:16,right:16});
+  // The user's 1440 × 900 pt WorkBuddy window had a 280 pt sidebar and
+  // the toolbar at (291, 229), 60 × 289 pt. Anchor its center at ~42%.
+  const workBuddyLayout=Object.freeze({...fallbackLayout,sidebarWidth:280,gap:12,top:56});
 
   function contentAreaFor(layout,source){
     // Logical pt, relative to the window. These are user-accepted placement
@@ -21,6 +24,11 @@
   }
 
   const windowFallback=contentAreaFor(fallbackLayout,'window-relative-fallback');
+  const workBuddyArea=contentAreaFor(workBuddyLayout,'window-relative-default');
+  function workBuddyContentArea(win){
+    const area=workBuddyArea(win);
+    return area?{...area,anchorY:win.height*5/12}:null;
+  }
   // Serializable descriptors; createRegistry compiles layout into a pure function.
   // Additional configured identities do not imply live application qualification.
   const defaultProfiles=Object.freeze([Object.freeze({
@@ -38,6 +46,10 @@
     layout:fallbackLayout,inputMode:'paste',
     // OpenCode 2.2.0 exposes one AXTextArea; its name varies with locale.
     editorDiscovery:Object.freeze({role:'textField',nativeRole:'AXTextArea',maxDepth:24}),
+  }),Object.freeze({
+    id:'workbuddy',name:'WorkBuddy',app:Object.freeze({bundleId:'com.tencent.workbuddy.mac'}),
+    layout:workBuddyLayout,contentArea:workBuddyContentArea,standardWindow:true,shareStandaloneDrag:false,inputMode:'paste',
+    editorDiscovery:Object.freeze({role:'textField',nativeRole:'AXTextArea',maxDepth:48}),
   })]);
   const text=value=>typeof value==='string'&&value.length>0&&
     value===value.trim()&&!/[\u0000-\u001f\u007f]/.test(value);
@@ -86,6 +98,7 @@
     const model=profile?.id==='codex'||app.bundleId==='com.openai.codex'||
         /\/ChatGPT\.app(?:\/Contents\/MacOS\/ChatGPT)?$/.test(path)?'codex':
       profile?.scene==='claude-code'?'claude-code':
+      profile?.id==='workbuddy'||app.bundleId==='com.tencent.workbuddy.mac'?'workbuddy':
       profile?.id==='opencode'||app.bundleId==='ai.opencode.desktop'||
         /\/OpenCode\.app(?:\/Contents\/MacOS\/OpenCode)?$/.test(path)?'opencode':'plain';
     const claude=model==='claude-code',codex=model==='codex';
@@ -132,26 +145,31 @@
     for(const profile of profiles){
       if(!profile||typeof profile!=='object'||Array.isArray(profile)||!text(profile.id)||profile.id==='configured'||byId.has(profile.id)||
           !text(profile.name)||!validApp(profile.app)||
-          (profile.inputMode!==undefined&&!['paste','strict'].includes(profile.inputMode))||
+          (profile.standardWindow!==undefined&&typeof profile.standardWindow!=='boolean')||
+          (profile.shareStandaloneDrag!==undefined&&typeof profile.shareStandaloneDrag!=='boolean')||
+          (profile.inputMode!==undefined&&!['copy','paste','strict'].includes(profile.inputMode))||
+          (profile.inputMode==='copy'&&(profile.editorSelector!==undefined||profile.editorDiscovery!==undefined||
+            profile.scene!==undefined))||
           (profile.layout!==undefined&&!validLayout(profile.layout))||
           (profile.editorSelector!==undefined&&!validEditor(profile.editorSelector))||
           (profile.editorDiscovery!==undefined&&!validEditorDiscovery(profile.editorDiscovery))||
           (profile.scene!==undefined&&profile.scene!=='claude-code')||
           (profile.id==='claude-code'&&profile.scene!=='claude-code')||
           (profile.contentArea!==undefined&&typeof profile.contentArea!=='function')||
-          (profile.contentArea===undefined&&!validLayout(profile.layout)))
+          (profile.inputMode!=='copy'&&profile.layout===undefined&&profile.contentArea===undefined))
         throw new TypeError('Invalid or duplicate target profile');
-      const layout=profile.layout===undefined?undefined:Object.freeze({...profile.layout});
-      const contentArea=profile.contentArea||contentAreaFor(layout,'window-relative-default');
+      const inputMode=profile.inputMode??'strict';
+      const layout=profile.layout===undefined?(inputMode==='copy'?fallbackLayout:undefined):Object.freeze({...profile.layout});
+      const contentArea=profile.contentArea||(profile.layout===undefined?windowFallback:contentAreaFor(layout,'window-relative-default'));
       byId.set(profile.id,Object.freeze({id:profile.id,name:profile.name,
-        // Script-level append policy only; no atomicity or IME guarantee.
-        inputMode:profile.inputMode===undefined?'strict':profile.inputMode,
-        app:Object.freeze({...profile.app}),...(layout?{layout}:{}),
+        inputMode,app:Object.freeze({...profile.app}),...(layout?{layout}:{}),
+        ...(profile.standardWindow?{standardWindow:true}:{}),
+        shareStandaloneDrag:profile.shareStandaloneDrag!==false,
         // Script-local read-only candidate discovery, not input qualification.
         ...(profile.editorDiscovery?{editorDiscovery:Object.freeze({...profile.editorDiscovery})}:{}),
         ...(profile.editorSelector?{editorSelector:Object.freeze({...profile.editorSelector})}:{}),
-        ...(profile.scene||profile.app.bundleId==='com.anthropic.claudefordesktop'||
-          /\/Claude\.app(?:\/Contents\/MacOS\/Claude)?$/.test(profile.app.path||'')?{scene:'claude-code'}:{}),contentArea}));
+        ...(inputMode!=='copy'&&(profile.scene||profile.app.bundleId==='com.anthropic.claudefordesktop'||
+          /\/Claude\.app(?:\/Contents\/MacOS\/Claude)?$/.test(profile.app.path||''))?{scene:'claude-code'}:{}),contentArea}));
     }
 
     for(const entry of scopedList){
@@ -166,11 +184,12 @@
       if(appPath&&appPath!==entry.exePath&&!bundleExecutable)
         throw new TypeError('Scoped executable conflicts with profile identity');
       allowed.set(entry.pid,Object.freeze({profileId:entry.profile,
+        positionProfileId:entry.profile,
         identity:Object.freeze({kind:'path',value:entry.exePath}),profile}));
     }
     function candidatesFor(overrideBundleId){
       if(typeof overrideBundleId!=='string')return [];
-      let candidates=Array.from(byId.values());
+      const candidates=Array.from(byId.values());
       if(overrideBundleId!==''){
         const app={bundleId:overrideBundleId};
         if(!validApp(app))return [];
@@ -178,20 +197,24 @@
         // Two profiles for that identity still require an explicit layout choice.
         const known=candidates.filter(profile=>profile.app.bundleId===overrideBundleId);
         if(known.length>1)return [];
-        candidates=[Object.freeze({...known[0],id:'configured',
-          name:known[0]?.name||'Configured application',app:Object.freeze(app),
-          inputMode:known[0]?.inputMode||'strict',
-          ...(overrideBundleId==='com.anthropic.claudefordesktop'?{scene:'claude-code'}:{}),
-          layout:known[0]?.layout||fallbackLayout,
-          contentArea:known[0]?.contentArea||windowFallback})];
+        const [builtin]=known;
+        const profile=Object.freeze({...builtin,id:'configured',
+          name:builtin?.name||'Configured application',app:Object.freeze(app),
+          inputMode:builtin?.inputMode||'copy',
+          shareStandaloneDrag:builtin?.shareStandaloneDrag??false,
+          layout:builtin?.layout||fallbackLayout,
+          contentArea:builtin?.contentArea||windowFallback});
+        // Keep configured match metadata while sharing persisted placement with the known profile.
+        return [{profileId:profile.id,positionProfileId:builtin?.id||profile.id,profile}];
       }
-      return candidates;
+      return candidates.map(profile=>({profileId:profile.id,positionProfileId:profile.id,profile}));
     }
     function matchPid(pid,overrideBundleId=''){
       if(explicit)return allowed.get(pid)||null;
       if(!Number.isSafeInteger(pid)||pid<=0)return null;
       let match=null;
-      for(const profile of candidatesFor(overrideBundleId)){
+      for(const candidate of candidatesFor(overrideBundleId)){
+        const {profile}=candidate;
         // A read error must escape before any partial match can be returned.
         const group=App.get(profile.app);
         if(!group)continue;
@@ -203,18 +226,17 @@
         if(!group.identity||group.identity.kind!==kind||
             group.identity.value!==profile.app[kind])return null;
         if(match)return null;
-        match={profileId:profile.id,identity:group.identity,group,profile};
+        match={...candidate,identity:group.identity,group};
       }
       return match;
     }
     // Configured profiles are per-match settings, not a cached registry entry.
     return {scope:scoped,scopes:scopedList,matchPid,getProfile(id){return byId.get(id)||null;},
-      canMatchBundle(override){return !explicit&&candidatesFor(override).every(p=>p.app.bundleId);},
+      canMatchBundle(override){return !explicit&&candidatesFor(override).every(({profile})=>profile.app.bundleId);},
       matchBundle(bundleId,override){
-        const matches=candidatesFor(override).filter(p=>p.app.bundleId===bundleId);
+        const matches=candidatesFor(override).filter(({profile})=>profile.app.bundleId===bundleId);
         if(matches.length!==1)return null;
-        const profile=matches[0];
-        return {profileId:profile.id,identity:{kind:'bundleId',value:bundleId},profile};
+        return {...matches[0],identity:{kind:'bundleId',value:bundleId}};
       }};
   }
 
@@ -354,5 +376,102 @@
         source:'accessibility',composerMeasured:true}};
   }
 
-  root.OpenDeskPromptTargets={createRegistry,defaultProfiles,editorPolicy,createComposerTracker,inspectClaudeCode};
+  async function inspectWorkBuddyLayout({Accessibility,window:win,readDraft=false}){
+    const read=async()=>{
+      const tree=await Accessibility.snapshot({within:win,maxDepth:48,maxNodes:2000,timeout:1500,
+        properties:['role','nativeRole','nativeSubrole','name','bounds','identifier','enabled','selected',
+          ...(readDraft?['value']:[])]});
+      if(tree.root?.nativeSubrole!=='AXStandardWindow')return null;
+      if(tree.complete!==true||tree.truncated!==false)
+        throw Object.assign(new Error('WorkBuddy 窗口布局未读完整'),{code:'COMPOSER_UNAVAILABLE'});
+      const entries=[],pending=[{node:tree.root,parent:null,document:null}];
+      while(pending.length){
+        const entry=pending.pop();
+        if(entry.node.nativeRole==='AXWebArea')entry.document=entry;
+        entries.push(entry);
+        for(const node of entry.node.children)pending.push({node,parent:entry,document:entry.document});
+      }
+      return entries;
+    };
+    let entries=await read();
+    if(!entries)return null;
+    if(!readDraft&&!entries.some(e=>e.document)){
+      const ref=await Accessibility.find({role:'textField'},{within:win,maxDepth:48,maxNodes:2000,
+        timeout:1500,enableRendererAccessibility:true});
+      if(ref)await Accessibility.release(ref);
+      entries=await read();
+      if(!entries)return null;
+    }
+    const editors=entries.filter(e=>e.node.nativeRole==='AXTextArea');
+    const sends=entries.filter(e=>e.node.nativeRole==='AXButton'&&e.node.name==='发送');
+    const controls=[...editors,...sends];
+    const within=b=>b?.coordinateSpace==='screen'&&[b.x,b.y,b.width,b.height].every(Number.isFinite)&&
+      b.width>0&&b.height>0&&b.x>=win.x&&b.y>=win.y&&b.x+b.width<=win.x+win.width&&b.y+b.height<=win.y+win.height;
+    if(!entries.some(e=>e.document)||controls.some(e=>!within(e.node.bounds)))
+      throw Object.assign(new Error('WorkBuddy 输入区边界未确认'),{code:'COMPOSER_UNAVAILABLE'});
+    if(!controls.length)return {avoid:null,draft:null};
+    const bounds=controls.map(e=>e.node.bounds);
+    const draft=workBuddyNewTask(entries,editors,sends,readDraft);
+    // The text area excludes composer padding and the send button's row.
+    return {avoid:{left:Math.min(...bounds.map(b=>b.x))-win.x-20,
+      top:Math.min(...bounds.map(b=>b.y))-win.y-16,
+      right:Math.max(...bounds.map(b=>b.x+b.width))-win.x+20,
+      bottom:Math.max(...bounds.map(b=>b.y+b.height))-win.y+16},draft};
+  }
+
+  function workBuddyNewTask(entries,editors,sends,readDraft){
+    if(editors.length!==1||sends.length!==1)return null;
+    const [editor]=editors,[send]=sends;
+    if(!editor.document||send.document!==editor.document||editor.node.role!=='textField'||
+        editor.node.enabled!==true)return null;
+    const unique=(role,name)=>{
+      const matches=entries.filter(e=>e.document===editor.document&&e.node.nativeRole===role&&e.node.name===name);
+      return matches.length===1?matches[0]:null;
+    };
+    const tabs=unique('AXTabGroup','Agents tabs'),heading=unique('AXHeading','WorkBuddy, 我帮你');
+    if(!tabs||!heading)return null;
+    const selected=tabs.node.children.filter(node=>node.nativeRole==='AXRadioButton'&&node.selected===true);
+    if(selected.length!==1||selected[0].name!=='新建任务')return null;
+    const contains=(ancestor,entry)=>{
+      for(let current=entry;current;current=current.parent)if(current===ancestor)return true;
+      return false;
+    };
+    let composer=editor.parent;
+    while(composer&&!contains(composer,send))composer=composer.parent;
+    if(!composer||contains(composer,tabs)||contains(composer,heading)||
+        !contains(editor.document,composer))return null;
+    if(readDraft&&typeof editor.node.value!=='string')return null;
+    // The public scene signature can repeat after the editor is remounted.
+    return {key:JSON.stringify([tabs.node.identifier,selected[0].identifier,
+      heading.node.identifier,editor.node.identifier,send.node.identifier]),
+      editor:{name:editor.node.name,identifier:editor.node.identifier,bounds:editor.node.bounds},
+      ...(readDraft?{value:editor.node.value}:{})};
+  }
+
+  async function readWorkBuddyEditor(Accessibility,ref,draft,readDraft=false){
+    const properties=['nativeRole','name','identifier','bounds','enabled'];
+    if(readDraft)properties.push('value');
+    const result=(await Accessibility.read(ref,{properties,timeout:500})).properties;
+    const editor=draft.editor;
+    const sameBounds=result.bounds&&['coordinateSpace','x','y','width','height'].every(key=>
+      result.bounds[key]===editor.bounds[key]);
+    if(result.nativeRole!=='AXTextArea'||result.enabled!==true||!sameBounds||
+        (result.name??'')!==(editor.name??'')||(result.identifier??null)!==(editor.identifier??null)||
+        readDraft&&result.value!==draft.value)
+      throw Object.assign(new Error('WorkBuddy 编辑器引用与当前草稿不一致'),{code:'SCENE_CHANGED'});
+    return result;
+  }
+
+  async function retainWorkBuddyEditor(Accessibility,win,draft){
+    const {name,identifier}=draft.editor;
+    const ref=await Accessibility.find({role:'textField',...(name?{name}:{}),...(identifier?{identifier}:{})},
+      {within:win,maxDepth:48,maxNodes:2000,timeout:1500});
+    if(!ref)return null;
+    try{await readWorkBuddyEditor(Accessibility,ref,draft);}
+    catch(error){await Accessibility.release(ref);throw error;}
+    return ref;
+  }
+
+  root.OpenDeskPromptTargets={createRegistry,defaultProfiles,editorPolicy,createComposerTracker,inspectClaudeCode,
+    inspectWorkBuddyLayout,readWorkBuddyEditor,retainWorkBuddyEditor};
 })(globalThis);

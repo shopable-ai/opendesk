@@ -134,9 +134,9 @@ docType: index
 维护命令：`node scripts/api-docs.js generate`；校验：`node scripts/api-docs.js check`。不能手工改本表；修改 canonical 正文/类型后重生成。下面是内容版本，不把旧行号当成当前定位。
 
 
-- `docs/api/ui.md` SHA-256 `1e9daf88b9cef63788892295e28e8c9215a7b36c4fa2ea9428bfe0261b06933f`
+- `docs/api/ui.md` SHA-256 `2cb9083e83cb373e5f2ec402e8a10869f3e43f5ae40aa4a7d04b60f273f70ba3`
 
-- `types/CustomUI.d.ts` SHA-256 `d707506dbe32494a1966ab315b5ec7910d5744fcf00284f2f7ee5b5b3c4c6270`
+- `types/CustomUI.d.ts` SHA-256 `58ca90ff9181bf04db09c9daf9de76a82b631bba6e73eaa93d109e93ab883298`
 
 - `types/FloatingWindow.d.ts` SHA-256 `32da29325abe201d7c6c912634e428708d6c17355005a25e32622079aafce7a1`
 

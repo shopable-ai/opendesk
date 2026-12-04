@@ -87,11 +87,12 @@ const CSS = `
   .detail-fields span:first-child{color:var(--muted)}
   input,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:7px;min-height:32px}
   input{width:100%;min-width:0;background:var(--field);border-color:#656974;padding:9px 10px}
-  button{background:#32353a;padding:5px 9px;white-space:nowrap;cursor:pointer}
+  button{background:#32353a;padding:5px 9px;white-space:nowrap;cursor:default}
   .row button{padding:4px 7px}
   .detail-button{background:#363a41}
   button:hover:not(:disabled){background:#41444a}
   button[aria-pressed="true"]{border-color:var(--focus);background:#2f4142}
+  button[aria-pressed="true"]:hover:not(:disabled){background:#3b5354}
   button:disabled{color:#9b9ea5;cursor:default}
   button:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   .danger:not(:disabled),#status.error{color:var(--danger)}

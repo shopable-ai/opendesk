@@ -8,7 +8,7 @@ import (
 
 // ProtocolVersion advances with native-host schema changes so an older host
 // cannot silently accept a host-owned Measurement surface declaration.
-const ProtocolVersion = "1.15.0"
+const ProtocolVersion = "1.16.0"
 
 type ActivationSource string
 
@@ -75,6 +75,7 @@ type WindowSpec struct {
 	AlwaysOnTop      bool             `json:"alwaysOnTop,omitempty"`
 	Draggable        bool             `json:"draggable,omitempty"`
 	ResizableWidth   bool             `json:"resizableWidth,omitempty"`
+	CornerRadius     float64          `json:"cornerRadius,omitempty"`
 	Placement        *WindowPlacement `json:"placement,omitempty"`
 	KeyEvents        bool             `json:"keyEvents,omitempty"`
 	InteractionGroup string           `json:"interactionGroup,omitempty"`

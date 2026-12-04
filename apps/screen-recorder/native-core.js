@@ -8,6 +8,7 @@ function validateAutoStopSeconds(value) {
 const NATIVE_FORMAT={extension:'.mov',container:'video/quicktime',engine:'opendesk-native'};
 const AUDIO_MODES = Object.freeze(['none', 'system', 'microphone', 'mixed']);
 const REGION_DISPLAY_FIELDS = ['index', 'x', 'y', 'width', 'height', 'pixelWidth', 'pixelHeight', 'scale'];
+const MIN_REGION_SIZE = 24;
 
 function normalizeTarget(target) {
   if (!target || typeof target !== 'object' || Array.isArray(target)) throw new Error('INVALID_TARGET');
@@ -31,7 +32,7 @@ function normalizeTarget(target) {
       if (!Number.isSafeInteger(target[key])) throw new Error('INVALID_REGION');
       result[key]=target[key];
     }
-    if(result.width<24||result.height<24)throw new Error('INVALID_REGION_SIZE');
+    if(result.width<MIN_REGION_SIZE||result.height<MIN_REGION_SIZE)throw new Error('INVALID_REGION_SIZE');
   }
   return result;
 }
@@ -177,13 +178,37 @@ function makeNativeRecorder(deps) {
     if(!lease)return;
     try {lease.close();lease=null;} catch(e){blocked=true;throw e;}
   }
-  async function selectRegion() {
+  function regionForWindow(bounds) {
+    const {x, y, width, height} = bounds || {};
+    if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) {
+      throw new Error('WINDOW_REGION_UNAVAILABLE');
+    }
+    let region, largestArea = 0;
+    for (const display of displays()) {
+      if (display.id === 'primary' || display.hardwareId === 'unknown:primary') continue;
+      const left = Math.max(Math.floor(x), display.x);
+      const top = Math.max(Math.floor(y), display.y);
+      const right = Math.min(Math.ceil(x + width), display.x + display.width);
+      const bottom = Math.min(Math.ceil(y + height), display.y + display.height);
+      const clippedWidth = right - left, clippedHeight = bottom - top;
+      if (clippedWidth < MIN_REGION_SIZE || clippedHeight < MIN_REGION_SIZE) continue;
+      const area = clippedWidth * clippedHeight;
+      if (area > largestArea) {
+        largestArea = area;
+        region = {displayId: display.id, x: left, y: top, width: clippedWidth, height: clippedHeight};
+      }
+    }
+    if (!region) throw new Error('WINDOW_REGION_UNAVAILABLE');
+    return region;
+  }
+  async function selectRegion({windowBounds} = {}) {
     checkIdle();
     phase='selecting';error=null;
     try {
       checkCapability('selector');
       await deps.checkPermission();
-      const r=await deps.selectRegion({dimOutside:true,movable:true,resizable:true,minWidth:24,minHeight:24});
+      const r=await deps.selectRegion({dimOutside:true,movable:true,resizable:true,minWidth:MIN_REGION_SIZE,minHeight:MIN_REGION_SIZE,
+        ...(windowBounds === undefined ? {} : {initialRegion: regionForWindow(windowBounds)})});
       const selected=normalizeTarget({type:'region',displayId:r.displayId,displayIndex:r.displayIndex,x:r.x,y:r.y,width:r.width,height:r.height});
       const display = checkTarget(selected);
       if (!regionDisplays.has(display.id)) {
@@ -197,7 +222,7 @@ function makeNativeRecorder(deps) {
       return selected;
     } catch(e){fail(e);throw e;}
   }
-  async function selectWindow(signal, prepare) {
+  async function selectWindow(signal, prepare, {includeBounds = false} = {}) {
     checkIdle();
     phase = 'selecting';
     error = null;
@@ -212,7 +237,8 @@ function makeNativeRecorder(deps) {
       const target = normalizeTarget({type: 'window', windowId: picked?.windowId, windowOwnerPid: picked?.windowOwnerPid});
       phase = receipt ? 'saved' : 'idle';
       return {target, label: typeof picked.label === 'string' ? picked.label : '',
-        ...(typeof picked.title === 'string' && picked.title ? {title: picked.title} : {})};
+        ...(typeof picked.title === 'string' && picked.title ? {title: picked.title} : {}),
+        ...(includeBounds ? {bounds: picked.bounds ?? null} : {})};
     } catch (e) { fail(e); throw e; }
   }
   function start(input) {

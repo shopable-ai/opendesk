@@ -6,14 +6,22 @@
 
 typedef struct {
     int32_t status;
-    int32_t x;
-    int32_t y;
-    int32_t width;
-    int32_t height;
+    double x;
+    double y;
+    double width;
+    double height;
     uint32_t display_id;
     int32_t display_index;
     double scale_factor;
 } opendesk_region_selector_result;
+
+typedef struct {
+    uint32_t display_id;
+    double x;
+    double y;
+    double width;
+    double height;
+} opendesk_region_selector_seed;
 
 typedef NS_OPTIONS(NSUInteger, ODResizeEdge) {
     ODResizeNone = 0,
@@ -40,6 +48,7 @@ typedef NS_ENUM(NSInteger, ODSelectionAction) {
 @property(nonatomic) CGDirectDisplayID displayID;
 @property(nonatomic) CGRect displayBounds;
 @property(nonatomic) CGFloat backingScale;
+@property(nonatomic) BOOL hasInitialRegion;
 @property(nonatomic, strong) NSStackView *actions;
 @property(nonatomic, strong) NSTextField *dimensions;
 @property(nonatomic, copy) NSArray<NSTextField *> *coordinates;
@@ -126,6 +135,10 @@ static CGRect ODIntegerBounds(CGRect bounds) {
     CGFloat x = ceil(CGRectGetMinX(bounds)), y = ceil(CGRectGetMinY(bounds));
     return CGRectMake(x, y, MAX(0, floor(CGRectGetMaxX(bounds)) - x),
                       MAX(0, floor(CGRectGetMaxY(bounds)) - y));
+}
+
+static CGRect ODSelectionBounds(ODRegionSelectorView *view) {
+    return view.hasInitialRegion ? view.displayBounds : ODIntegerBounds(view.displayBounds);
 }
 
 static CGPoint ODHandlePoint(CGRect rect, ODResizeEdge edges) {
@@ -353,8 +366,10 @@ static NSRect ODDimensionsBadgeFrame(NSRect bounds, NSSize size, NSRect selectio
             item.enabled = size.width >= self.selectorController.minWidth && size.height >= self.selectorController.minHeight &&
                 size.width <= CGRectGetWidth(self.displayBounds) && size.height <= CGRectGetHeight(self.displayBounds);
         }
-        self.coordinateError = [NSTextField labelWithString:(chinese ? @"请输入屏幕范围内的整数坐标和尺寸"
-                                                                 : @"Enter whole numbers within the display")];
+        NSString *coordinateError = self.hasInitialRegion
+            ? (chinese ? @"请输入屏幕范围内的坐标和尺寸" : @"Enter coordinates and dimensions within the display")
+            : (chinese ? @"请输入屏幕范围内的整数坐标和尺寸" : @"Enter whole numbers within the display");
+        self.coordinateError = [NSTextField labelWithString:coordinateError];
         self.coordinateError.textColor = NSColor.systemRedColor;
         self.coordinateError.hidden = YES;
         NSStackView *coordinateRow = [NSStackView stackViewWithViews:actionViews];
@@ -436,15 +451,22 @@ static NSRect ODDimensionsBadgeFrame(NSRect bounds, NSSize size, NSRect selectio
 
 - (BOOL)applyCoordinates {
     if (!self.coordinatesEdited) return YES;
-    long long values[4] = {0};
+    double values[4] = {0};
     for (NSUInteger i = 0; i < self.coordinates.count; i++) {
         NSTextField *field = self.coordinates[i];
         NSScanner *scanner = [NSScanner scannerWithString:field.currentEditor.string ?: field.stringValue];
         scanner.charactersToBeSkipped = nil;
-        if (![scanner scanLongLong:&values[i]] || !scanner.isAtEnd || values[i] < INT32_MIN || values[i] > INT32_MAX)
-            return [self rejectCoordinateAtIndex:i];
+        if (self.hasInitialRegion) {
+            if (![scanner scanDouble:&values[i]] || !scanner.isAtEnd || !isfinite(values[i]))
+                return [self rejectCoordinateAtIndex:i];
+        } else {
+            long long value;
+            if (![scanner scanLongLong:&value] || !scanner.isAtEnd || value < INT32_MIN || value > INT32_MAX)
+                return [self rejectCoordinateAtIndex:i];
+            values[i] = value;
+        }
     }
-    CGRect bounds = ODIntegerBounds(self.displayBounds);
+    CGRect bounds = ODSelectionBounds(self);
     if (values[0] < CGRectGetMinX(bounds) || values[0] > CGRectGetMaxX(bounds) - self.selectorController.minWidth)
         return [self rejectCoordinateAtIndex:0];
     if (values[1] < CGRectGetMinY(bounds) || values[1] > CGRectGetMaxY(bounds) - self.selectorController.minHeight)
@@ -490,7 +512,8 @@ static NSRect ODDimensionsBadgeFrame(NSRect bounds, NSSize size, NSRect selectio
         CGRect draft = controller.selectionView == self ? controller.selection : [controller initialSelectionForView:self];
         CGFloat values[] = {draft.origin.x, draft.origin.y, draft.size.width, draft.size.height};
         for (NSUInteger i = 0; i < self.coordinates.count; i++) {
-            self.coordinates[i].stringValue = [NSString stringWithFormat:@"%.0f", values[i]];
+            self.coordinates[i].stringValue = self.hasInitialRegion ? @(values[i]).stringValue
+                                                                  : [NSString stringWithFormat:@"%.0f", values[i]];
         }
     }
     NSEdgeInsets insets = self.safeAreaInsets;
@@ -498,7 +521,7 @@ static NSRect ODDimensionsBadgeFrame(NSRect bounds, NSSize size, NSRect selectio
                                   NSWidth(self.bounds) - insets.left - insets.right,
                                   NSHeight(self.bounds) - insets.top - insets.bottom);
     NSRect actionsFrame = ODActionsFrame(NSInsetRect(safeBounds, 12, 16), self.actions.fittingSize, rect);
-    if (NSIsEmptyRect(actionsFrame) && self.coordinates.count && !controller.dragView) {
+    if (NSIsEmptyRect(actionsFrame) && (self.coordinates.count || (self.hasInitialRegion && !NSIsEmptyRect(rect))) && !controller.dragView) {
         NSSize size = self.actions.fittingSize;
         actionsFrame = NSMakeRect(NSMidX(safeBounds) - size.width / 2, NSMaxY(safeBounds) - size.height - 16,
                                   size.width, size.height);
@@ -590,7 +613,7 @@ static NSRect ODDimensionsBadgeFrame(NSRect bounds, NSSize size, NSRect selectio
 
 - (BOOL)applySelection:(CGRect)rect inView:(ODRegionSelectorView *)view {
     if (!view || self.dragView || rect.size.width < self.minWidth || rect.size.height < self.minHeight ||
-        !CGRectContainsRect(ODIntegerBounds(view.displayBounds), rect)) return NO;
+        !CGRectContainsRect(ODSelectionBounds(view), rect)) return NO;
     self.selection = rect;
     self.selectionView = view;
     [self redraw];
@@ -637,7 +660,7 @@ static NSRect ODDimensionsBadgeFrame(NSRect bounds, NSSize size, NSRect selectio
     CGFloat dy = round(point.y) - self.dragStart.y;
     if (!self.dragChanged && dx == 0 && dy == 0) return;
     self.dragChanged = YES;
-    CGRect bounds = ODIntegerBounds(view.displayBounds);
+    CGRect bounds = self.action == ODSelectionCreate ? ODIntegerBounds(view.displayBounds) : ODSelectionBounds(view);
     switch (self.action) {
         case ODSelectionCreate: {
             CGPoint end = CGPointMake(ODClamp(round(point.x), CGRectGetMinX(bounds), CGRectGetMaxX(bounds)),
@@ -713,7 +736,7 @@ static NSRect ODDimensionsBadgeFrame(NSRect bounds, NSSize size, NSRect selectio
         [self applySelection:[self initialSelectionForView:view] inView:view];
     }
     if (self.selectionView != view || !self.canConfirmSelection) return NO;
-    CGRect bounds = ODIntegerBounds(self.selectionView.displayBounds);
+    CGRect bounds = ODSelectionBounds(view);
     if (edges == ODResizeNone && (modifiers & NSEventModifierFlagShift)) edges = ODResizeRight | ODResizeBottom;
     if (edges != ODResizeNone) {
         if (!self.resizable) return NO;
@@ -786,10 +809,10 @@ static BOOL ODRegionResult(opendesk_region_selector_result *result, CGRect rect,
         CGRectIsEmpty(rect) || !CGRectContainsRect(bounds, rect)) return NO;
     *result = (opendesk_region_selector_result){
         .status = 0,
-        .x = (int32_t)rect.origin.x,
-        .y = (int32_t)rect.origin.y,
-        .width = (int32_t)rect.size.width,
-        .height = (int32_t)rect.size.height,
+        .x = rect.origin.x,
+        .y = rect.origin.y,
+        .width = rect.size.width,
+        .height = rect.size.height,
         .display_id = displayID,
         .display_index = displayIndex,
         .scale_factor = scale,
@@ -798,7 +821,8 @@ static BOOL ODRegionResult(opendesk_region_selector_result *result, CGRect rect,
 }
 
 opendesk_region_selector_result opendesk_region_selector_run(
-    int dim_outside, int movable, int resizable, int min_width, int min_height) {
+    int dim_outside, int movable, int resizable, int min_width, int min_height,
+    const opendesk_region_selector_seed *seed) {
     opendesk_region_selector_result result = {0};
     result.status = -1;
     @autoreleasepool {
@@ -806,7 +830,29 @@ opendesk_region_selector_result opendesk_region_selector_run(
         NSApplication *application = NSApplication.sharedApplication;
         [application setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [application finishLaunching];
-
+        NSArray<NSScreen *> *screens = NSScreen.screens;
+        NSScreen *initialScreen = nil;
+        CGRect initialBounds = CGRectZero;
+        CGRect initialRect = CGRectZero;
+        if (seed) {
+            for (NSScreen *screen in screens) {
+                if ([screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue] == seed->display_id) {
+                    initialScreen = screen;
+                    break;
+                }
+            }
+            if (!initialScreen || ODDisplayIndex(seed->display_id) <= 0) {
+                result.status = 2;
+                return result;
+            }
+            initialBounds = CGDisplayBounds(seed->display_id);
+            initialRect = CGRectMake(seed->x, seed->y, seed->width, seed->height);
+            if (!isfinite(seed->x) || !isfinite(seed->y) || !isfinite(seed->width) || !isfinite(seed->height) ||
+                seed->width < min_width || seed->height < min_height || !CGRectContainsRect(initialBounds, initialRect)) {
+                result.status = 3;
+                return result;
+            }
+        }
         ODRegionSelectorController *controller = [[ODRegionSelectorController alloc] init];
         controller.dimOutside = dim_outside != 0;
         controller.movable = movable != 0;
@@ -815,7 +861,8 @@ opendesk_region_selector_result opendesk_region_selector_run(
         controller.minHeight = min_height;
         controller.windows = [NSMutableArray array];
 
-        for (NSScreen *screen in NSScreen.screens) {
+        ODRegionSelectorWindow *initialWindow = nil;
+        for (NSScreen *screen in screens) {
             CGDirectDisplayID displayID = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
             if (displayID == kCGNullDirectDisplay) continue;
             ODRegionSelectorWindow *window = [[ODRegionSelectorWindow alloc]
@@ -837,15 +884,27 @@ opendesk_region_selector_result opendesk_region_selector_run(
             ODRegionSelectorView *view = [[ODRegionSelectorView alloc] initWithFrame:NSMakeRect(0, 0, screen.frame.size.width, screen.frame.size.height)];
             view.selectorController = controller;
             view.displayID = displayID;
-            view.displayBounds = CGDisplayBounds(displayID);
+            view.hasInitialRegion = screen == initialScreen;
+            view.displayBounds = view.hasInitialRegion ? initialBounds : CGDisplayBounds(displayID);
             view.backingScale = screen.backingScaleFactor;
             window.contentView = view;
             window.initialFirstResponder = view;
             [view addSelectionControls];
             [controller.windows addObject:window];
+            if (view.hasInitialRegion) {
+                initialWindow = window;
+                if (![controller applySelection:initialRect inView:view]) {
+                    result.status = 3;
+                    return result;
+                }
+            }
+        }
+        if (seed && !initialWindow) {
+            result.status = 2;
+            return result;
         }
         if (controller.windows.count == 0) return result;
-        ODRegionSelectorWindow *keyWindow = controller.windows.firstObject;
+        ODRegionSelectorWindow *keyWindow = initialWindow ?: controller.windows.firstObject;
         dispatch_async(dispatch_get_main_queue(), ^{
             [application activateIgnoringOtherApps:YES];
             for (ODRegionSelectorWindow *window in controller.windows) {
@@ -868,8 +927,12 @@ opendesk_region_selector_result opendesk_region_selector_run(
         }
         CGDirectDisplayID displayID = selectedView.displayID;
         CGRect bounds = CGDisplayBounds(displayID);
-        if (!CGRectEqualToRect(selectedView.displayBounds, bounds)) return result;
-        ODRegionResult(&result, controller.selection, bounds, displayID, ODDisplayIndex(displayID), selectedView.backingScale);
+        int32_t displayIndex = ODDisplayIndex(displayID);
+        if (!CGRectEqualToRect(selectedView.displayBounds, bounds) || displayIndex <= 0) {
+            if (selectedView.hasInitialRegion) result.status = 2;
+            return result;
+        }
+        ODRegionResult(&result, controller.selection, bounds, displayID, displayIndex, selectedView.backingScale);
     }
     return result;
 }

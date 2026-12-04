@@ -53,6 +53,8 @@ declare global {
     resizable?: boolean;
     minWidth?: number;
     minHeight?: number;
+    /** Global top-left logical bounds within the display identified by OpenDeskDisplayInfo.id. */
+    initialRegion?: OpenDeskScreenClip & { displayId: string };
   }
 
   interface OpenDeskDisplayRecordingTarget {

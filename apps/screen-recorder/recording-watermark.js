@@ -143,7 +143,7 @@ async function openWatermarkPanel({initial, image, board, onClose, pick, pickerR
     try {
       window = await host.createTrustedWindow({id: 'recorderTool-watermark-' + sequence, title: '添加水印', kind: 'normal',
         position: {mode: 'anchor', size: {width, height}, horizontal: 'center', vertical: 'center', display: 'active'},
-        content: {file: 'native-watermark.html', sha256: '83dbc22cf12880b91f7bea289132c0332f9167835917e137a2b7ff777903155e'}});
+        content: {file: 'native-watermark.html', sha256: '4962ccbeb8bb463afc3bd2466161b2d33e5feabb9a1bed2764779f6147c69e6f'}});
       break;
     } catch (error) {
       if (width === 360 || error?.code !== 'INVALID_SPEC' ||

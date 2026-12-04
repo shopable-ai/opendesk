@@ -8,16 +8,25 @@ import os
 
 private struct DirectoryResult: Encodable { let directory: String }
 private struct WindowResult: Encodable {
+    struct Bounds: Encodable {
+        let x: CGFloat
+        let y: CGFloat
+        let width: CGFloat
+        let height: CGFloat
+    }
     let windowId: UInt32
     let windowOwnerPid: Int32
     let label: String
     let title: String?
+    let bounds: Bounds?
 
-    init(_ window: RecordingWindow) {
+    init(_ window: RecordingWindow, includeBounds: Bool = false) {
         windowId = window.windowId
         windowOwnerPid = window.windowOwnerPid
         label = window.label
         title = window.title
+        bounds = includeBounds ? Bounds(x: window.bounds.minX, y: window.bounds.minY,
+                                        width: window.bounds.width, height: window.bounds.height) : nil
     }
 }
 private struct Device: Encodable { let id: String; let label: String }
@@ -237,9 +246,9 @@ struct Bridge {
                     throw BridgeError("A native indicator window ID is required.")
                 }
                 let picked = try RecordingWindow.pick(excluding: excludedWindowId)
-                try emit(picked.map(WindowResult.init))
+                try emit(picked.map { WindowResult($0, includeBounds: true) })
             case ("list-windows", 1):
-                try emit(RecordingWindow.visible().map(WindowResult.init))
+                try emit(RecordingWindow.visible().map { WindowResult($0) })
             case ("status", 2):
                 try emit(Session(args[1]).status())
             case ("audio-features", 1):

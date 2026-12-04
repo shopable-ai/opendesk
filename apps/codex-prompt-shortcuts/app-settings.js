@@ -11,7 +11,7 @@ function create({identity,verifyPermission,openSettings,quit}){
   const details={denied:grantHelp,revoked:'辅助功能权限已撤销。'+grantHelp,
     unverified:'暂时无法确认辅助功能授权。可打开系统设置核对，再点「重新检查」。你仍可复制提示词。',
     unavailable:'当前环境无法启动窗口跟随与插入。你仍可管理和复制提示词。',
-    enabled:'跟随 Codex、Claude Code 和 OpenCode 中受支持的窗口。点快捷词可填入已聚焦的草稿。',
+    enabled:'跟随受支持的应用窗口。点快捷词可填写已聚焦的草稿，或复制正文以手动粘贴。',
     'insertion-blocked':'本次运行已暂停填写和快捷复制。请检查目标草稿，可在管理器选取正文。'};
   function recoveryActions(canFollow){
     if(state==='denied'||state==='revoked'||state==='unverified')return ['automationSettings','automationCheck'];

@@ -21,6 +21,7 @@ type customUITrustedDeclaration struct {
 	Chrome         string                  `json:"chrome,omitempty"`
 	Draggable      bool                    `json:"draggable,omitempty"`
 	ResizableWidth bool                    `json:"resizableWidth,omitempty"`
+	CornerRadius   json.RawMessage         `json:"cornerRadius,omitempty"`
 	Position       *customUIWindowPosition `json:"position"`
 	Content        customui.TrustedFile    `json:"content"`
 }
@@ -46,6 +47,13 @@ func (u *CustomUIRuntime) jsCreateTrustedWindow(call goja.FunctionCall) goja.Val
 	}
 	spec = u.appWindowSpec(spec)
 	spec.ResizableWidth = declaration.ResizableWidth
+	if len(declaration.CornerRadius) != 0 {
+		var radius *float64
+		if err := json.Unmarshal(declaration.CornerRadius, &radius); err != nil || radius == nil {
+			fail(&customui.Error{Code: customui.CodeInvalidSpec, Message: "cornerRadius must be a number"})
+		}
+		spec.CornerRadius = *radius
+	}
 	return u.startAsync("createTrustedWindow", func(ctx context.Context) (any, error) {
 		caps := u.driver.Capabilities(ctx)
 		if caps.Platform != "darwin" || !caps.Window["trustedWindow"] {

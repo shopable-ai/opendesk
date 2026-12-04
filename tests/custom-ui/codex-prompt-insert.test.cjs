@@ -53,7 +53,7 @@ async function harness() {
       async read(r, options) {
         assert.equal(r, ref); assert.ok(options.properties.includes('focused'));
         state.reads++; state.readOptions.push(clone(options));
-        await hooks.read?.();
+        await hooks.read?.(options);
         return { ref, properties: clone(field) };
       },
       async release(r) { assert.equal(r, ref); calls.push('release'); await hooks.release?.(); return true; },
@@ -120,6 +120,25 @@ async function pasteHarness(draft='') {
   h.inserter=h.createRuntimeInserter({...h.options,inputMode:'paste'});
   return h;
 }
+
+test('WorkBuddy requires an editor-bound transport before any automated input',async()=>{
+  const h=await pasteHarness('原稿 🙂 '),body='合成正文';
+  const {pid,exePath}=h.target;
+  const inserter=h.createRuntimeInserter({...h.options,layout:undefined,scope:{pid,exePath},
+    inputMode:'paste',inputMethod:'type',editorModel:'workbuddy',pinEditor:true,recheckDraft:true,
+    nativeRole:'AXTextArea',searchDepth:48});
+  inserter.setOnPhase(()=>assert.fail('No WorkBuddy input should be dispatched'));
+  for(const composition of ['unknown','inactive']){
+    h.field.textInputState.composition=composition;
+    await inserter.prepare();
+    assert.deepEqual(clone(await inserter.insert(body,()=>assert.fail('Only the caller can copy'),
+      ()=>assert.fail('No qualified WorkBuddy transport'))),{
+      status:'rejected',code:'WORKBUDDY_DIRECT_UNAVAILABLE',actionState:'not_started'});
+  }
+  await inserter.dispose();
+  assert.equal(h.field.value,'原稿 🙂 ');
+  assert.deepEqual(h.calls,[]);
+});
 
 test('the pinned macOS OpenCode direct path can discover a late renderer composer', async () => {
   const h = await pasteHarness('draft ');
@@ -381,7 +400,7 @@ test('desktop '+method+' rejects an exact readback invalidated during the final 
   assert.equal(result.actionState,'unknown');
   assert.equal(h.field.value,'draft BODY and concurrent edit');
   assert.equal(h.state.clipboard,'new copy');
-  assert.deepEqual(mutations(h),method==='type'?[['type','BODY']]:['stage','paste','restore']);
+  assert.deepEqual(mutations(h),method==='type'?[['type','BODY']]:['stage','paste']);
   assert.equal((await inserter.insert('BODY')).code,'INPUT_BLOCKED');
 });
 

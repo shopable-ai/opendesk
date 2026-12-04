@@ -13,7 +13,7 @@ async function createWindow() {
     try {
       return await ui.createTrustedWindow({id, title: '摄像头', kind: 'normal',
         position: {mode: 'anchor', size: {width, height}, horizontal: 'center', vertical: 'center', display: 'active'},
-        content: {file: 'native-camera.html', sha256: 'b3ad21c579241547eb9dd93b01c3d0f1f79fddd67323f0840cb1fd73223e85c2'}});
+        content: {file: 'native-camera.html', sha256: 'd674c3dc87804c73abb4b93b87e956466bb52dde3dad1db347f937b0534b0530'}});
     } catch (error) {
       if (width === 360 || error?.code !== 'INVALID_SPEC' ||
           !String(error.message).includes('do not fit the selected display work area')) throw error;

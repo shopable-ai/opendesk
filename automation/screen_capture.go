@@ -64,18 +64,27 @@ func (e *ScreenCaptureError) Error() string {
 func (e *ScreenCaptureError) Unwrap() error { return e.Cause }
 
 type RegionSelectorOptions struct {
-	DimOutside bool
-	Movable    bool
-	Resizable  bool
-	MinWidth   int
-	MinHeight  int
+	DimOutside    bool
+	Movable       bool
+	Resizable     bool
+	MinWidth      int
+	MinHeight     int
+	InitialRegion *regionSelectorSeed `json:"initialRegion,omitempty"`
+}
+
+type regionSelectorSeed struct {
+	DisplayID string  `json:"displayId"`
+	X         float64 `json:"x"`
+	Y         float64 `json:"y"`
+	Width     float64 `json:"width"`
+	Height    float64 `json:"height"`
 }
 
 type SelectedRegion struct {
-	X            int     `json:"x"`
-	Y            int     `json:"y"`
-	Width        int     `json:"width"`
-	Height       int     `json:"height"`
+	X            float64 `json:"x"`
+	Y            float64 `json:"y"`
+	Width        float64 `json:"width"`
+	Height       float64 `json:"height"`
 	DisplayID    string  `json:"displayId"`
 	DisplayIndex int     `json:"displayIndex"`
 	ScaleFactor  float64 `json:"scaleFactor"`
@@ -424,7 +433,7 @@ func parseRegionSelectorOptions(value goja.Value) (RegionSelectorOptions, error)
 	if !ok {
 		return result, captureOperationError("Screen.selectRegion", ScreenCaptureInvalidArgument, "options must be an object", nil)
 	}
-	allowed := map[string]bool{"dimOutside": true, "movable": true, "resizable": true, "minWidth": true, "minHeight": true}
+	allowed := map[string]bool{"dimOutside": true, "movable": true, "resizable": true, "minWidth": true, "minHeight": true, "initialRegion": true}
 	for key := range object {
 		if !allowed[key] {
 			return result, captureOperationError("Screen.selectRegion", ScreenCaptureInvalidArgument, "options contains an unknown field", nil)
@@ -448,7 +457,38 @@ func parseRegionSelectorOptions(value goja.Value) (RegionSelectorOptions, error)
 			*target = value
 		}
 	}
+	if raw, exists := object["initialRegion"]; exists {
+		seed, err := parseRegionSelectorSeed(raw, result.MinWidth, result.MinHeight)
+		if err != nil {
+			return result, err
+		}
+		result.InitialRegion = seed
+	}
 	return result, nil
+}
+
+func parseRegionSelectorSeed(raw interface{}, minWidth, minHeight int) (*regionSelectorSeed, error) {
+	const operation = "Screen.selectRegion"
+	object, ok := raw.(map[string]interface{})
+	if !ok {
+		return nil, captureOperationError(operation, ScreenCaptureInvalidArgument, "initialRegion must be an object", nil)
+	}
+	seed := &regionSelectorSeed{}
+	seed.DisplayID, ok = object["displayId"].(string)
+	if !ok || strings.TrimSpace(seed.DisplayID) == "" {
+		return nil, captureOperationError(operation, ScreenCaptureInvalidArgument, "initialRegion.displayId must be a non-empty string", nil)
+	}
+	for key, target := range map[string]*float64{"x": &seed.X, "y": &seed.Y, "width": &seed.Width, "height": &seed.Height} {
+		value, valid := captureFiniteNumber(object[key])
+		if !valid {
+			return nil, captureOperationError(operation, ScreenCaptureInvalidArgument, "initialRegion."+key+" must be a finite number", nil)
+		}
+		*target = value
+	}
+	if seed.Width < float64(minWidth) || seed.Height < float64(minHeight) {
+		return nil, captureOperationError(operation, ScreenCaptureInvalidArgument, "initialRegion must meet minWidth and minHeight", nil)
+	}
+	return seed, nil
 }
 
 func parseScreenRecordingOptions(value goja.Value, displayResolver func() []DisplayInfo) (ScreenRecordingOptions, error) {
@@ -583,6 +623,14 @@ func captureDisplayByIndexFrom(index int, displays []DisplayInfo) (DisplayInfo, 
 }
 
 func captureFiniteInteger(value interface{}) (int, bool) {
+	number, ok := captureFiniteNumber(value)
+	if !ok || number != math.Trunc(number) || number > math.MaxInt || number < math.MinInt {
+		return 0, false
+	}
+	return int(number), true
+}
+
+func captureFiniteNumber(value interface{}) (float64, bool) {
 	var number float64
 	switch typed := value.(type) {
 	case int:
@@ -594,10 +642,7 @@ func captureFiniteInteger(value interface{}) (int, bool) {
 	default:
 		return 0, false
 	}
-	if math.IsNaN(number) || math.IsInf(number, 0) || number != math.Trunc(number) || number > math.MaxInt || number < math.MinInt {
-		return 0, false
-	}
-	return int(number), true
+	return number, !math.IsNaN(number) && !math.IsInf(number, 0)
 }
 
 func captureOperationError(operation string, code ScreenCaptureErrorCode, message string, cause error) *ScreenCaptureError {

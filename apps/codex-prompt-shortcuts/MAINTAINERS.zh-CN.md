@@ -30,7 +30,17 @@ macOS 和 Windows 使用共同的产品判据，分别按平台和用例编号�
 
 ### 目标配置
 
-默认发现按前台原生窗口在三款内置适配应用中选择。库内已保存的非空 Bundle ID 限制目标；显式 `scope` / `scopes` 优先级更高。测试或维护时可在仓库根目录创建 `.runtime/apps/codex-prompt-shortcuts/targets.json`，使用已核对的路径和 PID 替换示例值。
+macOS 默认按前台应用发现内置目标。应用身份以 Bundle ID 匹配，选窗时复核进程、可执行路径和实际前台窗口的原生 ID。标题只用于显示。同一个应用可有多个窗口，当前绑定以复核过的窗口为准。库内已保存的非空 Bundle ID 限制目标，显式 `scope` / `scopes` 优先。手动填写的有效 Bundle ID 若无对应内置适配，可使用默认布局跟窗并复制全文。 [目标描述与解析](targets.js) · [国产候选与实测范围](TARGET-CANDIDATES.zh-CN.md)
+
+| 职责 | 适配器提供的规则与共享行为 |
+| --- | --- |
+| 窗口身份 | 适配器提供稳定的应用身份。共享逻辑核对当前前台窗口的进程和原生窗口 ID，复用同一套跟随与失效检查。 |
+| 浮栏位置 | 适配器可提供窗口内的相对布局。共享逻辑按屏幕逻辑点计算停靠，处理拖动与屏幕边界，并按应用保存偏移。WorkBuddy 的默认左缘距窗口左边 292 pt，栏中心在窗口高度的 5/12 处。定位避开无障碍树中测得的草稿和发送控件边界。 |
+| 输入能力 | 仅复制目标在原窗口和按钮绑定仍有效时复用完整复制。填写目标还须在该窗口和当前任务内唯一定位可访问性元素，验证焦点并能读回全文和 UTF-16 选区。输入区缺失或有歧义时，已确认的仅复制目标仍可跟窗和复制。 |
+
+未来的网页适配可复用这三个职责。站点范围独立配置，实际页面身份根据当前标签页和文档核对，页面切换或导航后重新确认。输入区优先用稳定语义定位，例如可访问性角色与名称，也可使用经过验证的 CSS 选择器。确认同一页面内的唯一输入区、焦点和可读回的输入状态后，才具备填写资格。WorkBuddy 填写范围为 macOS 5.11.3 的「新建任务」草稿。派发前复核版本、窗口、场景、编辑器和焦点，派发后核对全文及 UTF-16 光标。动作或结果不明时停止重写。 [候选接入方式](TARGET-CANDIDATES.zh-CN.md)
+
+测试或维护时可在仓库根目录创建 `.runtime/apps/codex-prompt-shortcuts/targets.json`，使用已核对的路径和 PID 替换示例值。
 
 ~~~json
 {
@@ -49,12 +59,14 @@ macOS 和 Windows 使用共同的产品判据，分别按平台和用例编号�
 OPENDESK_SHORTCUTS_TARGET_CONFIG=.runtime/apps/codex-prompt-shortcuts/targets.json ./opendesk -ui -script apps/codex-prompt-shortcuts/main.js -console-mode script -log-dir .runtime/apps/codex-prompt-shortcuts
 ~~~
 
-- `scope` 与 `scopes` 互斥，多范围最多 16 个。路径必须指向运行的可执行文件。同一进程的多个窗口只写一项。重启目标应用后更新 PID，重载跟随。显式范围只观察指定进程，失去资格就隐藏。内置 profile ID 为 `codex`、`claude-code`、`opencode`。
-- `profiles` 可提供 1–16 个完整 descriptor；显式范围内缺省时按内置 profile 补齐。无效配置直接拒绝。自定义 profile 需有唯一 ID、名称、唯一稳定标识（Bundle ID 或绝对 executable 路径）及完整布局 `sidebarWidth/gap/top/bottom/right`。`editorSelector` 只能填写实测的 `identifier` 或 `name`，角色为 `textField`。`inputMode:'paste'` 是脚本中允许常规输入的历史配置名，传输仍由 `inputMethod` 选择。自定义默认 `strict`，只读取前置条件，严格事务不可用时拒绝写入。文件键、限额和更改行为以 `targets.js` 与 `tool.js` 的解析和用例为准。
+- `scope` 与 `scopes` 互斥，多范围最多 16 个。路径必须指向运行的可执行文件。同一进程的多个窗口只写一项。重启目标应用后更新 PID，重载跟随。显式范围只观察指定进程。内置 profile ID 为 `codex`、`claude-code`、`opencode`、`workbuddy`。WorkBuddy 的 Bundle ID 为 `com.tencent.workbuddy.mac`。 [WorkBuddy 输入预检](VERSIONS.zh-CN.md#039-dev--2026-12-04)
+- 配置文件使用 `schemaVersion: 1`，可提供 1–16 个 `profiles`。未限定进程范围时，显式 `profiles` 替换内置列表。限定进程范围时，引用但未覆盖的内置 profile 自动补齐。自定义 profile 需要唯一 ID、名称和稳定身份（Bundle ID 或绝对可执行路径）。仅复制配置可省略 `layout`，使用默认的 16 pt 内边距。显式布局须包含 `sidebarWidth`、`gap`、`top`、`bottom` 和 `right`。WorkBuddy 使用 `standardWindow: true`，仅跟随原生 AX 根为 `AXStandardWindow` 的窗。
+- `inputMode: 'copy'` 启用跟窗后复制，编辑器选择器、发现策略和场景字段须省略。填写目标的 `editorSelector` 使用 `textField` 角色，配合实测的 `identifier` 或 `name`。`inputMode: 'paste'` 是允许常规输入的历史配置名，实际传输方式由 `inputMethod` 选择。自定义 profile 默认 `strict`，严格事务不可用时拒绝写入。无效配置会被拒绝。 [目标规则](targets.js) · [配置文件解析](tool.js)
 
 ### 拖动后的相对位置需求
 
-- 布局以内容区左端和垂直居中为基准。Codex 默认左边缘 +316 pt（300 pt 侧栏 + 16 pt 间距），上下各 16 pt。这是一套相对布局常量。有效的 composer 测量可将区域下缘限制到编辑器上方 12 pt，过期测量不得借给新窗口。原生几何统一使用屏幕逻辑点。
+- WorkBuddy 配置 `shareStandaloneDrag: false`，跟窗拖动仅保存应用偏移。未知的手动 Bundle ID 也使用独立偏移。自定义 profile 可设置该布尔值，省略时保留附着栏拖动同步更新独立栏位置的既有行为。
+- Codex 以内容区左端和垂直居中为基准，默认左边缘 +316 pt（300 pt 侧栏 + 16 pt 间距），上下各 16 pt。有效的 composer 测量可将区域下缘限制到编辑器上方 12 pt。WorkBuddy 使用上述实窗锚点，叠加该应用的拖动偏移后避开输入控件并限制在可见区域内。过期测量不得借给新窗口。原生几何统一使用屏幕逻辑点。
 - 用户拖动结束后，以核实过的原生栏位置减去未裁切且偏移为零的基准，保存差值。目标平移、缩放和栏高变化后重新求基准并叠加旧偏移。同应用的不同窗口共用偏移，不同应用以 profile 与稳定身份隔离，重启后仍可恢复。既有单 Bundle ID 的兼容模式保留旧 `offsetX/offsetY`，其他场景可用 `settings.positions`。
 - 选择能容纳整栏且可用面积最大的单屏区域，保留负坐标，所有屏都放不下就隐藏。裁切、显隐及程序移动不会落盘成用户拖动。移动结束约 160 ms 后复核实际帧、目标及拖动版本。换窗、打开管理器、关闭跟随、退出或重置时清理迟到回调；重置只影响当前应用。回归覆盖两次真实拖动、拖回原点、换窗回切、裁切恢复、缩放及跨进程恢复。
 

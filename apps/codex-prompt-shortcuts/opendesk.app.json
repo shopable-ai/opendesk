@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "com.opendesk.prompt-shortcuts.dev",
   "name": "提示词快捷栏",
-  "version": "0.3.8-dev",
+  "version": "0.3.16-dev",
   "runtime": { "minVersion": "2.6.0" },
   "entry": "app-mode.js",
   "singleInstance": true,

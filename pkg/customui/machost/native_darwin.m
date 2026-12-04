@@ -2,6 +2,7 @@
 
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <QuartzCore/QuartzCore.h>
 #import <WebKit/WebKit.h>
 #import <unistd.h>
 #import <math.h>
@@ -11,7 +12,7 @@
 #import "floating_toolbar_darwin.h"
 #import "notification_darwin.h"
 
-static NSString *const CDProtocolVersion = @"1.15.0";
+static NSString *const CDProtocolVersion = @"1.16.0";
 static NSMutableDictionary<NSString *, id> *CDWindows;
 static NSMutableDictionary<NSString *, NSDictionary *> *CDClosedNotifications;
 static void CDReflowBottomNotifications(NSString *session);
@@ -2235,6 +2236,19 @@ static void CDHandleCreate(NSDictionary *request, NSString *requestID) {
 	BOOL trusted = [spec[@"trustedContent"] isKindOfClass:NSDictionary.class];
 	BOOL trustedFrameless = trusted && frameless && [kind isEqualToString:@"floating"];
 	BOOL resizableWidth = trustedFrameless && [spec[@"resizableWidth"] boolValue];
+	CGFloat cornerRadius = 0;
+	id radius = spec[@"cornerRadius"];
+	if (radius) {
+		if (![radius isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)radius) == CFBooleanGetTypeID()) {
+			CDFail(requestID, @"INVALID_SPEC", @"create", windowID, nil, @"cornerRadius must be a number");
+			return;
+		}
+		cornerRadius = [radius doubleValue];
+		if (!isfinite(cornerRadius) || cornerRadius < 0 || cornerRadius > 32 || (cornerRadius > 0 && !trustedFrameless)) {
+			CDFail(requestID, @"INVALID_SPEC", @"create", windowID, nil, @"cornerRadius requires 0–32 points and trusted floating chrome none for positive values");
+			return;
+		}
+	}
     NSWindowStyleMask style = frameless ? NSWindowStyleMaskBorderless : (NSWindowStyleMaskTitled | NSWindowStyleMaskClosable);
 	if (!frameless && !isHostDialog) style |= NSWindowStyleMaskMiniaturizable;
 	if (!frameless && !isHostDialog && !isNativeToolbar) style |= NSWindowStyleMaskResizable;
@@ -2469,6 +2483,15 @@ static void CDHandleCreate(NSDictionary *request, NSString *requestID) {
 	CDContentView *contentView = [[CDContentView alloc] initWithFrame:window.contentView.bounds];
 	contentView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 	contentView.accessibilityElement = YES;
+	if (cornerRadius > 0) {
+		// Clip the native surface, including WebKit's opaque backing. The clear
+		// window backing lets WindowServer compose the corners and their shadow.
+		window.opaque = NO;
+		window.backgroundColor = NSColor.clearColor;
+		contentView.wantsLayer = YES;
+		contentView.layer.cornerRadius = cornerRadius;
+		contentView.layer.masksToBounds = YES;
+	}
 	WKWebView *webView = [[CDWebView alloc] initWithFrame:contentView.bounds configuration:configuration];
     webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     webView.navigationDelegate = controller;

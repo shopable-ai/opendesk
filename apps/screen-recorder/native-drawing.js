@@ -35,7 +35,7 @@ async function openNativeDrawing({committed, reason, aspect, apply, onClose, uiA
     try {
       window = await uiApi.createTrustedWindow({id: 'recorderDrawing-' + ++sequence, title: '屏幕涂鸦', kind: 'normal',
         position: {mode: 'anchor', horizontal: 'center', vertical: 'center', display: 'active', size: {width, height}},
-        content: {file: 'native-drawing.html', sha256: '4e3a16a9f5544b74f286c2a4b10ac2b483558e9c195bb2a8cee7f96be378c63a'}});
+        content: {file: 'native-drawing.html', sha256: 'd9decd42a6404be0cb894a3577131a541f09a1f1a4f812e107193f0323616e85'}});
       break;
     } catch (error) {
       if (width === 360 || error?.code !== 'INVALID_SPEC' ||

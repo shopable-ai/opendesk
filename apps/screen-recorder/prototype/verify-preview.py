@@ -28,6 +28,8 @@ with sync_playwright() as p:
         apply();dialog_closed();check(k+' enabled',page.locator('[data-tool="'+k+'"]').get_attribute('aria-pressed')=='true')
     def focus_id():
         return page.evaluate('document.activeElement.id')
+    def coords():
+        return tuple(int(value('#coord'+k)) for k in 'xywh')
     def resize_to_edge(direction):
         click('[data-size="1280,720"]')
         handle=page.locator('[data-h="'+direction+'"]').bounding_box()
@@ -48,7 +50,20 @@ with sync_playwright() as p:
         click('#source');click('[data-mode="窗口"]');fill('#sourceSearch','浏览器');check('source search',count('[data-source]')==1);click('[data-source="示例浏览器"]');shot('03-source');apply();dialog_closed();check('window confirmation',txt('#sourceSub')=='示例浏览器')
         click('#source');click('[data-mode="显示器"]');click('[data-source="显示器 2"]');close();dialog_closed();check('source cancel',txt('#sourceSub')=='示例浏览器')
         click('#source');click('[data-mode="显示器"]');click('[data-source="显示器 2"]');apply();dialog_closed();check('display source',txt('#sourceSub')=='显示器 2')
-        click('#source');click('[data-mode="窗口"]');fill('#sourceSearch','无匹配');check('source empty',not page.locator('#applyDialog').is_enabled());shot('03b-source-empty');close();dialog_closed()
+        click('#source');click('[data-mode="窗口"]')
+        click('[data-source="模拟聊天窗口"]');fill('#sourceSearch','无匹配')
+        check('source empty',page.locator('#applyDialog').is_disabled() and page.locator('#windowRegionChoice').is_disabled());shot('03b-source-empty')
+        fill('#sourceSearch','聊天');click('#windowRegionChoice')
+        check('window supplies initial region',coords()==(960,160,720,760) and txt('.desk-winbar b')=='模拟聊天窗口')
+        shot('03c-window-region')
+        drag('#selection',.5,.5,.35,.45)
+        check('window region can move',coords()[0]<960 and coords()[2:]==(720,760))
+        page.keyboard.press('Escape');dialog_closed()
+        check('window region cancel keeps prior source',txt('#sourceSub')=='显示器 2' and focus_id()=='source')
+        click('#source');click('[data-mode="窗口"]');click('[data-source="示例浏览器"]');click('#windowRegionChoice')
+        check('different window supplies a different region',coords()==(128,96,1536,864) and txt('.desk-winbar b')=='示例浏览器')
+        page.locator('[data-h="e"]').focus();page.keyboard.press('ArrowLeft');apply();dialog_closed()
+        check('confirm adjusted window region',txt('#sourceText')=='区域 ⌄' and txt('#sourceSub')=='1535 × 864')
         click('#region');check('eight resize handles',count('.handle')==8);fill('#coordw',2000);apply();check('region invalid',vis('#dialog') and bool(txt('#regionError')));shot('04b-region-invalid');click('[data-size="1280,720"]');check('preset',value('#coordw')=='1280');shot('04-region');apply();dialog_closed();check('region apply',txt('#regionSub')=='1280 × 720')
         click('#region');fill('#coordw',600);close();dialog_closed();check('region cancel',txt('#regionSub')=='1280 × 720')
         click('#region');drag('#screen',.02,.12,.30,.30);check('new region drag',int(value('#coordw'))<1000);oldx=int(value('#coordx'));drag('#selection',.5,.5,.8,.6);check('move region',int(value('#coordx'))>oldx);r=page.locator('[data-h="se"]').bounding_box();old=int(value('#coordw'));page.mouse.move(r['x']+r['width']/2,r['y']+r['height']/2);page.mouse.down();page.mouse.move(r['x']+50,r['y']+25,steps=4);page.mouse.up();check('resize region',int(value('#coordw'))>old);apply();dialog_closed()
@@ -58,7 +73,6 @@ with sync_playwright() as p:
         check('clear cutout and dashed outline',page.locator('#selection').evaluate('e=>getComputedStyle(e).backgroundColor==="rgba(0, 0, 0, 0)"&&getComputedStyle(e,"::before").borderTopStyle==="dashed"&&getComputedStyle(e).boxShadow!=="none"'))
         check('corner and midpoint affordances',page.locator('[data-h="nw"]').evaluate('e=>getComputedStyle(e,"::before").borderTopWidth==="4px"') and page.locator('[data-h="n"]').evaluate('e=>getComputedStyle(e,"::before").height==="4px"'))
         check('size badge outside',page.locator('#selection').get_attribute('data-badge')=='above');shot('04a-region-cutout')
-        def coords():return tuple(int(value('#coord'+k)) for k in ('x','y','w','h'))
         def resize_drag(x,y,dx,dy):
             page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+dx,y+dy,steps=5);page.mouse.up()
         for k in ('nw','n','ne','w','e','sw','s','se'):
@@ -121,10 +135,30 @@ with sync_playwright() as p:
         click('[data-preview="-2"]');check('sample can open preview',vis('#videoPreview'));page.keyboard.press('Escape');check('sample preview back keeps samples',count('.library-row')==3)
         fill('#videoSearch','工作流程');check('sample search is scoped',count('.library-row')==1 and '工作流程' in txt('#videoRows'))
         click('#librarySampleToggle');check('library empty','暂无' in txt('#videoRows'));shot('17b-library-empty');close();dialog_closed()
-        click('#start');check('countdown starts',txt('#liveState')=='准备录制');shot('18b-countdown');click('#stop');check('cancel no recording',vis('#start') and not vis('#result'))
-        click('#start');tick(3100);check('recording phase',txt('#liveState')=='录制中');check('compact active width',page.locator('.panel').bounding_box()['width']<=550);tick(2100);shot('18-recording');check('live one row with auto stop',page.locator('#live').evaluate('e=>Math.max(...[...e.children].filter(x=>!x.hidden&&x.id!=="liveSource").map(x=>x.getBoundingClientRect().bottom))-Math.min(...[...e.children].filter(x=>!x.hidden&&x.id!=="liveSource").map(x=>x.getBoundingClientRect().top))<=38'));check('duplicate message visually removed',page.locator('#message').evaluate('e=>getComputedStyle(e).clipPath==="inset(50%)"'));r=page.locator('#pause').bounding_box();click('#pause');check('pause fixed location',page.locator('#pause').bounding_box()['x']==r['x'] and page.locator('#pause').bounding_box()['width']==r['width']);c=txt('#clock');tick(1100);check('paused clock frozen',txt('#clock')==c);shot('18c-paused');click('#pause');check('resume',txt('#liveState')=='录制中');click('#liveCapture');apply();check('live screenshot mock', '未生成图片文件' in txt('#shotResult'));close();dialog_closed();click('#stop');check('saving phase',txt('#liveState')=='保存中…');shot('19b-saving');tick(850);check('mock success',vis('#result') and '未生成视频文件' in txt('#resultText'));shot('19-save-success');click('#resultAction');click('#openFolder');check('directory simulation','未访问文件系统' in txt('#folderInfo'));check('library mock row',count('.library-row')==1);shot('17-library');click('#videoTiles');check('tiles',page.locator('#videoRows').get_attribute('class')=='tiles');shot('17c-library-tiles');click('[data-preview="1"]');check('simulated playback preview',vis('#videoPreview'));click('#previewPlay');tick(300);check('playback advances',int(value('#previewSeek'))>0);click('#previewPlay');progress=value('#previewSeek');tick(500);check('playback pause',value('#previewSeek')==progress);fill('#previewSeek',70);check('playback seek',value('#previewSeek')=='70');shot('17d-library-preview');page.keyboard.press('Escape');check('escape returns library',vis('#videoRows'));click('#videoList');click('[data-rename="1"]');fill('#newVideoName','演示片段');apply();check('renamed record','演示片段' in txt('#videoRows'));fill('#videoSearch','not found');check('library search empty','无匹配' in txt('#videoRows'));fill('#videoSearch','演示');click('[data-delete="1"]');shot('17e-library-delete');close();check('delete cancel',count('.library-row')==1);click('[data-delete="1"]');apply();check('delete record',count('.library-row')==0);close();dialog_closed();click('#dismiss')
-        sel('#outcome','fail');click('#start');tick(3100);click('#stop');tick(850);check('mock save failure','失败' in txt('#resultText'));shot('19c-save-failure');click('#library');check('failure not listed',count('.library-row')==0);close();dialog_closed();click('#dismiss')
-        sel('#outcome','ok');click('#start');tick(3100);tick(1000);click('#pause');tick(12000);check('auto stop excludes pause',txt('#liveState')=='已暂停');click('#pause');tick(10000);tick(850);check('auto stop finalizes',vis('#result') and '完成' in txt('#resultText'));click('#dismiss')
+        click('#start');check('countdown starts',txt('#liveState')=='准备录制');shot('18b-countdown');click('#stop');check('cancel no recording',vis('#start') and not vis('#result'));check('cancel keeps next auto stop','10 秒' in txt('#auto'))
+        click('#start');tick(3100);check('recording phase',txt('#liveState')=='录制中');check('compact active width',page.locator('.panel').bounding_box()['width']<=550);tick(2100);shot('18-recording')
+        timed_bounds=page.locator('#live').bounding_box()
+        check('elapsed clock only',count('#remaining')==0 and vis('#clock'))
+        check('recording uses a green dot',page.locator('#live .dot').evaluate('e=>getComputedStyle(e).backgroundColor')=='rgb(100, 215, 160)')
+        check('recording status is visually hidden',page.locator('#liveState').evaluate('e=>getComputedStyle(e).clipPath==="inset(50%)"'))
+        hide=page.get_by_role('button',name='收起录制浮窗',exact=True)
+        glyph = hide.locator('svg[aria-hidden=true]')
+        hide_bounds = hide.bounding_box()
+        check('hide control is a fixed-size menu bar minimize icon',glyph.is_visible()
+              and glyph.locator('path').count()==2 and glyph.locator('circle').count()==2 and hide.inner_text()==''
+              and (hide_bounds['width'],hide_bounds['height'])==(36,34))
+        toolbar_controls = ['#pause','#stop','#clock','#liveCapture','#closeTransport']
+        before_translation = [page.locator(selector).bounding_box() for selector in toolbar_controls]
+        hide.evaluate('e=>{e.dataset.help=e.title;e.dataset.name=e.getAttribute("aria-label");e.title="Leiste mit den Aufnahmebedienelementen ausblenden und über das Aufnahmemenü in der macOS-Menüleiste erneut öffnen";e.setAttribute("aria-label","Schwebende Leiste mit den Aufnahmebedienelementen ausblenden")}')
+        check('long translated help and name do not move toolbar controls',[page.locator(selector).bounding_box() for selector in toolbar_controls]==before_translation)
+        page.locator('#closeTransport').evaluate('e=>{e.title=e.dataset.help;e.setAttribute("aria-label",e.dataset.name)}')
+        check('hide control tooltip explains menu bar restore',hide.get_attribute('title')=='收起录制浮窗，可从菜单栏的录屏菜单重新打开')
+        check('live one row',page.locator('#live').evaluate('e=>Math.max(...[...e.children].filter(x=>!x.hidden&&x.id!=="liveSource").map(x=>x.getBoundingClientRect().bottom))-Math.min(...[...e.children].filter(x=>!x.hidden&&x.id!=="liveSource").map(x=>x.getBoundingClientRect().top))<=38'));check('duplicate message visually removed',page.locator('#message').evaluate('e=>getComputedStyle(e).clipPath==="inset(50%)"'));r=page.locator('#pause').bounding_box();click('#pause');check('pause fixed location',page.locator('#pause').bounding_box()['x']==r['x'] and page.locator('#pause').bounding_box()['width']==r['width']);c=txt('#clock');tick(1100);check('paused clock frozen',txt('#clock')==c)
+        check('paused status is visually hidden',page.locator('#liveState').evaluate('e=>getComputedStyle(e).clipPath==="inset(50%)"'))
+        shot('18c-paused');click('#pause');check('resume',txt('#liveState')=='录制中');click('#liveCapture');apply();check('live screenshot mock', '未生成图片文件' in txt('#shotResult'));close();dialog_closed();click('#stop');check('saving phase',txt('#liveState')=='保存中…');shot('19b-saving');tick(850);check('mock success',vis('#result') and '未生成视频文件' in txt('#resultText'));shot('19-save-success');click('#resultAction');click('#openFolder');check('directory simulation','未访问文件系统' in txt('#folderInfo'));check('library mock row',count('.library-row')==1);shot('17-library');click('#videoTiles');check('tiles',page.locator('#videoRows').get_attribute('class')=='tiles');shot('17c-library-tiles');click('[data-preview="1"]');check('simulated playback preview',vis('#videoPreview'));click('#previewPlay');tick(300);check('playback advances',int(value('#previewSeek'))>0);click('#previewPlay');progress=value('#previewSeek');tick(500);check('playback pause',value('#previewSeek')==progress);fill('#previewSeek',70);check('playback seek',value('#previewSeek')=='70');shot('17d-library-preview');page.keyboard.press('Escape');check('escape returns library',vis('#videoRows'));click('#videoList');click('[data-rename="1"]');fill('#newVideoName','演示片段');apply();check('renamed record','演示片段' in txt('#videoRows'));fill('#videoSearch','not found');check('library search empty','无匹配' in txt('#videoRows'));fill('#videoSearch','演示');click('[data-delete="1"]');shot('17e-library-delete');close();check('delete cancel',count('.library-row')==1);click('[data-delete="1"]');apply();check('delete record',count('.library-row')==0);close();dialog_closed();click('#dismiss')
+        check('auto stop reset to off',txt('#auto')=='自动停止：关')
+        sel('#outcome','fail');click('#start');tick(3100);check('auto stop layout is identical',page.locator('#live').bounding_box()==timed_bounds);click('#stop');tick(850);check('mock save failure','失败' in txt('#resultText'));shot('19c-save-failure');click('#library');check('failure not listed',count('.library-row')==0);close();dialog_closed();click('#dismiss')
+        sel('#outcome','ok');click('#auto');click('[data-limit="10"]');apply();dialog_closed();click('#start');tick(3100);tick(1000);click('#pause');tick(12000);check('auto stop excludes pause',txt('#liveState')=='已暂停');click('#pause');tick(10000);tick(850);check('auto stop finalizes',vis('#result') and '完成' in txt('#resultText'));click('#dismiss')
         # 390px viewport and equivalent 200% reflow from a 960 CSS px window.
         for width in [480,390,320]:
             page.set_viewport_size({'width':width,'height':760});check('main reflow '+str(width),page.evaluate('document.documentElement.scrollWidth<=innerWidth'));click('#audio');check('audio menu fits '+str(width),page.locator('#audioMenu').evaluate('e=>{const r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight}'));click('#audioSettings');check('dialog reflow '+str(width),page.locator('#dialog').evaluate('e=>e.scrollWidth<=e.clientWidth+1'));page.keyboard.press('Escape');dialog_closed();check('keyboard focus '+str(width),page.evaluate('document.activeElement.id')=='audio')

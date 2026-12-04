@@ -24,7 +24,7 @@ async function launch({permission = true, displays = [primary], confirm = () => 
   regionAvailable = true, selectRegion = () => selectedRegion, selectWindow = () => selectedWindow,
   openPath, platform = 'darwin', keepControlsVisible = false, prompt = () => null, storedProfile, loadProfileError, saveProfile = () => {},
   trustedWindowApi, drawing = false, scheduleDisk = {job: null}, scheduleSave = async () => {},
-  windowsForCapture = () => [{...selectedWindow, label: 'Fixture A'}], configuredOutputRoot = outputRoot,
+  windowsForCapture = () => [{...selectedWindow, label: 'Fixture A'}], configuredOutputRoot = outputRoot, cameraPiPStatus,
   spotlight = false, videoOptions = false, globalShortcut} = {}) {
   const buttons = new Map();
   const labels = new Map();
@@ -73,20 +73,22 @@ async function launch({permission = true, displays = [primary], confirm = () => 
     recovery: () => retained,
     outputRoot: () => configuredOutputRoot,
     windows: windowsForCapture,
+    cameraPiPStatus,
     capabilities: () => ({engine, regionAvailable: platform === 'darwin' && regionAvailable, windowAvailable: platform === 'darwin',
       recording: {drawing, supported: platform === 'darwin', spotlight, videoOptions,
         targets: {display: true, window: engine === 'openscreen', region: true}}}),
     async checkPermission() {
       calls.permissionChecks++;
+      if (fixture.permissionError) throw fixture.permissionError;
       if (!fixture.permission) throw new Error('SCREEN_RECORDING_PERMISSION_REQUIRED');
     },
     setEngine(value) { calls.engine.push(value); engine = value; },
     setOutputFolder(value) { folder = value; },
-    async selectRegion() { calls.regionSelections++; return selectRegion(); },
+    async selectRegion(options) { calls.regionSelections++; return selectRegion(options); },
     async selectWindow(signal, prepare) {
       await prepare?.();
-      const {label = '', title, ...target} = await selectWindow(signal);
-      return {target, label, title};
+      const {label = '', title, bounds, ...target} = await selectWindow(signal);
+      return {target, label, title, bounds};
     },
     async start(options) {
       calls.start.push(options);
@@ -125,6 +127,7 @@ async function launch({permission = true, displays = [primary], confirm = () => 
     ['openscreen-runtime.js', ''],
     ['native-runtime.js', 'module.exports = recorderRuntime;'],
     ['native-preferences-ui.js', readFileSync(new URL('native-preferences-ui.js', entry), 'utf8')],
+    ['native-camera-panel.js', readFileSync(new URL('native-camera-panel.js', entry), 'utf8')],
     ['native-drawing.js', readFileSync(new URL('native-drawing.js', entry), 'utf8')],
     ['recording-schedule.js', readFileSync(new URL('recording-schedule.js', entry), 'utf8')],
     ['recording-watermark.js', readFileSync(new URL('recording-watermark.js', entry), 'utf8')],
@@ -216,12 +219,45 @@ async function launch({permission = true, displays = [primary], confirm = () => 
 
 test('console height measures the main element and ignores the trusted settings page', () => {
   const definition = consoleHtml.match(/^function updateHeight\(\) \{[\s\S]*?^\}/m)[0];
-  const measure = new Function('$', 'send', definition + '\nupdateHeight();');
+  const measure = new Function('$', 'send', 'formWindow', definition + '\nupdateHeight();');
   const calls = [];
   const element = id => id === 'live' ? {hidden: true} : {getBoundingClientRect: () => ({height: 297})};
-  measure(element, (...args) => calls.push(args));
+  measure(element, (...args) => calls.push(args), false);
+  measure(element, () => assert.fail('form must not request a console resize'), true);
   assert.deepEqual(calls, [['height', 297]]);
   assert.doesNotMatch(consoleHtml, /<dialog[^>]+id="sound-dialog"/);
+});
+
+test('the console shows one saved notice and preserves separate error feedback', () => {
+  const definition = consoleHtml.match(/^function renderFeedback\([\s\S]*?^\}/m)[0];
+  const dismiss = consoleHtml.match(/^\$\('dismiss'\)\.onclick = .*;$/m)[0];
+  const elements = new Map();
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {dataset: {}});
+    return elements.get(id);
+  };
+  const render = new Function('$', 'let state, dismissedResult;\n' + definition + '\n' + dismiss +
+    '\nreturn message => { state = message; renderFeedback(message); };')(element);
+  const saved = {status: {text: '已保存 · 00:06', tone: 'success', inResult: true},
+    result: receipt.output, duration: '00:06', permissionOK: true};
+  render(saved);
+  assert.equal(element('result').hidden, false);
+  assert.equal(element('result-text').textContent, saved.status.text);
+  assert.equal(element('feedback-row').hidden, true);
+
+  element('dismiss').onclick();
+  render(saved);
+  assert.equal(element('result').hidden, true);
+  assert.equal(element('feedback-row').hidden, true);
+
+  render({...saved, status: {text: '视频打不开，查目录', tone: 'error'}});
+  assert.equal(element('feedback-row').hidden, false);
+  assert.equal(element('feedback').textContent, '视频打不开，查目录');
+
+  render({...saved, result: '/movies/new-recording.mp4'});
+  assert.equal(element('result').hidden, false);
+  assert.equal(element('feedback-row').hidden, true);
+  assert.equal([...consoleHtml.matchAll(/data-action="library"/g)].length, 1);
 });
 
 test('schedule form sends an existing ID only when editing a saved task', () => {
@@ -278,40 +314,79 @@ test('a long window title keeps the source mode and format separate from the nam
   assert.equal(name.textContent, '');
 });
 
-test('transport shows countdown seconds while the capture is starting', () => {
+test('transport shows only available controls during countdown, capture and saving', () => {
   const definition = consoleHtml.match(/^function renderLive\(live\) \{[\s\S]*?^\}/m)[0];
   const elements = {
     live: {hidden: false, dataset: {}}, console: {}, 'live-state': {}, 'live-clock': {},
-    'live-remaining': {}, 'live-shot': {}, 'live-pause': {dataset: {icon: 'pause'}, setAttribute() {}},
-    'close-transport': {},
-    'live-stop': {setAttribute() {}, querySelector: () => ({})},
+    'live-tools': {}, 'live-actions': {},
+    'live-shot': {}, 'live-pause': {dataset: {icon: 'pause'}, setAttribute(name, value) { this[name] = value; }}, 'close-transport': {},
+    'live-stop': {dataset: {}, setAttribute(name, value) { this[name] = value; }}, 'live-cancel-label': {},
   };
-  const render = new Function('$', 'closeMenu', 'dialogs',
-    'let stopFocusPending = false;\n' + definition + '\nreturn renderLive;')(
-    key => elements[key], () => {}, []);
+  const document = {activeElement: null};
+  const frames = [];
+  elements.live.contains = element => [elements['live-pause'], elements['live-stop']].includes(element);
+  elements['live-pause'].focus = () => { document.activeElement = elements['live-pause']; };
+  const render = new Function('$', 'requestAnimationFrame', 'dialogs', 'svg', 'document',
+    'let stopFocusPending = false, pauseFocusPending = false;\n' + definition + '\nreturn renderLive;')(
+    key => elements[key], callback => frames.push(callback), [], () => '<svg></svg>', document);
 
   render({counting: true, phase: 'starting', time: '5 秒', canStop: true});
   assert.equal(elements.live.dataset.phase, 'countdown');
   assert.equal(elements['live-clock'].textContent, '5 秒');
   assert.equal(elements['live-clock'].hidden, false);
+  assert.equal(elements['live-actions'].hidden, false);
+  assert.equal(elements['live-tools'].hidden, true);
+  for (const key of ['live-shot', 'live-pause', 'close-transport']) assert.equal(elements[key].hidden, true);
+  assert.equal(elements['live-stop']['aria-label'], '取消录制倒计时');
+  assert.equal(elements['live-stop'].dataset.action, 'cancelCountdown');
+  assert.equal(elements['live-cancel-label'].hidden, false);
 
   render({counting: false, phase: 'starting', text: '正在启动'});
   assert.equal(elements['live-clock'].hidden, true);
-  render({counting: false, phase: 'recording', time: '00:01'});
+  assert.equal(elements['live-actions'].hidden, true);
+  render({phase: 'recording', time: '00:01', canScreenshot: true, canPause: true, canStop: true, canHide: true});
   assert.equal(elements['live-clock'].textContent, '00:01');
+  assert.equal(elements['live-stop'].dataset.action, 'stop');
+  assert.equal(elements['live-cancel-label'].hidden, true);
+  assert.equal(elements['live-stop'].title, '停止并保存录屏');
+  assert.equal(elements['live-state'].textContent, '录制中');
   assert.equal(elements['live-clock'].hidden, false);
+  assert.equal(elements['live-tools'].hidden, false);
+  for (const key of ['live-shot', 'live-pause', 'close-transport']) assert.equal(elements[key].hidden, false);
+  frames.length = 0;
+  document.activeElement = elements['live-pause'];
+  render({phase: 'recording', time: '00:01', canPause: false});
+  document.activeElement = null;
+  render({phase: 'paused', time: '00:01', canPause: true});
+  assert.equal(frames.length, 1);
+  frames.shift()();
+  assert.equal(document.activeElement, elements['live-pause']);
+  assert.equal(elements['live-pause'].dataset.icon, 'play');
+  assert.equal(elements['live-pause'].innerHTML, '<svg></svg>');
+  assert.equal(elements['live-pause'].title, '继续录制');
+  assert.equal(elements['live-pause']['aria-label'], '继续录制');
+  assert.equal(elements['live-state'].textContent, '已暂停');
+  assert.equal(elements['live-clock'].textContent, '00:01');
+  render({phase: 'stopping', text: '正在保存…'});
+  assert.equal(elements['live-actions'].hidden, true);
+  assert.equal(elements['live-tools'].hidden, true);
 });
 
-test('transport Tab reaches stop in both directions and skips disabled controls', () => {
+test('transport Tab follows the displayed control order and skips disabled controls', () => {
   const definition = consoleHtml.match(/^function moveWindowFocus\(event\) \{[\s\S]*?^\}/m)[0];
   const document = {activeElement: null};
-  const buttons = Array.from({length: 3}, () => ({disabled: false, tabIndex: 0,
+  const liveMarkup = consoleHtml.match(/<section id="live"[\s\S]+?<\/section>/)[0];
+  assert.doesNotMatch(liveMarkup, /自动停止|live-remaining/);
+  const ids = [...liveMarkup.matchAll(/<button id="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(ids, ['live-pause', 'live-stop', 'live-shot', 'close-transport']);
+  assert.match(liveMarkup, /id="close-transport" data-action="hideConsole" data-icon="minimizeToMenuBar" title="收起录制浮窗，可从菜单栏的录屏菜单重新打开" aria-label="收起录制浮窗"><\/button>/);
+  const buttons = ids.map(() => ({disabled: false, tabIndex: 0,
     matches() { return this.disabled; }, getClientRects: () => [1], focus() { document.activeElement = this; }}));
-  const [screenshot, pause, stop] = buttons;
+  const [pause, stop, screenshot, hide] = buttons;
   const live = {hidden: false, querySelectorAll: () => buttons};
   const console = {querySelectorAll: () => []};
-  const move = new Function('$', 'document', 'menuOpen', 'dialogs', definition + '\nreturn moveWindowFocus;')(
-    id => id === 'live' ? live : console, document, false, []);
+  const move = new Function('$', 'document', 'menuOpen', 'dialogs', 'formActive', 'formWindow', definition + '\nreturn moveWindowFocus;')(
+    id => id === 'live' ? live : console, document, false, [], false, false);
   const tab = (modifiers = {}) => {
     const event = {...modifiers, preventDefault() { this.handled = true; }};
     move(event);
@@ -319,14 +394,18 @@ test('transport Tab reaches stop in both directions and skips disabled controls'
   };
 
   assert.equal(tab({shiftKey: true}), true);
-  assert.equal(document.activeElement, stop);
+  assert.equal(document.activeElement, hide);
   assert.equal(tab(), true);
-  assert.equal(document.activeElement, screenshot);
+  assert.equal(document.activeElement, pause);
+  assert.equal(tab(), true);
+  assert.equal(document.activeElement, stop);
   pause.disabled = true;
   assert.equal(tab(), true);
+  assert.equal(document.activeElement, screenshot);
+  assert.equal(tab({shiftKey: true}), true);
   assert.equal(document.activeElement, stop);
   assert.equal(tab({shiftKey: true}), true);
-  assert.equal(document.activeElement, screenshot);
+  assert.equal(document.activeElement, hide);
   assert.equal(tab({altKey: true}), false);
   live.hidden = true;
   assert.equal(tab(), false);
@@ -365,6 +444,37 @@ test('trusted sound menu keeps disabled rows visible and only dispatches availab
   assert.deepEqual(actions, [['audioMode', 'system'], ['soundSettings']]);
 });
 
+test('trusted console menu dispatches only offered actions while the console is editable', async () => {
+  const definition = consoleHtml.match(/^async function openConsoleMenu\(\) \{[\s\S]*?^\}/m)[0];
+  const open = new Function('consoleMenu', 'document', 'bridge', 'send',
+    'let lastFocus, menuOpen = false; ' + definition + '\nreturn openConsoleMenu;');
+  const attributes = new Map();
+  const document = {hasFocus: () => true};
+  const button = {disabled: false, setAttribute: (key, value) => attributes.set(key, value),
+    focus() { document.activeElement = this; }};
+  const actions = [];
+  let selected;
+  let finish;
+  const openMenu = open(button, document, {showMenu(items) {
+    assert.equal(document.activeElement, button);
+    assert.equal(attributes.get('aria-expanded'), 'true');
+    assert.deepEqual(items.map(item => item?.id), ['schedule', 'exclude', undefined, 'library']);
+    return new Promise(resolve => { finish = () => resolve(selected); });
+  }}, action => actions.push(action));
+  for (const choice of [null, 'start', 'schedule', 'exclude', 'library']) {
+    selected = choice;
+    const opening = openMenu();
+    finish();
+    await opening;
+    assert.equal(attributes.get('aria-expanded'), 'false');
+  }
+  const opening = openMenu();
+  button.disabled = true;
+  finish();
+  await opening;
+  assert.deepEqual(actions, ['schedule', 'exclude', 'library']);
+});
+
 test('trusted macOS console keeps the App Mode main window through real recorder state transitions', async () => {
   const mainBounds = {x: 200, y: 400, width: 860, height: 274};
   let bounds = mainBounds;
@@ -377,7 +487,8 @@ test('trusted macOS console keeps the App Mode main window through real recorder
       assert.equal(spec.id, 'screenRecorder');
       assert.equal(spec.chrome, 'none');
       assert.equal(spec.draggable, true);
-      assert.equal(spec.resizableWidth, true);
+      assert.equal(spec.resizableWidth, false);
+      assert.equal(spec.cornerRadius, 13);
       const bytes = readFileSync(new URL(spec.content.file, entry));
       assert.equal(spec.content.sha256, createHash('sha256').update(bytes).digest('hex'));
       const state = () => ({nativeWindowId: 75, visible, status: visible ? 'visible' : 'hidden', bounds});
@@ -408,13 +519,15 @@ test('trusted macOS console keeps the App Mode main window through real recorder
   }
   const starting = press('start');
   await flushActions();
-  assert.deepEqual(bounds, {x: 396, y: 620, width: 468, height: 54});
+  assert.deepEqual(bounds, {x: 478, y: 620, width: 304, height: 54});
   assert.equal(visible, true);
   assert.equal(messages.at(-1).live.canStop, false);
   app.startPending.resolve();
   await starting;
   assert.equal(messages.at(-1).live.phase, 'recording');
   assert.equal(messages.at(-1).live.canStop, true);
+  await press('cancelCountdown');
+  assert.equal(app.calls.stop, 0);
   await press('hideConsole');
   assert.equal(visible, false);
   assert.equal(app.menu.get('tray.stop').enabled, true);
@@ -429,6 +542,7 @@ test('trusted macOS console keeps the App Mode main window through real recorder
   assert.deepEqual(floating, [true, false]);
   assert.equal(messages.at(-1).live, null);
   assert.equal(messages.at(-1).result, receipt.output);
+  assert.equal(messages.at(-1).status.inResult, true);
   await press('stop');
   assert.equal(app.calls.start.length, 1);
   assert.equal(app.calls.stop, 1);
@@ -437,15 +551,40 @@ test('trusted macOS console keeps the App Mode main window through real recorder
 });
 
 async function launchSchedule(options = {}) {
-  const messages = [], drawingWindows = [];
+  const messages = [], drawingWindows = [], forms = [], draggable = [];
   const scheduleDisk = options.scheduleDisk || {job: null};
   let bounds = {x: 200, y: 400, width: 860, height: 274};
   let visible = false;
   let dispatch;
+  let activeForm;
   const app = await launch({storedProfile: {version: 2, countdown: 0, showCursor: true, autoStopSeconds: 0},
     displays: [{...primary, x: 0, y: 0, width: 1200, height: 720}], ...options, scheduleDisk, trustedWindowApi: {
     createWindow: options.createPreferenceWindow,
     async createTrustedWindow(spec) {
+      if (spec.id.startsWith('recorderForm-')) {
+        const handlers = {};
+        const form = {spec, bounds: {...spec.position.bounds}, shown: false,
+          on(event, handler) { handlers[event] = handler; },
+          send(action, value) { return handlers.message({value: {type: 'action', action, value}}); },
+          async setSize(width, height) { Object.assign(form.bounds, {width, height}); },
+          async setRelativeTo(anchor) { form.anchor = {...anchor}; },
+          async show() { form.shown = true; },
+          async close() {
+            form.shown = false;
+            activeForm = undefined;
+            await handlers.close();
+          },
+          async postMessage(message) {
+            options.checkMessage?.(message);
+            messages.push(message);
+            if (['source', 'auto', 'screenshot', 'exclusion'].includes(message.type)) await form.send('formHeight', 218);
+            if (message.type === 'autoResult' && message.ok) await form.send('formDismiss');
+          },
+        };
+        forms.push(form);
+        activeForm = form;
+        return form;
+      }
       if (spec.content.file === 'native-drawing.html') {
         const handlers = {}, messages = [];
         const window = {messages, show: async () => {}, close: async () => handlers.close(),
@@ -469,10 +608,13 @@ async function launchSchedule(options = {}) {
         },
         async setBounds(next) { bounds = next; },
         async setAlwaysOnTop() {},
+        async setDraggable(enabled) { draggable.push(enabled); },
       };
     },
   }});
-  const send = (action, value) => dispatch({value: {type: 'action', action, value}});
+  const sendToConsole = (action, value) => dispatch({value: {type: 'action', action, value}});
+  const send = (action, value) => activeForm && ['sourceApply', 'pickWindow', 'pickWindowRegion', 'autoApply', 'formDismiss'].includes(action) ?
+    activeForm.send(action, value) : sendToConsole(action, value);
   const setEditing = (editing, scheduleVisible = editing) => send('consoleEditing', {editing, scheduleVisible});
   const startAt = Math.ceil((app.now + 1) / 60_000) * 60_000;
   const start = new Date(startAt);
@@ -488,8 +630,78 @@ async function launchSchedule(options = {}) {
     await app.tick();
     app.now = startAt;
   }
-  return Object.assign(app, {messages, drawingWindows, scheduleDisk, send, setEditing, arm, input, bounds: () => bounds, visible: () => visible});
+  return Object.assign(app, {messages, drawingWindows, forms, scheduleDisk, send, sendToConsole, setEditing, arm, input,
+    bounds: () => bounds, visible: () => visible, draggable});
 }
+
+test('App Mode starts immediately and waits for a manual stop with missing, legacy or unreadable settings', async () => {
+  for (const options of [{storedProfile: undefined},
+    {storedProfile: {version: 1, showCursor: true, autoStopSeconds: 30}},
+    {loadProfileError: new Error('BAD_JSON')}]) {
+    const app = await launchSchedule(options);
+    assert.equal(app.messages.at(-1).countdown, 0);
+    assert.equal(app.messages.at(-1).autoStop, 0);
+    const starting = app.send('start');
+    await flushActions();
+    assert.equal(app.messages.at(-1).live.phase, 'starting');
+    assert.equal(app.messages.at(-1).live.counting, false);
+    assert.equal(app.calls.start[0].autoStopSeconds, undefined);
+    app.startPending.resolve();
+    await starting;
+    assert.equal(app.messages.at(-1).live.time, '00:00');
+    app.now += 60_000;
+    await app.tick();
+    assert.equal(app.calls.stop, 0);
+    const stopping = app.send('stop');
+    app.stopPending.resolve(receipt);
+    await stopping;
+    assert.equal(app.calls.stop, 1);
+  }
+});
+
+test('App Mode restores each explicitly saved countdown', async () => {
+  for (const countdown of [0, 3, 5, 10]) {
+    const app = await launchSchedule({storedProfile: {version: 2, countdown}});
+    assert.equal(app.messages.at(-1).countdown, countdown);
+  }
+});
+
+test('App Mode preserves the next recording duration when an optional countdown is canceled', async () => {
+  const app = await launchSchedule({storedProfile: {version: 2, countdown: 3, autoStopSeconds: 60}});
+  await app.send('auto');
+  assert.equal(app.messages.findLast(message => message.type === 'auto').seconds, 0);
+  await app.send('autoApply', 10);
+  assert.equal(app.messages.at(-1).autoStop, 10);
+  const starting = app.send('start');
+  await flushActions();
+  assert.equal(app.messages.at(-1).live.time, '3 秒');
+  await app.send('cancelCountdown');
+  await starting;
+  assert.equal(app.calls.start.length, 0);
+  assert.equal(app.messages.at(-1).autoStop, 10);
+});
+
+test('App Mode applies automatic stop to one successful manual start', async () => {
+  const app = await launchSchedule();
+  await app.send('auto');
+  await app.send('autoApply', 10);
+  assert.deepEqual(app.calls.profileSave, []);
+  const starting = app.send('start');
+  app.startPending.resolve();
+  await starting;
+  assert.equal(app.calls.start[0].autoStopSeconds, 10);
+  const timedBounds = app.bounds();
+  const timedLive = app.messages.at(-1).live;
+  assert.equal(timedLive.time, '00:00');
+  assert.ok(!Object.hasOwn(timedLive, 'remaining'));
+  app.finishAutomatically(receipt);
+  await flushActions();
+  assert.equal(app.messages.at(-1).autoStop, 0);
+  await app.send('start');
+  assert.equal(app.calls.start[1].autoStopSeconds, undefined);
+  assert.deepEqual(app.bounds(), timedBounds);
+  assert.deepEqual(Object.keys(app.messages.at(-1).live), Object.keys(timedLive));
+});
 
 function preferencesFixture() {
   const fields = new Map();
@@ -511,6 +723,67 @@ function preferencesFixture() {
   };
   return {window, fields, click: id => actions.get(id + ':click')()};
 }
+
+test('manual recording displays applied camera settings and checks the device and MP4 before start', async () => {
+  const cameraPiP = {deviceId: 'fixture-camera', position: 'top-left', widthPercent: 32};
+  let authorization = 'authorized';
+  let devices = [{id: cameraPiP.deviceId, label: 'Test Camera'}];
+  let panel;
+  let preferences;
+  const app = await launchSchedule({
+    storedProfile: {version: 2, countdown: 0, showCursor: true, autoStopSeconds: 0, format: 'mp4', folder: '', filePrefix: 'screen'},
+    cameraPiPStatus({requestAccess}) {
+      assert.equal(requestAccess, false);
+      return Promise.resolve({authorization, devices});
+    },
+    createPreferenceWindow: async () => (preferences = preferencesFixture()).window,
+    async createToolWindow(spec) {
+      assert.equal(spec.content.file, 'native-camera.html');
+      const handlers = {};
+      panel = {on(event, handler) { handlers[event] = handler; }, async show() {}, async postMessage() {},
+        async close() { await handlers.close(); },
+        send(action, value) { return handlers.message({value: {action, value}}); }};
+      return panel;
+    },
+  });
+  const lastState = () => app.messages.findLast(message => message.type === 'state');
+  assert.equal(lastState().cameraStatus, '关闭');
+  await app.send('camera');
+  await panel.send('apply', {enabled: true, ...cameraPiP});
+  await flushActions();
+  assert.equal(lastState().cameraStatus, '已开启');
+
+  async function selectFormat(format) {
+    await app.send('preferences');
+    preferences.fields.get('format').value = format;
+    await preferences.click('apply');
+    await flushActions();
+  }
+  await selectFormat('mov');
+  assert.equal(lastState().cameraStatus, '需要 MP4');
+  assert.equal(lastState().canStart, false);
+  assert.match(lastState().status.text, /摄像头画中画需要 MP4/);
+  await app.send('start');
+  await selectFormat('mp4');
+  assert.equal(lastState().cameraStatus, '已开启');
+
+  authorization = 'denied';
+  await app.send('start');
+  assert.match(lastState().status.text, /摄像头权限已变化/);
+  authorization = 'authorized';
+  const available = devices;
+  devices = [];
+  await app.send('start');
+  assert.match(lastState().status.text, /已选摄像头不可用/);
+  assert.deepEqual(app.calls.start, []);
+
+  devices = available;
+  app.startPending.resolve();
+  await app.send('start');
+  assert.equal(app.calls.start.length, 1);
+  assert.deepEqual(app.calls.start[0].cameraPiP, cameraPiP);
+  assert.equal(lastState().live.phase, 'recording');
+});
 
 for (const outcome of ['commit', 'rollback']) {
   test('saving directory and prefix blocks recording until settings ' + outcome, async () => {
@@ -591,6 +864,23 @@ for (const [code, message] of [
     assert.equal(shortcuts.size, 0);
   });
 }
+
+test('a committed default format stays applied when permission refresh fails', async () => {
+  const app = await launchSchedule({createPreferenceWindow: async () => (preferences = preferencesFixture()).window});
+  let preferences;
+  await app.send('preferences');
+  preferences.fields.get('format').value = 'mov';
+  app.permissionError = new Error('PERMISSION_PROBE_FAILED');
+  await preferences.click('apply');
+  await flushActions();
+  const state = app.messages.findLast(message => message.type === 'state');
+  assert.equal(app.calls.profileSave.at(-1).format, 'mov');
+  assert.equal(state.sourceFormat, 'MOV');
+  assert.equal(state.canStart, false);
+  assert.equal(state.status.text, '默认格式已保存，请重新检查屏幕录制权限');
+  await app.send('preferences');
+  assert.equal(preferences.fields.get('format').value, 'mov');
+});
 
 test('the console displays and applies all supported recording frame rates', async () => {
   const options = consoleHtml.match(/<select id="fps">(.*?)<\/select>/s)[1];
@@ -686,14 +976,17 @@ test('a region overlapping the compact console moves the visible transport outsi
   const start = ui.send('start');
   await flushActions();
   assert.deepEqual(ui.calls.start[0].target, target);
+  assert.deepEqual(ui.draggable, [false]);
   assert.equal(ui.bounds().height, 54);
   assert.ok(ui.bounds().y + ui.bounds().height < target.y);
   ui.startPending.resolve();
   await start;
   assert.equal(ui.messages.findLast(message => message.type === 'state').live.canStop, true);
+  assert.equal(ui.messages.findLast(message => message.type === 'state').live.fixed, true);
   const stop = ui.send('stop');
   ui.stopPending.resolve(receipt);
   await stop;
+  assert.deepEqual(ui.draggable, [false, true]);
   assert.deepEqual(ui.bounds(), {x: 200, y: 400, width: 860, height: 274});
 });
 
@@ -706,7 +999,7 @@ test('a region with no visible transport position remains selected without start
   await ui.send('start');
   const state = ui.messages.findLast(message => message.type === 'state');
   assert.equal(ui.calls.start.length, 0);
-  assert.equal(state.status.text, '请缩小选区，为录制控制栏留出空间');
+  assert.equal(state.status.text, 'MOV 需要在选区外放置停止栏，请缩小选区');
   assert.equal(state.sourceMode, '区域');
   assert.equal(state.canStart, true);
   assert.deepEqual(ui.bounds(), {x: 200, y: 400, width: 860, height: 274});
@@ -729,6 +1022,8 @@ test('MP4 allows a near-full region with an independently excluded transport', a
 
 test('resident schedule requires local opt-in and uses the live transport and bounded normal capture', async () => {
   const ui = await launchSchedule();
+  await ui.send('auto');
+  await ui.send('autoApply', 10);
   await ui.send('schedule');
   ui.setEditing(true);
   await ui.send('scheduleEdit', {...ui.input, confirmed: false});
@@ -746,11 +1041,14 @@ test('resident schedule requires local opt-in and uses the live transport and bo
   ui.startPending.resolve();
   await tick;
   const live = ui.messages.findLast(message => message.type === 'state').live;
-  assert.equal(live.remaining, '01:00');
+  assert.equal(live.time, '00:00');
   assert.equal(live.canStop, true);
   assert.deepEqual(ui.calls.settings, []);
   await ui.tick();
   assert.equal(ui.calls.start.length, 1);
+  ui.finishAutomatically(receipt);
+  await flushActions();
+  assert.equal(ui.messages.at(-1).autoStop, 10);
 });
 
 for (const reason of ['permissions revoked', 'editing', 'manual recording', 'start missed', 'display removed']) {
@@ -831,9 +1129,12 @@ test('confirmed window label stays outside capture payload and a missing window 
   assert.equal(source.mode, 'display');
   assert.equal(source.windowAvailable, true);
   assert.equal(source.window, undefined);
-  const picking = ui.send('pickWindow');
+  const [form] = ui.forms;
+  const picking = form.send('pickWindow');
   await flushActions();
+  assert.equal(form.shown, false);
   assert.equal(ui.visible(), false);
+  assert.deepEqual(ui.calls.start, []);
   click.resolve(candidates[0]);
   await picking;
   assert.equal(ui.visible(), true);
@@ -850,166 +1151,78 @@ test('confirmed window label stays outside capture payload and a missing window 
   assert.deepEqual(ui.calls.start, []);
 });
 
-test('lists native window names without starting the picker and commits only an explicitly confirmed identity', async () => {
-  const a = {...selectedWindow, label: 'Fixture — A'};
-  const b = {windowId: 102, windowOwnerPid: 223, label: a.label, title: '窗口 B'};
-  let reads = 0;
-  const ui = await launchSchedule({windowsForCapture() {
-    reads++;
-    return [a, b, {windowId: 75, windowOwnerPid: 7, label: 'Console'},
-      {windowId: 76, windowOwnerPid: 7, label: 'Another recorder window'},
-      {windowId: 103, windowOwnerPid: 0, label: 'Invalid'},
-      {windowId: 104, windowOwnerPid: 224, label: 'Ambiguous'},
-      {windowId: 104, windowOwnerPid: 224, label: 'Conflicting'}];
-  }, selectWindow() { assert.fail('listing must not invoke desktop selection'); }});
-  const last = type => ui.messages.findLast(message => message.type === type);
+test('source form resizes independently and discards input from a closed form', async () => {
+  const ui = await launchSchedule();
+  await ui.send('height', 274);
+  const main = {...ui.bounds()};
   await ui.send('source');
-  const {session} = last('source');
-  assert.equal(reads, 0);
-  await ui.send('sourceWindows', {session, request: 1});
-  const list = last('sourceWindows');
-  const {windows} = last('sourceWindowBatch');
-  assert.equal(list.selected, null);
-  assert.deepEqual(windows.map(({label, details}) => [label, details]),
-    [[a.label, '窗口 101'], [b.label, '窗口 102']]);
-  assert.match(last('state').sourceDescription, /屏幕 1/);
-  await ui.send('sourceApply', {mode: 'window', session, request: 2, id: windows[1].id});
-  assert.equal(reads, 2);
-  assert.equal(last('sourceWindowResult').ok, true);
-  assert.equal(last('state').sourceDescription, b.label);
-  assert.equal(last('state').sourceWindowTitle, b.title);
-  assert.equal(last('state').sourceFormat, 'MP4');
-  await ui.arm();
-  assert.deepEqual(ui.scheduleDisk.job.jobs[0].target, {type: 'window', windowId: b.windowId, windowOwnerPid: b.windowOwnerPid});
+  const [form] = ui.forms;
+  assert.equal(form.shown, true);
+  assert.equal(form.bounds.height, 218);
+  assert.deepEqual(form.anchor, main);
+  await form.send('formHeight', 522);
+  assert.equal(form.bounds.height, 522);
+  await form.send('formHeight', 179);
+  assert.equal(form.bounds.height, 179);
+  await ui.sendToConsole('start');
+  assert.deepEqual(ui.calls.start, []);
+  await form.send('formDismiss');
+  assert.equal(form.shown, false);
+  assert.deepEqual(ui.bounds(), main);
+  assert.equal(ui.messages.at(-1).type, 'focus');
+  await ui.send('source');
+  assert.notEqual(ui.forms[1].spec.id, form.spec.id);
+  const before = ui.messages.length;
+  await form.send('formHeight', 400);
+  await form.send('formDismiss');
+  assert.equal(ui.messages.length, before);
+  assert.equal(ui.forms[1].shown, true);
 });
 
-test('delivers a large window list within trusted JSON limits, discards partial delivery and retries', async () => {
-  const windows = Array.from({length: 1100}, (_, index) => ({windowId: 1000 + index, windowOwnerPid: 222,
-    label: '窗<'.repeat(350) + '🪟 ' + index}));
-  let rejected = false;
-  let sent = 0;
-  const ui = await launchSchedule({windowsForCapture: () => windows, checkMessage(message) {
-    let nodes = 0;
-    const inspect = value => {
-      nodes++;
-      assert.notEqual(value, undefined, 'the native bridge rejects undefined values');
-      if (value && typeof value === 'object') Object.values(value).forEach(inspect);
-    };
-    inspect(message);
-    assert.ok(nodes <= 4096);
-    const json = JSON.stringify(message).replaceAll('<', '\u003c');
-    assert.ok(Buffer.byteLength(json) <= 65536);
-    if (message.type === 'sourceWindowBatch' && ++sent === 2) {
-      rejected = true;
-      throw new Error('INVALID_SPEC');
+test('window region commits the edited selection only after both pickers succeed', async () => {
+  const bounds = {x: 13, y: 17, width: 470, height: 350};
+  let cancelWindow = false, cancelRegion = false;
+  const ui = await launchSchedule({storedProfile: {version: 2, format: 'mov', countdown: 0},
+    selectWindow() {
+      if (cancelWindow) throw new Error('CANCELED');
+      return {...selectedWindow, bounds};
+    },
+    selectRegion(options) {
+      assert.deepEqual(options, {windowBounds: bounds});
+      assert.equal(ui.visible(), false);
+      if (cancelRegion) throw new Error('CANCELED');
+      return selectedRegion;
+    },
+  });
+  const state = () => ui.messages.findLast(message => message.type === 'state');
+  const priorMode = state().sourceMode;
+  const priorEngineChanges = [...ui.calls.engine];
+  assert.equal(state().sourceFormat, 'MOV');
+  for (const stage of ['window', 'region', 'confirm']) {
+    cancelWindow = stage === 'window';
+    cancelRegion = stage === 'region';
+    await ui.send('source');
+    await ui.send('pickWindowRegion');
+    assert.equal(ui.forms.at(-1).shown, false);
+    assert.equal(ui.visible(), true);
+    assert.equal(state().sourceFormat, 'MOV');
+    assert.deepEqual(ui.calls.engine, priorEngineChanges);
+    assert.deepEqual(ui.calls.start, []);
+    if (stage !== 'confirm') {
+      assert.equal(state().sourceMode, priorMode);
+      assert.match(state().status.text, /保留当前来源/);
     }
-  }});
-  const last = type => ui.messages.findLast(message => message.type === type);
-  await ui.send('source');
-  const {session} = last('source');
-  await ui.send('sourceWindows', {session, request: 1});
-  assert.ok(rejected);
-  assert.match(last('sourceWindows').error, /请刷新窗口列表/);
-  const stale = last('sourceWindowBatch').windows[0].id;
-  await ui.send('sourceApply', {session, request: 2, mode: 'window', id: stale});
-  assert.match(last('sourceWindowResult').error, /重新选择/);
-  await ui.send('sourceWindows', {session, request: 3});
-  const complete = ui.messages.filter(message => message.type === 'sourceWindowBatch' && message.request === 3)
-    .flatMap(message => message.windows);
-  assert.equal(complete.length, windows.length);
-  assert.equal(last('sourceWindows').selected, null);
-  assert.equal(Array.from(complete.at(-1).label).length, 512);
-  assert.equal(complete.at(-1).details, '窗口 2099');
-  const id = complete.at(-1).id;
-  windows.at(-1).label += ' changed beyond the display limit';
-  await ui.send('sourceApply', {session, request: 4, mode: 'window', id});
-  assert.match(last('sourceWindowResult').error, /重新选择/);
-  await ui.send('sourceWindows', {session, request: 5});
-  await ui.send('sourceApply', {session, request: 6, mode: 'window', id: last('sourceWindowBatch').windows.at(-1).id});
-  assert.equal(last('sourceWindowResult').ok, true);
-  assert.equal(last('state').sourceDescription, complete.at(-1).label);
-});
-
-test('rejects stale list tokens, changed window identity or title, and window enumeration errors', async () => {
-  const original = {...selectedWindow, label: 'Fixture A'};
-  let windows = () => [original];
-  const ui = await launchSchedule({windowsForCapture: () => windows()});
-  const last = type => ui.messages.findLast(message => message.type === type);
-  await ui.send('source');
-  const {session} = last('source');
-  let request = 0;
-  const refresh = async () => {
-    await ui.send('sourceWindows', {session, request: ++request});
-    return last('sourceWindowBatch').windows[0].id;
-  };
-  const stale = await refresh();
-  assert.notEqual(await refresh(), stale);
-  const confirm = async id => {
-    await ui.send('sourceApply', {mode: 'window', session, request: ++request, id});
-    assert.match(last('state').sourceDescription, /屏幕 1/);
-    assert.deepEqual(ui.calls.engine, []);
-    return last('sourceWindowResult').error;
-  };
-  assert.match(await confirm(stale), /所选窗口已变化/);
-  for (const changed of [[], [{...original, windowOwnerPid: 999}], [{...original, label: 'Renamed'}]]) {
-    windows = () => [original];
-    const id = await refresh();
-    windows = () => changed;
-    assert.match(await confirm(id), /所选窗口已变化/);
   }
-  windows = () => [original];
-  const id = await refresh();
-  windows = () => { throw new Error('BRIDGE_FAILED'); };
-  assert.match(await confirm(id), /无法读取窗口/);
-  windows = () => [original];
-  const permittedId = await refresh();
-  ui.permission = false;
-  await confirm(permittedId);
-  assert.equal(last('sourceWindowResult').permissionOK, false);
+  assert.equal(ui.calls.regionSelections, 2);
+  assert.equal(state().sourceMode, '区域');
+  await ui.arm();
+  const tick = ui.tick();
+  ui.startPending.resolve();
+  await tick;
+  assert.equal(ui.calls.start[0].target, selectedRegion);
 });
 
-test('canceling during a fresh window check invalidates the session and keeps the prior source', async () => {
-  const original = {...selectedWindow, label: 'Fixture A'};
-  const fresh = Promise.withResolvers();
-  let windows = [original];
-  const ui = await launchSchedule({windowsForCapture: () => windows});
-  const last = type => ui.messages.findLast(message => message.type === type);
-  await ui.send('source');
-  const {session} = last('source');
-  await ui.send('sourceWindows', {session, request: 1});
-  const [{id}] = last('sourceWindowBatch').windows;
-  windows = fresh.promise;
-  const pending = ui.send('sourceApply', {mode: 'window', session, request: 2, id});
-  await flushActions();
-  await ui.send('sourceCancel', session);
-  fresh.resolve([original]);
-  await pending;
-  assert.equal(last('sourceWindowResult'), undefined);
-  assert.match(last('state').sourceDescription, /屏幕 1/);
-  assert.deepEqual(ui.calls.engine, []);
-  await ui.send('source');
-  assert.notEqual(last('source').session, session);
-  await ui.send('sourceWindows', {session, request: 3});
-  assert.equal(last('sourceWindows').session, session);
-});
-
-test('an in-flight window listing does not block the independent desktop picker', async () => {
-  const original = {...selectedWindow, label: 'Fixture A'};
-  const listing = Promise.withResolvers();
-  const ui = await launchSchedule({windowsForCapture: () => listing.promise, selectWindow: () => original});
-  await ui.send('source');
-  const {session} = ui.messages.findLast(message => message.type === 'source');
-  const pending = ui.send('sourceWindows', {session, request: 1});
-  await flushActions();
-  await ui.send('sourceCancel', session);
-  await ui.send('pickWindow');
-  listing.resolve([original]);
-  await pending;
-  assert.equal(ui.messages.some(message => message.type === 'sourceWindows'), false);
-  assert.equal(ui.messages.findLast(message => message.type === 'state').sourceDescription, original.label);
-});
-
-test('source dialog filters visible window names, discards the draft on Esc and retains desktop selection', () => {
+test('the window source button opens desktop selection immediately when available', () => {
   const body = consoleHtml.slice(consoleHtml.indexOf('let sourceData,'), consoleHtml.indexOf('for (const button of autoDialog.querySelectorAll'));
   const messages = consoleHtml.slice(consoleHtml.indexOf("  if (message.type === 'source')"),
     consoleHtml.indexOf("  if (message.type === 'exclusion')"));
@@ -1031,47 +1244,50 @@ test('source dialog filters visible window names, discards the draft on Esc and 
   const receive = new Function('$', 'sourceDialog', 'document', 'send', 'showConsoleDialog', body +
     '\nreturn message => {\n' + messages + '};')(get, dialog, {createElement: element},
     (...args) => actions.push(args), target => { target.open = true; });
-  const open = session => receive({type: 'source', session, mode: 'display', permissionOK: true, windowAvailable: true,
-    display: [{id: 'display:1', label: 'Display'}], selected: 'display:1'});
-  const list = (request = 1) => {
-    receive({type: 'sourceWindowBatch', session: 1, request, windows: [{id: 'a', label: 'Fixture — A'}]});
-    receive({type: 'sourceWindowBatch', session: 1, request, windows: [{id: 'b', label: 'Fixture — B'}]});
-    receive({type: 'sourceWindows', session: 1, request, permissionOK: true, windowAvailable: true, selected: null});
-  };
-  open(1);
+  const open = ({mode = 'display', permissionOK = true, windowAvailable = true, regionFormat = 'MP4'} = {}) => receive({
+    type: 'source', mode, displayTab: 'display', permissionOK, windowAvailable, regionFormat, region: true,
+    display: [{id: 'display:1', label: 'Display'}], selected: 'display:1',
+  });
+  open();
+  assert.match(get('source-note').textContent, /仅录制选中的窗口，其他窗口遮挡时仍可录制/);
   tabs[2].onclick();
-  assert.deepEqual(actions, [['sourceWindows', {session: 1, request: 1}]]);
-  list();
-  get('source-refresh').onclick();
-  assert.deepEqual(actions.at(-1), ['sourceWindows', {session: 1, request: 2}]);
-  list(1);
+  assert.deepEqual(actions.splice(0), [['pickWindow']]);
+  assert.equal(dialog.open, true, 'the native host closes the form before showing the picker');
+
+  open({mode: 'window'});
+  assert.equal(get('source-list').hidden, true);
   assert.equal(get('source-list').children.length, 0);
-  list(2);
-  assert.equal(get('source-apply').disabled, true);
-  const search = get('source-search');
-  search.value = ' fixture — b ';
-  search.oninput();
-  assert.equal(get('source-list').children.length, 1);
-  get('source-list').children[0].onclick();
-  assert.equal(get('source-apply').disabled, false);
-  search.value = 'missing';
-  search.oninput();
-  assert.equal(get('source-apply').disabled, true);
-  assert.match(get('source-window-status').textContent, /未找到匹配窗口/);
-  search.value = 'fixture — b';
-  search.oninput();
-  get('source-apply').onclick();
-  get('source-apply').onclick();
-  assert.deepEqual(actions.slice(2), [['sourceApply', {mode: 'window', id: 'b', session: 1, request: 3}]]);
-  dialog.oncancel({preventDefault() {}});
-  assert.deepEqual(actions.at(-1), ['sourceCancel', 1]);
-  open(2);
-  assert.equal(search.value, '');
+  assert.equal(get('source-apply').textContent, '选择窗口');
+  assert.match(get('source-note').textContent, /独立弹窗或菜单，请选择区域/);
   tabs[2].onclick();
-  list();
-  assert.equal(get('source-list').children.length, 0);
-  get('source-pick').onclick();
-  assert.deepEqual(actions.slice(-2), [['sourceCancel', 2], ['pickWindow']]);
+  get('source-apply').onclick();
+  assert.deepEqual(actions.splice(0), [['pickWindow'], ['pickWindow']]);
+
+  open({permissionOK: false});
+  tabs[2].onclick();
+  assert.match(get('source-note').textContent, /允许屏幕录制/);
+  assert.equal(get('source-permission').hidden, false);
+  assert.equal(get('source-apply').hidden, true);
+  assert.deepEqual(actions, []);
+  get('source-permission').onclick();
+  assert.deepEqual(actions.splice(0), [['permission']]);
+
+  open({windowAvailable: false});
+  tabs[2].onclick();
+  assert.match(get('source-error').textContent, /当前不支持窗口录制/);
+  assert.equal(get('source-permission').hidden, true);
+  assert.equal(get('source-apply').hidden, true);
+  assert.deepEqual(actions, []);
+
+  open({regionFormat: 'MOV'});
+  tabs[3].onclick();
+  assert.match(get('source-note').textContent, /其他窗口移入框内也会入镜/);
+  assert.match(get('source-note').textContent, /MOV.*选区外为停止栏留出空间/);
+  assert.equal(get('source-apply').textContent, '选择区域');
+  assert.equal(get('source-window-region').hidden, false);
+  assert.deepEqual(actions, []);
+  get('source-window-region').onclick();
+  assert.deepEqual(actions, [['pickWindowRegion']]);
 });
 
 test('scheduled region forwards the original picker object to the normal recorder', async () => {
@@ -1587,18 +1803,18 @@ test('native auto-stop setting can be disabled and completion publishes once wit
   assert.equal(ui.calls.log.filter(v => v.startsWith('SCREEN_RECORDER_RESULT=')).length, 1);
 });
 
-test('restores persisted cursor and timer, then starts with the resulting settings', async () => {
+test('restores the persisted cursor without rearming a legacy duration', async () => {
   const ui = await launch({storedProfile:{version:1,showCursor:false,autoStopSeconds:30}});
   assert.equal(ui.button('cursor').icon.text, '无指针');
-  assert.equal(ui.button('autoStop').label, '自动停止：30 秒');
+  assert.equal(ui.button('autoStop').label, '自动停止：关闭');
   await ui.click('cursor');
-  assert.deepEqual(ui.calls.profileSave, [{version:1,showCursor:true,autoStopSeconds:30}]);
+  assert.deepEqual(ui.calls.profileSave, [{version:1,showCursor:true,autoStopSeconds:0}]);
   await beginRecording(ui);
   assert.equal(ui.calls.start[0].showCursor, true);
-  assert.equal(ui.calls.start[0].autoStopSeconds, 30);
+  assert.equal(ui.calls.start[0].autoStopSeconds, undefined);
 });
 
-test('failed profile writes keep the prior settings; malformed file falls back to defaults', async () => {
+test('failed profile writes keep the prior preferences and do not block the one-time duration', async () => {
   const ui = await launch({
     loadProfileError: new Error('BAD_JSON'),
     saveProfile: () => { throw new Error('DISK_UNAVAILABLE'); },
@@ -1608,10 +1824,11 @@ test('failed profile writes keep the prior settings; malformed file falls back t
   await ui.click('cursor');
   assert.equal(ui.button('cursor').icon.text, '指针');
   await ui.click('autoStop');
-  assert.equal(ui.button('autoStop').label, '自动停止：关闭');
+  assert.equal(ui.button('autoStop').label, '自动停止：30 秒');
+  assert.equal(ui.calls.profileSave.length, 1);
   await beginRecording(ui);
   assert.equal(ui.calls.start[0].showCursor, true);
-  assert.equal(ui.calls.start[0].autoStopSeconds, undefined);
+  assert.equal(ui.calls.start[0].autoStopSeconds, 30);
 });
 
 test('shortcut help describes actual focused capabilities and cannot launch capture', async () => {

@@ -51,6 +51,12 @@ func Normalize(spec WindowSpec, baseDir string) (WindowSpec, error) {
 	if spec.ResizableWidth && (spec.Trusted == nil || spec.Kind != "floating" || strings.TrimSpace(spec.Chrome) != "none") {
 		return WindowSpec{}, invalidSpec("resizableWidth requires a trusted floating window with chrome none")
 	}
+	if math.IsNaN(spec.CornerRadius) || spec.CornerRadius < 0 || spec.CornerRadius > 32 {
+		return WindowSpec{}, invalidSpec("cornerRadius must be between 0 and 32 points")
+	}
+	if spec.CornerRadius > 0 && (spec.Trusted == nil || spec.Kind != "floating" || strings.TrimSpace(spec.Chrome) != "none") {
+		return WindowSpec{}, invalidSpec("cornerRadius requires a trusted floating window with chrome none")
+	}
 	if spec.Trusted != nil {
 		fixed := spec.Trusted
 		if spec.Content.File != "" || spec.Content.HTML != "" || spec.Content.CSS != "" || spec.Content.CSSFile != "" || spec.Content.BasePath != "" || spec.Content.Assets != nil || spec.Controls != nil || spec.Toolbar != nil || spec.Notification != nil || spec.Measurement != nil || spec.ReferenceSelection != nil {
@@ -59,9 +65,10 @@ func Normalize(spec WindowSpec, baseDir string) (WindowSpec, error) {
 		if len(fixed.HTML) > MaxTrustedHTMLBytes || !utf8.ValidString(fixed.HTML) {
 			return WindowSpec{}, invalidSpec("invalid trusted HTML")
 		}
-		resizableWidth := spec.ResizableWidth
+		resizableWidth, cornerRadius := spec.ResizableWidth, spec.CornerRadius
 		spec.Trusted = nil
 		spec.ResizableWidth = false
+		spec.CornerRadius = 0
 		spec.Content = ContentSpec{HTML: "<div></div>"}
 		normalized, err := Normalize(spec, baseDir)
 		if err != nil {
@@ -71,6 +78,7 @@ func Normalize(spec WindowSpec, baseDir string) (WindowSpec, error) {
 		normalized.Controls = nil
 		normalized.Trusted = fixed
 		normalized.ResizableWidth = resizableWidth
+		normalized.CornerRadius = cornerRadius
 		return normalized, nil
 	}
 

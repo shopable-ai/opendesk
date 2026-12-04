@@ -418,7 +418,7 @@ await page.screenshot({ target: 'screen', returnType: 'base64' });
 
 **签名**
 ```ts
-Screen.selectRegion(options?: OpenDeskSelectRegionOptions): Promise<OpenDeskSelectedRegion>;
+Screen.selectRegion(options?: OpenDeskRegionSelectorOptions): Promise<OpenDeskSelectedRegion>;
 ```
 
 **参数**
@@ -428,8 +428,14 @@ Screen.selectRegion(options?: OpenDeskSelectRegionOptions): Promise<OpenDeskSele
 | `options.dimOutside` | `boolean` | 否 | `true` | 是否 dim 区域外。 |
 | `options.movable` | `boolean` | 否 | `true` | 选区是否可移动。 |
 | `options.resizable` | `boolean` | 否 | `true` | 选区是否可 resize。 |
-| `options.minWidth` | `number` | 否 | backend 默认 | `24..4096` 整数。 |
-| `options.minHeight` | `number` | 否 | backend 默认 | `24..4096` 整数。 |
+| `options.minWidth` | `number` | 否 | `24` | `24..4096` 整数。 |
+| `options.minHeight` | `number` | 否 | `24` | `24..4096` 整数。 |
+| `options.initialRegion` | `object` | 否 | — | 打开选择器时预选的区域。 |
+| `options.initialRegion.displayId` | `string` | 是（提供初始区域时） | — | `Screen.getDisplays()` 返回的 `id` 或先前选区的 `displayId`。 |
+| `options.initialRegion.x` | `number` | 是（提供初始区域时） | — | 全局逻辑坐标系中的左边界，向右为正。 |
+| `options.initialRegion.y` | `number` | 是（提供初始区域时） | — | 全局逻辑坐标系中的上边界，向下为正。 |
+| `options.initialRegion.width` | `number` | 是（提供初始区域时） | — | 逻辑宽度，至少为 `minWidth`。 |
+| `options.initialRegion.height` | `number` | 是（提供初始区域时） | — | 逻辑高度，至少为 `minHeight`。 |
 
 **返回值**
 
@@ -438,6 +444,8 @@ Screen.selectRegion(options?: OpenDeskSelectRegionOptions): Promise<OpenDeskSele
 **行为与错误**
 
 **Experimental / macOS**。选区限制在单个 display；用户取消以 `CANCELED` reject，不返回空区域。
+
+提供 `initialRegion` 时，指定显示器上的预选区域可直接确认，也可按 `movable` 和 `resizable` 配置调整。四个坐标与尺寸字段必须为有限数值，允许小数。初始区域必须满足最小尺寸并完全位于指定显示器内。参数或区域无效时以 `INVALID_ARGUMENT` 拒绝，显示器 ID 已失效或不可用时以 `TARGET_UNAVAILABLE` 拒绝。省略 `initialRegion` 时，按原有方式打开选择器。
 
 **示例**
 ```js

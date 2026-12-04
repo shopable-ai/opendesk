@@ -15,7 +15,7 @@ const styles = `
   header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--line)}
   .title{font-size:17px;font-weight:650}
   button,input,select{font:inherit;color:inherit}
-  button{min-height:36px;padding:8px 12px;border:0;border-radius:7px;background:#3b3d43;cursor:pointer}
+  button{min-height:36px;padding:8px 12px;border:0;border-radius:7px;background:#3b3d43;cursor:default}
   button:hover:not(:disabled){background:#484b53}
   button:focus-visible{outline:2px solid #9ce4cf;outline-offset:2px}
   #dismiss{min-width:36px;background:transparent;font-size:20px;line-height:1;padding:5px 10px}

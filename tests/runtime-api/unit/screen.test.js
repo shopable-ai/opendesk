@@ -50,6 +50,29 @@
   });
 
   test({
+    name: 'Screen.selectRegion rejects invalid seeds before opening the overlay',
+    tier: 'unit',
+    covers: ['Screen.selectRegion'],
+  }, async () => {
+    const seed = { displayId: '1', x: -1280.5, y: 10.5, width: 640.5, height: 360.5 };
+    for (const initialRegion of [
+      null, [], {}, { ...seed, displayId: 1 }, { ...seed, displayId: ' ' },
+      { ...seed, x: NaN }, { ...seed, y: Infinity }, { ...seed, width: '640' },
+      { ...seed, height: 23 },
+    ]) {
+      await expectThrow(() => Screen.selectRegion({ initialRegion }), 'INVALID_ARGUMENT');
+    }
+    await expectThrow(() => Screen.selectRegion({ initialRegion: seed, minWidth: 641 }), 'INVALID_ARGUMENT');
+    await expectThrow(() => Screen.selectRegion({ initialRegion: seed, minHeight: 361 }), 'INVALID_ARGUMENT');
+
+    if (Screen.getCaptureCapabilities().selector.supported) {
+      // This value cannot name any Core Graphics display. It is rejected before AppKit starts.
+      await expectThrow(() => Screen.selectRegion({ initialRegion: { ...seed, displayId: '4294967296' } }),
+        'TARGET_UNAVAILABLE');
+    }
+  });
+
+  test({
     name: 'Screen capture reports explicit experimental boundaries and validates before native UI',
     tier: 'unit',
     covers: ['Screen.getCaptureCapabilities', 'Screen.selectRegion', 'Screen.startRecording'],

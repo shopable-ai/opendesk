@@ -184,7 +184,7 @@ private final class DesktopWindowPicker: NSObject {
         for case let view as WindowPickerView in panels.compactMap(\.contentView) {
             view.highlight = hovered?.bounds
         }
-        (hovered == nil ? NSCursor.crosshair : NSCursor.pointingHand).set()
+        NSCursor.arrow.set()
     }
 
     func beginClick() { pending = windowUnderPointer() }

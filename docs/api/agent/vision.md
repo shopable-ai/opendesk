@@ -99,6 +99,6 @@ docType: index
 
 - `types/ImageColor.d.ts` SHA-256 `af07cb527b3b94805482e721af7755802e17c162bcbe131abc80d395f9966496`
 
-- `docs/api/screen.md` SHA-256 `25b4a3a9e272526f413cb88bd43e038d3317d1dc7bafcf57915976f27205d31d`
+- `docs/api/screen.md` SHA-256 `8326f4c9217fc5da4cfcca4bc726e75d00722c625e283041720213d955e7e4c1`
 
-- `types/Screen.d.ts` SHA-256 `6f870d2f7aed34484970a9734bdd18be84cdfd79ecff87538bca9a9ae734d305`
+- `types/Screen.d.ts` SHA-256 `bd4163ec461484d865b6a4df185c4c7b420d84f11c42d0d446491d6f3f282341`

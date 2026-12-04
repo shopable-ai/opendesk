@@ -10,9 +10,10 @@
   header{border-bottom:1px solid #41444c;padding-bottom:8px}h1{font-size:17px;margin:0}
   footer{justify-content:flex-end;border-top:1px solid #41444c;padding-top:8px}
   button,select,input{font:inherit;color:inherit}button,select{border:1px solid #51555f;background:#363a41;border-radius:7px;min-height:36px;padding:4px 12px}
-  button{cursor:pointer}button:disabled,input:disabled,select:disabled{opacity:.55;cursor:default}
+  button{cursor:default}button:hover:not(:disabled){background:#444851}button:disabled,input:disabled,select:disabled{opacity:.55;cursor:default}
   :focus-visible{outline:2px solid #9ce4cf;outline-offset:2px}
   #dismiss{background:transparent;border-color:transparent;font-size:20px}#apply{background:#b92738;border-color:#a13240;font-weight:650}
+  #dismiss:hover:not(:disabled){background:#363a41}#apply:hover:not(:disabled){background:#ce3042}
   #body{min-height:0;flex:1;overflow:auto;padding:4px;margin:-4px}
   #enabled,input[type=range]{accent-color:#83d7c4}fieldset{border:0;padding:0;margin:0;min-width:0}
   .layout{display:grid;grid-template-columns:minmax(205px,2fr) minmax(0,3fr);gap:16px;margin-top:8px}

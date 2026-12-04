@@ -24,7 +24,7 @@
 APPLIED 表示通过全文读回，RECEIVED 表示只缓存，UNKNOWN 表示可能已经写入。结果未知时先到目标应用核对正文，勿重发该条。同一包按原投递 ID 查回执，换绑后仍返回旧回执。撤销使旧配置及其会话回执失效。重连后可用新配置查询 `GET /v1/voice-input/unconfirmed/{deliveryId}`，只返回协议版本、投递 ID 和 UNKNOWN 状态。接收器会拦截这些 ID 的重投，退出时清除记录。
 
 - [独立客户端与验收命令](../../tests/voice-input-receiver/README.md)
-- [配对码直显目标与关键 UI 验收](PAIRING-UI-ACCEPTANCE.zh-CN.md)
+- [手机发现、限时自动配对与关键 UI 验收](PAIRING-UI-ACCEPTANCE.zh-CN.md)
 - [Mac96 专项 PRD 与历史验收](MAC96-PRD.zh-CN.md)
 - [R1.2 历史实运行验收](R1.2-DELIVERY.zh-CN.md)
 - [mac96 0.6.0 验收与客户端契约对照](../../docs/quality/voice-input-receiver-mac96-2026-12-02.md)
