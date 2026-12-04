@@ -358,8 +358,12 @@
 
       async function copyText(value) {
         if (navigator.clipboard && window.isSecureContext) {
-          await navigator.clipboard.writeText(value);
-          return true;
+          try {
+            await navigator.clipboard.writeText(value);
+            return true;
+          } catch (_) {
+            // Fall through to the selection-based copy for restricted browser contexts.
+          }
         }
         const field = document.createElement("textarea");
         field.value = value;
