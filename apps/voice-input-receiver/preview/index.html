@@ -4,238 +4,266 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>Voice Input Receiver · 连接手机预览</title>
+  <title>Voice Input Receiver · 连接手机</title>
   <style>
     :root {
       color-scheme: light;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
-      color: #252a30;
-      background: #edf0f2;
+      color: #252c32;
+      background: #f2f5f3;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      -webkit-font-smoothing: antialiased;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; padding: 24px; }
+    body {
+      min-width: 280px;
+      min-height: 100vh;
+      min-height: 100svh;
+      margin: 0;
+      display: grid;
+      place-items: center;
+      padding: 24px 16px;
+      background: radial-gradient(ellipse at 50% 18%, #ffffff 0%, #f4f6f4 62%, #edf1ee 100%);
+    }
     button { font: inherit; cursor: pointer; }
-    .page { width: min(820px, 100%); margin: 0 auto; }
-    .page-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 13px; }
-    .page-head strong { display: block; font-size: 15px; }
-    .page-head small { display: block; color: #747b84; margin-top: 4px; font-size: 12px; }
-    .size-switch { display: flex; gap: 6px; }
-    .size-switch button, .test-actions button {
-      border: 1px solid #d8dde1; border-radius: 7px; background: #fff; color: #555e68;
-      padding: 7px 10px; font-size: 11px;
+    .preview { width: min(420px, 100%); }
+    .pair-card {
+      position: relative;
+      width: 100%;
+      min-height: 354px;
+      overflow: hidden;
+      border: 1px solid #e0e6e2;
+      border-radius: 17px;
+      background: #fff;
+      box-shadow: 0 16px 44px #26392d12, 0 2px 7px #26392d08;
     }
-    .size-switch button.active { background: #e7f0ea; border-color: #80a58e; color: #285c42; }
-    .desktop {
-      height: 520px; position: relative; overflow: hidden; isolation: isolate;
-      border: 1px solid #d6dce1; border-radius: 13px;
-      background: radial-gradient(ellipse at 48% 84%, #547c82 0%, #35586e 49%, #273d59 100%);
+    .card-head {
+      min-height: 58px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 23px;
+      border-bottom: 1px solid #edf0ee;
     }
-    .menubar {
-      height: 35px; position: absolute; inset: 0 0 auto; z-index: 5;
-      display: flex; align-items: center; justify-content: space-between; padding: 0 12px;
-      color: #25292d; background: #f5f6f6ed; box-shadow: 0 1px 4px #0002;
-    }
-    .brand { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 650; }
-    .brand-mark { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; background: #315d50; color: white; }
-    .menubar-right { display: flex; align-items: center; gap: 12px; font-size: 11px; color: #42474c; }
-    .menu-trigger { width: 30px; height: 29px; display: grid; place-items: center; border: 0; border-radius: 5px; color: #315b50; background: transparent; }
-    .menu-trigger:hover, .menu-trigger.selected { background: #dce7e1; }
-    .menu {
-      position: absolute; z-index: 15; top: 41px; right: 10px; width: 238px;
-      padding: 9px; border: 1px solid #ffffffa0; border-radius: 10px;
-      color: #292c30; background: #fbfbfced; box-shadow: 0 12px 35px #07131f55;
-      -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
-    }
-    .menu[hidden], .pair-window[hidden], .toast[hidden] { display: none !important; }
-    .menu-head { display: flex; justify-content: space-between; align-items: center; padding: 7px 8px 10px; font-size: 12px; font-weight: 650; }
-    .menu-status { color: #28834d; font-size: 10px; font-weight: 500; }
-    .menu-item {
-      width: 100%; display: flex; align-items: center; gap: 10px; padding: 11px 9px;
-      border: 0; border-radius: 6px; color: #292c30; background: transparent; text-align: left; font-size: 12px;
-    }
-    .menu-item:hover { background: #e3eaf2; }
-    .menu-item.active { color: #285c42; background: #e6f0e9; font-weight: 650; }
-    .pair-window {
-      position: absolute; z-index: 10; top: 63px; left: 50%; transform: translateX(-50%);
-      display: flex; flex-direction: column; width: 400px; height: 420px; max-width: calc(100% - 12px);
-      overflow: hidden; border: 1px solid #ffffffa5; border-radius: 12px;
-      color: #222831; background: #f8f8fa; box-shadow: 0 20px 65px #07152566;
-    }
-    .pair-window[data-size="compact"] { width: 360px; }
-    .titlebar {
-      height: 42px; min-height: 42px; display: grid; grid-template-columns: 60px 1fr 60px;
-      align-items: center; padding: 0 12px; border-bottom: 1px solid #e2e3e6; background: #f5f5f7;
-    }
-    .lights { display: flex; align-items: center; gap: 7px; }
-    .light { width: 12px; height: 12px; padding: 0; border: 0; border-radius: 50%; }
-    .light-red { background: #ff6058; box-shadow: inset 0 0 0 1px #df5149; }
-    .light-yellow { background: #febc2e; }
-    .light-green { background: #28c840; }
-    .window-title { text-align: center; font-size: 12px; font-weight: 650; }
-    .window-content {
-      min-height: 0; flex: 1; display: flex; flex-direction: column;
-      /* Fixed compact gaps: do not push the manual address down with margin-top:auto. */
-      gap: 12px; padding: 25px 22px 18px;
-    }
-    .pair-window[data-size="compact"] .window-content { padding-left: 16px; padding-right: 16px; }
+    .card-title { font-size: 14px; font-weight: 650; letter-spacing: .01em; }
+    .card-content { padding: 23px 24px 67px; }
     .code-area { text-align: center; }
-    .code-label { margin-bottom: 9px; color: #858991; font-size: 11px; }
+    .section-label {
+      margin: 0 0 10px;
+      color: #858d88;
+      font-size: 11px;
+      font-weight: 550;
+      letter-spacing: .04em;
+    }
     .pair-code {
-      color: #25313d; font: 650 62px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
-      letter-spacing: 8px; font-variant-numeric: tabular-nums; white-space: nowrap;
+      color: #26352d;
+      font: 650 54px/1.18 ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: 7px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
     }
-    .pair-window[data-size="compact"] .pair-code { font-size: 53px; letter-spacing: 6px; }
     .auto-row {
-      min-height: 54px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      padding: 12px 1px; border-top: 1px solid #e3e5e8; border-bottom: 1px solid #e3e5e8;
+      min-height: 58px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-top: 19px;
+      padding: 13px 0;
+      border-top: 1px solid #edf0ee;
+      border-bottom: 1px solid #edf0ee;
     }
-    .auto-label { color: #303640; font-size: 13px; font-weight: 620; }
-    .auto-controls { display: flex; align-items: center; gap: 12px; }
-    .timer { min-width: 42px; color: #28814f; font: 650 13px ui-monospace, Menlo, monospace; text-align: right; font-variant-numeric: tabular-nums; }
+    .auto-label { color: #303a34; font-size: 13px; font-weight: 600; }
+    .auto-controls { display: flex; align-items: center; gap: 11px; }
+    .timer {
+      min-width: 43px;
+      color: #28814f;
+      font: 650 12px ui-monospace, Menlo, monospace;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
     .timer[hidden] { display: none; }
     .switch {
-      width: 42px; height: 25px; display: flex; align-items: center; padding: 3px;
-      border: 0; border-radius: 20px; background: #b9bdc3; transition: background .16s;
+      width: 42px;
+      height: 25px;
+      display: flex;
+      align-items: center;
+      padding: 3px;
+      border: 0;
+      border-radius: 20px;
+      background: #c4cac6;
+      transition: background .16s ease;
     }
-    .switch-knob { width: 19px; height: 19px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #0003; transition: transform .16s; }
-    .switch[aria-checked="true"] { background: #30a362; }
+    .switch-knob {
+      width: 19px;
+      height: 19px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 1px 3px #0002;
+      transition: transform .16s ease;
+    }
+    .switch[aria-checked="true"] { background: #32a367; }
     .switch[aria-checked="true"] .switch-knob { transform: translateX(17px); }
-    .manual-address {
-      /* Deliberately stays in normal flow, close to the auto-pair row. */
-      margin-top: 0; padding-top: 8px; border-top: 1px solid #e3e5e8;
-    }
-    .manual-label { margin-bottom: 7px; color: #858991; font-size: 11px; }
+    .manual-address { margin-top: 14px; }
+    .manual-address .section-label { margin-bottom: 8px; }
     .address-row {
-      min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 7px;
-      padding: 8px 9px; border-radius: 7px; background: #eff0f3;
+      min-width: 0;
+      min-height: 39px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 9px;
+      padding: 6px 7px 6px 10px;
+      border: 1px solid #e9eeeb;
+      border-radius: 8px;
+      background: #f7f9f7;
     }
-    .address-row code { min-width: 0; color: #4c535e; font: 10px ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
-    .copy-button { flex: none; padding: 6px 9px; border: 0; border-radius: 5px; color: #315e4b; background: white; font-size: 10px; }
+    .address-row code {
+      min-width: 0;
+      color: #4d5851;
+      font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+      overflow-wrap: anywhere;
+    }
+    .copy-button {
+      flex: none;
+      min-height: 27px;
+      padding: 0 10px;
+      border: 1px solid #e4eae5;
+      border-radius: 6px;
+      color: #315f49;
+      background: #fff;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .copy-button:hover { border-color: #a9c4b2; background: #f7fbf8; }
     .toast {
-      position: absolute; z-index: 20; left: 50%; bottom: 12px; transform: translate(-50%, 10px);
-      width: calc(100% - 32px); max-width: 355px; display: flex; align-items: center; gap: 9px;
-      padding: 11px 13px; border-radius: 9px; color: white; background: #292e33f2;
-      box-shadow: 0 5px 18px #0003; opacity: 0; pointer-events: none;
-      transition: opacity .18s, transform .18s;
+      position: absolute;
+      z-index: 2;
+      right: 16px;
+      bottom: 13px;
+      left: 16px;
+      min-height: 39px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 9px 12px;
+      border: 1px solid #d9eadf;
+      border-radius: 9px;
+      color: #276342;
+      background: #f0f8f2;
+      box-shadow: 0 3px 12px #233c2b0d;
+      font-size: 12px;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(5px);
+      transition: opacity .18s ease, transform .18s ease;
     }
-    .toast.show { opacity: 1; transform: translate(-50%, 0); }
-    .toast svg { width: 18px; height: 18px; flex: none; color: #78d59b; }
-    .toast span { font-size: 12px; font-weight: 550; }
-    .desktop-caption { position: absolute; bottom: 12px; left: 13px; color: #ffffff99; font-size: 10px; }
-    .demo-controls { margin-top: 12px; padding: 12px; border: 1px solid #d8dde1; border-radius: 10px; background: #f7f8f9; }
-    .demo-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 9px; }
-    .demo-head strong { font-size: 12px; }
-    .demo-head small, .demo-status, .hint { color: #747b84; font-size: 10px; }
-    .test-actions { display: flex; flex-wrap: wrap; gap: 7px; }
-    .test-actions button:hover { border-color: #8ba995; }
-    .test-actions .reset { margin-left: auto; color: #747b84; }
-    .demo-status { min-height: 14px; margin: 9px 0 0; }
-    .hint { line-height: 1.55; margin: 9px 0 0; }
-    @media (max-width: 520px) {
-      body { padding: 12px; }
-      .desktop { height: 510px; }
-      .menubar-right .date { display: none; }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast svg { width: 16px; height: 16px; flex: none; }
+    .preview-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 11px 3px 0;
+    }
+    .preview-actions button {
+      padding: 5px 0;
+      border: 0;
+      color: #758079;
+      background: transparent;
+      font-size: 10px;
+    }
+    .preview-actions button:hover { color: #315f49; }
+    .preview-actions .simulate { color: #52735e; font-weight: 600; }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+    @media (max-width: 380px) {
+      .card-head { padding-right: 19px; padding-left: 19px; }
+      .card-content { padding-right: 19px; padding-left: 19px; }
+      .pair-code { font-size: 47px; letter-spacing: 5px; }
+      .address-row code { font-size: 10px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition-duration: .01ms !important; }
     }
   </style>
 </head>
 <body>
-  <main class="page">
-    <header class="page-head">
-      <div>
-        <strong>Voice Input Receiver · 连接手机</strong>
-        <small>macOS 菜单栏入口与配对窗口交互预览</small>
-      </div>
-      <div class="size-switch" aria-label="预览窗口尺寸">
-        <button type="button" data-size="normal" class="active">400 × 420</button>
-        <button type="button" data-size="compact">360 × 420</button>
-      </div>
-    </header>
+  <main class="preview">
+    <section class="pair-card" aria-label="连接手机">
+      <header class="card-head">
+        <div class="card-title">连接手机</div>
+      </header>
 
-    <section class="desktop" aria-label="macOS 桌面模拟">
-      <div class="menubar">
-        <div class="brand">
-          <span class="brand-mark">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 10v4M8 6v12M12 9v6M16 4v16M20 9v6"/></svg>
-          </span>
-          Voice Input
+      <div class="card-content">
+        <div class="code-area">
+          <p class="section-label">配对码</p>
+          <div class="pair-code" id="pair-code" aria-label="六位配对码 042731">042731</div>
         </div>
-        <div class="menubar-right">
-          <span class="date">星期五　22:31</span><span aria-label="Wi-Fi">◔</span><span aria-label="电池">▰</span>
-          <button type="button" class="menu-trigger" id="menu-trigger" aria-label="打开 Voice Input 菜单" aria-expanded="false">
-            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 10v4M7 6v12M11 9v6M15 4v16M19 9v6"/></svg>
-          </button>
+
+        <div class="auto-row">
+          <span class="auto-label">自动配对扫描</span>
+          <div class="auto-controls">
+            <span class="timer" id="auto-timer" hidden>02:00</span>
+            <button
+              type="button"
+              class="switch"
+              id="auto-switch"
+              role="switch"
+              aria-checked="false"
+              aria-label="开启自动配对扫描"
+            >
+              <span class="switch-knob"></span>
+            </button>
+          </div>
         </div>
+
+        <section class="manual-address" aria-label="手动连接地址">
+          <p class="section-label">手动连接地址</p>
+          <div class="address-row">
+            <code id="manual-url">https://192.168.1.24:43127</code>
+            <button type="button" class="copy-button" id="copy-address">复制</button>
+          </div>
+        </section>
       </div>
 
-      <div class="menu" id="tray-menu" hidden>
-        <div class="menu-head"><span>Voice Input 接收器</span><span class="menu-status">● 正在运行</span></div>
-        <button type="button" class="menu-item active" id="open-pairing">
-          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10 18.5h4"/></svg>
-          <span>连接手机…</span><span style="margin-left:auto">›</span>
-        </button>
+      <div class="toast" id="pair-toast" role="status" aria-live="polite" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/>
+          <path d="m7 12 3.2 3.2L17 8.5"/>
+        </svg>
+        <span id="toast-message">Pixel 5 已连接</span>
       </div>
-
-      <section class="pair-window" id="pair-window" data-size="normal" hidden aria-label="连接手机窗口">
-        <div class="titlebar">
-          <div class="lights">
-            <button type="button" class="light light-red" id="close-window" aria-label="关闭窗口（隐藏）" title="关闭窗口"></button>
-            <span class="light light-yellow" aria-hidden="true"></span>
-            <span class="light light-green" aria-hidden="true"></span>
-          </div>
-          <div class="window-title">连接手机</div><div></div>
-        </div>
-        <div class="window-content">
-          <div class="code-area">
-            <div class="code-label">配对码</div>
-            <div class="pair-code" id="pair-code" aria-label="示例六位配对码 042731">042731</div>
-          </div>
-          <div class="auto-row">
-            <span class="auto-label">自动配对扫描</span>
-            <div class="auto-controls">
-              <span class="timer" id="auto-timer" hidden>02:00</span>
-              <button type="button" class="switch" id="auto-switch" role="switch" aria-checked="false" aria-label="开启自动配对扫描">
-                <span class="switch-knob"></span>
-              </button>
-            </div>
-          </div>
-          <section class="manual-address" aria-label="手动连接地址">
-            <div class="manual-label">手动连接地址</div>
-            <div class="address-row">
-              <code>https://192.168.1.24:43127</code>
-              <button type="button" class="copy-button" id="copy-address">复制</button>
-            </div>
-          </section>
-        </div>
-        <div class="toast" id="pair-toast" role="status" aria-live="polite" hidden>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m7 12 3.2 3.2L17 8.5"/></svg>
-          <span id="toast-message">Pixel 5 已连接</span>
-        </div>
-      </section>
-      <div class="desktop-caption">macOS 桌面 · 交互模拟</div>
     </section>
 
-    <section class="demo-controls" aria-label="预览测试控制">
-      <div class="demo-head"><strong>演示控制</strong><small>仅用于体验，不属于产品窗口</small></div>
-      <div class="test-actions">
-        <button type="button" id="pair-phone-a">模拟 Pixel 5 配对成功</button>
-        <button type="button" id="pair-phone-b">模拟第二台手机配对成功</button>
-        <button type="button" class="reset" id="reset-demo">重置预览</button>
-      </div>
-      <p class="demo-status" id="demo-status" role="status" aria-live="polite">先点击右上角菜单栏图标，再选择「连接手机…」。</p>
-      <p class="hint">关闭窗口只隐藏窗口。自动配对倒计时继续运行；每次配对成功后，配对码更新为下一次可用码，窗口保持不变，可继续连接其他手机。</p>
-    </section>
+    <div class="preview-actions" aria-label="预览测试操作">
+      <button type="button" class="simulate" id="simulate-pair">模拟配对成功</button>
+      <button type="button" id="reset-demo">重置预览</button>
+    </div>
+    <p class="sr-only" id="demo-status" role="status" aria-live="polite"></p>
   </main>
 
   <script>
     (() => {
       "use strict";
       const $ = id => document.getElementById(id);
-      const menu = $("tray-menu");
-      const trigger = $("menu-trigger");
-      const win = $("pair-window");
       const codes = ["042731", "681204", "930517", "005182", "740216"];
+      const devices = ["Pixel 5", "第二台手机", "第三台手机"];
       let codeIndex = 0;
-      let menuOpen = false;
+      let pairingCount = 0;
       let autoEnabled = false;
       let autoDeadline = 0;
       let ticker = null;
@@ -258,9 +286,7 @@
         button.setAttribute("aria-checked", String(autoEnabled));
         button.setAttribute("aria-label", autoEnabled ? "关闭自动配对扫描" : "开启自动配对扫描");
         $("auto-timer").hidden = !autoEnabled;
-        if (autoEnabled) {
-          $("auto-timer").textContent = formatTime(autoDeadline - Date.now());
-        }
+        if (autoEnabled) $("auto-timer").textContent = formatTime(autoDeadline - Date.now());
       }
 
       function stopAutoPairing(message) {
@@ -278,7 +304,7 @@
         if (!autoEnabled) return;
         const remaining = autoDeadline - Date.now();
         if (remaining <= 0) {
-          stopAutoPairing("自动配对扫描已结束。配对码仍可手动使用。");
+          stopAutoPairing("自动配对扫描已结束，配对码仍可手动使用。");
           return;
         }
         $("auto-timer").textContent = formatTime(remaining);
@@ -297,28 +323,6 @@
         setStatus("自动配对扫描已开启，持续两分钟。");
       }
 
-      function openPairingWindow() {
-        win.hidden = false;
-        menu.hidden = true;
-        menuOpen = false;
-        trigger.classList.remove("selected");
-        trigger.setAttribute("aria-expanded", "false");
-        renderAutoPairing();
-        setStatus("已打开连接手机窗口；配对会话保持不变。");
-      }
-
-      function hidePairingWindow() {
-        win.hidden = true;
-        setStatus(autoEnabled ? "窗口已隐藏，自动配对扫描继续运行。" : "窗口已隐藏，配对会话继续保留。");
-      }
-
-      function toggleMenu() {
-        menuOpen = !menuOpen;
-        menu.hidden = !menuOpen;
-        trigger.classList.toggle("selected", menuOpen);
-        trigger.setAttribute("aria-expanded", String(menuOpen));
-      }
-
       function showToast(message) {
         const toast = $("pair-toast");
         $("toast-message").textContent = message;
@@ -333,83 +337,65 @@
             toastHideTimer = null;
           }, 220);
           toastTimer = null;
-        }, 3000);
+        }, 2800);
       }
 
       function rotatePairingCode() {
         codeIndex = (codeIndex + 1) % codes.length;
         const nextCode = codes[codeIndex];
         $("pair-code").textContent = nextCode;
-        $("pair-code").setAttribute("aria-label", "示例六位配对码 " + nextCode);
+        $("pair-code").setAttribute("aria-label", "六位配对码 " + nextCode);
       }
 
-      function simulatePairing(deviceName) {
-        openPairingWindow();
+      function simulatePairing() {
+        const deviceName = devices[Math.min(pairingCount, devices.length - 1)];
+        pairingCount += 1;
         rotatePairingCode();
         showToast(deviceName + " 已连接");
-        setStatus(deviceName + " 已连接；配对码已更新，可以继续连接其他手机。");
+        $("simulate-pair").textContent = pairingCount === 1 ? "模拟第二台手机配对" : "再次模拟配对成功";
+        setStatus(deviceName + " 已连接；窗口保持不变，可以继续连接其他手机。");
       }
 
-      trigger.addEventListener("click", toggleMenu);
-      $("open-pairing").addEventListener("click", openPairingWindow);
-      $("close-window").addEventListener("click", hidePairingWindow);
+      async function copyText(value) {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(value);
+          return true;
+        }
+        const field = document.createElement("textarea");
+        field.value = value;
+        field.setAttribute("readonly", "");
+        field.style.position = "fixed";
+        field.style.opacity = "0";
+        document.body.appendChild(field);
+        field.select();
+        let copied = false;
+        try { copied = document.execCommand("copy"); } catch (_) { copied = false; }
+        field.remove();
+        return copied;
+      }
+
       $("auto-switch").addEventListener("click", toggleAutoPairing);
-      $("copy-address").addEventListener("click", () => setStatus("手动连接地址已复制（模拟）。"));
-      $("pair-phone-a").addEventListener("click", () => simulatePairing("Pixel 5"));
-      $("pair-phone-b").addEventListener("click", () => simulatePairing("第二台手机"));
+      $("simulate-pair").addEventListener("click", simulatePairing);
+      $("copy-address").addEventListener("click", async () => {
+        const copied = await copyText($("manual-url").textContent.trim());
+        showToast(copied ? "连接地址已复制" : "复制失败，请手动选择地址");
+        setStatus(copied ? "手动连接地址已复制。" : "浏览器未允许复制，请手动选择地址。");
+      });
 
       $("reset-demo").addEventListener("click", () => {
         stopAutoPairing("");
         codeIndex = 0;
+        pairingCount = 0;
         $("pair-code").textContent = codes[0];
-        $("pair-code").setAttribute("aria-label", "示例六位配对码 042731");
+        $("pair-code").setAttribute("aria-label", "六位配对码 042731");
+        $("simulate-pair").textContent = "模拟配对成功";
         if (toastTimer !== null) clearTimeout(toastTimer);
         if (toastHideTimer !== null) clearTimeout(toastHideTimer);
         toastTimer = null;
         toastHideTimer = null;
         $("pair-toast").classList.remove("show");
         $("pair-toast").hidden = true;
-        win.hidden = true;
-        menu.hidden = true;
-        menuOpen = false;
-        trigger.classList.remove("selected");
-        trigger.setAttribute("aria-expanded", "false");
-        $("pair-window").dataset.size = "normal";
-        document.querySelectorAll("[data-size]").forEach(button => {
-          button.classList.toggle("active", button.dataset.size === "normal");
-        });
-        setStatus("预览已重置。请从菜单栏重新开始。");
-      });
-
-      document.querySelectorAll("[data-size]").forEach(button => {
-        button.addEventListener("click", () => {
-          win.dataset.size = button.dataset.size;
-          document.querySelectorAll("[data-size]").forEach(item => {
-            item.classList.toggle("active", item === button);
-          });
-          setStatus(button.dataset.size === "compact" ? "已切换为 360 × 420 窄窗。" : "已切换为 400 × 420 默认窗口。");
-        });
-      });
-
-      document.addEventListener("click", event => {
-        if (menuOpen && !menu.contains(event.target) && !trigger.contains(event.target)) {
-          menu.hidden = true;
-          menuOpen = false;
-          trigger.classList.remove("selected");
-          trigger.setAttribute("aria-expanded", "false");
-        }
-      });
-
-      document.addEventListener("keydown", event => {
-        if (event.key !== "Escape") return;
-        if (menuOpen) {
-          menu.hidden = true;
-          menuOpen = false;
-          trigger.classList.remove("selected");
-          trigger.setAttribute("aria-expanded", "false");
-        } else if (!win.hidden) {
-          hidePairingWindow();
-        }
+        setStatus("预览已重置。");
       });
 
       renderAutoPairing();
