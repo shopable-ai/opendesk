@@ -200,23 +200,27 @@ type AppShellRuntime struct {
 	eventSink    EventSink
 	onAsyncError func(error)
 
-	queueMu           sync.Mutex
-	queue             []appshell.ActionEvent
-	eventScheduled    atomic.Bool
-	closing           atomic.Bool
-	workers           customUIWorkers
-	asyncPending      atomic.Int64
-	pending           map[uint64]appShellPending // EventLoop owner only
-	nextPendingID     uint64
-	listeners         map[uint64]goja.Callable // EventLoop owner only
-	quitListener      uint64                   // EventLoop owner only
-	nextListenerID    uint64
-	openPending       bool // EventLoop owner only
-	mainReady         bool // EventLoop owner only
-	beginCloseOnce    sync.Once
-	finishCloseOnce   sync.Once
-	promptManager     productPromptManager
-	voiceInputPairing *voiceinputingress.PairingHost
+	queueMu         sync.Mutex
+	queue           []appshell.ActionEvent
+	eventScheduled  atomic.Bool
+	closing         atomic.Bool
+	workers         customUIWorkers
+	asyncPending    atomic.Int64
+	pending         map[uint64]appShellPending // EventLoop owner only
+	nextPendingID   uint64
+	listeners       map[uint64]goja.Callable // EventLoop owner only
+	quitListener    uint64                   // EventLoop owner only
+	quitRequest     *appshell.ActionEvent    // EventLoop owner only
+	nextListenerID  uint64
+	openPending     bool // EventLoop owner only
+	mainReady       bool // EventLoop owner only
+	beginCloseOnce  sync.Once
+	finishCloseOnce sync.Once
+	promptManager   productPromptManager
+
+	voiceReceiver        bool // Immutable receiver package scope.
+	receiverActionsReady atomic.Bool
+	voiceInputPairing    *voiceinputingress.PairingHost
 
 	automationHost                   *appautomation.Host
 	automationRegistrationInProgress bool
@@ -235,6 +239,7 @@ func registerAppShell(runtime *goja.Runtime, opts InitJSOptions, ui *CustomUIRun
 	bridge := &AppShellRuntime{
 		runtime: runtime, loop: opts.EventLoop, context: opts.Context, shell: opts.AppShell,
 		ui: ui, eventSink: opts.EventSink, onAsyncError: opts.OnAsyncError, pending: map[uint64]appShellPending{}, listeners: map[uint64]goja.Callable{},
+		voiceReceiver: opts.AppShell.Manifest().ID == voiceInputReceiverPackageID,
 	}
 	if err := opts.AppShell.BindActionSink(bridge.enqueue); err != nil {
 		return nil, fmt.Errorf("bind App Shell action dispatcher: %w", err)
@@ -267,6 +272,9 @@ func registerAppShell(runtime *goja.Runtime, opts InitJSOptions, ui *CustomUIRun
 			opts.AppShell.UnbindActionSink()
 			return nil, err
 		}
+	}
+	if ui != nil && bridge.voiceReceiver {
+		ui.receiverAppShell.Store(bridge)
 	}
 	return bridge, nil
 }
@@ -656,10 +664,16 @@ func (a *AppShellRuntime) jsObject() map[string]any {
 				a.quitListener = id
 				a.shell.SetUserQuitGuard(true)
 			}
+			if a.voiceReceiver && a.receiverActionsReady.CompareAndSwap(false, true) {
+				if err := a.scheduleActionDrain(); err != nil {
+					a.reportAsyncError(err)
+				}
+			}
 			return a.runtime.ToValue(func(goja.FunctionCall) goja.Value {
 				delete(a.listeners, id)
 				if a.quitListener == id {
 					a.quitListener = 0
+					a.quitRequest = nil
 					a.shell.SetUserQuitGuard(false)
 				}
 				return goja.Undefined()
@@ -676,9 +690,13 @@ func (a *AppShellRuntime) jsObject() map[string]any {
 			})
 		},
 		"quit": func(goja.FunctionCall) goja.Value {
+			var source string
+			if a.quitRequest != nil {
+				source = a.quitRequest.Source
+			}
 			promise, resolve, reject := a.runtime.NewPromise()
 			a.loop.SetTimeout(func(runtime *goja.Runtime) {
-				if err := a.shell.RequestQuit(); err != nil {
+				if err := a.shell.ConfirmUserQuit(source); err != nil {
 					_ = reject(appShellJSError(runtime, "APP_SHELL_ERROR", "quit", err.Error()))
 					return
 				}
@@ -736,6 +754,15 @@ func (a *AppShellRuntime) enqueue(event appshell.ActionEvent) error {
 	}
 	a.queue = append(a.queue, event)
 	a.queueMu.Unlock()
+	return a.scheduleActionDrain()
+}
+
+func (a *AppShellRuntime) scheduleActionDrain() error {
+	// The receiver owns its open action in JS, including activations queued by
+	// the shell before the entry script has installed its first action handler.
+	if a.voiceReceiver && !a.receiverActionsReady.Load() {
+		return nil
+	}
 	if a.eventScheduled.CompareAndSwap(false, true) {
 		if !a.loop.RunOnLoop(func(runtime *goja.Runtime) { a.drain(runtime) }) {
 			a.queueMu.Lock()
@@ -759,29 +786,47 @@ func (a *AppShellRuntime) drain(runtime *goja.Runtime) {
 		a.queue = nil
 		a.queueMu.Unlock()
 		for _, event := range events {
-			if event.ID == "opendesk.open" && !a.promptManager.nativeReady() {
+			if event.ID == appshell.ActionOpen && !a.promptManager.nativeReady() {
 				a.requestOpenMainWindow()
 			}
-			argument := runtime.ToValue(map[string]any{"id": event.ID, "source": event.Source})
+			fields := map[string]any{"id": event.ID, "source": event.Source}
+			if event.ObservedAtMS != 0 {
+				fields["observedAtMs"] = event.ObservedAtMS
+			}
+			argument := runtime.ToValue(fields)
 			ids := make([]int, 0, len(a.listeners))
 			for id := range a.listeners {
 				ids = append(ids, int(id))
 			}
 			sort.Ints(ids)
 			for _, rawID := range ids {
-				if event.ID == appshell.ActionUserQuitRequested && a.quitListener != 0 && uint64(rawID) != a.quitListener {
+				id := uint64(rawID)
+				if event.ID == appshell.ActionUserQuitRequested && a.quitListener != 0 && id != a.quitListener {
 					continue
 				}
-				listener := a.listeners[uint64(rawID)]
+				listener := a.listeners[id]
 				if listener == nil {
 					continue
 				}
+				var finish func()
+				if event.ID == appshell.ActionUserQuitRequested && uint64(rawID) == a.quitListener {
+					request := event
+					a.quitRequest = &request
+					finish = func() {
+						if a.quitRequest == &request {
+							a.quitRequest = nil
+						}
+					}
+				}
 				result, err := listener(goja.Undefined(), argument)
 				if err != nil {
+					if finish != nil {
+						finish()
+					}
 					a.reportAsyncError(err)
 					continue
 				}
-				a.observeListenerResult(result)
+				a.observeListenerResult(result, finish)
 			}
 		}
 	}
@@ -789,19 +834,14 @@ func (a *AppShellRuntime) drain(runtime *goja.Runtime) {
 	a.queueMu.Lock()
 	more := len(a.queue) > 0
 	a.queueMu.Unlock()
-	if more && a.eventScheduled.CompareAndSwap(false, true) {
-		if !a.loop.RunOnLoop(func(runtime *goja.Runtime) { a.drain(runtime) }) {
-			a.queueMu.Lock()
-			a.queue = nil
-			a.queueMu.Unlock()
-			a.eventScheduled.Store(false)
-		}
+	if more {
+		_ = a.scheduleActionDrain()
 	}
 }
 
 func (a *AppShellRuntime) requestOpenMainWindow() {
 	// OpenDesk handles activation in its Flow Runner and leaves its manager hidden.
-	if appshell.IsOpenDeskProduct(a.shell.Manifest()) {
+	if a.voiceReceiver || appshell.IsOpenDeskProduct(a.shell.Manifest()) {
 		return
 	}
 	if a.ui == nil || !a.ui.appMainWindowReady(a.shell.Manifest().Window.MainID) {
@@ -831,11 +871,14 @@ func (a *AppShellRuntime) mainWindowEvent(event customUIAppWindowEvent) {
 		return
 	}
 	manifest := a.shell.Manifest()
-	if event.WindowID == manifest.Window.MainID && event.Type == "close" && event.Reason == "user" && manifest.Window.CloseBehavior == "quit" {
+	if event.WindowID != manifest.Window.MainID || event.Reason != "user" {
+		return
+	}
+	if event.Type == "close" && manifest.Window.CloseBehavior == "quit" {
 		a.loop.SetTimeout(func(*goja.Runtime) {
 			// An older host may report a close rather than a pre-close intent.
 			// Honor the guard in this fallback too; never skip finalization.
-			if err := a.shell.RequestUserQuit("window-close"); err != nil &&
+			if err := a.shell.RequestUserQuit(appshell.QuitSourceWindowClose); err != nil &&
 				!errors.Is(err, appshell.ErrNotRunning) && !errors.Is(err, appshell.ErrTornDown) {
 				a.reportAsyncError(err)
 			}
@@ -972,7 +1015,12 @@ func bindRuntimeAbortSignal(runtimeValue *goja.Runtime, value goja.Value, cancel
 	}, false, nil
 }
 
-func (a *AppShellRuntime) observeListenerResult(value goja.Value) {
+func (a *AppShellRuntime) observeListenerResult(value goja.Value, onSettled func()) {
+	defer func() {
+		if onSettled != nil {
+			onSettled()
+		}
+	}()
 	constructor := a.runtime.Get("Promise").ToObject(a.runtime)
 	resolve, ok := goja.AssertFunction(constructor.Get("resolve"))
 	if !ok {
@@ -988,11 +1036,24 @@ func (a *AppShellRuntime) observeListenerResult(value goja.Value) {
 	if !ok {
 		return
 	}
+	settled := onSettled
+	fulfilled := goja.Undefined()
+	if settled != nil {
+		fulfilled = a.runtime.ToValue(func(goja.FunctionCall) goja.Value {
+			settled()
+			return goja.Undefined()
+		})
+	}
 	rejected := a.runtime.ToValue(func(call goja.FunctionCall) goja.Value {
+		if settled != nil {
+			settled()
+		}
 		a.reportAsyncError(fmt.Errorf("%s", call.Argument(0).String()))
 		return goja.Undefined()
 	})
-	_, _ = then(resolved, goja.Undefined(), rejected)
+	if _, err := then(resolved, fulfilled, rejected); err == nil {
+		onSettled = nil
+	}
 }
 
 func (a *AppShellRuntime) reportAsyncError(err error) {

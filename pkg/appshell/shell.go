@@ -7,15 +7,20 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"time"
 
 	"opendesk/pkg/localization"
 )
 
 const pendingEventCapacity = 256
 
+const VoiceInputReceiverPackageID = "com.opendesk.voice-input-receiver"
+
 // ActionUserQuitRequested is emitted for native Quit when the app guards it.
 // The JavaScript handler may then choose to call automation.app.quit().
 const ActionUserQuitRequested = "app.quit-requested"
+
+const QuitSourceWindowClose = "window-close"
 
 type State string
 
@@ -37,8 +42,9 @@ var (
 )
 
 type ActionEvent struct {
-	ID     string `json:"id"`
-	Source string `json:"source"`
+	ID           string `json:"id"`
+	Source       string `json:"source"`
+	ObservedAtMS int64  `json:"observedAtMs,omitempty"`
 }
 
 type MenuItemPatch struct {
@@ -129,6 +135,7 @@ type Shell struct {
 	quitOnce           sync.Once
 	closeOnce          sync.Once
 	onQuit             func()
+	onWindowCloseQuit  func()
 	terminalErr        error
 	userQuitGuard      bool
 }
@@ -476,6 +483,15 @@ func (s *Shell) SetQuitHook(hook func()) {
 	}
 }
 
+// SetWindowCloseQuitHook records an accepted main-window close before teardown.
+func (s *Shell) SetWindowCloseQuitHook(hook func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.teardown {
+		s.onWindowCloseQuit = hook
+	}
+}
+
 // SetUserQuitGuard is owned by the Runtime's registered action listeners.
 func (s *Shell) SetUserQuitGuard(enabled bool) {
 	s.mu.Lock()
@@ -492,12 +508,16 @@ func (s *Shell) RequestUserQuit(source string) error {
 	if guarded {
 		return s.enqueue(ActionEvent{ID: ActionUserQuitRequested, Source: source})
 	}
-	return s.RequestQuit()
+	return s.ConfirmUserQuit(source)
 }
 
 // DispatchMenuItem maps the native menu item identity to its business action.
 // Native backends never decide the JavaScript event identity themselves.
 func (s *Shell) DispatchMenuItem(itemID, source string) {
+	var observedAtMS int64
+	if s.manifest.ID == VoiceInputReceiverPackageID {
+		observedAtMS = time.Now().UnixMilli()
+	}
 	s.mu.Lock()
 	policy := s.productMenu
 	_, hidden := s.hiddenMenuState[itemID]
@@ -535,9 +555,9 @@ func (s *Shell) DispatchMenuItem(itemID, source string) {
 		s.manifest.productMarketplace && policy != nil && policy.linkApps != nil && policy.linkApps.managed {
 		err = s.DispatchAction(itemID, source)
 	} else if isBuiltinAction(itemID) || isProductSystemAction(itemID) {
-		err = s.DispatchAction(itemID, source)
+		err = s.dispatchAction(itemID, source, observedAtMS)
 	} else if action, ok := s.manifest.MenuAction(itemID); ok {
-		err = s.DispatchAction(action, source)
+		err = s.dispatchAction(action, source, observedAtMS)
 	}
 	if err == nil || errors.Is(err, ErrNotRunning) || errors.Is(err, ErrTornDown) {
 		return
@@ -570,6 +590,10 @@ func (s *Shell) TerminalError() error {
 }
 
 func (s *Shell) DispatchAction(id, source string) error {
+	return s.dispatchAction(id, source, 0)
+}
+
+func (s *Shell) dispatchAction(id, source string, observedAtMS int64) error {
 	id = strings.TrimSpace(id)
 	source = strings.TrimSpace(source)
 	if id == "" {
@@ -609,7 +633,7 @@ func (s *Shell) DispatchAction(id, source string) error {
 		return s.RequestQuit()
 	}
 	if id == ActionOpen {
-		return s.Activate(source)
+		return s.ActivateObserved(source, observedAtMS)
 	}
 	if id == ActionRecorder {
 		return s.dispatchRecorder(ActionEvent{ID: id, Source: source})
@@ -626,7 +650,12 @@ func (s *Shell) DispatchAction(id, source string) error {
 	if id == ActionBrowserStatus {
 		return s.dispatchBrowser(ActionEvent{ID: id, Source: source})
 	}
-	return s.enqueue(ActionEvent{ID: id, Source: source})
+	event := ActionEvent{ID: id, Source: source}
+	switch id {
+	case "voice-pairing.open", "voice-pairing.cancel", "voice-workflow.open":
+		event.ObservedAtMS = observedAtMS
+	}
+	return s.enqueue(event)
 }
 
 func (s *Shell) dispatchMeasurement(event ActionEvent) error {
@@ -728,6 +757,16 @@ func (s *Shell) enqueue(event ActionEvent) error {
 }
 
 func (s *Shell) Activate(source string) error {
+	return s.ActivateObserved(source, 0)
+}
+
+// ActivateObserved preserves the receiver's original open time across handoff and native activation.
+func (s *Shell) ActivateObserved(source string, observedAtMS int64) error {
+	if s.manifest.ID != VoiceInputReceiverPackageID {
+		observedAtMS = 0
+	} else if observedAtMS == 0 {
+		observedAtMS = time.Now().UnixMilli()
+	}
 	s.mu.Lock()
 	if s.teardown {
 		s.mu.Unlock()
@@ -745,7 +784,7 @@ func (s *Shell) Activate(source string) error {
 			return err
 		}
 	}
-	return s.enqueue(ActionEvent{ID: ActionOpen, Source: normalizedOpenSource(source)})
+	return s.enqueue(ActionEvent{ID: ActionOpen, Source: normalizedOpenSource(source), ObservedAtMS: observedAtMS})
 }
 
 func normalizedOpenSource(source string) string {
@@ -852,6 +891,11 @@ func (s *Shell) BeginShutdown() bool {
 // RuntimeLifecycle.CancelAsync owns native teardown so there is one shutdown
 // path and callbacks cannot outlive the current Execution.
 func (s *Shell) RequestQuit() error {
+	return s.ConfirmUserQuit("")
+}
+
+// ConfirmUserQuit completes a native quit request, including one approved by a script guard.
+func (s *Shell) ConfirmUserQuit(source string) error {
 	if !s.BeginShutdown() {
 		state := s.State()
 		if state == StateQuitting || state == StateStopped {
@@ -862,7 +906,11 @@ func (s *Shell) RequestQuit() error {
 	s.quitOnce.Do(func() {
 		s.mu.Lock()
 		hook := s.onQuit
+		windowClose := s.onWindowCloseQuit
 		s.mu.Unlock()
+		if source == QuitSourceWindowClose && windowClose != nil {
+			windowClose()
+		}
 		if hook != nil {
 			hook()
 		}
@@ -911,6 +959,7 @@ func (s *Shell) cancelAsyncLocked() {
 		s.mu.Lock()
 		s.teardown = true
 		s.onQuit = nil
+		s.onWindowCloseQuit = nil
 		s.state = StateStopped
 		s.mu.Unlock()
 	})

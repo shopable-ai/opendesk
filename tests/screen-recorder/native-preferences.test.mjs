@@ -80,7 +80,7 @@ test('unavailable settings retain their values and explain why they cannot be ed
   const html = ui.spec.content.html;
   assert.match(html, /id="fps"[^>]+aria-describedby="videoUnavailable"/);
   assert.match(html, /当前录制引擎无法调整帧率或分辨率/);
-  assert.match(html, /当前录制不支持区域选择，无法切换格式。本次格式见控制台来源摘要/);
+  assert.match(html, /当前可用的录制引擎决定保存格式。本次格式见控制台来源摘要/);
   assert.match(html, /当前 Runtime 无法注册系统全局快捷键/);
   for (const [id, key, value] of [['fps', 'value', '60'], ['maxHeight', 'value', '2160'], ['format', 'value', 'mov'], ['globalShortcuts', 'checked', true]]) {
     assert.deepEqual(ui.field(id), {[key]: value, disabled: true});

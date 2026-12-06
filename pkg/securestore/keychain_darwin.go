@@ -174,6 +174,9 @@ func (store *keychainStore) Load(ctx context.Context, name string) ([]byte, erro
 	if status == C.errSecItemNotFound {
 		return nil, ErrNotFound
 	}
+	if status == C.errSecAuthFailed {
+		return nil, fmt.Errorf("load macOS Keychain item: status %d: %w", int32(status), ErrAccessDenied)
+	}
 	if status != C.errSecSuccess {
 		return nil, fmt.Errorf("load macOS Keychain item: status %d", int32(status))
 	}

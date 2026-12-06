@@ -396,8 +396,10 @@
     let entries=await read();
     if(!entries)return null;
     if(!readDraft&&!entries.some(e=>e.document)){
+      // Electron can take over two seconds to publish its accessibility tree.
+      // The find deadline includes enabling the renderer and all its retries.
       const ref=await Accessibility.find({role:'textField'},{within:win,maxDepth:48,maxNodes:2000,
-        timeout:1500,enableRendererAccessibility:true});
+        timeout:4000,enableRendererAccessibility:true});
       if(ref)await Accessibility.release(ref);
       entries=await read();
       if(!entries)return null;
@@ -407,7 +409,7 @@
     const controls=[...editors,...sends];
     const within=b=>b?.coordinateSpace==='screen'&&[b.x,b.y,b.width,b.height].every(Number.isFinite)&&
       b.width>0&&b.height>0&&b.x>=win.x&&b.y>=win.y&&b.x+b.width<=win.x+win.width&&b.y+b.height<=win.y+win.height;
-    if(!entries.some(e=>e.document)||controls.some(e=>!within(e.node.bounds)))
+    if(controls.some(e=>!within(e.node.bounds)))
       throw Object.assign(new Error('WorkBuddy 输入区边界未确认'),{code:'COMPOSER_UNAVAILABLE'});
     if(!controls.length)return {avoid:null,draft:null};
     const bounds=controls.map(e=>e.node.bounds);

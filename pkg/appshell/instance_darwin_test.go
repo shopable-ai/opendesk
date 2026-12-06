@@ -5,9 +5,47 @@ package appshell
 import (
 	"context"
 	"errors"
+	"os"
 	"sync/atomic"
 	"testing"
 )
+
+func TestDarwinSingleInstancePreservesActivationObservation(t *testing.T) {
+	manifest, err := ParseManifest([]byte(validManifestJSON()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.ID = "com.opendesk.single-instance-observation-test"
+	received := make(chan InstanceActivation, 1)
+	lease, primary, err := AcquireSingleInstanceWithActivation(t.Context(), manifest, nil, func(event InstanceActivation) bool {
+		received <- event
+		return true
+	})
+	if err != nil || !primary || lease == nil {
+		t.Fatalf("primary=%v lease=%T err=%v", primary, lease, err)
+	}
+	t.Cleanup(func() {
+		_ = lease.Close()
+		lease.Wait()
+	})
+	file, err := os.Open(lease.(*darwinInstanceLease).file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	info, err := readDarwinInstanceInfo(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const observedAtMS = 1796400000123
+	request := appInstanceRequest{Command: "activate", InstanceActivation: InstanceActivation{ObservedAtMS: observedAtMS}}
+	if accepted, err := requestDarwinActivation(t.Context(), info, request); err != nil || !accepted {
+		t.Fatalf("accepted=%v err=%v", accepted, err)
+	}
+	if got := <-received; got.ObservedAtMS != observedAtMS {
+		t.Fatalf("observedAtMs=%d, want %d", got.ObservedAtMS, observedAtMS)
+	}
+}
 
 func TestDarwinSingleInstanceActivatesPrimaryBeforeSecondaryReturns(t *testing.T) {
 	manifest, err := ParseManifest([]byte(validManifestJSON()))

@@ -282,6 +282,29 @@ test('WorkBuddy protects the measured composer and send button in window logical
   assert.equal(await helper.inspectWorkBuddyLayout({Accessibility,window:win}),null);
 });
 
+test('WorkBuddy leaves prompt actions unavailable while the renderer publishes its AX tree',async()=>{
+  const helper=load(),win={x:144,y:80,width:1160,height:740};
+  const ref={id:'editor'};
+  let snapshots=0,releases=0;
+  const Accessibility={
+    snapshot:async()=>{
+      snapshots++;
+      return {complete:true,truncated:false,root:{nativeSubrole:'AXStandardWindow',children:[]}};
+    },
+    find:async (_selector,options)=>{
+      assert.equal(options.within,win);
+      assert.equal(options.enableRendererAccessibility,true);
+      assert.ok(options.timeout>2400);
+      return ref;
+    },
+    release:async found=>{assert.equal(found,ref);releases++;},
+  };
+  assert.deepEqual(plain(await helper.inspectWorkBuddyLayout({Accessibility,window:win})),
+    {avoid:null,draft:null});
+  assert.equal(snapshots,2);
+  assert.equal(releases,1);
+});
+
 test('invalid profiles fail closed before any query, including duplicate IDs',()=>{
   const {createRegistry}=load();let reads=0;
   const App={get(){reads++;return null;}};

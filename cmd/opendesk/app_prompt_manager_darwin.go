@@ -134,7 +134,7 @@ func trustedStandalonePromptManager(config *Config, app *appshell.Package) *prom
 	leaf, err := hex.DecodeString(bundledPromptManagerSigningLeaf)
 	if err != nil || len(leaf) != 20 || !config.bundledAppMode || config.CustomUIHostPath != "" ||
 		app.Manifest.ID != promptManagerBundleID || app.Manifest.Tray.Enabled || !app.Manifest.SingleInstance ||
-		app.Manifest.Window.MainID != "promptToolbar" || app.Manifest.Window.CloseBehavior != "hide" {
+		app.Manifest.Window.MainID != "promptToolbar" || app.Manifest.Window.CloseBehavior != "quit" {
 		return nil
 	}
 	entryPin, err := hex.DecodeString(bundledPromptManagerEntrySHA256)

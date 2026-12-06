@@ -1,0 +1,66 @@
+<main lang="zh-CN" class="receiver">
+  <section class="workflow" id="workflow-view" aria-label="文稿与缓存">
+    <header class="section-head">
+      <p class="section-title" role="heading" aria-level="1">文稿与缓存</p>
+      <button tabindex="0" id="back-to-pairing" type="button">返回连接手机</button>
+    </header>
+    <p class="notice" id="notice" role="status"></p>
+    <section class="disclosure">
+      <button tabindex="0" class="disclosure-toggle" id="target-toggle" type="button" aria-controls="target-body">绑定接收文稿</button>
+      <div class="disclosure-body" id="target-body" hidden>
+        <div class="section-head">
+          <p class="section-title" role="heading" aria-level="2">接收目标</p>
+          <span class="status" id="target-status" role="status">未绑定</span>
+        </div>
+        <p class="description" id="target-detail">手机文字默认写入面板文稿。可为本机测试选择一份 TextEdit 纯文本文稿。</p>
+        <div class="actions">
+          <button tabindex="0" class="primary" id="find-external" type="button">选择 TextEdit 文稿</button>
+          <button tabindex="0" id="capture-external" type="button">识别前台文稿</button>
+          <button tabindex="0" id="unbind" type="button" hidden>解除绑定</button>
+        </div>
+        <div class="candidate">
+          <label for="external-window">TextEdit 文稿</label>
+          <select id="external-window" aria-label="TextEdit 文稿" disabled><option value="">选择文稿</option></select>
+          <button tabindex="0" class="primary" id="bind-external" type="button" disabled>确认绑定</button>
+        </div>
+        <p class="notice" id="delivery-status" role="status">尚未收到投递。</p>
+        <p class="notice" id="unconfirmed" role="status"></p>
+      </div>
+    </section>
+    <section class="tools-disclosure">
+      <button tabindex="0" class="disclosure-toggle" id="tools-toggle" type="button" aria-controls="tools-body">测试与缓存</button>
+      <div class="disclosure-body" id="tools-body" hidden>
+        <section class="card">
+          <div class="section-head">
+            <p class="section-title" role="heading" aria-level="2">输入自测</p>
+            <button tabindex="0" id="bind-draft" type="button">恢复面板文稿接收</button>
+            <button tabindex="0" id="run-test" type="button" disabled>运行自测</button>
+          </div>
+          <p class="description" id="test-status" role="status">已配对手机发来的文字显示在面板文稿中。关闭窗口后仍可接收。</p>
+          <label class="draft-label" for="draft">面板文稿</label>
+          <textarea id="draft" aria-label="面板文稿" rows="3" readonly spellcheck="false" placeholder="已写入面板的文字在这里显示"></textarea>
+        </section>
+        <section class="card">
+          <div class="section-head">
+            <p class="section-title" role="heading" aria-level="2">本机测试连接</p>
+            <span class="status" id="status" role="status">正在启用本机连接</span>
+          </div>
+          <p class="description">本机配置用于可信测试发送器。</p>
+          <div class="actions">
+            <button tabindex="0" id="config" type="button" disabled>复制本机配置</button>
+            <button tabindex="0" id="pause" type="button" disabled>暂停接收</button>
+            <button tabindex="0" id="revoke" type="button" disabled>撤销本机连接</button>
+            <button tabindex="0" class="primary" id="enable" type="button" hidden>开启本机连接</button>
+          </div>
+        </section>
+        <footer>
+          <div class="actions">
+            <button tabindex="0" id="buffer" type="button" disabled>复制语音缓存 (0)</button>
+            <button tabindex="0" id="clear" type="button" disabled>清空缓存</button>
+            <button tabindex="0" class="quit" id="quit" type="button">退出</button>
+          </div>
+        </footer>
+      </div>
+    </section>
+  </section>
+</main>

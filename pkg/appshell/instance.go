@@ -14,9 +14,14 @@ var ErrInstanceQuitting = errors.New("the primary App Mode instance is quitting"
 const appInstanceActivationTimeout = 3 * time.Second
 
 type appInstanceRequest struct {
-	Command string   `json:"command"`
-	Token   string   `json:"token,omitempty"`
-	Paths   []string `json:"paths,omitempty"`
+	Command string `json:"command"`
+	Token   string `json:"token,omitempty"`
+	InstanceActivation
+}
+
+type InstanceActivation struct {
+	Paths        []string `json:"paths,omitempty"`
+	ObservedAtMS int64    `json:"observedAtMs,omitempty"`
 }
 
 type appInstanceResponse struct {
@@ -46,16 +51,37 @@ func AcquireSingleInstance(ctx context.Context, manifest Manifest, activate func
 // file-association launches so a hot secondary process cannot lose the file
 // before the primary FlowInstallService sees it.
 func AcquireSingleInstanceWithDocuments(ctx context.Context, manifest Manifest, paths []string, activate func([]string) bool) (lease InstanceLease, primary bool, err error) {
+	var handler func(InstanceActivation) bool
+	if activate != nil {
+		handler = func(event InstanceActivation) bool { return activate(event.Paths) }
+	}
+	return AcquireSingleInstanceWithActivation(ctx, manifest, paths, handler)
+}
+
+// AcquireSingleInstanceWithActivation carries the original receiver open time as well as document paths.
+func AcquireSingleInstanceWithActivation(ctx context.Context, manifest Manifest, paths []string, activate func(InstanceActivation) bool) (lease InstanceLease, primary bool, err error) {
 	if !manifest.SingleInstance {
 		return nil, true, nil
 	}
 	if activate == nil {
 		return nil, false, fmt.Errorf("single-instance activation handler is required")
 	}
+	request := appInstanceRequest{Command: "activate", InstanceActivation: InstanceActivation{Paths: paths}}
+	if manifest.ID == VoiceInputReceiverPackageID {
+		request.ObservedAtMS = time.Now().UnixMilli()
+		handler := activate
+		activate = func(event InstanceActivation) bool {
+			if event.ObservedAtMS == 0 {
+				// An older secondary can only be timed at primary receipt.
+				event.ObservedAtMS = time.Now().UnixMilli()
+			}
+			return handler(event)
+		}
+	}
 	if err := validateInstanceDocumentPaths(paths); err != nil {
 		return nil, false, err
 	}
-	return acquirePlatformSingleInstance(ctx, manifest.InstanceKey(), paths, activate)
+	return acquirePlatformSingleInstance(ctx, manifest.InstanceKey(), request, activate)
 }
 
 func validateInstanceDocumentPaths(paths []string) error {

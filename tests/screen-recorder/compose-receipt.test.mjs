@@ -3,6 +3,7 @@ import test from 'node:test';
 import engine from '../../apps/screen-recorder/openscreen-runtime.js';
 
 const cameraPiP = {deviceId: 'fixture', position: 'bottom-right', widthPercent: 28};
+const circle = {...cameraPiP, shape: 'circle'};
 const watermark = {kind: 'image', position: 'bottomRight', size: 24, opacity: 100, bytes: new Uint8Array([1])};
 const spotlight = {mode: 'follow', radius: 23, opacity: 60, x: 0.5, y: 0.5};
 const drawingMarks = [{kind: 'text', color: '#ffffff', width: 2, points: [[2000, 4000]], text: '屏幕重点'}];
@@ -10,6 +11,9 @@ const composedOptions = {cameraPiP, watermark, spotlight, drawingMarks, overlayW
 
 for (const scenario of [
   {name: 'camera receipt absent', options: {cameraPiP}, receipts: {}, error: /CAMERA_PIP_NOT_CONFIRMED/},
+  {name: 'shape receipt absent', options: {cameraPiP: circle}, receipts: {cameraPiPVersion: 1}, error: /CAMERA_SHAPE_NOT_CONFIRMED/},
+  {name: 'wrong shape in receipt', options: {cameraPiP: circle}, receipts: {cameraPiPVersion: 1, cameraShape: 'rectangle'}, error: /CAMERA_SHAPE_NOT_CONFIRMED/},
+  {name: 'circle receipt accepted', options: {cameraPiP: circle}, receipts: {cameraPiPVersion: 1, cameraShape: 'circle'}},
   {name: 'watermark receipt absent', options: {watermark}, receipts: {}, error: /OPENSCREEN_WATERMARK_NOT_CONFIRMED/},
   {name: 'combined capability absent', noCapability: true, receipts: {}, error: /OPENSCREEN_CAMERA_WATERMARK_HELPER_UNAVAILABLE/},
   {name: 'combined receipt wrong version', receipts: {cameraPiPVersion: 1, watermarkVersion: 1, cameraWatermarkVersion: 2}, error: /OPENSCREEN_CAMERA_WATERMARK_NOT_CONFIRMED/},
@@ -42,6 +46,7 @@ for (const scenario of [
             assert.equal(json === '-', Boolean(options.drawingMarks));
             const request = JSON.parse(json === '-' ? commandOptions.input : json);
             assert.equal(request.webcam.enabled, Boolean(options.cameraPiP));
+            assert.equal(request.webcam.shape, options.cameraPiP?.shape);
             assert.equal(Boolean(request.watermark), Boolean(options.watermark));
             assert.equal(request.watermark?.bytes, undefined);
             if (options.drawingMarks) {

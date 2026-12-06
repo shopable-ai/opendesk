@@ -63,12 +63,14 @@ function validateKeyDisplay(value) {
 
 function validateCameraPiP(value) {
   if (value === undefined) return undefined;
-  const {deviceId, position, widthPercent} = value || {};
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 3 ||
+  const {deviceId, position, widthPercent, shape} = value || {};
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.keys(value).some(key => !['deviceId', 'position', 'widthPercent', 'shape'].includes(key)) ||
       typeof deviceId !== 'string' || deviceId.length < 1 || deviceId.length > 256 || deviceId.includes('\0') ||
       !['top-left', 'top-right', 'bottom-left', 'bottom-right'].includes(position) ||
+      (Object.prototype.hasOwnProperty.call(value, 'shape') && !['rectangle', 'circle'].includes(shape)) ||
       !Number.isInteger(widthPercent) || widthPercent < 15 || widthPercent > 45) throw new Error('CAMERA_PIP_INVALID');
-  return {deviceId, position, widthPercent};
+  return {deviceId, position, widthPercent, ...(shape === undefined ? {} : {shape})};
 }
 
 function validateStart(input) {

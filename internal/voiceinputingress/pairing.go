@@ -25,13 +25,15 @@ import (
 )
 
 const (
-	pairingRateWindow = 120 * time.Second
-	attemptLifetime   = 20 * time.Second
-	attemptLimit      = 8
-	startsPerIP       = 4
-	startsTotal       = 16
-	deviceLimit       = 48
-	pairingStateKey   = "paired-devices-v1"
+	receiverInterfaceName = "en0"
+	pairingRateWindow     = 120 * time.Second
+	autoPairingWindow     = 2 * time.Minute
+	attemptLifetime       = 20 * time.Second
+	attemptLimit          = 8
+	startsPerIP           = 4
+	startsTotal           = 16
+	deviceLimit           = 48
+	pairingStateKey       = "paired-devices-v1"
 )
 
 var pairingScopes = []string{"receive", "query", "cancel", "self_revoke"}
@@ -47,6 +49,11 @@ type pairedDevice struct {
 type pairedState struct {
 	DeviceID string         `json:"deviceId"`
 	Devices  []pairedDevice `json:"devices"`
+}
+
+type pairingEvent struct {
+	name  string
+	epoch string
 }
 
 type pairingAttempt struct {
@@ -76,12 +83,18 @@ type PairingHost struct {
 	name        string
 	listener    *Listener
 	cancel      context.CancelFunc
+	closed      bool
 	paused      bool
 	state       pairedState
 	code        *pairingCode
 	lastCode    string
+	interfaceID int
+	autoUntil   time.Time
+	autoRequest *autoPairingRequest
+	lastPairing *pairingEvent
 	starts      []pairingStart
 	lastContact map[string]time.Time
+	draft       draftDelivery
 }
 
 func NewPairingHost(ctx context.Context, store securestore.MutableStore) *PairingHost {
@@ -132,6 +145,35 @@ func newUUID() (string, error) {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]), nil
 }
 
+func receiverInterfaceIndex(ip net.IP) (int, error) {
+	iface, err := net.InterfaceByName(receiverInterfaceName)
+	if err == nil {
+		addresses, err := iface.Addrs()
+		if err == nil && receiverInterfaceMatches(*iface, addresses, ip) {
+			return iface.Index, nil
+		}
+	}
+	return 0, errors.New("selected address is unavailable on en0")
+}
+
+func receiverInterfaceMatches(iface net.Interface, addresses []net.Addr, ip net.IP) bool {
+	return iface.Name == receiverInterfaceName && iface.Index > 0 && iface.Flags&net.FlagUp != 0 &&
+		iface.Flags&net.FlagLoopback == 0 && interfaceAddressesContain(addresses, ip)
+}
+
+func parsePairedState(data []byte) (pairedState, error) {
+	var state pairedState
+	if json.Unmarshal(data, &state) != nil || !uuid.MatchString(state.DeviceID) || len(state.Devices) > deviceLimit {
+		return pairedState{}, errors.New("pairing state is invalid")
+	}
+	for _, device := range state.Devices {
+		if !validName(device.Name) || !uuid.MatchString(device.SenderID) || !uuid.MatchString(device.Epoch) || len(device.Digest) != 64 {
+			return pairedState{}, errors.New("pairing state is invalid")
+		}
+	}
+	return state, nil
+}
+
 func (h *PairingHost) enable(ctx context.Context, address string) error {
 	if h.listener != nil {
 		return errors.New("LAN listener already running")
@@ -140,8 +182,11 @@ func (h *PairingHost) enable(ctx context.Context, address string) error {
 		return errors.New("secure storage unavailable")
 	}
 	ip := net.ParseIP(address)
-	if ip == nil || ip.To4() == nil || ip.String() != address || !ip.IsPrivate() || !localIP(ip) {
+	if ip == nil || ip.To4() == nil || ip.String() != address || !ip.IsPrivate() {
 		return errors.New("select an assigned private IPv4 address")
+	}
+	if _, err := receiverInterfaceIndex(ip); err != nil {
+		return err
 	}
 	data, err := h.store.Load(ctx, pairingStateKey)
 	var state pairedState
@@ -162,13 +207,9 @@ func (h *PairingHost) enable(ctx context.Context, address string) error {
 	if err != nil {
 		return err
 	}
-	if json.Unmarshal(data, &state) != nil || !uuid.MatchString(state.DeviceID) || len(state.Devices) > deviceLimit {
-		return errors.New("pairing state is invalid")
-	}
-	for _, device := range state.Devices {
-		if !validName(device.Name) || !uuid.MatchString(device.SenderID) || !uuid.MatchString(device.Epoch) || len(device.Digest) != 64 {
-			return errors.New("pairing state is invalid")
-		}
+	state, err = parsePairedState(data)
+	if err != nil {
+		return err
 	}
 	listenerCtx, cancel := context.WithCancel(h.ctx)
 	listener, err := Start(listenerCtx, Options{Approved: true, IP: ip, Store: h.store, Owner: h})
@@ -176,33 +217,70 @@ func (h *PairingHost) enable(ctx context.Context, address string) error {
 		cancel()
 		return err
 	}
-	h.state, h.listener, h.cancel = state, listener, cancel
-	h.paused = false
-	if err := h.generateCode(); err != nil {
-		h.disable()
+	if err := h.attachListener(listener, cancel, listener.interfaceIndex, state); err != nil {
 		return err
 	}
-	go func() {
-		<-listener.Done()
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		if h.listener == listener {
-			h.disable()
-		}
-	}()
+	go advertiseReceiver(listenerCtx, listener.interfaceIndex, listener.Address, h.name, state.DeviceID)
 	return nil
 }
 
+func (h *PairingHost) attachListener(listener *Listener, cancel context.CancelFunc, interfaceID int, state pairedState) error {
+	h.state, h.listener, h.cancel = state, listener, cancel
+	h.interfaceID = interfaceID
+	if err := h.generateCode(); err != nil {
+		h.disconnect()
+		return err
+	}
+	go h.watchListener(listener)
+	return nil
+}
+
+func (h *PairingHost) watchListener(listener *Listener) {
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-listener.Done():
+			h.mu.Lock()
+			if h.listener == listener {
+				h.disconnect()
+			}
+			h.mu.Unlock()
+			return
+		case <-ticker.C:
+			h.mu.Lock()
+			current := h.listener == listener && h.checkListener()
+			h.mu.Unlock()
+			if !current {
+				return
+			}
+		}
+	}
+}
+
 func (h *PairingHost) disable() {
+	h.autoUntil = time.Time{}
+	h.paused = false
+	h.disconnect()
+}
+
+// disconnect clears the LAN session. The scan deadline belongs to the host
+// and can still apply to a fresh listener if it rebinds before expiry.
+func (h *PairingHost) disconnect() {
+	h.clearAutoRequest()
 	h.endCode("CANCELLED")
 	h.code = nil
+	h.lastPairing = nil
 	if h.listener == nil {
 		return
 	}
 	h.cancel()
 	_ = h.listener.Close()
+	// Close can precede Serve registering its socket. Wait until Serve has
+	// released the bind before reporting disabled or accepting another enable.
+	<-h.listener.Done()
 	h.listener, h.cancel = nil, nil
-	h.paused = false
+	h.interfaceID = 0
 	h.state = pairedState{}
 	clear(h.lastContact)
 }
@@ -210,7 +288,11 @@ func (h *PairingHost) disable() {
 func (h *PairingHost) Close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.closed = true
 	h.disable()
+	if h.draft.db != nil {
+		_ = h.draft.db.Close()
+	}
 }
 
 // Control is only exposed by the receiver's local App Shell bridge.
@@ -219,6 +301,12 @@ func (h *PairingHost) Control(ctx context.Context, action, argument string) (map
 	defer h.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if h.closed {
+		return nil, errors.New("LAN pairing host is closed")
+	}
+	if action != "status" && action != "disable" {
+		h.checkListener()
 	}
 	switch action {
 	case "enable":
@@ -235,16 +323,20 @@ func (h *PairingHost) Control(ctx context.Context, action, argument string) (map
 			return nil, err
 		}
 	case "cancel":
+		h.clearAutoRequest()
+		h.autoUntil = time.Time{}
 		if h.code != nil && h.code.state == "OPEN" {
 			h.endCode("CANCELLED")
 		}
-	case "pause", "resume":
-		if h.listener != nil {
-			h.paused = action == "pause"
-			if h.paused && h.code != nil {
-				clear(h.code.attempts)
-			}
+	case "pause":
+		h.clearAutoRequest()
+		h.paused = true
+		h.autoUntil = time.Time{}
+		if h.code != nil {
+			clear(h.code.attempts)
 		}
+	case "resume":
+		h.paused = false
 	case "revoke":
 		if h.listener == nil {
 			return nil, errors.New("LAN pairing unavailable")
@@ -253,6 +345,19 @@ func (h *PairingHost) Control(ctx context.Context, action, argument string) (map
 			return nil, err
 		}
 	case "status":
+	case "auto-on":
+		if h.listener == nil || h.paused || h.code == nil || h.code.state != "OPEN" {
+			return nil, errors.New("LAN pairing unavailable")
+		}
+		now := time.Now()
+		if !h.autoPairingActive(now, true) {
+			h.autoUntil = now.Add(autoPairingWindow)
+		}
+	case "auto-off":
+		h.clearAutoRequest()
+		h.autoUntil = time.Time{}
+	case "auto-clear":
+		h.clearAutoRequest()
 	default:
 		return nil, errors.New("unsupported pairing action")
 	}
@@ -260,6 +365,7 @@ func (h *PairingHost) Control(ctx context.Context, action, argument string) (map
 }
 
 func (h *PairingHost) view() map[string]any {
+	networkReady := h.checkListener()
 	address := ""
 	if h.listener != nil {
 		address = h.listener.Address
@@ -275,8 +381,14 @@ func (h *PairingHost) view() map[string]any {
 		}
 		devices = append(devices, entry)
 	}
-	networkReady := h.networkReady()
 	result := map[string]any{"name": h.name, "enabled": h.listener != nil, "networkReady": networkReady, "paused": h.paused, "devices": devices, "codeState": ""}
+	now := time.Now()
+	if h.autoPairingActive(now, networkReady) {
+		result["autoPairingUntilMs"] = h.autoUntil.UnixMilli()
+	}
+	if h.lastPairing != nil {
+		result["lastPairing"] = map[string]string{"name": h.lastPairing.name, "epoch": h.lastPairing.epoch}
+	}
 	if networkReady && !h.paused {
 		result["address"] = address
 	}
@@ -289,17 +401,57 @@ func (h *PairingHost) view() map[string]any {
 	return result
 }
 
-func (h *PairingHost) networkReady() bool {
-	if h.listener == nil {
+func (h *PairingHost) autoPairingActive(now time.Time, networkReady bool) bool {
+	if !now.Before(h.autoUntil) {
+		h.autoUntil = time.Time{}
+		h.clearAutoRequest()
+	}
+	return networkReady && !h.paused && !h.autoUntil.IsZero()
+}
+
+func (h *PairingHost) checkListener() bool {
+	listener := h.listener
+	if listener == nil {
 		return false
 	}
-	address, _, err := net.SplitHostPort(h.listener.Address)
-	if err != nil {
+	if listener.closing.Load() {
+		h.disconnect()
 		return false
 	}
-	choices, err := PrivateInterfaces()
-	return err == nil && slices.ContainsFunc(choices, func(choice map[string]string) bool {
-		return choice["address"] == address
+	select {
+	case <-listener.Done():
+		h.disconnect()
+		return false
+	default:
+	}
+	address, _, err := net.SplitHostPort(listener.Address)
+	if err == nil {
+		ip := net.ParseIP(address)
+		if listener.interfaceIndex == 0 { // Synthetic listeners use their fixture interface.
+			if interfaceHasIP(h.interfaceID, ip) {
+				return true
+			}
+		} else if index, err := receiverInterfaceIndex(ip); err == nil && index == h.interfaceID {
+			return true
+		}
+	}
+	h.disconnect()
+	return false
+}
+
+func interfaceHasIP(index int, ip net.IP) bool {
+	iface, err := net.InterfaceByIndex(index)
+	if err != nil || iface.Flags&net.FlagUp == 0 {
+		return false
+	}
+	addresses, err := iface.Addrs()
+	return err == nil && interfaceAddressesContain(addresses, ip)
+}
+
+func interfaceAddressesContain(addresses []net.Addr, ip net.IP) bool {
+	return slices.ContainsFunc(addresses, func(address net.Addr) bool {
+		subnet, ok := address.(*net.IPNet)
+		return ok && subnet.IP.Equal(ip)
 	})
 }
 
@@ -369,21 +521,28 @@ func pairError(status int, code string) (int, []byte) {
 	return pairReply(status, map[string]any{"error": map[string]string{"code": code}})
 }
 
+func (h *PairingHost) currentPeer(epoch string) bool {
+	return slices.ContainsFunc(h.state.Devices, func(d pairedDevice) bool { return d.Epoch == epoch && !d.Revoked })
+}
+
 func (h *PairingHost) Authenticated(ctx context.Context, route Route, peer Peer, body []byte) (int, []byte) {
+	if route.Name == "segments.create" {
+		return h.acceptDraft(ctx, peer, body)
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if ctx.Err() != nil || !h.networkReady() {
+	if ctx.Err() != nil || !h.checkListener() {
 		return pairError(503, "NOT_READY")
 	}
-	current := slices.ContainsFunc(h.state.Devices, func(d pairedDevice) bool { return d.Epoch == peer.Epoch && !d.Revoked })
-	if !current {
+	if !h.currentPeer(peer.Epoch) {
 		return pairError(403, "EPOCH_REVOKED")
 	}
 	h.lastContact[peer.Epoch] = time.Now()
 	switch route.Name {
 	case "health":
-		return pairReply(200, map[string]any{"version": 1, "deviceId": peer.TargetDeviceID, "senderId": peer.SenderID, "pairingEpoch": peer.Epoch,
-			"receiveReady": false, "applyReady": false, "capabilities": []string{}})
+		return pairReply(200, h.draftHealth(peer))
+	case "segments.get":
+		return h.queryDraft(ctx, peer, route.ID)
 	case "pairing.revoke":
 		var input struct {
 			Operation string `json:"operationId"`
@@ -414,21 +573,33 @@ func (h *PairingHost) endCode(state string) {
 }
 
 func (h *PairingHost) generateCode() error {
+	code, err := newPairingCode(h.lastCode)
+	if err != nil {
+		return err
+	}
+	h.replaceCode(code)
+	return nil
+}
+
+func newPairingCode(previous string) (string, error) {
 	var value string
 	for {
 		number, err := rand.Int(rand.Reader, big.NewInt(1000000))
 		if err != nil {
-			return err
+			return "", err
 		}
 		value = fmt.Sprintf("%06d", number.Int64())
-		if value != h.lastCode {
+		if value != previous {
 			break
 		}
 	}
+	return value, nil
+}
+
+func (h *PairingHost) replaceCode(value string) {
 	h.endCode("CANCELLED")
 	h.code = &pairingCode{value: value, state: "OPEN", attempts: make(map[string]pairingAttempt)}
 	h.lastCode = value
-	return nil
 }
 
 func decodePairBody(body []byte, destination any) bool {
@@ -443,13 +614,20 @@ func decodePairBody(body []byte, destination any) bool {
 func (h *PairingHost) Public(request *http.Request, route Route, body []byte, pin string) (int, []byte) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if request.Context().Err() != nil || !h.networkReady() {
+	if request.Context().Err() != nil || !h.checkListener() {
 		return pairError(503, "NOT_READY")
+	}
+	autoOpen := h.autoPairingActive(time.Now(), true)
+	switch route.Name {
+	case "pairing.auto.start":
+		return h.startAutoPairing(request, body)
+	case "pairing.auto.finish":
+		return h.finishAutoPairing(request, body)
 	}
 	code := h.code
 	if route.Name == "device.info" {
 		return pairReply(200, map[string]any{"version": 1, "deviceId": h.state.DeviceID, "name": h.name,
-			"capabilities": []string{}, "pairingOpen": !h.paused && code != nil && code.state == "OPEN"})
+			"capabilities": []string{}, "pairingOpen": !h.paused && code != nil && code.state == "OPEN", "autoPairingOpen": autoOpen})
 	}
 	if h.paused {
 		return pairError(503, "PAUSED")
@@ -563,17 +741,23 @@ func (h *PairingHost) finishPairing(r *http.Request, body []byte, code *pairingC
 	if err != nil || string(result.PeerAD) != pairingcode.SenderAD {
 		return pairError(403, "PAIRING_PROOF_FAILED")
 	}
+	return h.persistPairing(r.Context(), attempt.sender, attempt.name, hashToken(finish.Token), nil)
+}
+
+func (h *PairingHost) persistPairing(ctx context.Context, sender, name, digest string, auto *autoPairingRequest) (int, []byte) {
 	epoch, err := newUUID()
 	if err != nil {
 		return pairError(503, "NOT_READY")
 	}
-	digest := hashToken(finish.Token)
 	devices := slices.Clone(h.state.Devices)
 	for i := range devices {
 		if subtle.ConstantTimeCompare([]byte(devices[i].Digest), []byte(digest)) == 1 {
 			return pairError(409, "ID_CONFLICT")
 		}
-		if devices[i].SenderID == attempt.sender {
+		if devices[i].SenderID == sender {
+			if auto != nil && !devices[i].Revoked {
+				return pairError(409, "ID_CONFLICT")
+			}
 			devices[i].Revoked = true
 		}
 	}
@@ -584,8 +768,26 @@ func (h *PairingHost) finishPairing(r *http.Request, body []byte, code *pairingC
 		}
 		devices = slices.Delete(devices, oldestRevoked, oldestRevoked+1)
 	}
-	devices = append(devices, pairedDevice{Name: attempt.name, SenderID: attempt.sender, Epoch: epoch, Digest: digest})
-	if err := h.save(r.Context(), devices); err != nil {
+	devices = append(devices, pairedDevice{Name: name, SenderID: sender, Epoch: epoch, Digest: digest})
+	nextCode, err := newPairingCode(h.lastCode)
+	if err != nil {
+		return pairError(503, "NOT_READY")
+	}
+	if auto != nil {
+		if !h.checkListener() || h.currentAutoRequest(time.Now()) != auto {
+			return pairError(410, "PAIRING_REQUEST_UNAVAILABLE")
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, auto.expires)
+		defer cancel()
+		if err := ctx.Err(); err != nil {
+			return pairError(410, "PAIRING_REQUEST_UNAVAILABLE")
+		}
+	}
+	if err := h.save(ctx, devices); err != nil {
+		if auto != nil && !time.Now().Before(auto.expires) {
+			return pairError(410, "PAIRING_REQUEST_UNAVAILABLE")
+		}
 		return pairError(503, "NOT_READY")
 	}
 	for previousEpoch := range h.lastContact {
@@ -594,5 +796,11 @@ func (h *PairingHost) finishPairing(r *http.Request, body []byte, code *pairingC
 		}
 	}
 	h.lastContact[epoch] = time.Now()
-	return pairReply(200, pairingcode.Credentials{Version: 1, State: "ACTIVE", Sender: attempt.sender, Target: h.state.DeviceID, Epoch: epoch, Scopes: pairingScopes})
+	h.replaceCode(nextCode)
+	h.lastPairing = &pairingEvent{name: name, epoch: epoch}
+	credentials := pairingcode.Credentials{Version: 1, State: "ACTIVE", Sender: sender, Target: h.state.DeviceID, Epoch: epoch, Scopes: pairingScopes}
+	if auto != nil {
+		auto.credentials = &credentials
+	}
+	return pairReply(200, credentials)
 }

@@ -385,7 +385,7 @@ func (w *linkAppInstall) handle(ctx context.Context, action appshell.LinkAppInst
 		}
 	case action.Type == "retryMenu" && w.state.Stage == "result" && w.state.MenuPending:
 		w.refreshResultMenu(ctx)
-	case action.Type == "launch" && w.state.Stage == "result" && !w.state.LaunchRequested:
+	case action.Type == "launch" && w.state.Stage == "result" && (!w.state.LaunchRequested || c.managed()):
 		w.state.Message = ""
 		exit, err := c.requestFirstOpen(ctx, w.installed)
 		w.state.LaunchExit, w.state.LaunchRequested = exit, err == nil

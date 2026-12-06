@@ -9,11 +9,11 @@ const authorizationReasons = {
 
 async function createWindow() {
   const id = 'recorderCamera-' + ++sequence;
-  for (const [width, height] of [[660, 428], [580, 410], [360, 340]]) {
+  for (const [width, height] of [[660, 390], [580, 390], [360, 340]]) {
     try {
       return await ui.createTrustedWindow({id, title: '摄像头', kind: 'normal',
         position: {mode: 'anchor', size: {width, height}, horizontal: 'center', vertical: 'center', display: 'active'},
-        content: {file: 'native-camera.html', sha256: 'd674c3dc87804c73abb4b93b87e956466bb52dde3dad1db347f937b0534b0530'}});
+        content: {file: 'native-camera.html', sha256: '7ebadb663da369863cbe514def29277cb4e5fefa84652aa8e8adc84fc99ca07f'}});
     } catch (error) {
       if (width === 360 || error?.code !== 'INVALID_SPEC' ||
           !String(error.message).includes('do not fit the selected display work area')) throw error;
@@ -21,7 +21,7 @@ async function createWindow() {
   }
 }
 
-async function openCameraPanel({settings, supported, cameraPiPStatus, onApply, onClose}) {
+async function openCameraPanel({settings, supported, board, cameraPiPStatus, onOpen, onApply, onClose}) {
   const window = await createWindow();
   const abort = new AbortController();
   let closed = false;
@@ -37,7 +37,8 @@ async function openCameraPanel({settings, supported, cameraPiPStatus, onApply, o
     }
     try {
       status = await cameraPiPStatus({requestAccess, signal: abort.signal});
-      reason = status.devices.length ? (authorizationReasons[status.authorization] || '') : '未检测到可用摄像头。';
+      reason = !status.devices.length ? '未检测到可用摄像头。' : authorizationReasons[status.authorization] ||
+        (!status.cameraShapes?.length ? '当前录屏组件不支持镜头形状设置。请更新录屏组件。' : '');
     } catch (_) {
       status = {authorization: '', devices: []};
       reason = requestAccess ? '无法完成摄像头授权。请重新检测权限。' : '无法检测摄像头，请检查 OpenScreen Helper。';
@@ -62,9 +63,13 @@ async function openCameraPanel({settings, supported, cameraPiPStatus, onApply, o
             reason = '已选摄像头不可用，请更换设备。';
             return;
           }
+          if (!status.cameraShapes.includes(value.shape)) {
+            reason = '当前录屏组件不支持所选镜头形状。';
+            return;
+          }
         }
         const applied = onApply({enabled: value.enabled, deviceId: value.deviceId, position: value.position,
-          widthPercent: value.widthPercent});
+          shape: value.shape, widthPercent: value.widthPercent});
         if (!applied) throw new Error('CAMERA_PIP_NOT_APPLIED');
         await window.close();
         return;
@@ -86,10 +91,11 @@ async function openCameraPanel({settings, supported, cameraPiPStatus, onApply, o
     return onClose(window);
   });
   try {
+    if (onOpen?.(window) === false) { await window.close(); return null; }
     busy = true;
     await window.show();
     await readStatus(false);
-    if (!closed) await publish({settings});
+    if (!closed) await publish({settings, board});
     busy = false;
     return closed ? null : window;
   } catch (error) {

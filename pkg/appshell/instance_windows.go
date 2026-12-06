@@ -20,7 +20,7 @@ type windowsInstanceLease struct {
 	mutex      windows.Handle
 	pipeName   string
 	security   *windows.SecurityAttributes
-	activate   func([]string) bool
+	activate   func(InstanceActivation) bool
 	closing    atomic.Bool
 	mu         sync.Mutex
 	activePipe windows.Handle
@@ -28,7 +28,7 @@ type windowsInstanceLease struct {
 	wg         sync.WaitGroup
 }
 
-func acquirePlatformSingleInstance(ctx context.Context, key string, paths []string, activate func([]string) bool) (InstanceLease, bool, error) {
+func acquirePlatformSingleInstance(ctx context.Context, key string, request appInstanceRequest, activate func(InstanceActivation) bool) (InstanceLease, bool, error) {
 	security, err := currentUserSecurityAttributes()
 	if err != nil {
 		return nil, false, err
@@ -41,7 +41,7 @@ func acquirePlatformSingleInstance(ctx context.Context, key string, paths []stri
 	mutex, mutexErr := windows.CreateMutex(security, false, mutexName)
 	if errors.Is(mutexErr, windows.ERROR_ALREADY_EXISTS) {
 		_ = windows.CloseHandle(mutex)
-		accepted, err := requestWindowsActivation(ctx, `\\.\pipe\OpenDesk.App.`+key, paths)
+		accepted, err := requestWindowsActivation(ctx, `\\.\pipe\OpenDesk.App.`+key, request)
 		if err != nil {
 			return nil, false, err
 		}
@@ -164,7 +164,7 @@ func (l *windowsInstanceLease) handle(pipe windows.Handle) {
 	if err := json.Unmarshal(bytes.TrimSpace(buffer[:read]), &request); err != nil || request.Command != "activate" || validateInstanceDocumentPaths(request.Paths) != nil {
 		return
 	}
-	accepted := !l.closing.Load() && l.activate(request.Paths)
+	accepted := !l.closing.Load() && l.activate(request.InstanceActivation)
 	state := "RUNNING"
 	if !accepted {
 		state = "QUITTING"
@@ -174,7 +174,7 @@ func (l *windowsInstanceLease) handle(pipe windows.Handle) {
 	_ = windows.WriteFile(pipe, append(data, '\n'), &written, nil)
 }
 
-func requestWindowsActivation(parent context.Context, pipeName string, paths []string) (bool, error) {
+func requestWindowsActivation(parent context.Context, pipeName string, request appInstanceRequest) (bool, error) {
 	ctx, cancel := context.WithTimeout(parent, appInstanceActivationTimeout)
 	defer cancel()
 	name, err := windows.UTF16PtrFromString(pipeName)
@@ -198,7 +198,7 @@ func requestWindowsActivation(parent context.Context, pipeName string, paths []s
 	defer closePipe()
 	stop := context.AfterFunc(ctx, closePipe)
 	defer stop()
-	data, _ := json.Marshal(appInstanceRequest{Command: "activate", Paths: paths})
+	data, _ := json.Marshal(request)
 	var written uint32
 	if err := windows.WriteFile(pipe, append(data, '\n'), &written, nil); err != nil {
 		return false, err

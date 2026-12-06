@@ -1,21 +1,26 @@
 diff --git a/electron/native/screencapturekit/Sources/OpenScreenCaptureCore/CameraPiPCompositor.swift b/electron/native/screencapturekit/Sources/OpenScreenCaptureCore/CameraPiPCompositor.swift
 new file mode 100644
-index 0000000..cf92971
 --- /dev/null
 +++ b/electron/native/screencapturekit/Sources/OpenScreenCaptureCore/CameraPiPCompositor.swift
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,103 @@
 +import CoreImage
++import CoreImage.CIFilterBuiltins
 +import CoreMedia
 +import CoreVideo
++
++public enum CameraPiPShape: String, Codable, CaseIterable {
++	case rectangle, circle
++}
 +
 +public enum CameraPiPPosition: String, Codable {
 +	case topLeft = "top-left", topRight = "top-right", bottomLeft = "bottom-left", bottomRight = "bottom-right"
 +
-+	public func bounds(widthPercent: Int, in frame: CGRect) -> CGRect {
++	public func bounds(widthPercent: Int, in frame: CGRect, shape: CameraPiPShape = .rectangle) -> CGRect {
 +		let margin = (min(frame.width, frame.height) * 0.03).rounded(.down)
-+		let width = min((frame.width * Double(widthPercent) / 100).rounded(.down),
-+			((frame.height - 2 * margin) * 4 / 3).rounded(.down))
-+		let height = (width * 3 / 4).rounded(.down)
++		let availableHeight = frame.height - 2 * margin
++		let maxWidth = shape == .circle ? availableHeight : availableHeight * 4 / 3
++		let width = min(frame.width * Double(widthPercent) / 100, maxWidth).rounded(.down)
++		let height = shape == .circle ? width : (width * 3 / 4).rounded(.down)
 +		let right = self == .topRight || self == .bottomRight
 +		let top = self == .topRight || self == .topLeft
 +		return CGRect(x: right ? frame.maxX - margin - width : frame.minX + margin,
@@ -31,12 +36,30 @@ index 0000000..cf92971
 +	private let pool: CVPixelBufferPool
 +	private let frame: CGRect
 +	private let pip: CGRect
++	private let circleMask: CIImage?
++	public let shape: CameraPiPShape
 +
-+	public init?(width: Int, height: Int, position: CameraPiPPosition, widthPercent: Int) {
++	public init?(width: Int, height: Int, position: CameraPiPPosition, widthPercent: Int,
++	             shape: CameraPiPShape = .rectangle) {
 +		guard width > 0, height > 0, (15...45).contains(widthPercent) else { return nil }
 +		frame = CGRect(x: 0, y: 0, width: width, height: height)
-+		pip = position.bounds(widthPercent: widthPercent, in: frame)
++		pip = position.bounds(widthPercent: widthPercent, in: frame, shape: shape)
 +		guard pip.width > 0, pip.height > 0 else { return nil }
++		self.shape = shape
++		if shape == .circle {
++			let radial = CIFilter.radialGradient()
++			radial.center = CGPoint(x: pip.midX, y: pip.midY)
++			let radius = Float(pip.width / 2)
++			// Fade coverage across a one-pixel band centered on the circle edge.
++			radial.radius0 = radius - 0.5
++			radial.radius1 = radius + 0.5
++			radial.color0 = .white
++			radial.color1 = .clear
++			guard let mask = radial.outputImage else { return nil }
++			circleMask = mask.cropped(to: pip)
++		} else {
++			circleMask = nil
++		}
 +		var pool: CVPixelBufferPool?
 +		let attributes: [String: Any] = [kCVPixelBufferWidthKey as String: width,
 +			kCVPixelBufferHeightKey as String: height, kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -58,8 +81,19 @@ index 0000000..cf92971
 +		let scaled = face.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
 +		let positioned = scaled.transformed(by: CGAffineTransform(translationX: pip.midX - scaled.extent.midX,
 +		                                                         y: pip.midY - scaled.extent.midY))
-+		context.render(positioned.cropped(to: pip).composited(over: background),
-+		               to: pixel, bounds: frame, colorSpace: colorSpace)
++		let overlay = positioned.cropped(to: pip)
++		let composed: CIImage
++		if let circleMask {
++			let blend = CIFilter.blendWithAlphaMask()
++			blend.inputImage = overlay
++			blend.backgroundImage = background
++			blend.maskImage = circleMask
++			guard let image = blend.outputImage else { return nil }
++			composed = image
++		} else {
++			composed = overlay.composited(over: background)
++		}
++		context.render(composed, to: pixel, bounds: frame, colorSpace: colorSpace)
 +		CVBufferSetAttachment(pixel, kCVImageBufferCGColorSpaceKey, colorSpace, .shouldPropagate)
 +		var format: CMVideoFormatDescription?
 +		guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: pixel,
@@ -74,7 +108,6 @@ index 0000000..cf92971
 +}
 diff --git a/electron/native/screencapturekit/Sources/OpenScreenCaptureCore/RecordingWatermark.swift b/electron/native/screencapturekit/Sources/OpenScreenCaptureCore/RecordingWatermark.swift
 new file mode 100644
-index 0000000..eab6473
 --- /dev/null
 +++ b/electron/native/screencapturekit/Sources/OpenScreenCaptureCore/RecordingWatermark.swift
 @@ -0,0 +1,178 @@
@@ -258,7 +291,6 @@ index 0000000..eab6473
 +}
 diff --git a/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/CameraPiPCapture.swift b/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/CameraPiPCapture.swift
 new file mode 100644
-index 0000000..0e74169
 --- /dev/null
 +++ b/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/CameraPiPCapture.swift
 @@ -0,0 +1,68 @@
@@ -331,19 +363,39 @@ index 0000000..0e74169
 +	}
 +}
 diff --git a/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/ScreenCaptureRecorder.swift b/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/ScreenCaptureRecorder.swift
-index 3c3c20d..1a317f5 100644
 --- a/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/ScreenCaptureRecorder.swift
 +++ b/electron/native/screencapturekit/Sources/OpenScreenScreenCaptureKitHelper/ScreenCaptureRecorder.swift
-@@ -60,6 +60,8 @@ struct RecordingRequest: Decodable {
+@@ -60,9 +60,29 @@ struct RecordingRequest: Decodable {
  		let enabled: Bool
  		let deviceId: String?
  		let deviceName: String?
 +		let position: CameraPiPPosition?
 +		let widthPercent: Int?
++		let shape: CameraPiPShape
  		let width: Int
  		let height: Int
  		let fps: Int
-@@ -85,6 +87,7 @@ struct RecordingRequest: Decodable {
++
++		private enum CodingKeys: String, CodingKey {
++			case enabled, deviceId, deviceName, position, widthPercent, shape, width, height, fps
++		}
++
++		init(from decoder: Decoder) throws {
++			let fields = try decoder.container(keyedBy: CodingKeys.self)
++			enabled = try fields.decode(Bool.self, forKey: .enabled)
++			deviceId = try fields.decodeIfPresent(String.self, forKey: .deviceId)
++			deviceName = try fields.decodeIfPresent(String.self, forKey: .deviceName)
++			position = try fields.decodeIfPresent(CameraPiPPosition.self, forKey: .position)
++			widthPercent = try fields.decodeIfPresent(Int.self, forKey: .widthPercent)
++			shape = fields.contains(.shape) ? try fields.decode(CameraPiPShape.self, forKey: .shape) : .rectangle
++			width = try fields.decode(Int.self, forKey: .width)
++			height = try fields.decode(Int.self, forKey: .height)
++			fps = try fields.decode(Int.self, forKey: .fps)
++		}
+ 	}
+
+ 	struct Cursor: Decodable {
+@@ -85,6 +105,7 @@ struct RecordingRequest: Decodable {
  	let webcam: Webcam
  	let cursor: Cursor
  	let outputs: Outputs
@@ -351,7 +403,7 @@ index 3c3c20d..1a317f5 100644
  }
 
  enum HelperError: Error, CustomStringConvertible {
-@@ -137,6 +140,9 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+@@ -137,6 +158,9 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
  	}
 
  	private let request: RecordingRequest
@@ -361,13 +413,14 @@ index 3c3c20d..1a317f5 100644
  	private let sampleQueue = DispatchQueue(label: "app.openscreen.sck-helper.samples")
  	private let stateQueue = DispatchQueue(label: "app.openscreen.sck-helper.state")
  	private var stream: SCStream?
-@@ -144,6 +150,14 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+@@ -144,6 +168,15 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
  	private var systemAudioStream: SCStream?
  	private var writer: AVAssetWriter?
  	private var videoInput: AVAssetWriterInput?
 +	// Camera and ScreenCaptureKit deliveries share sampleQueue. Retain one screen surface.
 +	private var camera: CameraPiPCapture?
 +	private var cameraCompositor: CameraPiPCompositor?
++	private var writtenCameraShape: CameraPiPShape?
 +	private var cameraScreen: CVPixelBuffer?
 +	private var cameraScreenObservedAt = CMTime.invalid
 +	private var cameraLastSeen = 0.0
@@ -376,7 +429,7 @@ index 3c3c20d..1a317f5 100644
  	// One AAC track, never one per source: the editor preview is an HTML5 <video>, which plays
  	// audio track 0 and nothing else. See AudioTrackMixer.
  	private var audioInput: AVAssetWriterInput?
-@@ -254,6 +268,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+@@ -254,6 +287,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
  		outputWidth = target.width
  		outputHeight = target.height
  		captureFrame = target.captureFrame
@@ -384,7 +437,7 @@ index 3c3c20d..1a317f5 100644
  		let configuration = makeStreamConfiguration(sourceRect: target.sourceRect)
  		let stream = SCStream(filter: target.filter, configuration: configuration, delegate: self)
 
-@@ -280,7 +295,13 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+@@ -280,7 +314,13 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
  		if request.source.type == "region", !regionDisplayMatches() {
  			throw HelperError.sourceNotFound("REGION_DISPLAY_CHANGED")
  		}
@@ -399,7 +452,7 @@ index 3c3c20d..1a317f5 100644
  		// On an idle Mac the tap's device does not run until something plays, and a tap
  		// started before the stream's microphone held the microphone back with it until then
  		// (#1173). So a take with a microphone starts its tap on the first microphone buffer;
-@@ -348,6 +369,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+@@ -348,6 +388,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
  		try? await systemAudioStream?.stopCapture()
  		systemAudioStream = nil
  		stopSystemAudioTap()
@@ -407,7 +460,7 @@ index 3c3c20d..1a317f5 100644
 
  		if isRegion {
  			let content = try? await shareableContent()
-@@ -513,17 +535,108 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+@@ -513,17 +554,108 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
  		}
  	}
 
@@ -415,7 +468,7 @@ index 3c3c20d..1a317f5 100644
 +		guard let id = request.webcam.deviceId, let position = request.webcam.position,
 +			let widthPercent = request.webcam.widthPercent,
 +			let compositor = CameraPiPCompositor(width: outputWidth, height: outputHeight,
-+				position: position, widthPercent: widthPercent) else {
++				position: position, widthPercent: widthPercent, shape: request.webcam.shape) else {
 +			throw HelperError.unsupportedFeature("CAMERA_PIP_INVALID")
 +		}
 +		let capture = try CameraPiPCapture(deviceID: id, queue: sampleQueue) { [weak self] pixels, time in
@@ -482,7 +535,7 @@ index 3c3c20d..1a317f5 100644
 +		}
 +		let previousSlot = cameraNextFrame.isNumeric ? cameraNextFrame : time
 +		cameraNextFrame = max(CMTimeAdd(previousSlot, step), CMTimeAdd(time, tolerance))
-+		writeVideoSample(composited, pauseOffset: state.offset)
++		writeVideoSample(composited, pauseOffset: state.offset, cameraShape: compositor.shape)
 +	}
 +
 +	private func observeCameraBackground(_ sampleBuffer: CMSampleBuffer) {
@@ -519,7 +572,7 @@ index 3c3c20d..1a317f5 100644
  		let pauseState = currentPauseState()
  		if !canAdmit(sampleBuffer, pauseState: pauseState) {
  			return
-@@ -548,9 +661,11 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+@@ -548,9 +680,11 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
  		guard isCompleteFrame(sampleBuffer) else {
  			return
  		}
@@ -529,12 +582,12 @@ index 3c3c20d..1a317f5 100644
 +		writeVideoSample(sampleBuffer, pauseOffset: pauseState.offset)
 +	}
 +
-+	private func writeVideoSample(_ sampleBuffer: CMSampleBuffer, pauseOffset: CMTime) {
++	private func writeVideoSample(_ sampleBuffer: CMSampleBuffer, pauseOffset: CMTime, cameraShape: CameraPiPShape? = nil) {
 +		guard !watermarkFailed, let videoInput, let writer else { return }
  		let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
  		// A frame that does not move the timeline forward fails the whole writer one append
  		// later (-16364), so it is dropped here instead. After a resume that is one frame the
-@@ -559,10 +674,10 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+@@ -559,10 +693,10 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
  		case .admit:
  			break
  		case .invalid:
@@ -547,7 +600,7 @@ index 3c3c20d..1a317f5 100644
  			return
  		}
  		if !didStartWriting {
-@@ -581,17 +696,31 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+@@ -581,17 +715,32 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
  		}
 
  		if videoInput.isReadyForMoreMediaData {
@@ -565,6 +618,7 @@ index 3c3c20d..1a317f5 100644
 -			let appended = videoInput.append(sampleBuffer)
 +			let appended = videoInput.append(writerSample)
  			if appended, !didEmitRecordingStarted {
++				writtenCameraShape = cameraShape
  				didEmitRecordingStarted = true
 -				emit([
 +				var started: [String: Any] = [
@@ -582,7 +636,7 @@ index 3c3c20d..1a317f5 100644
  			} else if !appended {
  				droppedVideoFrames += 1
  				reportWriterFailure("video append")
-@@ -1169,6 +1298,18 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+@@ -1169,6 +1318,18 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
  			return
  		}
 
@@ -601,7 +655,34 @@ index 3c3c20d..1a317f5 100644
  		// A take that ended before its first frame -- a start that failed after the writer
  		// was set up, or a stop right away -- never called `startWriting`. Finishing (or
  		// even marking inputs finished on) a writer in that state raises an Objective-C
-@@ -1343,6 +1484,11 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+@@ -1210,8 +1371,8 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+ 			}
+ 		}
+
+-		let (refusedVideoFrames, droppedFrames) = sampleQueue.sync {
+-			(videoTimestampGate.rejectedCount, droppedVideoFrames)
++		let (refusedVideoFrames, droppedFrames, cameraShape) = sampleQueue.sync {
++			(videoTimestampGate.rejectedCount, droppedVideoFrames, writtenCameraShape)
+ 		}
+ 		if refusedVideoFrames > 1 {
+ 			emit([
+@@ -1235,11 +1396,13 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+ 			return  // The integrity error is terminal. The bridge discards the staged take.
+ 		}
+ 		if writer.status == .completed {
+-			emit([
++			var stopped: [String: Any] = [
+ 				"event": "recording-stopped",
+ 				"screenPath": request.outputs.screenPath,
+ 				"droppedVideoFrames": droppedFrames,
+-			])
++			]
++			if let cameraShape { stopped["cameraShape"] = cameraShape.rawValue }
++			emit(stopped)
+ 		} else {
+ 			emitError(
+ 				code: "writer-failed",
+@@ -1343,6 +1506,11 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
  	}
 
  	private func isCompleteFrame(_ sampleBuffer: CMSampleBuffer) -> Bool {
@@ -613,7 +694,7 @@ index 3c3c20d..1a317f5 100644
  		guard let attachments = CMSampleBufferGetSampleAttachmentsArray(
  			sampleBuffer,
  			createIfNecessary: false
-@@ -1351,10 +1497,9 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
+@@ -1351,10 +1519,9 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
  			let statusRawValue = attachment[SCStreamFrameInfo.status] as? Int,
  			let status = SCFrameStatus(rawValue: statusRawValue)
  		else {
@@ -626,7 +707,7 @@ index 3c3c20d..1a317f5 100644
  	}
 
  	/// One-window filters use `kCGWindowBounds`: a picker window's `contentRect` sits
-@@ -1484,6 +1629,17 @@ struct OpenScreenScreenCaptureKitHelper {
+@@ -1484,6 +1651,18 @@ struct OpenScreenScreenCaptureKitHelper {
 
  	static func main() async {
  		do {
@@ -637,6 +718,7 @@ index 3c3c20d..1a317f5 100644
 +					_ = await AVCaptureDevice.requestAccess(for: .video)
 +				}
 +				emit(["event": "camera-status", "cameraPiPVersion": CameraPiPCapture.protocolVersion,
++				      "cameraShapes": CameraPiPShape.allCases.map(\.rawValue),
 +				      "authorization": CameraPiPCapture.authorization,
 +				      "devices": CameraPiPCapture.devices().map { ["id": $0.uniqueID, "label": $0.localizedName] }])
 +				return
@@ -644,7 +726,7 @@ index 3c3c20d..1a317f5 100644
  			initializeCoreGraphicsWindowServerConnection()
 
  			// Answered from a process that exists for one read and then dies, because a FRESH
-@@ -1502,6 +1658,8 @@ struct OpenScreenScreenCaptureKitHelper {
+@@ -1502,6 +1681,8 @@ struct OpenScreenScreenCaptureKitHelper {
  			if CommandLine.arguments.count == 2, CommandLine.arguments[1] == screenAccessStatusFlag {
  				emit([
  					"event": "screen-access",
@@ -655,10 +737,9 @@ index 3c3c20d..1a317f5 100644
  				])
 diff --git a/electron/native/screencapturekit/Tests/OpenScreenCaptureCoreTests/CameraPiPTests.swift b/electron/native/screencapturekit/Tests/OpenScreenCaptureCoreTests/CameraPiPTests.swift
 new file mode 100644
-index 0000000..f2c595c
 --- /dev/null
 +++ b/electron/native/screencapturekit/Tests/OpenScreenCaptureCoreTests/CameraPiPTests.swift
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,229 @@
 +import AVFoundation
 +import CoreVideo
 +import ImageIO
@@ -666,7 +747,7 @@ index 0000000..f2c595c
 +import OpenScreenCaptureCore
 +
 +final class CameraPiPTests: XCTestCase {
-+	private func pixels(width: Int, height: Int, bgra: UInt32) throws -> CVPixelBuffer {
++	private func pixels(width: Int, height: Int, bgra: UInt32, edgeBGRA: UInt32? = nil) throws -> CVPixelBuffer {
 +		var result: CVPixelBuffer?
 +		XCTAssertEqual(CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA,
 +			[kCVPixelBufferIOSurfacePropertiesKey as String: [:]] as CFDictionary, &result), kCVReturnSuccess)
@@ -676,7 +757,9 @@ index 0000000..f2c595c
 +		let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(buffer))
 +		for y in 0..<height {
 +			let row = base.advanced(by: y * CVPixelBufferGetBytesPerRow(buffer)).assumingMemoryBound(to: UInt32.self)
-+			for x in 0..<width { row[x] = bgra }
++			for x in 0..<width {
++				row[x] = (x < 8 || x >= width - 8) ? edgeBGRA ?? bgra : bgra
++			}
 +		}
 +		return buffer
 +	}
@@ -729,6 +812,48 @@ index 0000000..f2c595c
 +		XCTAssertNil(CameraPiPCompositor(width: 320, height: 180, position: .topLeft, widthPercent: 46))
 +	}
 +
++	func testCircleGeometryUsesShortSideMarginAndHeightCap() {
++		let region = CGRect(x: 0, y: 0, width: 560, height: 400)
++		XCTAssertEqual(CameraPiPPosition.topLeft.bounds(widthPercent: 15, in: region, shape: .circle),
++			CGRect(x: 12, y: 304, width: 84, height: 84))
++		XCTAssertEqual(CameraPiPPosition.bottomLeft.bounds(widthPercent: 45, in: region, shape: .circle),
++			CGRect(x: 12, y: 12, width: 252, height: 252))
++		let wide = CGRect(x: 0, y: 0, width: 900, height: 60)
++		XCTAssertEqual(CameraPiPPosition.topRight.bounds(widthPercent: 45, in: wide, shape: .circle),
++			CGRect(x: 841, y: 1, width: 58, height: 58))
++		XCTAssertEqual(CameraPiPPosition.bottomRight.bounds(widthPercent: 45, in: wide, shape: .circle),
++			CGRect(x: 841, y: 1, width: 58, height: 58))
++	}
++
++	func testCircleShowsScreenThroughCornersWithAntialiasingAndCenterCrop() throws {
++		let screen = try pixels(width: 320, height: 180, bgra: 0xFF0000FF)
++		let camera = try pixels(width: 64, height: 48, bgra: 0xFFFF0000, edgeBGRA: 0xFF00FF00)
++		let compositor = try XCTUnwrap(CameraPiPCompositor(width: 320, height: 180, position: .topLeft,
++			widthPercent: 28, shape: .circle))
++		let sample = try XCTUnwrap(compositor.render(screen: screen, camera: camera, at: .zero))
++		let composed = try XCTUnwrap(CMSampleBufferGetImageBuffer(sample))
++		XCTAssertEqual(compositor.shape, .circle)
++		XCTAssertGreaterThan(try color(composed, x: 9, y: 9).blue, 240)
++		XCTAssertGreaterThan(try color(composed, x: 300, y: 160).blue, 240)
++		for x in [7, 49, 91] {
++			let pixel = try color(composed, x: x, y: 49)
++			XCTAssertGreaterThan(pixel.red, 240)
++			XCTAssertLessThan(pixel.green, 10, "the square crop excludes the green outer columns")
++		}
++		var hasBlendedEdge = false
++		for y in 15...21 {
++			for x in 15...21 {
++				let pixel = try color(composed, x: x, y: y)
++				hasBlendedEdge = hasBlendedEdge || (pixel.red > 40 && pixel.blue > 40)
++			}
++		}
++		XCTAssertTrue(hasBlendedEdge, "the edge blends both camera and screen")
++	}
++
++	func testSyntheticCircleMP4DecodesChangingCameraAndScreen() async throws {
++		try await verifyMP4(watermarked: false, shape: .circle)
++	}
++
 +	func testSyntheticMP4HasPiPPixelsWithCameraChanges() async throws {
 +		try await verifyMP4(watermarked: false)
 +	}
@@ -737,7 +862,7 @@ index 0000000..f2c595c
 +		try await verifyMP4(watermarked: true)
 +	}
 +
-+	private func verifyMP4(watermarked: Bool) async throws {
++	private func verifyMP4(watermarked: Bool, shape: CameraPiPShape = .rectangle) async throws {
 +		guard let outputDirectory = ProcessInfo.processInfo.environment["OPENDESK_CAMERA_SYNTHETIC_DIR"] else {
 +			throw XCTSkip("Set OPENDESK_CAMERA_SYNTHETIC_DIR for synthetic MP4 output.")
 +		}
@@ -771,13 +896,16 @@ index 0000000..f2c595c
 +		writer.add(track)
 +		XCTAssertTrue(writer.startWriting())
 +		writer.startSession(atSourceTime: .zero)
-+		let compositor = try XCTUnwrap(CameraPiPCompositor(width: 320, height: 180, position: .bottomRight, widthPercent: 28))
++		let compositor = try XCTUnwrap(CameraPiPCompositor(width: 320, height: 180, position: .bottomRight,
++			widthPercent: 28, shape: shape))
 +		let screen = try blueScreen()
++		let green = try pixels(width: 320, height: 180, bgra: 0xFF00FF00)
 +		let red = try pixels(width: 64, height: 48, bgra: 0xFFFF0000)
 +		let blue = try pixels(width: 64, height: 48, bgra: 0xFF0000FF)
 +		for frame in 0..<12 {
 +			let at = CMTime(value: Int64(frame), timescale: 30)
-+			let sample = try XCTUnwrap(compositor.render(screen: screen, camera: frame < 6 ? red : blue, at: at))
++			let background = shape == .circle && frame >= 6 ? green : screen
++			let sample = try XCTUnwrap(compositor.render(screen: background, camera: frame < 6 ? red : blue, at: at))
 +			for _ in 0..<100 where !track.isReadyForMoreMediaData {
 +				try await Task.sleep(nanoseconds: 10_000_000)
 +			}
@@ -809,11 +937,22 @@ index 0000000..f2c595c
 +				XCTAssertGreaterThan(overlap.green, 210)
 +				XCTAssertLessThan(overlap.red, 40)
 +				XCTAssertLessThan(overlap.blue, 40)
-+			} else {
++			} else if shape == .rectangle {
 +				XCTAssertLessThan(overlap.green, 40)
 +			}
 +			let background = try color(buffer, x: 20, y: 20)
-+			XCTAssertGreaterThan(background.blue, 210)
++			if shape == .circle {
++				let corner = try color(buffer, x: 306, y: 96)
++				if decoded < 6 {
++					XCTAssertGreaterThan(corner.blue, 210)
++					XCTAssertGreaterThan(background.blue, 210)
++				} else {
++					XCTAssertGreaterThan(corner.green, 210)
++					XCTAssertGreaterThan(background.green, 210)
++				}
++			} else {
++				XCTAssertGreaterThan(background.blue, 210)
++			}
 +			if sample.presentationTimeStamp.seconds < 0.2 {
 +				XCTAssertGreaterThan(pip.red, 210)
 +			} else {

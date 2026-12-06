@@ -118,6 +118,17 @@ function createNativeRecorder(visible, {engine = 'openscreen', onAutoStop} = {})
     selectedFolder = path;
   }
   async function checkPermission() {
+    if (selectedEngine === 'opendesk-native') {
+      // A successful screenshot can omit other apps on Monterey. The MOV
+      // recorder needs the native screen-capture grant of its Runtime host.
+      const {stdout} = await Command.run(System.getExecutablePath(), ['permissions', 'status', '--json'],
+        {timeout: 5000, emitOutput: false, maxOutputBytes: 65536});
+      const {permissions} = JSON.parse(stdout);
+      if (!permissions?.some(item => item.id === 'screen-capture' && item.status === 'granted')) {
+        throw new Error('SCREEN_RECORDING_PERMISSION_REQUIRED');
+      }
+      return;
+    }
     const report = await page.checkPermissions({capabilities: ['screenCapture']});
     if (report?.ok !== true) throw new Error('SCREEN_RECORDING_PERMISSION_REQUIRED');
   }
@@ -126,15 +137,17 @@ function createNativeRecorder(visible, {engine = 'openscreen', onAutoStop} = {})
     const recording = openScreen.recordingCapabilities();
     const command = Command.getCapabilities();
     const supportsCommand = platform === 'darwin' && command.enabled && command.supported;
+    const openScreenAvailable = Boolean(supportsCommand && recording.supported);
+    const nativeAvailable = native.recording?.supported === true && native.recording.targets?.display === true;
     const regionAvailable = native.selector?.supported === true && (selectedEngine === 'openscreen'
-      ? Boolean(supportsCommand && recording.supported && recording.targets.region)
+      ? openScreenAvailable && recording.targets.region === true
       : native.recording?.supported === true && native.recording.targets?.region === true);
-    const windowAvailable = Boolean(supportsCommand && recording.supported && recording.targets.window);
-    const shared = {...native, engine: selectedEngine, regionAvailable, windowAvailable, audioModes: recording.audioModes};
+    const windowAvailable = openScreenAvailable && recording.targets.window === true;
+    const shared = {...native, engine: selectedEngine, regionAvailable, windowAvailable, openScreenAvailable, nativeAvailable};
     if (selectedEngine === 'opendesk-native') return shared;
     return {...shared, recording: {
       ...recording,
-      supported: Boolean(supportsCommand && recording.supported),
+      supported: openScreenAvailable,
       reason: supportsCommand ? recording.reason : '当前宿主无法启动 OpenScreen Helper',
     }};
   }

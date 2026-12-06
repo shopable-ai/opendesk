@@ -12,15 +12,16 @@ header,footer,.field,.actions{display:flex;align-items:center;gap:8px}header,.fi
 header{padding-bottom:8px;border-bottom:1px solid var(--line)}h1{margin:0;font-size:17px}
 footer{justify-content:space-between;align-items:flex-end;border-top:1px solid var(--line);padding-top:10px}
 .permissions{min-width:0}.footer-buttons{flex-wrap:nowrap;flex-shrink:0}
-.scroll{overflow:auto;padding:2px}.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.scroll{overflow:auto;padding:2px}.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;gap:18px;margin-top:8px}
 .field{min-height:40px;border-bottom:1px solid var(--line);padding:4px 0}.field span{min-width:0}
 button,select,input{font:inherit;color:inherit}button,select{min-height:34px;padding:5px 10px;background:#383a40;border:1px solid #585b65;border-radius:7px}select{min-width:0;max-width:62%;text-overflow:ellipsis}
 input{accent-color:#9ce4cf}input[type=range]{width:46%;min-width:0}output{white-space:nowrap;font-variant-numeric:tabular-nums}
-:focus-visible{outline:2px solid #9ce4cf;outline-offset:2px}:disabled{opacity:.55}#apply{background:#ad2e3d;color:#fff}
-.preview{position:relative;aspect-ratio:16/9;max-width:250px;overflow:hidden;border-radius:7px;border:1px solid #4c5969;background:#202c3b}
-#pip{position:absolute;aspect-ratio:4/3;display:grid;place-items:center;background:#294943;color:#a8eed8;border:1px solid currentColor}svg{width:20px;max-width:60%;fill:none;stroke:currentColor;stroke-width:1.6}
+:focus{outline:2px solid #9ce4cf;outline-offset:2px}:disabled{opacity:.55}#apply{background:#ad2e3d;color:#fff}
+.preview{position:relative;aspect-ratio:16/9;width:100%;max-width:280px;overflow:hidden;border-radius:7px;box-shadow:0 0 0 1px #4c5969;background:#202c3b}
+#pip{position:absolute;display:grid;place-items:center;background:#294943;color:#a8eed8;box-shadow:inset 0 0 0 1px currentColor}
+#pip.circle{border-radius:50%}svg{width:21px;max-width:55%;max-height:55%;fill:none;stroke:currentColor;stroke-width:1.6}
 figcaption,p{font-size:12px;color:#c1c5ca;line-height:1.5;margin:8px 0}#notice{color:#ffd2d9;margin:0 0 6px}#notice:empty{display:none}figure{margin:0}.permissions .actions{flex-wrap:wrap}
-@media(max-width:610px){.layout{grid-template-columns:minmax(0,1fr);gap:12px}.preview{width:min(100%,320px)}}
+@media(max-width:540px){.layout{grid-template-columns:minmax(0,1fr);gap:12px}}
 </style>
 </head>
 <body>
@@ -30,8 +31,9 @@ figcaption,p{font-size:12px;color:#c1c5ca;line-height:1.5;margin:8px 0}#notice{c
 <label class="field"><span>启用摄像头</span><input id="enabled" type="checkbox" disabled></label>
 <div class="layout"><section aria-label="画中画设置">
 <label class="field"><span>摄像头设备</span><select id="device" disabled></select></label>
+<label class="field"><span>镜头形状</span><select id="shape" disabled><option value="circle">圆形</option><option value="rectangle">矩形（4:3）</option></select></label>
 <label class="field"><span>画中画位置</span><select id="position" disabled><option value="top-left">左上</option><option value="top-right">右上</option><option value="bottom-left">左下</option><option value="bottom-right">右下</option></select></label>
-<label class="field"><span>画面宽度</span><input type="range" id="width" min="15" max="45" value="28" disabled><output for="width" id="percent" aria-hidden="true">28%</output></label>
+<label class="field"><span>画面宽度</span><input type="range" id="width" min="15" max="45" disabled><output for="width" id="percent" aria-hidden="true"></output></label>
 </section><figure aria-label="画中画布局预览"><div class="preview"><div id="pip" aria-hidden="true" hidden><svg viewBox="0 0 24 24"><path d="M3 6h11v12H3zM14 10l7-4v12l-7-4"/></svg></div></div><figcaption>布局预览 · 录制开始时才打开摄像头</figcaption></figure></div>
 </div>
 <footer>
@@ -45,28 +47,46 @@ figcaption,p{font-size:12px;color:#c1c5ca;line-height:1.5;margin:8px 0}#notice{c
 const $ = id => document.getElementById(id);
 const bridge = window.OpenDeskApp;
 const send = (action, value) => bridge.postMessage({action, value: value ?? null});
-const enabled = $('enabled'), device = $('device'), position = $('position'), width = $('width');
+const enabled = $('enabled'), device = $('device'), shape = $('shape'), position = $('position'), width = $('width');
+const preview = document.querySelector('.preview'), pip = $('pip');
 let state = null;
 let busy = true;
 let missingDevice = '';
+let board = {width: 1920, height: 1080};
+function renderPreview(visible) {
+  const {width: frameWidth, height: frameHeight} = board;
+  const aspect = shape.value === 'circle' ? 1 : 4 / 3;
+  const margin = Math.floor(Math.min(frameWidth, frameHeight) * 0.03);
+  const pipWidth = Math.floor(Math.min(frameWidth * Number(width.value) / 100, (frameHeight - 2 * margin) * aspect));
+  preview.style.aspectRatio = frameWidth + ' / ' + frameHeight;
+  preview.style.maxWidth = Math.min(280, 188 * frameWidth / frameHeight) + 'px';
+  pip.hidden = !visible;
+  pip.classList.toggle('circle', shape.value === 'circle');
+  pip.style.width = (100 * pipWidth / frameWidth) + '%';
+  pip.style.height = (100 * Math.floor(pipWidth / aspect) / frameHeight) + '%';
+  pip.style.inset = 'auto';
+  pip.style[position.value.startsWith('top') ? 'top' : 'bottom'] = (100 * margin / frameHeight) + '%';
+  pip.style[position.value.endsWith('left') ? 'left' : 'right'] = (100 * margin / frameWidth) + '%';
+}
 function render() {
   const ready = enabled.checked && device.value !== '' && state?.authorization === 'authorized' && !state?.unsupported;
   const canChoose = !state?.unsupported && state?.devices.length > 0;
+  const shapes = state?.cameraShapes || [];
+  const shapeAvailable = shapes.includes(shape.value);
   enabled.disabled = busy || (!enabled.checked && !canChoose);
   device.disabled = busy || !enabled.checked || !canChoose;
+  shape.disabled = busy || !ready || !shapes.length;
+  for (const option of shape.options) option.disabled = !shapes.includes(option.value);
   position.disabled = width.disabled = busy || !ready;
-  $('apply').disabled = busy || (enabled.checked && !ready);
+  $('apply').disabled = busy || (enabled.checked && (!ready || !shapeAvailable));
   $('request').hidden = !enabled.checked || state?.authorization !== 'not-determined' || !canChoose;
   $('request').disabled = busy;
   $('refresh').disabled = busy || state?.unsupported === true;
   $('percent').textContent = width.value + '%';
   width.setAttribute('aria-valuetext', width.value + '%');
-  $('pip').hidden = !ready;
-  $('pip').style.width = width.value + '%';
-  $('pip').style.inset = 'auto';
-  $('pip').style[position.value.startsWith('top') ? 'top' : 'bottom'] = '3%';
-  $('pip').style[position.value.endsWith('left') ? 'left' : 'right'] = '1.6875%';
-  $('notice').textContent = state?.reason || (enabled.checked && !device.value ? '请选择仍可用的摄像头。' : '');
+  renderPreview(ready && shapeAvailable);
+  $('notice').textContent = state?.reason || (enabled.checked && !device.value ? '请选择仍可用的摄像头。' :
+    ready && !shapeAvailable ? '当前录屏组件不支持所选镜头形状。' : '');
 }
 function selectDevices(devices, selected) {
   device.replaceChildren(new Option(devices.length ? '选择摄像头' : '无可用摄像头', ''),
@@ -80,9 +100,11 @@ bridge.onMessage(message => {
   const selected = message.settings?.deviceId || device.value || missingDevice;
   if (message.settings) {
     enabled.checked = message.settings.enabled;
+    shape.value = message.settings.shape || 'rectangle';
     position.value = message.settings.position;
     width.value = String(message.settings.widthPercent);
   }
+  if (message.board?.width > 0 && message.board?.height > 0) board = message.board;
   state = message;
   busy = message.busy === true;
   selectDevices(state.devices, selected);
@@ -95,13 +117,28 @@ function action(name, value) {
   render();
   send(name, value);
 }
-for (const control of [enabled, device, position, width]) control.addEventListener('input', render);
+for (const control of [enabled, device, shape, position, width]) {
+  control.addEventListener('input', render);
+  control.addEventListener('change', render);
+}
 $('refresh').onclick = () => action('refresh');
 $('request').onclick = () => action('request');
 $('apply').onclick = () => action('apply', {enabled: enabled.checked, deviceId: device.value || missingDevice,
-  position: position.value, widthPercent: Number(width.value)});
+  shape: shape.value, position: position.value, widthPercent: Number(width.value)});
 $('cancel').onclick = $('dismiss').onclick = () => send('close');
-document.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); send('close'); } });
+document.addEventListener('keydown', event => {
+  if (event.defaultPrevented) return;
+  if (event.key === 'Escape') { event.preventDefault(); send('close'); return; }
+  if (event.key !== 'Tab' || event.metaKey || event.ctrlKey || event.altKey) return;
+  const controls = [...document.querySelectorAll('button, select, input')].filter(control =>
+    !control.disabled && !control.hidden);
+  const current = controls.indexOf(document.activeElement);
+  const step = event.shiftKey ? -1 : 1;
+  const next = current < 0 ? (event.shiftKey ? controls.length - 1 : 0) :
+    (current + step + controls.length) % controls.length;
+  event.preventDefault();
+  controls[next].focus();
+});
 </script>
 </body>
 </html>

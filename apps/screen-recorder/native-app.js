@@ -53,7 +53,7 @@ const scheduleModule = scheduleStore?.available && loadRecordingModule('recordin
 const schedule = scheduleModule && scheduleModule.createRecordingSchedule({...scheduleStore, startRecording: startScheduled,
   monotonicNow: typeof automation.app.automation?.monotonicMs === 'function' ? () => automation.app.automation.monotonicMs() : undefined});
 let profile = {...PROFILE_OPTIONS, ...profileStore.defaults()};
-let cameraSettings = {enabled: false, deviceId: '', position: 'bottom-right', widthPercent: 28};
+let cameraSettings = {enabled: false, deviceId: '', shape: 'circle', position: 'bottom-right', widthPercent: 24};
 let selected = null, displays = [], permissionOK = false, capabilities;
 let namedWindow;
 let feedback = null;
@@ -63,7 +63,7 @@ let windowPicker = null;
 let controls, controlsVisible = false, controlsExpanded = true, startingCapture = false, transportHeight;
 let countdownEnd = 0, cancelCountdown, auxiliary = null, advancedExpanded = false, toolsPanel;
 let excludedWindows = [], suppressSetup = false, folderInvalid = false, teleprompter, openLibraryWindow, libraryWindow;
-let preferencesModule, toolPanelsModule, drawingModule, appliedDrawing, drawingTarget;
+let preferencesModule, toolPanelsModule, cameraPanelModule, drawingModule, appliedDrawing, drawingTarget;
 let spotlight = {enabled: false, mode: 'follow', radius: 23, opacity: 65, x: 0.5, y: 0.5};
 let spotlightEditor, spotlightPanelSequence = 0;
 let keyDisplay = {enabled: false, position: 'bottomLeft', size: 18, style: 'dark'};
@@ -120,6 +120,10 @@ async function refreshPermissions() {
   }
 }
 
+function canSwitchFormat() {
+  return capabilities?.openScreenAvailable === true && capabilities?.nativeAvailable === true;
+}
+
 function statusLabel(state, native, available) {
   switch (state.phase) {
   case 'recording': return {text: '● 录制中 · ' + clock(state.elapsedMs), tone: 'warning'};
@@ -143,7 +147,7 @@ function statusLabel(state, native, available) {
   if (state.phase === 'saved') {
     return {text: '已保存 · ' + clock(state.elapsedMs), tone: 'success', ...(presentation && {inResult: true})};
   }
-  return {text: native ? '系统录制 · 试用' : '准备就绪', tone: 'secondary'};
+  return {text: native ? (canSwitchFormat() ? '系统录制 · 试用' : '系统录制') : '准备就绪', tone: 'secondary'};
 }
 
 function render() {
@@ -195,7 +199,7 @@ function render() {
         disabled: !canEdit || shell.guardQuit !== true || !permissionOK || capabilities?.regionAvailable !== true},
       window: {label: '选择录制窗口',
         disabled: !canEdit || shell.guardQuit !== true || !permissionOK || capabilities?.windowAvailable !== true},
-      engine: {label: native ? '切换到 MP4 录制' : '切换到 MOV 系统录制试用', icon: textIcon(native ? 'MP4' : 'MOV'), disabled: !canEdit || !capabilities?.regionAvailable},
+      engine: {label: native ? '切换到 MP4 录制' : '切换到 MOV 系统录制试用', icon: textIcon(native ? 'MP4' : 'MOV'), disabled: !canEdit || !canSwitchFormat()},
       cursor: {label: showCursor ? '隐藏录制中的指针' : '录制鼠标指针', icon: textIcon(showCursor ? '指针' : '无指针'), disabled: !canEdit || !available},
       autoStop: {label: autoStopSeconds ? '自动停止：' + autoStopSeconds + ' 秒' : '自动停止：关闭',
         icon: textIcon(autoStopSeconds ? '计时开' : '计时'), active: autoStopSeconds > 0, disabled: !canEdit || !available},
@@ -586,6 +590,7 @@ async function startCapture(target, job, editGeneration, stillDue) {
       catch (error) { throw new Error('CAMERA_PIP_HELPER_UNAVAILABLE: ' + errorMessage(error)); }
       if (cameraStatus.authorization !== 'authorized') throw new Error('CAMERA_PERMISSION_REQUIRED');
       if (!cameraStatus.devices.some(device => device.id === cameraPiP.deviceId)) throw new Error('CAMERA_DEVICE_UNAVAILABLE');
+      if (!cameraStatus.cameraShapes?.includes(cameraPiP.shape)) throw new Error('CAMERA_SHAPE_UNAVAILABLE');
       if (closed || quitting) return false;
     }
     const {enabled: showKeys, ...keyDisplayConfig} = keyDisplay;
@@ -799,7 +804,8 @@ function openStorageSettings() {
     const draft = {...profile};
     window.addLabel('formatTitle', '默认录制格式', {width: 240});
     window.addSelect('format', '默认录制格式', {options: optionList([['mp4', 'MP4 · OpenScreen'], ['mov', 'MOV · 系统录制']]),
-      value: draft.format, width: 310, disabled: !capabilities?.regionAvailable}, event => { draft.format = event.value; });
+      value: canSwitchFormat() ? draft.format : (capabilities.engine === 'opendesk-native' ? 'mov' : 'mp4'),
+      width: 310, disabled: !canSwitchFormat()}, event => { if (canSwitchFormat()) draft.format = event.value; });
     window.addLabel('folderTitle', '保存目录', {width: 240});
     window.addInput('outputFolder', '保存目录', {value: draft.folder, placeholder: '默认「影片 / OpenDesk Screen Recorder」',
       maxLength: 256, width: 310}, event => { draft.folder = event.value.trim(); });
@@ -813,7 +819,7 @@ function openStorageSettings() {
       try { await applyProfile(draft); }
       catch (error) { recorder.setOutputFolder(profile.folder); throw error; }
       folderInvalid = false;
-      recorder.setEngine(draft.format === 'mov' ? 'opendesk-native' : 'openscreen');
+      if (canSwitchFormat()) recorder.setEngine(draft.format === 'mov' ? 'opendesk-native' : 'openscreen');
       pickDisplay();
       await refreshPermissions();
     });
@@ -867,9 +873,9 @@ async function openPreferences() {
   if (closed || quitting || startingCapture) return;
   const {openNativePreferences} = preferencesModule ??= loadRecordingModule('native-preferences-ui.js');
   auxiliary = await openNativePreferences({
-    profile,
+    profile: canSwitchFormat() ? profile : {...profile, format: capabilities.engine === 'opendesk-native' ? 'mov' : 'mp4'},
     canConfigureVideo: capabilities?.recording?.videoOptions === true,
-    canSelectFormat: capabilities?.regionAvailable === true,
+    canSelectFormat: canSwitchFormat(),
     shortcutsAvailable: typeof globalShortcut !== 'undefined',
     async onApply(patch) {
       if (closed || quitting || recorder.status().busy || operation) throw new Error('RECORDING_BUSY');
@@ -1037,20 +1043,22 @@ async function openKeyDisplay() {
   }
 }
 
+function recordingPreviewBoard() {
+  let sourceWindow;
+  if (selected?.type === 'window') {
+    try {
+      sourceWindow = window.list({pid: selected.windowOwnerPid}).find(item =>
+        item.pid === selected.windowOwnerPid && item.handle === selected.windowId);
+    } catch (_) { /* The preview can use a placeholder when the target is unavailable. */ }
+  }
+  return watermarkModule.previewBoard(selected, recorder.displays(), profile.maxHeight, sourceWindow);
+}
+
 async function openToolPanel(tool) {
   await closeAuxiliary();
   if (closed || quitting || startingCapture) return;
   if (tool === 'watermark' && watermark) {
-    const c = recorder.capabilities();
-    let sourceWindow;
-    if (selected?.type === 'window') {
-      try {
-        sourceWindow = window.list({pid: selected.windowOwnerPid}).find(item =>
-          item.pid === selected.windowOwnerPid && item.handle === selected.windowId);
-      } catch (_) { /* The preview can use a placeholder when the target is unavailable. */ }
-    }
-    const board = watermarkModule.previewBoard(selected, recorder.displays(), profile.maxHeight, sourceWindow);
-    auxiliary = await watermark.open({capabilities: c, board, onClose: auxiliaryClosed});
+    auxiliary = await watermark.open({capabilities: recorder.capabilities(), board: recordingPreviewBoard(), onClose: auxiliaryClosed});
     return;
   }
   const {openNativeToolPanel} = toolPanelsModule ??= loadRecordingModule('native-tool-panels.js');
@@ -1062,6 +1070,8 @@ function cameraCaptureError(code) {
   if (code.includes('CAMERA_PIP_HELPER_UNAVAILABLE')) return '摄像头画中画不可用，请检查录屏组件版本。';
   if (code.includes('CAMERA_PERMISSION_REQUIRED')) return '摄像头权限已变化。请打开摄像头设置复查。';
   if (code.includes('CAMERA_DEVICE_UNAVAILABLE')) return '已选摄像头不可用，请打开摄像头设置更换设备。';
+  if (code.includes('CAMERA_SHAPE_UNAVAILABLE')) return '当前录屏组件不支持所选镜头形状。请更换形状或更新组件。';
+  if (code.includes('CAMERA_SHAPE_NOT_CONFIRMED')) return '成片的镜头形状与设置不符，视频未保存。';
   if (code.includes('CAMERA_')) return '摄像头画中画不可用，请打开摄像头设置复查设备和权限。';
   return '';
 }
@@ -1072,8 +1082,13 @@ async function openCameraSettings() {
   if (closed || quitting || startingCapture || recorder.status().busy) return;
   const settings = {...cameraSettings};
   const supported = capabilities?.engine === 'openscreen' && capabilities?.recording?.supported === true;
-  const panel = loadRecordingModule('native-camera-panel.js');
-  auxiliary = await panel.openCameraPanel({settings, supported, cameraPiPStatus: recorder.cameraPiPStatus,
+  const panel = cameraPanelModule ??= loadRecordingModule('native-camera-panel.js');
+  await panel.openCameraPanel({settings, supported, board: recordingPreviewBoard(), cameraPiPStatus: recorder.cameraPiPStatus,
+    onOpen(window) {
+      if (auxiliary || closed || quitting || startingCapture || recorder.status().busy) return false;
+      auxiliary = window;
+      return true;
+    },
     onApply(next) {
       if (closed || quitting || startingCapture || recorder.status().busy || (next.enabled && capabilities?.engine !== 'openscreen')) return false;
       const {enabled, ...pip} = next;
@@ -1400,7 +1415,7 @@ async function applySource(choice) {
   if (!displays.some(item => item.id === candidate.displayId && item.index === candidate.displayIndex)) {
     throw new Error('TARGET_UNAVAILABLE');
   }
-  if (capabilities.engine !== 'openscreen') {
+  if (capabilities.engine !== 'openscreen' && capabilities.openScreenAvailable) {
     recorder.setEngine('openscreen');
     capabilities = recorder.capabilities();
   }
@@ -1922,6 +1937,7 @@ function createControls() {
   }
   panel.addButton('camera', '摄像头', 'camera.fill', () => run(openCameraSettings, '无法打开摄像头设置'));
   panel.addButton('engine', '切换到 MOV 系统录制试用', textIcon('MOV'), () => run(async () => {
+    if (!canSwitchFormat()) return;
     const enableNative = capabilities.engine === 'openscreen';
     if (enableNative && !await confirmMOV()) return;
     recorder.setEngine(enableNative ? 'opendesk-native' : 'openscreen');
@@ -2003,11 +2019,7 @@ automation.app.onAction(event => {
 
 try { await recorder.discover?.(); }
 catch (error) { console.log('SCREEN_RECORDER_FEATURES_ERROR=' + errorMessage(error)); }
-await refreshPermissions();
-const windowAccessibility = capabilities?.recording?.windowAccessibility;
-if (typeof windowAccessibility === 'boolean') {
-  console.log('SCREEN_RECORDER_NATIVE_PERMISSION=' + JSON.stringify({screenCapture: permissionOK, windowAccessibility}));
-}
+capabilities = recorder.capabilities();
 pickDisplay();
 try { await watermark?.load(); }
 catch (error) {
@@ -2020,10 +2032,6 @@ try {
   if (PROFILE_OPTIONS) {
     try { recorder.setOutputFolder(profile.folder); }
     catch (error) { folderInvalid = true; }
-    if (profile.format === 'mov' && capabilities.regionAvailable) {
-      recorder.setEngine('opendesk-native');
-      capabilities = recorder.capabilities();
-    }
     try { await syncShortcuts(profile.globalShortcuts); }
     catch (error) { feedback = {text: '快捷键注册失败 · 检查权限或冲突', tone: 'warning'}; }
   }
@@ -2032,6 +2040,13 @@ catch (error) {
   console.log('SCREEN_RECORDER_PROFILE_LOAD_ERROR=' + errorMessage(error));
   feedback = {text: '无法读取录屏设置，已使用默认值', tone: 'warning'};
 }
+if (capabilities.nativeAvailable && (!capabilities.openScreenAvailable || profile.format === 'mov')) {
+  recorder.setEngine('opendesk-native');
+}
+try { await refreshPermissions(); }
+catch (error) { console.log('SCREEN_RECORDER_PERMISSION_CHECK_ERROR=' + errorMessage(error)); }
+const windowAccessibility = capabilities.recording?.windowAccessibility;
+console.log('SCREEN_RECORDER_NATIVE_PERMISSION=' + JSON.stringify({screenCapture: permissionOK, windowAccessibility}));
 let shown;
 if (presentation) {
   await createConsole();

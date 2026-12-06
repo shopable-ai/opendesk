@@ -183,6 +183,104 @@ async function transportHarness(inputMethod, editorModel='plain') {
   return h;
 }
 
+async function workBuddyPasteHarness() {
+  const h=await transportHarness('paste');
+  h.field.nativeRole='AXTextArea';
+  const {pid,exePath}=h.target;
+  const editorRef=await h.runtime.Accessibility.find(h.options.editorSelector,{within:h.target});
+  h.calls.length=0;
+  h.runtime.window.getAppWindow=async()=>clone(h.state.active);
+  h.inserter=h.createRuntimeInserter({...h.options,layout:undefined,expectedWindow:h.target,
+    scope:{pid,exePath},editorRef,editorModel:'workbuddy',nativeRole:'AXTextArea',
+    inputMode:'paste',inputMethod:'paste',pinEditor:true,recheckDraft:true,
+    verifyContext:async()=>{await h.hooks.context?.();}});
+  return h;
+}
+
+for(const location of [0,1])test('WorkBuddy pastes once into the blank placeholder at '+location,async()=>{
+  const h=await workBuddyPasteHarness(),body='第一行 😀\n第二行';
+  h.field.value='\ufeff\n今天帮你做些什么？@ 添加上下文，/调用技能与指令';
+  h.field.textInputState.selection={location,length:0};
+  h.hooks.consume=async consume=>{
+    h.field.value='';
+    h.field.textInputState.selection={location:0,length:0};
+    await consume();
+  };
+  assert.equal((await h.inserter.insert(body,undefined,undefined,()=>true)).code,'VERIFIED_TEXT');
+  assert.equal(h.field.value,body);
+  assert.deepEqual(h.field.textInputState.selection,{location:body.length,length:0});
+  assert.deepEqual(h.calls,['stage','paste','restore']);
+  assert.equal(h.state.clipboard,'original');
+  await h.inserter.dispose();
+  assert.deepEqual(h.calls,['stage','paste','restore'],'the toolbar owns the native editor reference');
+});
+
+test('WorkBuddy pastes over the selected UTF-16 range and keeps adjacent draft text',async()=>{
+  const h=await workBuddyPasteHarness(),body='替换\n正文';
+  h.field.value='前😀后';
+  h.field.textInputState.selection={location:1,length:2};
+  assert.equal((await h.inserter.insert(body,undefined,undefined,()=>true)).code,'VERIFIED_TEXT');
+  assert.equal(h.field.value,'前'+body+'后');
+  assert.deepEqual(h.field.textInputState.selection,{location:1+body.length,length:0});
+  assert.deepEqual(h.calls,['stage','paste','restore']);
+});
+
+test('WorkBuddy verifies the native end caret after paragraph breaks and allows the next paste',async()=>{
+  const h=await workBuddyPasteHarness(),body='甲😀\n乙\n丙';
+  h.field.value='';
+  h.field.textInputState.selection={location:0,length:0};
+  h.hooks.consume=()=>{
+    h.field.value+=h.state.clipboard;
+    h.field.textInputState.selection={location:h.field.value.replace(/\n/g,'').length,length:0};
+  };
+  const insert=()=>h.inserter.insert(body,undefined,undefined,()=>true);
+  assert.equal((await insert()).code,'VERIFIED_TEXT');
+  assert.equal((await insert()).code,'VERIFIED_TEXT');
+  assert.equal(h.field.value,body+body);
+  assert.deepEqual(h.calls,['stage','paste','restore','stage','paste','restore']);
+  assert.equal(h.state.clipboard,'original');
+});
+
+for(const [code,change,expectedCalls] of [
+  ['NO_INPUT_FOCUS',h=>{h.field.focused=false;},[]],
+  ['IME_ACTIVE',h=>{h.field.textInputState.markedRange={location:0,length:1};},[]],
+  ['SELECTION_UNREADABLE',h=>{h.field.textInputState.selection=null;},[]],
+  ['CLIPBOARD_CHANGED',()=>{},[]],
+  ['SCENE_CHANGED',h=>{
+    let remounted=false;
+    h.hooks.stage=()=>{remounted=true;};
+    h.hooks.context=()=>{if(remounted)throw fail('SCENE_CHANGED');};
+  },['stage','restore']],
+])test('WorkBuddy stops before pasting on '+code,async()=>{
+  const h=await workBuddyPasteHarness();
+  change(h);
+  const result=await h.inserter.insert('新词条',undefined,undefined,()=>code!=='CLIPBOARD_CHANGED');
+  assert.equal(result.code,code);
+  assert.equal(result.actionState,'not_started');
+  assert.deepEqual(h.calls,expectedCalls);
+  assert.equal(h.state.clipboard,'original');
+  assert.equal(h.field.value,'draft ');
+});
+
+test('WorkBuddy defers an interior multiline selection before staging clipboard text',async()=>{
+  const h=await workBuddyPasteHarness();
+  h.field.value='第一行\n第二行';
+  h.field.textInputState.selection={location:1,length:2};
+  const result=await h.inserter.insert('短语',undefined,undefined,()=>true);
+  assert.equal(result.code,'SELECTION_UNREADABLE');
+  assert.equal(result.actionState,'not_started');
+  assert.deepEqual(h.calls,[]);
+});
+
+test('WorkBuddy leaves a potentially pending paste intact after an unknown dispatch',async()=>{
+  const h=await workBuddyPasteHarness(),body='待消费正文';
+  h.hooks.consume=()=>{throw fail('BACKEND_FAILED');};
+  const result=await h.inserter.insert(body,undefined,undefined,()=>true);
+  assert.equal(result.actionState,'unknown');
+  assert.deepEqual(h.calls,['stage','paste']);
+  assert.equal(h.state.clipboard,body);
+});
+
 for(const current of [true,false,null])test('legacy paste stages only with a confirmed clipboard version '+current,async()=>{
   const h=await transportHarness('paste'),body='  文字\n第二行 😀  ';
   h.state.clipboard='clipboard sentinel';
@@ -623,6 +721,67 @@ test('Codex requires measured native role and depth 64 before target access',asy
     assert.equal((await helper.insert('BODY')).code,'EDITOR_EVIDENCE_REQUIRED');
   }
   assert.deepEqual(h.calls,[]);
+});
+
+for(const scenario of ['converted','plain text','existing card','duplicate card','changed selection','unknown invoke'])
+test('macOS Codex long paste handles '+scenario+' with one paste',async()=>{
+  const h=await codexPasteHarness('前😀后'),body='开头\n'+'正文'.repeat(2600);
+  const show={role:'button',nativeRole:'AXButton',name:'在文本框中显示',enabled:true,children:[]};
+  const remove={...show,name:'移除粘贴的文本附件'};
+  const card=[show,remove],action={id:'show-attachment'};
+  const range=h.field.textInputState.selection={location:1,length:2};
+  const ax=h.runtime.Accessibility;
+  const {snapshot,find,read,release}=ax;
+  ax.snapshot=options=>snapshot({...options,properties:[...options.properties,'focused']});
+  ax.find=(selector,options)=>{
+    if(selector.role!=='button')return find(selector,options);
+    assert.deepEqual(clone(options.within),h.target);
+    assert.equal(selector.name,show.name);
+    return action;
+  };
+  ax.read=(ref,options)=>ref===action?{properties:show}:read(ref,options);
+  ax.release=ref=>ref===action?true:release(ref);
+  ax.perform=async(ref,command)=>{
+    assert.equal(ref,action);
+    assert.deepEqual(clone(command),{action:'invoke'});
+    h.calls.push('show');
+    if(scenario==='unknown invoke')return {actionState:'unknown'};
+    await h.runtime.keyboard.type(body);
+    h.state.extra=[];
+    return {actionState:'acknowledged'};
+  };
+  if(scenario==='existing card')h.state.extra=card;
+  h.runtime.System.getPlatformInfo=()=>({os:'darwin'});
+  h.runtime.clipboard.stageText=text=>{
+    assert.equal(text,body); h.calls.push('stage');
+    return {isCurrent:()=>true,restore:()=>{h.calls.push('restore');return true;}};
+  };
+  h.runtime.UI={getMenuItems:async options=>{
+    assert.deepEqual(clone(options),{within:h.target,maxDepth:1,timeout:1500});
+    return {items:[{nativeRole:'AXMenuBarItem',name:'Edit',enabled:true}],complete:false,reason:'unmaterialized'};
+  },tapMenuItem:async(path,options)=>{
+    assert.deepEqual(clone(options),{within:h.target,timeout:2500});
+    assert.deepEqual(clone(path),['Edit','Paste']);h.calls.push('paste');
+    if(scenario==='plain text')await h.runtime.keyboard.type(body);
+    else h.state.extra=scenario==='duplicate card'||scenario==='existing card'?[...card,...card]:card;
+    if(scenario==='changed selection')range.location=0;
+    return {actionState:'acknowledged',completedLevels:2};
+  }};
+  const inserter=h.createRuntimeInserter({...h.options,layout:undefined,inputMode:'paste',inputMethod:'auto',
+    editorModel:'codex',nativeRole:'AXTextArea',searchDepth:64,pinEditor:true,recheckDraft:true});
+  await inserter.prepare();
+  const outcome=await inserter.insert(body,undefined,undefined,()=>true);
+  const succeeded=['converted','plain text'].includes(scenario);
+  assert.equal(outcome.actionState,succeeded?'acknowledged':'unknown');
+  assert.equal(h.calls.filter(x=>x==='paste').length,1);
+  assert.equal(h.calls.filter(x=>x==='show').length,['converted','unknown invoke'].includes(scenario)?1:0);
+  assert.equal(h.calls.filter(x=>x==='restore').length,succeeded?1:0);
+  assert.equal(h.logical,succeeded?'前'+body+'后':'前😀后');
+  assert.equal(pasted(h).length,succeeded?1:0);
+  if(succeeded)assert.deepEqual(h.field.textInputState.selection,{location:1+body.length,length:0});
+  else assert.equal((await inserter.insert(body)).code,'INPUT_BLOCKED');
+  assert.equal(h.calls.filter(x=>x==='paste').length,1);
+  await inserter.dispose();
 });
 
 test('Codex unnamed discovery and prepared reference retain depth 64 with no preflight input',async()=>{

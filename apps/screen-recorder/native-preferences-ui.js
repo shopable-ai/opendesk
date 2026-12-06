@@ -85,7 +85,7 @@ function windowSpec(initialTab, canConfigureVideo, canSelectFormat, shortcutsAva
           ${select('format', '默认录制格式', FORMATS, 'formatNote')}
           <p id="formatNote" class="note">${canSelectFormat
             ? 'MP4 使用 OpenScreen，MOV 使用 macOS 系统录制。更改并应用后将切回主显示器。'
-            : '当前录制不支持区域选择，无法切换格式。'}本次格式见控制台来源摘要。</p>
+            : '当前可用的录制引擎决定保存格式。'}本次格式见控制台来源摘要。</p>
           <label class="field full-width" for="folder"><span>保存目录</span>
             <input id="folder" type="text" aria-label="保存目录" maxlength="1024"
               placeholder="默认：影片 / OpenDesk Screen Recorder"></label>

@@ -540,6 +540,7 @@ OPENDESK_LIVE_CLIPBOARD_TEST=1 go test ./automation -run '^TestDarwinRichClipboa
 | 文件 | 分类 | 私有访问 | 业务边界 | 依赖 | 断言价值 | 保留理由 |
 |---|---|---|---|---|---|---|
 | `internal/voiceinputingress/ingress_test.go` | `KEEP_PACKAGE` | 是：未注册 native TLS listener、路由和身份 seam | TLS 1.3、严格 JSON、拒绝未授权、epoch、路由与资源关闭 | 临时 loopback TLS socket、内存 securestore fake/owner | 防止任意动作路由、重复 key、旧 epoch、未验证证书和不释放端口 | 私有 transport seam，未暴露公开 Runtime API；不替代正式真实 LAN、OS securestore 或桌面测试。 |
+| `internal/voiceinputingress/pairing_store_darwin_test.go` | `KEEP_PACKAGE` | 是：macOS 配对信任存储的内部初始化和文件约束 | 成对迁移、访问拒绝后的隔离、文件安全边界和初始化恢复 | 临时目录及旧存储替身 | 防止继承未授权配对、恢复已撤销授权或加载不安全的文件 | 私有存储行为；系统钥匙串和跨设备配对仍由实窗验收覆盖。 |
 
 ### 本机 Script App 自动化（2026-12-01）
 
@@ -567,3 +568,4 @@ OPENDESK_LIVE_CLIPBOARD_TEST=1 go test ./automation -run '^TestDarwinRichClipboa
 | `extensions/esp32-usb-hid/windows/ledger_native_windows_test.go` | `KEEP_PACKAGE` | 是：Windows 本机账本实现 | 合成账本的文件身份、锁和原位更新 | Windows 文件 API、临时目录 | 验证维护流程使用同一目的文件 | 私有持久化测试，真机 USB 另验。 |
 | `extensions/esp32-usb-hid/windows/ledger_review_test.go` | `KEEP_PACKAGE` | 是：私有审阅与账本状态迁移 | 证据摘要、未决结案与双向高水位交接 | 合成证据和账本快照 | 拒绝失效审阅、回退、重放与未决交接 | 覆盖独立于公开 JS 的维护决策。 |
 | `extensions/esp32-usb-hid/windows/wire_test.go` | `KEEP_PACKAGE` | 是：私有封包及命令参数 | WinUSB 扩展响应与账本维护命令解析 | 合成请求及原始响应数据 | 拒绝越界输入，保留诊断及状态字段 | 私有解析测试，公开契约另由 Runtime JS 验证。 |
+| `internal/voiceinputingress/pairing_auto_test.go` | `KEEP_PACKAGE` | Private receiver state and local approval | TLS 1.3 exporter, authorization and cancellation | Isolated loopback TLS and in-memory trust store | Covers approval, expiration, rate limits and preservation of existing bindings | Private transport and host behavior. Real desktop and browser integration are tested separately. |

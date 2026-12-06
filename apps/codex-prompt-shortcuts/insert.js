@@ -17,6 +17,8 @@ const stop = code => { throw Object.assign(new Error(code), { code }); };
 const rect = b => b && b.coordinateSpace === 'screen' &&
   ['x', 'y', 'width', 'height'].every(k => Number.isFinite(b[k])) && b.width > 0 && b.height > 0;
 const calibrationKeys = ['id', 'pid', 'handle', 'title', 'exePath', 'width', 'height'];
+const workBuddyBlank = '\ufeff\n今天帮你做些什么？@ 添加上下文，/调用技能与指令';
+const workBuddyAXLength = text => text.replace(/\n/g,'').length;
 const relativeBounds = (win, bounds) => ({ x: bounds.x - win.x, y: bounds.y - win.y,
   width: bounds.width, height: bounds.height });
 const withinWindow = (win, b) => rect(b) && b.x >= win.x && b.y >= win.y &&
@@ -60,6 +62,14 @@ async function snapshotNodes(Accessibility, target, maxDepth=24, requested=prope
 }
 const matchesSelector = (node, selector) => Object.keys(selector).every(k => node[k] === selector[k]);
 const nonTextFocus = new Set(['AXButton','AXCheckBox','AXRadioButton','AXPopUpButton','AXLink','AXMenuItem']);
+const codexPasteMenu = new Map([['编辑','粘贴'],['Edit','Paste']]);
+const codexShowPastedText = new Set(['在文本框中显示','Show in text field']);
+const codexRemovePastedText = new Set(['移除粘贴的文本附件','Remove pasted text attachment']);
+async function codexPastedTextControls(Accessibility, target, depth) {
+  const nodes = await snapshotNodes(Accessibility,target,depth,['role','nativeRole','name','enabled']);
+  return nodes.filter(node=>node.role==='button'&&node.nativeRole==='AXButton'&&
+    (codexShowPastedText.has(node.name)||codexRemovePastedText.has(node.name)));
+}
 /** Read-only user-pointer calibration; throws an Error with code on rejection.
  * Caller instructs the user to point at the composer before invoking this.
  * Returns Promise<{editorSelector, layout}>; no click, focus, clipboard or input.
@@ -154,10 +164,10 @@ function inputState(p) {
 // caret receives literal text. The historical inputMode:'paste' selects this
 // ordinary-input policy; inputMethod chooses the transport independently.
 function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth=24, layout, expectedWindow, pinEditor, enableRendererAccessibility,
-  window, Accessibility, scope, editorModel='plain', inputMethod='type', pasteModifier, openCodeSoftBreak, codexEmptyLine, clipboard, verifyContext,
-  focusEditor, recheckDraft, mouse, keyboard, delay, onPhase}) {
+  window, Accessibility, scope, editorRef, editorModel='plain', inputMethod='type', pasteModifier, openCodeSoftBreak, codexEmptyLine, clipboard, verifyContext,
+  focusEditor, recheckDraft, mouse, keyboard, UI, delay, onPhase}) {
   let busy=false,blocked=false,prepared=null,preparing=null,disposed=false,pendingReadback=null;
-  const clipboardIndependent=pinEditor&&recheckDraft&&(openCodeSoftBreak||codexEmptyLine)&&inputMethod==='type'&&!focusEditor;
+  const reconcileDirect=pinEditor&&recheckDraft&&(openCodeSoftBreak||codexEmptyLine)&&!focusEditor;
   const selector={...editorSelector};
   const emit=(phase,detail)=>{try{onPhase?.(phase,detail);}catch(_){}};
   // A pinned click uses the editor that was present when the toolbar opened.
@@ -170,6 +180,7 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
     stop('SCENE_CHANGED');
   };
   const prepare=()=>{
+    if(editorRef)return Promise.resolve();
     if(disposed||blocked||busy)return Promise.resolve();
     if(prepared)return Promise.resolve();
     if(preparing)return preparing;
@@ -194,12 +205,13 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
   },async insert(body,onNoInputFocus,dispatch=fn=>fn(),clipboardCurrent){
     const result=(status,code,actionState='not_started')=>({status,code,actionState});
     const unconfirmed=code=>({...result('blocked',code,'unknown'),
-      ...(clipboardIndependent?{clipboardIndependent:true}:{})});
-    if(blocked&&!clipboardIndependent)return unconfirmed('INPUT_BLOCKED');
+      ...(pendingReadback?{clipboardIndependent:true}:{})});
+    if(blocked&&!pendingReadback)return unconfirmed('INPUT_BLOCKED');
     if(busy)return result('rejected','BUSY');
     if(!['type','paste','auto'].includes(inputMethod))return result('rejected','INVALID_INPUT_METHOD');
-    if(!['plain','claude-code','opencode','codex'].includes(editorModel))return result('rejected','INVALID_EDITOR_MODEL');
+    if(!['plain','claude-code','opencode','codex','workbuddy'].includes(editorModel))return result('rejected','INVALID_EDITOR_MODEL');
     const codex=editorModel==='codex';
+    const workBuddy=editorModel==='workbuddy';
     if(codex&&(nativeRole!=='AXTextArea'||searchDepth!==64))return result('rejected','EDITOR_EVIDENCE_REQUIRED');
     if(typeof body!=='string'||!body.trim()||body.length>8192||
         /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(body))return result('rejected','UNSAFE_BODY');
@@ -237,7 +249,9 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
       if(disposed)stop('STALE_TARGET');
       if(preparing){emit('prepare-wait');await preparing;}
       if(disposed)stop('STALE_TARGET');
-      if(prepared){
+      if(editorRef){
+        ref=editorRef;
+      }else if(prepared){
         emit('prepared-editor');
         ({ref,target:preparedTarget}=prepared);prepared=null;
         if(!same(preparedTarget,target,windowKeys)){
@@ -265,9 +279,14 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
         return p;
       };
       const web=['claude-code','opencode'].includes(editorModel);
-      const canPaste=pasteModifier&&typeof clipboard?.stageText==='function';
+      const nativeCodexPaste=codexEmptyLine===true;
+      const canPaste=typeof clipboard?.stageText==='function'&&
+        (nativeCodexPaste?typeof UI?.getMenuItems==='function'&&typeof UI?.tapMenuItem==='function':Boolean(pasteModifier));
       const canType=typeof keyboard?.type==='function';
-      const paste=inputMethod==='paste'||inputMethod==='auto'&&(!canType||editorModel==='opencode'||/[\r\n]/.test(body));
+      // macOS Unicode typing sends at most 20 UTF-16 units per event. Use
+      // one paste for longer Codex drafts and for paragraph or tab input.
+      const paste=inputMethod==='paste'||inputMethod==='auto'&&
+        (!canType||editorModel==='opencode'||/[\r\n]/.test(body)||codexEmptyLine&&(body.length>20||body.includes('\t')));
       const exactReadback=!web||Boolean(recheckDraft)&&!paste;
       const checkComposition=s=>{
         if(s?.composition==='active'||s?.markedRange?.length>0)stop('IME_ACTIVE');
@@ -283,10 +302,11 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
       const requireCurrentClipboard=()=>{
         const current=clipboardCurrent?.();
         if(current===false)stop('CLIPBOARD_CHANGED');
-        if(current===null)stop('CLIPBOARD_UNVERIFIABLE');
+        if(current===null||(workBuddy||codexEmptyLine)&&current!==true)stop('CLIPBOARD_UNVERIFIABLE');
       };
       const requireTransport=()=>{
-        if(typeof keyboard?.combination!=='function'||typeof delay!=='function'||(paste?!canPaste:!canType))
+        if(typeof delay!=='function'||(paste?!canPaste:!canType)||
+            !(paste&&nativeCodexPaste)&&typeof keyboard?.combination!=='function')
           stop('INPUT_UNAVAILABLE');
         if(requiresPaste&&!paste)stop('OPENCODE_LINE_ENDING_REQUIRES_PASTE');
         if(containsTab&&!paste)stop('OPENCODE_TAB_REQUIRES_PASTE');
@@ -343,6 +363,7 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
         if(selection&&!same(selection,state(field),['location','length']))stop('CARET_CHANGED');
         emit('focus-ready');
       }
+      if(workBuddy&&field.focused!==true)stop(field.focused===false?'NO_INPUT_FOCUS':'FOCUS_UNVERIFIED');
       if(field.focused===false){
         if(verifyContext)await verifyContext();
         await guard();
@@ -365,7 +386,15 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
       if(field.focused!==true)stop('FOCUS_UNVERIFIED');
       requireTransport();
       const range=state(field),raw=field.value;
-      if(!contextVerified){emit('context-start');if(verifyContext)await verifyContext();emit('context-ready');}
+      const workBuddyPlaceholder=workBuddy&&raw===workBuddyBlank;
+      if(workBuddyPlaceholder&&(range.length!==0||range.location>1))stop('SELECTION_UNREADABLE');
+      const workBuddyMultilineDraft=workBuddy&&!workBuddyPlaceholder&&raw.includes('\n');
+      // WorkBuddy 5.12.3 counts pasted paragraph breaks in AXValue but omits
+      // them from AXSelectedTextRange. Only the end of an existing multiline
+      // draft has been measured. Interior ranges use the copy fallback.
+      if(workBuddyMultilineDraft&&(range.length!==0||
+          range.location!==workBuddyAXLength(raw)&&range.location!==raw.length))stop('SELECTION_UNREADABLE');
+      if(!contextVerified&&!workBuddy){emit('context-start');if(verifyContext)await verifyContext();emit('context-ready');}
       emit('caret-ready');
       const confirmCaret=async(value,selection)=>{
         const ready=await read(),r=state(ready);
@@ -373,14 +402,62 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
         if(ready.value!==value)stop('DRAFT_CHANGED');
         if(!same(r,selection,['location','length']))stop('CARET_CHANGED');
       };
+      let pasteMenuPath;
+      if(paste&&nativeCodexPaste){
+        let observation;
+        try{observation=await UI.getMenuItems({within:target,maxDepth:1,timeout:1500});}
+        catch(error){
+          emit('paste-menu-unavailable',{code:error?.code});
+          stop('INPUT_UNAVAILABLE');
+        }
+        // Only the top-level titles are needed. The children can be
+        // unmaterialized until tapMenuItem opens the selected menu.
+        const edit=observation?.items?.filter(item=>
+          item.nativeRole==='AXMenuBarItem'&&codexPasteMenu.has(item.name));
+        if(edit?.length!==1||edit[0].enabled!==true)stop('INPUT_UNAVAILABLE');
+        pasteMenuPath=[edit[0].name,codexPasteMenu.get(edit[0].name)];
+      }
+      // Codex can consume a large paste as an attachment while leaving the
+      // draft and selection untouched. Establish that no such card predates
+      // this paste before considering its native Show in text field action.
+      let canShowPastedText=false;
+      if(paste&&codexEmptyLine&&body.length>=5000){
+        try{canShowPastedText=(await codexPastedTextControls(Accessibility,target,searchDepth)).length===0;}
+        catch(_){/* Ordinary paste still has its own draft and target guards. */}
+      }
+      const showPastedText=async(value,selection)=>{
+        const controls=await codexPastedTextControls(Accessibility,target,searchDepth);
+        if(controls.length!==2||controls.some(node=>node.enabled!==true)||
+            controls.filter(node=>codexRemovePastedText.has(node.name)).length!==1)return false;
+        const show=controls.find(node=>codexShowPastedText.has(node.name));
+        const action=await Accessibility.find({role:'button',name:show.name},
+          {within:target,timeout:1500,maxDepth:searchDepth,maxNodes:2000});
+        if(!action)return false;
+        try{
+          await guard();
+          const {properties:p}=await Accessibility.read(action,{properties:['role','nativeRole','name','enabled'],timeout:1500});
+          if(p?.role!=='button'||p.nativeRole!=='AXButton'||p.name!==show.name||p.enabled!==true)stop('ATTACHMENT_CHANGED');
+          await confirmCaret(value,selection);
+          const receipt=await dispatch(()=>{
+            if(!staged.isCurrent())stop('CLIPBOARD_CHANGED');
+            phase='show-pasted-text';emit(phase+'-start');
+            return Accessibility.perform(action,{action:'invoke'},{timeout:1500});
+          });
+          if(receipt?.actionState!=='acknowledged')stop('ATTACHMENT_ACTION_UNVERIFIED');
+          emit(phase+'-acknowledged',{actionState:receipt.actionState,requestId:receipt.requestId});phase='readback';
+          return true;
+        }finally{await Accessibility.release(action);}
+      };
       if(paste){
         await guard();
         await confirmCaret(raw,range);
-        await guard();
-        if(recheckDraft)await confirmCaret(raw,range);
-        phase='paste-prepare';
+        if(!workBuddy){
+          await guard();
+          if(recheckDraft)await confirmCaret(raw,range);
+        }
         await dispatch(()=>{
           requireCurrentClipboard();
+          phase='paste-prepare';
           staged=clipboard.stageText(body);
         });
         if(!staged)stop('INPUT_UNAVAILABLE');
@@ -392,26 +469,30 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
       // OpenCode can persist the draft before Chromium publishes its new AX
       // value and caret. Give that observation more time without sending again.
       const readbackAttempts=openCodeSoftBreak?60:20;
-      let actual,previous=raw,previousRange=range;
+      let actual,previous=raw,previousRange=range,shownPastedText=false;
       for(const chunk of chunks){
+        if(workBuddy)await verifyContext();
         await guard();
         await confirmCaret(previous,previousRange);
-        await guard();
-        if(recheckDraft)await confirmCaret(previous,previousRange);
+        if(!workBuddy){
+          await guard();
+          if(recheckDraft)await confirmCaret(previous,previousRange);
+        }
         const lineBreak=segmented&&/^[\r\n]+$/.test(chunk);
         // Keep the raw AX value for guards, but exclude an empty line we
         // observed the composer projecting after this click's soft break.
-        const beforeText=openCodeTrailingMarker?previous.slice(0,-1):previous;
-        const start=previousRange.location;
+        const beforeText=workBuddyPlaceholder?'':openCodeTrailingMarker?previous.slice(0,-1):previous;
+        const start=workBuddyPlaceholder?0:workBuddyMultilineDraft?raw.length:previousRange.location;
         const expected=beforeText.slice(0,start)+chunk+beforeText.slice(start+previousRange.length);
         const expectedCaret=start+chunk.length;
+        const workBuddyEndCaret=workBuddy&&expectedCaret===expected.length?workBuddyAXLength(expected):null;
         // Chromium can project an empty OpenCode composer as a newline or
         // zero-width character. Keep the regular splice for a literal marker.
         const openCodeEmptyMarker=openCodeSoftBreak&&!paste&&previousRange.length===0&&
           (previous==='\n'&&previousRange.location===0||previous==='\u200b'&&previousRange.location<=1);
         // Both supported names of the pinned macOS Codex ProseMirror editor
         // can project an empty draft as one LF with a collapsed caret at zero.
-        const codexEmptyMarker=codexEmptyLine&&!paste&&
+        const codexEmptyMarker=codexEmptyLine&&
           previous==='\n'&&previousRange.location===0&&previousRange.length===0;
         const readback=(field,range)=>{
           const trailingEmptyLine=openCodeSoftBreak&&lineBreak&&expectedCaret===expected.length&&field.value===expected+'\n';
@@ -420,22 +501,41 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
           // AX can merge adjacent empty paragraphs on a soft break.
           const changed=openCodeSoftBreak&&lineBreak?range.location===expectedCaret:field.value!==beforeText;
           const complete=range.length===0&&(exactReadback?
-            matchingText&&range.location===expectedCaret||markerReplaced&&range.location===chunk.length:changed);
+            matchingText&&(range.location===expectedCaret||range.location===workBuddyEndCaret)||
+              markerReplaced&&range.location===chunk.length:changed);
           return {complete,matchingText:matchingText||markerReplaced,trailingEmptyLine};
         };
         const send=()=>{
           if(staged&&!staged.isCurrent())stop('CLIPBOARD_CHANGED');
-          pendingReadback=clipboardIndependent?readback:null;
+          pendingReadback=reconcileDirect&&!paste?readback:null;
           attempted=true;phase=paste?'paste':'type';emit(phase+'-start');
           if(paste){
             pasteDispatched=true;
+            // The native menu delivers one paste without altering Command
+            // key state. Reuse the exact foreground window as the menu scope.
+            if(pasteMenuPath)return UI.tapMenuItem(pasteMenuPath,{within:target,timeout:2500});
             return keyboard.combination(pasteModifier,'V');
           }
           if(openCodeSoftBreak&&lineBreak)return keyboard.combination('Shift','Enter');
           return keyboard.type(chunk);
         };
-        await dispatch(send);
-        emit(phase+'-dispatched');phase='readback';
+        let receipt;
+        try{receipt=await dispatch(send);}
+        catch(error){
+          if(pasteMenuPath&&pasteDispatched){
+            emit('paste-menu-error',{code:error?.code,actionState:error?.actionState,
+              failedLevel:error?.failedLevel,expansionOccurred:error?.expansionOccurred});
+            if(error?.actionState==='not_started'){
+              pasteDispatched=false;
+              attempted=false;
+            }
+          }
+          throw error;
+        }
+        if(pasteMenuPath&&receipt?.actionState!=='acknowledged')stop('PASTE_ACTION_UNVERIFIED');
+        emit(phase+'-dispatched',pasteMenuPath?{path:pasteMenuPath,actionState:receipt.actionState,
+          requestId:receipt.requestId,completedLevels:receipt.completedLevels}:undefined);
+        phase='readback';
         for(let i=0;i<readbackAttempts;i++){
           actual=await read();
           if(actual.focused!==true)stop('FOCUS_UNVERIFIED');
@@ -446,12 +546,19 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
             openCodeTrailingMarker=exactReadback&&trailingEmptyLine;
             break;
           }
+          if(canShowPastedText&&!shownPastedText&&i%4===0&&actual.value===previous&&
+              same(r,previousRange,['location','length'])){
+            shownPastedText=await showPastedText(previous,previousRange);
+            if(shownPastedText)i=-1;
+          }
           if(i===readbackAttempts-1)stop(exactReadback&&matchingText?'CARET_UNVERIFIED':'READBACK_MISMATCH');
           await delay(openCodeSoftBreak?50:25);
         }
         previous=actual.value;
       }
       emit('value-observed');
+      if(shownPastedText&&(await codexPastedTextControls(Accessibility,target,searchDepth)).length!==0)
+        stop('ATTACHMENT_STILL_PRESENT');
       await guard();
       // The foreground read can outlast the matching AX sample. Recheck the
       // observed value and selection before issuing a receipt.
@@ -484,13 +591,13 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
           }
         }
       }
-      if(ref){
+      if(ref&&!editorRef){
         // A Codex window guard can miss a single foreground sample. Retain
         // the same editor for the next gesture, which must pass fresh guards.
         const retryableState=recheckDraft&&outcome?.status==='rejected'&&
           !['STALE_TARGET','SCENE_CHANGED'].includes(outcome.code)&&
-          (outcome.code!=='TARGET_CHANGED'||codex&&clipboardIndependent&&preparedTarget);
-        if(pinEditor&&!disposed&&(blocked&&clipboardIndependent||!blocked&&
+          (outcome.code!=='TARGET_CHANGED'||codex&&reconcileDirect&&preparedTarget);
+        if(pinEditor&&!disposed&&(blocked&&pendingReadback||!blocked&&
             (outcome?.status==='inserted'||outcome?.code==='NO_INPUT_FOCUS'||retryableState)))
           prepared={ref,target:preparedTarget};
         else try{await Accessibility.release(ref);}catch(_){
@@ -512,20 +619,21 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
  * Any uncertain input latches this instance until the caller reconciles it.
  */
 function createInserter({ getTarget, editorSelector, nativeRole, searchDepth=24, layout, expectedWindow, pinEditor, enableRendererAccessibility, window, Accessibility, scope,
-  inputMode='strict', editorModel='plain', inputMethod, pasteModifier, openCodeSoftBreak, codexEmptyLine, clipboard, verifyContext, focusEditor, recheckDraft, mouse, keyboard, delay, onPhase }) {
+  inputMode='strict', editorRef, editorModel='plain', inputMethod, pasteModifier, openCodeSoftBreak, codexEmptyLine, clipboard, verifyContext, focusEditor, recheckDraft, mouse, keyboard, UI, delay, onPhase }) {
   // Codex policy permits ordinary input only, never strict/atomic append.
   // Measurements: .runtime/tests/codex-desktop-session-20261029/measure-composer-01.
   if(editorModel==='codex'&&inputMode!=='paste')return {async prepare(){},async dispose(){},async insert(){
     return {status:'rejected',code:'CODEX_EDITOR_UNQUALIFIED',actionState:'not_started'};
   }};
-  // WorkBuddy's Electron editor advertises AXSelectedText as writable, but
-  // its native setter does not edit the draft. A global key event can target
-  // a different draft and the editor exposes no qualified composition state.
-  if(editorModel==='workbuddy')return {async prepare(){},setOnPhase(){},async dispose(){},async insert(){
+  // Reuse the exact editor owned by the displayed WorkBuddy button. The
+  // ordinary paste path uses the current caret and never changes focus.
+  if(editorModel==='workbuddy'&&!(inputMode==='paste'&&inputMethod==='paste'&&pasteModifier==='Meta'&&
+      editorRef&&expectedWindow&&scope&&pinEditor&&recheckDraft&&!focusEditor&&typeof verifyContext==='function'))
+    return {async prepare(){},setOnPhase(){},async dispose(){},async insert(){
     return {status:'rejected',code:'WORKBUDDY_DIRECT_UNAVAILABLE',actionState:'not_started'};
   }};
   if(inputMode==='paste')return createPasteInserter({getTarget,editorSelector,nativeRole,searchDepth,layout,expectedWindow,pinEditor,enableRendererAccessibility,
-    window,Accessibility,scope,editorModel,inputMethod,pasteModifier,openCodeSoftBreak,codexEmptyLine,clipboard,verifyContext,focusEditor,recheckDraft,mouse,keyboard,delay,onPhase});
+    window,Accessibility,scope,editorRef,editorModel,inputMethod,pasteModifier,openCodeSoftBreak,codexEmptyLine,clipboard,verifyContext,focusEditor,recheckDraft,mouse,keyboard,UI,delay,onPhase});
   const selector = {...editorSelector};
   const measured = layout && {window: {...layout.window}, editor: {...layout.editor}};
   const validSelector = selector.role === 'textField' &&
@@ -600,16 +708,16 @@ function createInserter({ getTarget, editorSelector, nativeRole, searchDepth=24,
 }
 
 // Explicit construction only; passes documented Runtime globals as dependencies.
-function createRuntimeInserter({ getTarget, editorSelector, nativeRole, searchDepth, layout, expectedWindow, pinEditor, scope, inputMode, editorModel, inputMethod, verifyContext, focusEditor, recheckDraft, onPhase, runtime = globalThis }) {
+function createRuntimeInserter({ getTarget, editorSelector, nativeRole, searchDepth, layout, expectedWindow, pinEditor, scope, inputMode, editorRef, editorModel, inputMethod, verifyContext, focusEditor, recheckDraft, onPhase, runtime = globalThis }) {
   const os=(editorModel==='opencode'||editorModel==='codex'||inputMethod&&inputMethod!=='type')&&runtime.System?.getPlatformInfo?.().os;
   const pasteModifier=os==='darwin'?'Meta':os==='windows'||os==='linux'?'Control':null;
   const openCodeSoftBreak=editorModel==='opencode'&&os==='darwin';
   const codexEmptyLine=editorModel==='codex'&&os==='darwin'&&pinEditor===true&&recheckDraft===true;
   return createInserter({ getTarget, editorSelector, nativeRole, searchDepth, layout, expectedWindow, pinEditor, window: runtime.window, scope,
     enableRendererAccessibility:pinEditor===true&&(openCodeSoftBreak||codexEmptyLine&&os==='darwin'),
-    inputMode, editorModel, inputMethod, pasteModifier, openCodeSoftBreak, codexEmptyLine,
+    inputMode, editorRef, editorModel, inputMethod, pasteModifier, openCodeSoftBreak, codexEmptyLine,
     verifyContext, focusEditor, recheckDraft, onPhase, Accessibility: runtime.Accessibility, mouse:runtime.mouse,
-    clipboard:runtime.clipboard,keyboard:runtime.keyboard,delay:runtime.System?.delay?.bind(runtime.System) });
+    clipboard:runtime.clipboard,keyboard:runtime.keyboard,UI:runtime.UI,delay:runtime.System?.delay?.bind(runtime.System) });
 }
 
 // Loaded lazily by the public .js entry with indirect eval(File.read(path)).

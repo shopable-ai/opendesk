@@ -137,6 +137,14 @@ func TestLinkedAppInstallCanOpenWhenMenuRefreshFails(t *testing.T) {
 	if state := wizard.handle(ctx, appshell.LinkAppInstallAction{Type: "launch"}); !state.LaunchRequested || !state.MenuPending {
 		t.Fatalf("persisted release could not launch while menu refresh was pending: %+v", state)
 	}
+	// A successful handoff can leave a previous version running. The same
+	// result page must allow another attempt after that instance has quit.
+	if err := os.Remove(launcherPath); err != nil {
+		t.Fatal(err)
+	}
+	if state := wizard.handle(ctx, appshell.LinkAppInstallAction{Type: "launch"}); state.LaunchRequested || state.Message == "" {
+		t.Fatalf("reopening did not make another launch attempt: %+v", state)
+	}
 	if state := controller.managerState(ctx, ""); len(state.Apps) != 1 || state.Apps[0].Key != wizard.installed.Current.Key || !state.Apps[0].Pinned {
 		t.Fatalf("saved release was not recoverable from the management view: %+v", state)
 	}

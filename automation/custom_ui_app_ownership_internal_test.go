@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
+	"github.com/dop251/goja_nodejs/eventloop"
 	"opendesk/pkg/appshell"
 	"opendesk/pkg/customui"
 )
@@ -119,6 +120,100 @@ func TestCustomUIInternalAppOwnershipAppliesToAuxiliariesWithoutMainClosePolicy(
 				t.Fatalf("%s close behavior=%q want=%q", id, spec.AppCloseBehavior, wantClose)
 			}
 		}
+	}
+}
+
+func TestVoiceInputReceiverWindowOwnership(t *testing.T) {
+	const mainWindowID = "voice-input-receiver-main"
+	for _, packageID := range []string{voiceInputReceiverPackageID, "com.example.receiver-window-test"} {
+		t.Run(packageID, func(t *testing.T) {
+			receiver := packageID == voiceInputReceiverPackageID
+			shell, err := appshell.New(appshell.Manifest{SchemaVersion: 1, Version: "1.0.0", ID: packageID, Entry: "main.js", SingleInstance: true, Window: appshell.WindowManifest{MainID: mainWindowID, CloseBehavior: "hide"}}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := shell.ActivateObserved("second-instance", 1796400000000); err != nil {
+				t.Fatal(err)
+			}
+			loop := eventloop.NewEventLoop(eventloop.EnableConsole(false))
+			loop.Start()
+			defer loop.Terminate()
+			run := func(fn func(*goja.Runtime) error) {
+				t.Helper()
+				done := make(chan error, 1)
+				if !loop.RunOnLoop(func(runtime *goja.Runtime) { done <- fn(runtime) }) {
+					t.Fatal("could not queue owner-loop work")
+				}
+				select {
+				case err := <-done:
+					if err != nil {
+						t.Fatal(err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("owner loop stalled")
+				}
+			}
+			u := &CustomUIRuntime{loop: loop, queue: customui.NewEventQueue(8)}
+			var bridge *AppShellRuntime
+			run(func(runtime *goja.Runtime) error {
+				var err error
+				bridge, err = registerAppShell(runtime, InitJSOptions{AppShell: shell, Context: t.Context(), EventLoop: loop}, u)
+				return err
+			})
+			if err := shell.ActivateObserved("tray-primary", 1796400000001); err != nil {
+				t.Fatal(err)
+			}
+			run(func(runtime *goja.Runtime) error {
+				if bridge.openPending == receiver {
+					return fmt.Errorf("early open fallback pending = %v for %s", bridge.openPending, packageID)
+				}
+				for id, want := range map[string]string{mainWindowID: "hide", voiceInputReceiverWorkflowWindowID: map[bool]string{true: "hide"}[receiver], "other": ""} {
+					spec := u.appWindowSpec(customui.WindowSpec{ID: id})
+					if spec.AppCloseBehavior != want {
+						return fmt.Errorf("%s close behavior = %q, want %q", id, spec.AppCloseBehavior, want)
+					}
+				}
+				_, err := runtime.RunString(
+					`const actions = [];
+					automation.app.onAction(event => actions.push(event.id + "@" + event.source +
+					  (event.observedAtMs === undefined ? "" : "@" + event.observedAtMs)));`,
+				)
+				return err
+			})
+			run(func(runtime *goja.Runtime) error {
+				observed := time.UnixMilli(1796400000123)
+				for _, event := range []customui.Event{
+					{Type: "appWindowHidden", Reason: "user", WindowID: mainWindowID},
+					{Type: "appWindowHidden", Reason: "user", WindowID: voiceInputReceiverWorkflowWindowID, Timestamp: observed},
+					{Type: "appWindowHidden", Reason: "programmatic", WindowID: mainWindowID, Timestamp: observed},
+					{Type: "appWindowHidden", Reason: "user", WindowID: mainWindowID, Timestamp: observed},
+				} {
+					u.enqueueEvent(event)
+				}
+				if err := shell.ActivateObserved("finder-reopen", 1796400000124); err != nil {
+					return err
+				}
+				u.enqueueEvent(customui.Event{Type: "appWindowHidden", Reason: "user", WindowID: mainWindowID, Timestamp: observed.Add(-time.Second)})
+				if err := shell.ActivateObserved("second-instance", 1796400000122); err != nil {
+					return err
+				}
+				return nil
+			})
+			run(func(runtime *goja.Runtime) error {
+				want := `["opendesk.open@finder-reopen","opendesk.open@second-instance"]`
+				if receiver {
+					want = `["opendesk.open@second-instance@1796400000000","opendesk.open@tray-primary@1796400000001","voice-pairing.window-hidden@window-close@1796400000123","opendesk.open@finder-reopen@1796400000124","voice-pairing.window-hidden@window-close@1796399999123","opendesk.open@second-instance@1796400000122"]`
+				}
+				result, err := runtime.RunString(`JSON.stringify(actions)`)
+				if err != nil {
+					return err
+				}
+				if result.String() != want || bridge.openPending == receiver {
+					return fmt.Errorf("actions = %s, want %s; fallback pending = %v", result.String(), want, bridge.openPending)
+				}
+				return nil
+			})
+		})
 	}
 }
 

@@ -151,10 +151,15 @@ function createRecordingLibraryWindow({library, onError = () => {}, ui: runtimeU
     const text = view.error || (view.truncated ? '仅显示部分结果，请缩小搜索范围。' : '');
     view.rows = [];
     view.detail = null;
-    const updates = [
-      update('heading', {text: detail ? '视频详情' : '视频列表'}),
+    await Promise.all([
       update('listView', {visible: !detail}),
       update('detailView', {visible: !!detail}),
+    ]);
+    const updates = [
+      // Refresh native accessibility peers after changing their parent visibility.
+      view.window.control('search').getState(),
+      view.window.control('back').getState(),
+      update('heading', {text: detail ? '视频详情' : '视频列表'}),
       update('openDetail', {disabled: !detail}),
       update('rows', {classes: [layout]}),
       update('layoutList', {active: layout === 'list'}),

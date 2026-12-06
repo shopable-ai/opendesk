@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -18,7 +19,25 @@ const (
 	flowRunnerToolbarID    = "flowRunnerToolbar"
 	linkedWindowRootEnv    = "OPENDESK_LINKED_WINDOW_STATE_ROOT"
 	linkedWindowRestoreEnv = "OPENDESK_LINKED_WINDOW_RESTORE"
+	linkedOwnerPipeEnv     = "OPENDESK_LINKED_OWNER_PIPE"
 )
+
+func watchLinkedAppOwner(ctx context.Context, id string) (context.Context, func()) {
+	owned := os.Getenv(linkedOwnerPipeEnv) == "1"
+	_ = os.Unsetenv(linkedOwnerPipeEnv)
+	if !owned || !productOwnsLinkedAppLifetime(id) {
+		return ctx, func() {}
+	}
+	ownerContext, cancel := context.WithCancel(ctx)
+	go func() {
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		cancel()
+	}()
+	return ownerContext, func() {
+		_ = os.Stdin.Close()
+		cancel()
+	}
+}
 
 type productWindowState struct {
 	path  string

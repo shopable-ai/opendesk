@@ -105,12 +105,12 @@ const maxPendingAppModeInstanceActivations = 16
 
 type appModeInstanceHandoff struct {
 	mu      sync.Mutex
-	handler func([]string) bool
-	pending [][]string
+	handler func(appshell.InstanceActivation) bool
+	pending []appshell.InstanceActivation
 }
 
-func (h *appModeInstanceHandoff) accept(paths []string) bool {
-	copied := append([]string(nil), paths...)
+func (h *appModeInstanceHandoff) accept(event appshell.InstanceActivation) bool {
+	event.Paths = append([]string(nil), event.Paths...)
 	h.mu.Lock()
 	handler := h.handler
 	if handler == nil {
@@ -118,15 +118,15 @@ func (h *appModeInstanceHandoff) accept(paths []string) bool {
 			h.mu.Unlock()
 			return false
 		}
-		h.pending = append(h.pending, copied)
+		h.pending = append(h.pending, event)
 		h.mu.Unlock()
 		return true
 	}
 	h.mu.Unlock()
-	return handler(copied)
+	return handler(event)
 }
 
-func (h *appModeInstanceHandoff) bind(handler func([]string) bool) int {
+func (h *appModeInstanceHandoff) bind(handler func(appshell.InstanceActivation) bool) int {
 	if handler == nil {
 		return 0
 	}
@@ -136,8 +136,8 @@ func (h *appModeInstanceHandoff) bind(handler func([]string) bool) int {
 	h.pending = nil
 	h.mu.Unlock()
 	handled := 0
-	for _, paths := range pending {
-		if handler(paths) {
+	for _, event := range pending {
+		if handler(event) {
 			handled++
 		}
 	}
@@ -171,7 +171,9 @@ func executeAppMode(config *Config) error {
 
 	signalContext, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
-	appContext, cancelApp := context.WithCancel(signalContext)
+	ownerContext, stopOwnerWatch := watchLinkedAppOwner(signalContext, appPackage.Manifest.ID)
+	defer stopOwnerWatch()
+	appContext, cancelApp := context.WithCancel(ownerContext)
 	defer cancelApp()
 	linkedWindow, skipLinkedWindow, err := linkedWindowSession(appContext, appPackage)
 	if err != nil {
@@ -206,7 +208,7 @@ func executeAppMode(config *Config) error {
 		// Keep the demo's single-instance handoff away from the installed app.
 		instanceManifest.ID = "com.opendesk.cli.mini-app-demo"
 	}
-	lease, primary, err := appshell.AcquireSingleInstanceWithDocuments(appContext, instanceManifest, config.FlowDocumentPaths, instanceHandoff.accept)
+	lease, primary, err := appshell.AcquireSingleInstanceWithActivation(appContext, instanceManifest, config.FlowDocumentPaths, instanceHandoff.accept)
 	if err != nil {
 		return err
 	}
@@ -640,7 +642,16 @@ func executeAppMode(config *Config) error {
 		}
 	}
 	shell.SetQuitHook(cancelApp)
-	stopSignalHook := context.AfterFunc(signalContext, func() { _ = shell.RequestQuit() })
+	if linkedWindow != nil {
+		shell.SetWindowCloseQuitHook(func() {
+			saveCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			if err := linkedWindow.SetOpen(saveCtx, false); err != nil {
+				log.Printf("[LINK_APPS] Could not save closed window state: %v", err)
+			}
+		})
+	}
+	stopSignalHook := context.AfterFunc(ownerContext, func() { _ = shell.RequestQuit() })
 	defer stopSignalHook()
 	installFlowDocuments(config.FlowDocumentPaths, true)
 	if measurementService != nil {
@@ -783,12 +794,12 @@ func executeAppMode(config *Config) error {
 	flowInstallMu.Lock()
 	installedBeforeShellStart := flowDocumentInstalled
 	flowInstallMu.Unlock()
-	instanceHandoff.bind(func(paths []string) bool {
+	instanceHandoff.bind(func(event appshell.InstanceActivation) bool {
 		source := "second-instance"
-		if installFlowDocuments(paths, true) {
+		if installFlowDocuments(event.Paths, true) {
 			source = "flow-document-hot"
 		}
-		return shell.Activate(source) == nil
+		return shell.ActivateObserved(source, event.ObservedAtMS) == nil
 	})
 	if marketplaceDevelopmentEnabled {
 		// The development client being configured is not enough for an OS URL

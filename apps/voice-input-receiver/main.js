@@ -5,6 +5,12 @@ const caps = app.getCapabilities();
 if (!caps.available || caps.packageId !== 'com.opendesk.voice-input-receiver') {
   throw Error('Use OpenDesk -app with this package');
 }
+let dispatchAction;
+const startupActions = [];
+app.onAction(event => {
+  if (dispatchAction) return dispatchAction(event);
+  startupActions.push(event);
+}, {guardQuit: true});
 for (const name of ['core.js', 'voice-buffer.js', 'service.js', 'external-target.js', 'controlled-draft.js', 'buffer-automation.js', 'pairing-panel.js']) {
   (0, eval)(File.read(File.join(Execution.scriptDir, name)) + '\n//# sourceURL=' + name);
 }
@@ -36,13 +42,65 @@ try {
   }
 } catch (_) { console.log('VOICE_BUFFER_AUTOMATION_UNAVAILABLE'); }
 
-const panel = await ui.createWindow({id: caps.mainWindowId, title: 'Voice Input Receiver',
-  position: {mode: 'anchor', size: {width: 540, height: 460}, horizontal: 'center', vertical: 'center', display: 'primary'},
+const minWindowSize = {width: 360, height: 420};
+const position = {mode: 'anchor', size: {width: 400, height: 420}, horizontal: 'center', vertical: 'center', display: 'primary'};
+const pairingWindow = await ui.createWindow({id: caps.mainWindowId, title: '连接手机', position,
   content: {file: 'panel.html', cssFile: 'panel.css'}});
-const pairingPanel = VoiceReceiverPairingPanel(panel, app.voiceInputPairing);
+const panel = await ui.createWindow({id: 'voice-input-receiver-workflow', title: '文稿与缓存', position,
+  content: {file: 'workflow.html', cssFile: 'panel.css'}});
+let waitingToast = null;
+let viewRequest = 0;
+const pairingPanel = VoiceReceiverPairingPanel(pairingWindow, app.voiceInputPairing, address => clipboard.copy(address), {
+  async afterShow() {
+    if ((await panel.getState()).visible) await panel.hide();
+  },
+  async setWaiting(visible) {
+    await app.updateMenuItem('voice-pairing.cancel.menu', {visible});
+    if (!visible && waitingToast) {
+      const toast = waitingToast;
+      waitingToast = null;
+      await toast.close();
+    }
+  },
+  async notifyWaiting(available, paused) {
+    const options = available ? {
+      message: paused ? '手机连接已暂停' : '手机配对暂未就绪',
+      caption: '就绪后会自动打开。可在菜单栏取消等待。',
+      timeoutMs: 6500,
+    } : {message: '手机配对不可用', caption: '请检查当前 OpenDesk 版本后重试。', timeoutMs: 6500};
+    if (waitingToast) await waitingToast.close();
+    waitingToast = await ui.toast(options);
+  },
+});
 const draft = VoiceReceiverControlledDraft(panel.control('draft'), value => VoiceReceiverCore.utf8(value).length);
 const external = VoiceReceiverExternalTarget();
 const sample = '# 输入自测 Voice input 🧪\n- 中文和 English\n> **Markdown 原文** ✅\n';
+
+for (const win of [pairingWindow, panel]) {
+  let resizeTimer;
+  let correctingSize = false;
+  win.on('resize', () => {
+    if (quitting || correctingSize) return;
+    clearTimeout(resizeTimer);
+    // AppKit can still be applying the user's drag when the resize event arrives.
+    resizeTimer = setTimeout(async () => {
+      if (quitting) return;
+      correctingSize = true;
+      try {
+        const {visible, bounds: {width, height}} = await win.getState();
+        if (quitting || !visible) return;
+        if (width < minWindowSize.width || height < minWindowSize.height) {
+          await win.setSize(Math.max(width, minWindowSize.width), Math.max(height, minWindowSize.height));
+        }
+        if (!quitting && win === pairingWindow) await pairingPanel.syncAccessibility();
+      } catch (_) {
+        if (!quitting) console.log('VOICE_RECEIVER_RESIZE_FAILED');
+      } finally {
+        correctingSize = false;
+      }
+    }, 200);
+  });
+}
 
 function resultMessage(outcome) {
   if (outcome?.actionState === 'acknowledged') return '自测成功 · 已读回确认。';
@@ -64,7 +122,7 @@ function resultMessage(outcome) {
 async function writeToTarget(text, signal) {
   const destination = target;
   if (!destination || targetIssue) return {actionState: 'not_started', code: 'TARGET_NOT_FOUND'};
-  if (writing) return {actionState: 'not_started', code: 'WRITE_IN_PROGRESS'};
+  if (writing || changingTarget) return {actionState: 'not_started', code: 'WRITE_IN_PROGRESS'};
   writing = true;
   try {
     const result = await destination.insert(text, signal);
@@ -81,9 +139,63 @@ async function writeToTarget(text, signal) {
 }
 
 const draftTarget = {label: '面板文稿', insert: draft.insert};
+const lanDraft = app.voiceInputPanelDraft;
+let changingTarget = false;
+const draftTimer = lanDraft && setInterval(async () => {
+  if (quitting || writing || changingTarget || target !== draftTarget || targetIssue) return;
+  writing = true;
+  let job;
+  let sentCompletion = false;
+  try {
+    job = await lanDraft.control('take', '');
+    if (!job) return;
+    const result = await draft.insert(job.text, undefined, async () =>
+      !quitting && (await lanDraft.control('allowed', job.id)).allowed);
+    const state = result.actionState === 'acknowledged' && result.verified ? 'APPLIED' :
+      result.actionState === 'not_started' ? 'NOT_APPLIED' : 'UNKNOWN';
+    const completion = {id: job.id, state, start: result.start ?? 0};
+    sentCompletion = true;
+    const {saved} = await lanDraft.control('complete', JSON.stringify(completion));
+    if (!saved || state === 'UNKNOWN') {
+      targetIssue = '请先核对面板文稿的内容，再重新绑定。';
+      receiver.setBound(false);
+      await lanDraft.control('unbind', '');
+    }
+    deliveryStatus = !saved || state === 'UNKNOWN' ? '最近一条投递结果待核对。' :
+      state === 'APPLIED' ? '最近一条手机投递已写入。' : '最近一条手机投递未写入。';
+  } catch (_) {
+    if (job && !sentCompletion) {
+      await lanDraft.control('complete', JSON.stringify({id: job.id, state: 'UNKNOWN', start: 0})).catch(() => {});
+    }
+    if (job) {
+      targetIssue = '请先核对面板文稿的内容，再重新绑定。';
+      receiver.setBound(false);
+      await lanDraft.control('unbind', '').catch(() => {});
+      deliveryStatus = '最近一条投递结果待核对。';
+    }
+  } finally {
+    writing = false;
+    if (job) render().catch(() => {});
+  }
+}, 250);
+const workflowInteractiveControls = panel.controls().filter(({type}) => ['input', 'textarea', 'select', 'button'].includes(type));
+function syncWorkflowAccessibility() {
+  return Promise.all(workflowInteractiveControls.map(({id}) => panel.control(id).getState()));
+}
 
-function selectTarget(destination) {
-  if (writing) return '有一条写入正在处理，请稍后重试。';
+async function selectTarget(destination) {
+  if (writing || changingTarget) return '有一条写入正在处理，请稍后重试。';
+  changingTarget = true;
+  try {
+    if (lanDraft) {
+      if (destination === draftTarget && typeof (await panel.control('draft').getState()).value !== 'string') {
+        throw Error('VOICE_RECEIVER_DRAFT_UNAVAILABLE');
+      }
+      await lanDraft.control(destination === draftTarget ? 'bind' : 'unbind', '');
+    }
+  } finally {
+    changingTarget = false;
+  }
   const previous = target;
   target = destination;
   receiver.setBound(!!destination);
@@ -110,16 +222,17 @@ async function render() {
     panel.control('clear').update({disabled: !s.buffer.count}),
     panel.control('target-status').update({text: targetIssue ? '需要重新绑定' : target ? '已绑定' : '未绑定'}),
     panel.control('target-detail').update({text: target ? [target.label, targetIssue].filter(Boolean).join('。') :
-      '确认一份 TextEdit 纯文本文稿。未绑定时，已授权的投递只进入缓存。'}),
+      '可恢复面板文稿接收，或为本机测试选择一份 TextEdit 纯文本文稿。'}),
     panel.control('find-external').update({disabled: writing || findingTarget}),
     panel.control('capture-external').update({disabled: writing || findingTarget}),
     panel.control('external-window').update({disabled: !choosing || writing,
       ...(!choosing && !findingTarget ? {value: ''} : {})}),
     panel.control('bind-external').update({disabled: !choosing || writing}),
     panel.control('unbind').update({visible: !!target, disabled: writing}),
+    panel.control('bind-draft').update({visible: target !== draftTarget || !!targetIssue, disabled: writing}),
     panel.control('run-test').update({disabled: !target || writing || selfTesting || !!targetIssue}),
     panel.control('test-status').update({text: testStatus ||
-      '绑定后可向该文稿插入一段测试文字，并核对写入结果。'}),
+      '已配对手机发来的文字显示在面板文稿中。关闭窗口后仍可接收。'}),
     panel.control('delivery-status').update({text: deliveryStatus || (s.latestUnconfirmed ? '' : '尚未收到投递。')}),
     panel.control('unconfirmed').update({text: s.latestUnconfirmed ?
       '写入结果未知，请核对正文，勿重发。最近一条投递 ID ' + s.latestUnconfirmed : ''}),
@@ -173,6 +286,7 @@ async function quit() {
   if (quitting) return;
   quitting = true;
   pairingPanel.stop();
+  if (draftTimer) clearInterval(draftTimer);
   try {
     revoke();
   } finally {
@@ -196,6 +310,40 @@ function click(id, action) {
 function clearBuffer() {
   return buffer.clear() ? '已清空缓存。' : '缓存为空。';
 }
+
+for (const id of ['target', 'tools']) {
+  const toggle = panel.control(id + '-toggle');
+  const body = panel.control(id + '-body');
+  toggle.on('click', async () => {
+    if (quitting) return;
+    const visible = !(await toggle.getState()).active;
+    await Promise.all([toggle.update({active: visible}), body.update({visible})]);
+    await syncWorkflowAccessibility();
+  });
+}
+
+function openPairing(observedAtMs) {
+  if (quitting) return;
+  const opened = pairingPanel.requestOpen(observedAtMs);
+  if (opened) viewRequest++;
+  return opened;
+}
+
+async function openWorkflow(observedAtMs) {
+  if (quitting) return;
+  const cancelled = pairingPanel.cancelOpen(observedAtMs);
+  if (!cancelled) return;
+  const request = ++viewRequest;
+  await cancelled;
+  await render();
+  await syncWorkflowAccessibility();
+  if (!quitting && request === viewRequest) await panel.show();
+}
+
+panel.control('back-to-pairing').on('click', event => {
+  const observedAtMs = Date.parse(event?.timestamp);
+  if (Number.isFinite(observedAtMs)) return openPairing(observedAtMs);
+});
 
 click('bind-draft', () => selectTarget(draftTarget));
 click('unbind', () => selectTarget(null));
@@ -249,7 +397,7 @@ click('bind-external', async () => {
   }
 });
 click('run-test', async () => {
-  if (!target || targetIssue || writing || selfTesting) return '请在目标可用时运行自测。';
+  if (!target || targetIssue || writing || changingTarget || selfTesting) return '请在目标可用时运行自测。';
   const destination = target;
   selfTesting = true;
   try {
@@ -284,23 +432,28 @@ click('revoke', () => {
   return '已撤销连接并清空缓存。旧配置已失效。';
 });
 click('quit', quit);
-app.onAction(async event => {
+dispatchAction = async event => {
   if (event.id === 'app.quit-requested') await quit();
   else if (event.id === 'voice-buffer.clear' && !quitting) {
     const notice = clearBuffer();
     await panel.control('notice').update({text: notice});
     await render();
-  } else if (event.id === 'opendesk.open' && !quitting) {
-    await render();
-    await pairingPanel.resetDisclosures();
-    await pairingPanel.refresh();
-    await panel.show();
-  }
-}, {guardQuit: true});
+  } else if (event.id === 'opendesk.open' || event.id === 'voice-pairing.open') await openPairing(event.observedAtMs);
+  else if (event.id === 'voice-pairing.cancel' || event.id === 'voice-pairing.window-hidden') await pairingPanel.cancelOpen(event.observedAtMs);
+  else if (event.id === 'voice-workflow.open') await openWorkflow(event.observedAtMs);
+};
 
+if (lanDraft) {
+  try {
+    await selectTarget(draftTarget);
+  } catch (_) {
+    targetIssue = '面板文稿暂不可用，请在「测试与缓存」中恢复接收。';
+    console.log('VOICE_RECEIVER_DRAFT_BIND_FAILED');
+  }
+}
 const startupNotice = openConnection();
 if (startupNotice) await panel.control('notice').update({text: startupNotice});
 await render();
-await pairingPanel.refresh();
-await panel.show();
+const queued = startupActions.splice(0).map(dispatchAction);
+await Promise.all([pairingPanel.refresh(), ...queued]);
 console.log('VOICE_RECEIVER_DIRECT_APP_LOADED');

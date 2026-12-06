@@ -21,7 +21,7 @@ const outputRoot = '/movies/OpenDesk Screen Recorder';
 const receipt = {output: outputRoot + '/recording-session.mp4', durationMs: 65_000, sizeBytes: 1000};
 
 async function launch({permission = true, displays = [primary], confirm = () => false,
-  regionAvailable = true, selectRegion = () => selectedRegion, selectWindow = () => selectedWindow,
+  regionAvailable = true, openScreenAvailable = true, selectRegion = () => selectedRegion, selectWindow = () => selectedWindow,
   openPath, platform = 'darwin', keepControlsVisible = false, prompt = () => null, storedProfile, loadProfileError, saveProfile = () => {},
   trustedWindowApi, drawing = false, scheduleDisk = {job: null}, scheduleSave = async () => {},
   windowsForCapture = () => [{...selectedWindow, label: 'Fixture A'}], configuredOutputRoot = outputRoot, cameraPiPStatus,
@@ -74,8 +74,10 @@ async function launch({permission = true, displays = [primary], confirm = () => 
     outputRoot: () => configuredOutputRoot,
     windows: windowsForCapture,
     cameraPiPStatus,
-    capabilities: () => ({engine, regionAvailable: platform === 'darwin' && regionAvailable, windowAvailable: platform === 'darwin',
-      recording: {drawing, supported: platform === 'darwin', spotlight, videoOptions,
+    capabilities: () => ({engine, regionAvailable: platform === 'darwin' && regionAvailable,
+      openScreenAvailable: platform === 'darwin' && openScreenAvailable, nativeAvailable: platform === 'darwin',
+      windowAvailable: platform === 'darwin' && openScreenAvailable,
+      recording: {drawing, supported: platform === 'darwin' && (engine === 'opendesk-native' || openScreenAvailable), spotlight, videoOptions,
         targets: {display: true, window: engine === 'openscreen', region: true}}}),
     async checkPermission() {
       calls.permissionChecks++;
@@ -725,22 +727,27 @@ function preferencesFixture() {
 }
 
 test('manual recording displays applied camera settings and checks the device and MP4 before start', async () => {
-  const cameraPiP = {deviceId: 'fixture-camera', position: 'top-left', widthPercent: 32};
+  const cameraPiP = {deviceId: 'fixture-camera', shape: 'circle', position: 'top-left', widthPercent: 32};
   let authorization = 'authorized';
   let devices = [{id: cameraPiP.deviceId, label: 'Test Camera'}];
+  let cameraShapes = ['rectangle', 'circle'];
+  const openedCameraPanels = new Set();
+  let panelState;
   let panel;
   let preferences;
   const app = await launchSchedule({
     storedProfile: {version: 2, countdown: 0, showCursor: true, autoStopSeconds: 0, format: 'mp4', folder: '', filePrefix: 'screen'},
     cameraPiPStatus({requestAccess}) {
       assert.equal(requestAccess, false);
-      return Promise.resolve({authorization, devices});
+      return Promise.resolve({authorization, devices, cameraShapes});
     },
     createPreferenceWindow: async () => (preferences = preferencesFixture()).window,
     async createToolWindow(spec) {
       assert.equal(spec.content.file, 'native-camera.html');
+      assert.equal(openedCameraPanels.has(spec.id), false);
+      openedCameraPanels.add(spec.id);
       const handlers = {};
-      panel = {on(event, handler) { handlers[event] = handler; }, async show() {}, async postMessage() {},
+      panel = {on(event, handler) { handlers[event] = handler; }, async show() {}, async postMessage(state) { panelState = state; },
         async close() { await handlers.close(); },
         send(action, value) { return handlers.message({value: {action, value}}); }};
       return panel;
@@ -752,6 +759,10 @@ test('manual recording displays applied camera settings and checks the device an
   await panel.send('apply', {enabled: true, ...cameraPiP});
   await flushActions();
   assert.equal(lastState().cameraStatus, '已开启');
+  await app.send('camera');
+  assert.equal(openedCameraPanels.size, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(panelState.settings)), {enabled: true, ...cameraPiP});
+  await panel.send('close');
 
   async function selectFormat(format) {
     await app.send('preferences');
@@ -778,6 +789,11 @@ test('manual recording displays applied camera settings and checks the device an
   assert.deepEqual(app.calls.start, []);
 
   devices = available;
+  cameraShapes = ['rectangle'];
+  await app.send('start');
+  assert.match(lastState().status.text, /不支持所选镜头形状/);
+  assert.deepEqual(app.calls.start, []);
+  cameraShapes = ['rectangle', 'circle'];
   app.startPending.resolve();
   await app.send('start');
   assert.equal(app.calls.start.length, 1);
@@ -1527,6 +1543,17 @@ test('switches to experimental MOV only after consent resolves', async () => {
   assert.equal(ui.label('source').text, '屏幕 1 · MOV');
   assert.equal(ui.label('status').text, '系统录制 · 试用');
   assert.equal(ui.button('region').disabled, false);
+});
+
+test('starts on the system MOV engine when OpenScreen cannot run', async () => {
+  const ui = await launch({openScreenAvailable: false});
+  assert.deepEqual(ui.calls.engine, ['opendesk-native']);
+  assert.equal(ui.label('source').text, '屏幕 1 · MOV');
+  assert.equal(ui.label('status').text, '系统录制');
+  assertActionsDisabled(ui, ['engine', 'window']);
+  assert.equal(ui.button('region').disabled, false);
+  await beginRecording(ui);
+  assert.equal(ui.calls.start[0].target.type, 'display');
 });
 
 test('offers region without changing the current MP4 format', async () => {

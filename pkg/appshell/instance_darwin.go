@@ -31,13 +31,13 @@ type darwinInstanceLease struct {
 	listener   net.Listener
 	socketPath string
 	token      []byte
-	activate   func([]string) bool
+	activate   func(InstanceActivation) bool
 	closing    atomic.Bool
 	closeOnce  sync.Once
 	wg         sync.WaitGroup
 }
 
-func acquirePlatformSingleInstance(ctx context.Context, key string, paths []string, activate func([]string) bool) (InstanceLease, bool, error) {
+func acquirePlatformSingleInstance(ctx context.Context, key string, request appInstanceRequest, activate func(InstanceActivation) bool) (InstanceLease, bool, error) {
 	dir, err := appInstanceStateDir()
 	if err != nil {
 		return nil, false, err
@@ -69,7 +69,7 @@ func acquirePlatformSingleInstance(ctx context.Context, key string, paths []stri
 		info, readErr := readDarwinInstanceInfo(file)
 		if readErr == nil {
 			_ = file.Close()
-			accepted, activateErr := requestDarwinActivation(activationContext, info, paths)
+			accepted, activateErr := requestDarwinActivation(activationContext, info, request)
 			if activateErr != nil {
 				return nil, false, activateErr
 			}
@@ -108,7 +108,7 @@ func appInstanceStateDir() (string, error) {
 	return dir, nil
 }
 
-func startDarwinInstanceLease(file *os.File, dir, key string, activate func([]string) bool) (*darwinInstanceLease, error) {
+func startDarwinInstanceLease(file *os.File, dir, key string, activate func(InstanceActivation) bool) (*darwinInstanceLease, error) {
 	socketPath := filepath.Join(dir, key[:32]+".sock")
 	_ = os.Remove(socketPath)
 	listener, err := net.Listen("unix", socketPath)
@@ -169,7 +169,7 @@ func readDarwinInstanceInfo(file *os.File) (appInstanceInfo, error) {
 	return info, nil
 }
 
-func requestDarwinActivation(parent context.Context, info appInstanceInfo, paths []string) (bool, error) {
+func requestDarwinActivation(parent context.Context, info appInstanceInfo, request appInstanceRequest) (bool, error) {
 	ctx, cancel := context.WithTimeout(parent, appInstanceActivationTimeout)
 	defer cancel()
 	dialer := net.Dialer{}
@@ -181,7 +181,8 @@ func requestDarwinActivation(parent context.Context, info appInstanceInfo, paths
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = connection.SetDeadline(deadline)
 	}
-	if err := json.NewEncoder(connection).Encode(appInstanceRequest{Command: "activate", Token: info.Token, Paths: paths}); err != nil {
+	request.Token = info.Token
+	if err := json.NewEncoder(connection).Encode(request); err != nil {
 		return false, err
 	}
 	var response appInstanceResponse
@@ -210,7 +211,7 @@ func (l *darwinInstanceLease) handle(connection net.Conn) {
 		return
 	}
 	provided, err := hex.DecodeString(request.Token)
-	accepted := err == nil && request.Command == "activate" && validateInstanceDocumentPaths(request.Paths) == nil && hmac.Equal(provided, l.token) && !l.closing.Load() && l.activate(request.Paths)
+	accepted := err == nil && request.Command == "activate" && validateInstanceDocumentPaths(request.Paths) == nil && hmac.Equal(provided, l.token) && !l.closing.Load() && l.activate(request.InstanceActivation)
 	state := "RUNNING"
 	if !accepted {
 		state = "QUITTING"

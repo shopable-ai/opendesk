@@ -72,6 +72,7 @@ struct CaptureSummary {
     let confirmedExcludedWindowIds: [UInt32]
     let confirmedRegion: CaptureRegion?
     let cameraPiPVersion: Int?
+    var cameraShape: String?
     let watermarkVersion: Int?
     let cameraWatermarkVersion: Int?
     var droppedFrames = 0
@@ -83,6 +84,7 @@ struct CameraPiPStatus: Codable {
     let cameraPiPVersion: Int
     let authorization: String
     let devices: [Device]
+    let cameraShapes: [String]?
 }
 
 struct Helper {
@@ -150,7 +152,10 @@ struct Helper {
             guard kind == "camera-status", result == nil,
                   let status = try? JSONDecoder().decode(CameraPiPStatus.self, from: JSONSerialization.data(withJSONObject: event)),
                   status.cameraPiPVersion == 1,
-                  ["authorized", "not-determined", "denied", "restricted"].contains(status.authorization) else {
+                  ["authorized", "not-determined", "denied", "restricted"].contains(status.authorization),
+                  status.cameraShapes.map({ shapes in
+                      !shapes.isEmpty && Set(shapes).isSubset(of: ["circle", "rectangle"]) && Set(shapes).count == shapes.count
+                  }) ?? true else {
                 throw BridgeError("CAMERA_PIP_HELPER_UNAVAILABLE")
             }
             result = status
@@ -160,7 +165,7 @@ struct Helper {
     }
 
     func record(_ request: String, session: Session, excluding requiredExclusions: Set<UInt32>,
-                region: CaptureRegion?, systemAudio: Bool, microphone: Bool, cameraPiP: Bool, watermark: Bool,
+                region: CaptureRegion?, systemAudio: Bool, microphone: Bool, cameraPiP: Bool, cameraShape: String?, watermark: Bool,
                 windowExists: (() -> Bool?)?) throws -> CaptureSummary {
         var capture: CaptureSummary?
         var exclusionsConfirmed = requiredExclusions.isEmpty
@@ -268,7 +273,10 @@ struct Helper {
                       let drops = integer(event["droppedVideoFrames"]), drops >= 0 else {
                     throw BridgeError("Unexpected, duplicate or mismatched OpenScreen recording-stopped event.")
                 }
+                let appliedShape = event["cameraShape"] as? String
+                if let cameraShape, appliedShape != cameraShape { throw BridgeError("CAMERA_SHAPE_NOT_CONFIRMED") }
                 stopped = true
+                if cameraPiP { capture?.cameraShape = appliedShape }
                 capture?.droppedFrames = drops
             default:
                 break

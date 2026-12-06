@@ -197,7 +197,7 @@ test('signed App Mode consumes pinned source and the fixed library even while th
   let action;
   const context=vm.createContext({__opendeskPromptManager:bridge,path,events,
     session:{run:async()=>events.push('boot'),reveal:async()=>events.push('reveal')},
-    automation:{app:{getCapabilities:()=>({packageId:'com.opendesk.prompt-shortcuts.dev',closeBehavior:'hide',guardQuit:true}),
+    automation:{app:{getCapabilities:()=>({packageId:'com.opendesk.prompt-shortcuts.dev',closeBehavior:'quit',guardQuit:true}),
       onAction(fn){action=fn;}}},Execution:{scriptDir:'/package'},
     System:{getPlatformInfo:()=>({os:'darwin'}),getEnv(){assert.fail('signed mode must use the native-selected path');}},
     File:{join:path.join,read(){assert.fail('signed mode must not read mutable script source');}},

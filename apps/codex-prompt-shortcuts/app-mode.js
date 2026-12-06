@@ -2,7 +2,7 @@
 
 const app=automation.app;
 const caps=app.getCapabilities();
-if(caps.packageId!=='com.opendesk.prompt-shortcuts.dev'||caps.closeBehavior!=='hide')
+if(caps.packageId!=='com.opendesk.prompt-shortcuts.dev'||caps.closeBehavior!=='quit')
   throw new Error('请用 opendesk -app 打开包含 opendesk.app.json 的提示词快捷栏脚本包目录。');
 if(!caps.guardQuit)
   throw new Error('此 OpenDesk Runtime 不支持退出草稿保护（guardQuit）。请换用支持该能力的 Runtime，再用 -app 打开此脚本包。');

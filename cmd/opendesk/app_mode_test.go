@@ -13,21 +13,22 @@ import (
 func TestAppModeInstanceHandoffQueuesUntilPrimaryIsReady(t *testing.T) {
 	handoff := &appModeInstanceHandoff{}
 	first := []string{"/tmp/one.odflow"}
-	if !handoff.accept(first) {
+	const observedAtMS = int64(1796400000123)
+	if !handoff.accept(appshell.InstanceActivation{Paths: first, ObservedAtMS: observedAtMS}) {
 		t.Fatal("startup handoff rejected a bounded pending activation")
 	}
 	first[0] = "/tmp/mutated.odflow"
-	var received [][]string
-	if drained := handoff.bind(func(paths []string) bool {
-		received = append(received, append([]string(nil), paths...))
+	var received []appshell.InstanceActivation
+	if drained := handoff.bind(func(event appshell.InstanceActivation) bool {
+		received = append(received, event)
 		return true
 	}); drained != 1 {
 		t.Fatalf("drained=%d, want 1", drained)
 	}
-	if len(received) != 1 || len(received[0]) != 1 || received[0][0] != "/tmp/one.odflow" {
+	if len(received) != 1 || len(received[0].Paths) != 1 || received[0].Paths[0] != "/tmp/one.odflow" || received[0].ObservedAtMS != observedAtMS {
 		t.Fatalf("pending handoff = %#v", received)
 	}
-	if !handoff.accept(nil) || len(received) != 2 {
+	if !handoff.accept(appshell.InstanceActivation{ObservedAtMS: observedAtMS + 1}) || len(received) != 2 || received[1].ObservedAtMS != observedAtMS+1 {
 		t.Fatalf("live activation was not delivered immediately: %#v", received)
 	}
 }
@@ -35,11 +36,11 @@ func TestAppModeInstanceHandoffQueuesUntilPrimaryIsReady(t *testing.T) {
 func TestAppModeInstanceHandoffIsBoundedDuringStartup(t *testing.T) {
 	handoff := &appModeInstanceHandoff{}
 	for index := 0; index < maxPendingAppModeInstanceActivations; index++ {
-		if !handoff.accept(nil) {
+		if !handoff.accept(appshell.InstanceActivation{}) {
 			t.Fatalf("pending activation %d rejected before limit", index)
 		}
 	}
-	if handoff.accept(nil) {
+	if handoff.accept(appshell.InstanceActivation{}) {
 		t.Fatal("pending activation queue exceeded its startup bound")
 	}
 }
@@ -50,7 +51,7 @@ func TestAppModeSingleInstanceGatePrecedesPrimaryOnlyServices(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := string(data)
-	gate := strings.Index(source, "AcquireSingleInstanceWithDocuments")
+	gate := strings.Index(source, "AcquireSingleInstanceWithActivation")
 	if gate < 0 {
 		t.Fatal("single-instance gate call is missing")
 	}

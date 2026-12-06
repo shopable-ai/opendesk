@@ -23,26 +23,30 @@ function makeOpenScreenBackend({directory, stat, run, delay, now, stageWatermark
   const command = (args, opts = COMMAND_OPTIONS) => run(bridge, args, opts);
   const staged = () => stat(bridge)?.type === 'file' && stat(helper)?.type === 'file';
   let features = null;
+  let probeFailed = false;
   let guardedRegion = false, guardedWatermark = false, guardedCameraWatermark = false;
   async function discover() {
     if (!staged()) return;
-    features = JSON.parse((await command(['audio-features'])).stdout);
+    features = null;
+    guardedRegion = guardedWatermark = guardedCameraWatermark = false;
     try {
+      const audioFeatures = JSON.parse((await command(['audio-features'])).stdout);
       const capabilities = JSON.parse((await command(['region-capability', helper])).stdout);
       guardedRegion = capabilities.guardedRegionVersion === 1;
       guardedWatermark = capabilities.watermarkVersion === 1;
       guardedCameraWatermark = capabilities.cameraWatermarkVersion === 1;
-    } catch {
-      guardedRegion = false;
-      guardedWatermark = false;
-      guardedCameraWatermark = false;
+      features = audioFeatures;
+      probeFailed = false;
+    } catch (error) {
+      probeFailed = true;
+      throw error;
     }
   }
   function recordingCapabilities() {
-    const supported = staged();
+    const supported = staged() && !probeFailed;
     return {
       supported,
-      reason: supported ? '' : 'OpenScreen Helper 未构建',
+      reason: supported ? '' : probeFailed ? '当前宿主无法运行 OpenScreen Helper' : 'OpenScreen Helper 未构建',
       targets: {display: true, region: guardedRegion, window: true},
       format: FORMAT, watermark: supported && guardedWatermark,
       cameraWatermark: supported && guardedWatermark && guardedCameraWatermark,
@@ -272,6 +276,10 @@ function makeOpenScreenBackend({directory, stat, run, delay, now, stageWatermark
             await cleanup();
             throw new Error(missingReceipt[2]);
           }
+          if (cameraPiP?.shape !== undefined && result?.cameraShape !== cameraPiP.shape) {
+            await cleanup();
+            throw new Error('CAMERA_SHAPE_NOT_CONFIRMED');
+          }
           const stagedFile = stat(capture);
           if (result.output !== capture || (audioMode !== 'none' && result.audioTracks !== 1) ||
               stagedFile?.type !== 'file' || stagedFile.size !== result.sizeBytes ||
@@ -329,7 +337,10 @@ function makeOpenScreenBackend({directory, stat, run, delay, now, stageWatermark
       const status = JSON.parse(stdout);
       if (status?.cameraPiPVersion !== 1 || !['authorized', 'not-determined', 'denied', 'restricted'].includes(status.authorization) ||
           !Array.isArray(status.devices) || status.devices.some(device => typeof device?.id !== 'string' ||
-            !device.id || typeof device.label !== 'string')) throw new Error('CAMERA_PIP_HELPER_UNAVAILABLE');
+            !device.id || typeof device.label !== 'string') ||
+          (status.cameraShapes !== undefined && (!Array.isArray(status.cameraShapes) || !status.cameraShapes.length ||
+            status.cameraShapes.some(shape => !['rectangle', 'circle'].includes(shape)) ||
+            new Set(status.cameraShapes).size !== status.cameraShapes.length))) throw new Error('CAMERA_PIP_HELPER_UNAVAILABLE');
       return status;
     } catch (error) { throw bridgeError(error); }
   }

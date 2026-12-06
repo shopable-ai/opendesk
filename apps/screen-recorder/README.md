@@ -1,6 +1,6 @@
 # OpenDesk Screen Recorder
 
-独立 Script App 版本 0.13.10-dev。macOS 通过 OpenScreen v2.4.0 录制全屏、区域或指定窗口的 H.264 MP4，也可通过系统录制保存区域 MOV。待命控制台提供来源和录制设置，录制过程中显示紧凑状态和停止入口。
+Script App 版本 0.13.13-dev。macOS 通过 OpenScreen v2.4.0 录制全屏、区域或指定窗口的 H.264 MP4，也可通过系统录制保存全屏或区域 MOV。待命控制台提供来源和录制设置，录制过程中显示紧凑状态和停止入口。
 
 ## macOS 开发态使用
 
@@ -15,6 +15,8 @@ apps/screen-recorder/openscreen-bridge/build.sh --helper-source .runtime/screen-
 ```
 
 控制台显示当前录制对象、输出格式和声音状态。点击「开始录制」后查看状态和计时，点击「停止」等待保存完成。默认保存到 `~/Movies/OpenDesk Screen Recorder/`，保存后可打开成片或目录。可在「录制设置」调整指针和保存位置。缺少屏幕录制权限时，点「打开系统设置」，允许后返回控制台点「重新检查」。
+
+Monterey 上需要支持 macOS 12 的 OpenDesk Runtime 2.13.0 或更新版本、随包 UI Host，以及该 Runtime 身份的屏幕录制授权。OpenScreen 无法启动时，应用自动选择无声的系统 MOV，来源可选全屏或区域。MP4、单独窗口捕获、暂停、系统音频、麦克风和摄像头依赖 OpenScreen。用从仓库根目录启动的 `-app` 开发入口可直接加载录屏源码。安装 ZIP 后可从兼容 OpenDesk 的菜单打开录屏小应用，步骤见 [通过 ZIP 分发和安装](../../docs/api/script-app-packaging.md#通过-zip-分发和安装)。
 
 待命控制台右上角的三横线打开「录屏菜单」，可进入定时录制、排除窗口和视频列表。待命时点击控制台上的 × 可收起窗口。录制或暂停时，点击浮窗最右侧收起至菜单栏图标可暂时收起录制浮窗。点击 macOS 菜单栏录屏状态项的打开命令或再次启动应用，会唤回同一窗口并保留状态。录制和暂停期间，状态菜单提供暂停／继续和停止并保存。倒计时可在浮栏取消。选择「退出」会先尝试停止并保存，保存失败时显示提示和可用的恢复入口。
 
@@ -32,7 +34,7 @@ apps/screen-recorder/openscreen-bridge/build.sh --helper-source .runtime/screen-
 
 普通录制由用户手动停止。需要限制时长时，在待命控制台左下角点击「自动停止」，为下一次手动录制设置时长。计时从引擎确认开录后开始，暂停期间不计时。开录成功即用掉这次设置，录完后恢复关闭。MP4 提供暂停和继续，并按系统能力提供系统声音、麦克风或混合声音。macOS「定时录制」可新建、编辑、停用和移除单次或每日任务，时长为 1–720 分钟。启用时须确认当前来源，定时任务以无声模式录制。任务保留在列表中，重新启动后须重新授权启用。错过的任务不会补录。每日任务按本地时间运行，夏令时跳过的时间不补录，重复的时间只取第一次。当前 Finder 实录状态及尚待接通的工具见 [NEXT.md](NEXT.md)。Windows 另行验收。
 
-手动录制画中画时，先选择 MP4，打开「摄像头」，启用并授权后选择设备、四角位置和画面宽度（15–45%），再点「应用」。布局预览显示相机位置，控制台显示「已开启」。开始录制时会复查授权和设备，再用 ScreenCaptureKit 和 AVFoundation 同时采集屏幕与摄像头，将画中画写入同一条 MP4 视频轨道。切换到 MOV 后，手动录制须先关闭摄像头或改回 MP4。定时录制不启用摄像头。
+手动录制画中画时，先选择 MP4，打开「摄像头」，启用并授权后选择设备、圆形或 4:3 矩形、四角位置和画面宽度（15–45%），再点「应用」。摄像头默认关闭，首次开启预设为右下角 24% 圆形。布局预览使用当前录制来源的比例。开始录制时会复查授权、设备和形状支持，再用 ScreenCaptureKit 和 AVFoundation 同时采集屏幕与摄像头，将画中画写入同一条 MP4 视频轨道。切换到 MOV 后，手动录制须先关闭摄像头或改回 MP4。定时录制不启用摄像头。
 
 ## 本地脚本与业务接口
 
@@ -50,10 +52,15 @@ apps/screen-recorder/openscreen-bridge/build.sh --helper-source .runtime/screen-
 
 ## 验证
 
+从仓库根目录运行。纽约时区用于覆盖夏令时跳时和重复时刻。Bridge 协议测试使用本次隔离构建，生成的测试视频保存在 `.runtime/tests/screen-recorder/` 的临时目录。
+
 ```bash
 node --test tests/screen-recorder/*.test.mjs
+TZ=America/New_York node --test tests/screen-recorder/recording-schedule.test.mjs
 python3 tests/screen-recorder/openscreen-smoke.test.py
-python3 tests/screen-recorder/openscreen-bridge.test.py
+mkdir -p .runtime/tests/screen-recorder
+bridge_test_dir=$(mktemp -d .runtime/tests/screen-recorder/bridge-build.XXXXXX)
+apps/screen-recorder/openscreen-bridge/build.sh --build-only --output-dir "$bridge_test_dir" --helper-source .runtime/screen-recorder/openscreen && OPENDESK_SCREEN_RECORDER_BRIDGE_BUILD_DIR="$bridge_test_dir" python3 tests/screen-recorder/openscreen-bridge.test.py
 ```
 
 界面设计、评分和关键测试条件见 [UI-QUALITY.md](UI-QUALITY.md)。引擎和成片的历史验证见 [NEXT.md](NEXT.md)。

@@ -148,7 +148,7 @@
     element('install').disabled = busy;
     element('toggle-details').disabled = busy;
     element('done').disabled = busy;
-    element('launch').disabled = busy || Boolean(state.launchRequested);
+    element('launch').disabled = busy;
     for (const id of ['retry-menu', 'manage-retry-menu']) {
       element(id).hidden = !state.menuPending;
       element(id).disabled = busy;

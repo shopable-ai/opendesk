@@ -1,22 +1,43 @@
 'use strict';
 
-globalThis.VoiceReceiverPairingPanel = function VoiceReceiverPairingPanel(panel, api) {
-  const available = typeof api?.status === 'function';
+const VOICE_RECEIVER_LAN_INTERFACE = 'en0';
+
+function voiceReceiverCredentials(state) {
+  if (!state?.enabled || !state.networkReady || state.paused || state.codeState !== 'OPEN' ||
+      typeof state.code !== 'string' || !/^[0-9]{6}$/.test(state.code) || typeof state.address !== 'string') {
+    return null;
+  }
+  // The native App Shell supplies a private IPv4 listener with an explicit port.
+  const match = /^([0-9]{1,3})[.]([0-9]{1,3})[.]([0-9]{1,3})[.]([0-9]{1,3}):([1-9][0-9]{0,4})$/.exec(state.address);
+  if (!match || match.slice(1, 5).some(octet => +octet > 255) || +match[5] > 65535) return null;
+  return {code: state.code, address: 'https://' + state.address};
+}
+
+globalThis.VoiceReceiverPairingPanel = function VoiceReceiverPairingPanel(panel, api, copyText, {
+  afterShow, setWaiting, notifyWaiting,
+}) {
+  const available = typeof api?.status === 'function' && typeof api.setAutoPairing === 'function';
   const patches = new Map();
+  const interactiveControls = panel.controls().filter(({type}) => ['input', 'button'].includes(type));
   let state = null;
-  let interfaces = null;
-  let selectedInterface = '';
-  let selectedDevice = '';
-  let confirmation = null;
+  let lanStartFailed = false;
+  let retryLanStartAt = 0;
+  let pairingEpoch;
+  let toast = null;
   let notice = '';
-  let legacy = false;
   let timer = null;
-  let pending = null;
+  let queue = Promise.resolve();
+  let feedbackQueue = Promise.resolve();
   let acting = false;
+  let binding = false;
   let stopped = false;
+  let requested = true;
+  let visible = false;
+  let waiting = false;
+  let intent = 0;
+  let lastIntentAt = 0;
 
   function update(id, patch) {
-    if (stopped) return;
     const previous = patches.get(id);
     if (previous && Object.keys(patch).every(key => previous[key] === patch[key])) return;
     return panel.control(id).update(patch).then(() => {
@@ -25,228 +46,215 @@ globalThis.VoiceReceiverPairingPanel = function VoiceReceiverPairingPanel(panel,
     });
   }
 
-  async function updateOptions(id, placeholder, items) {
-    const options = [{value: '', label: placeholder}, ...items];
-    const key = JSON.stringify(options);
-    if (patches.get(id + ':options') === key) return;
-    const select = panel.control(id);
-    const {value} = await select.getState();
-    if (stopped) return;
-    await select.update({options});
-    if (stopped) return;
-    await select.update({value: items.some(item => item.value === value) ? value : ''});
-    patches.set(id + ':options', key);
-    return true;
-  }
-
-  const interactiveControls = panel.controls().filter(({type}) => ['input', 'select', 'button'].includes(type));
   function syncAccessibility() {
-    // The macOS host refreshes each native AX peer when its control is read.
-    // A collapsed container changes the visibility and positions of its children.
+    // The macOS host refreshes its AX peers when controls are read.
     return Promise.all(interactiveControls.map(({id}) => panel.control(id).getState()));
   }
-  panel.on('resize', () => { if (!stopped) return syncAccessibility(); });
 
-  function currentDevice(candidate) {
-    return state?.devices.find(device => device.senderId === candidate.senderId && device.epoch === candidate.epoch);
-  }
-
-  function deviceLabel(device) {
-    return (device.name || '未命名手机') + ' · ' + device.senderId;
-  }
-
-  async function render() {
-    const enabled = !!state?.enabled;
-    const paused = !!state?.paused;
-    const networkReady = !!state?.networkReady;
-    const value = state?.code;
-    const code = enabled && networkReady && !paused && state.codeState === 'OPEN' &&
-      typeof value === 'string' && /^[0-9]{6}$/.test(value) ? value : '';
-    const devices = state?.devices || [];
-    const chosenDevice = devices.find(device => device.senderId === selectedDevice);
-    if (confirmation && !currentDevice(confirmation)) {
-      confirmation = null;
-      notice = '该手机的授权已变更。请重新选择。';
-    }
-
-    let status = '';
-    if (!available || legacy) status = '手机配对需要 OpenDesk 2.9.1 或更新版本。';
-    else if (!state) status = '暂无法读取连接状态，正在自动重试。';
-    else if (!enabled && !interfaces?.length) status = '未找到局域网。请让 Mac 接入可信网络，正在自动检查。';
-    else if (!enabled) status = '局域网配对尚未启用。';
-    else if (paused) status = '手机连接已暂停。可在「管理手机连接」中恢复。';
-    else if (!networkReady) status = '局域网已断开。请恢复原网络，或在管理中停用后重新选择网络。';
-    else if (!code) status = '当前暂无配对码。请在「管理手机连接」中更换配对码。';
-
-    const changes = await Promise.all([
-      update('pair-status', {text: status}),
-      update('pair-setup', {visible: !!state && !enabled && !!interfaces?.length}),
-      update('pair-interface', {disabled: enabled || !interfaces?.length}),
-      update('pair-enable', {disabled: enabled || !interfaces?.some(item => item.address === selectedInterface)}),
-      update('pair-connection', {visible: !!code}),
-      update('pair-address', {value: code && state.address ? 'https://' + state.address : ''}),
-      update('pair-code', {value: code}),
-      update('pair-management', {visible: enabled}),
-      update('pair-computer', {text: enabled && state.name ? '电脑 · ' + state.name : ''}),
-      update('pair-generate', {disabled: !enabled || paused || !networkReady}),
-      update('pair-pause', {text: paused ? '恢复手机连接' : '暂停手机连接', disabled: !enabled}),
-      update('pair-disable', {disabled: !enabled}),
-      update('pair-device-group', {visible: enabled}),
-      update('pair-device-picker', {visible: devices.length > 0}),
-      update('pair-device-status', {text: devices.length ? '已授权 ' + devices.length + ' 部手机' : '尚无授权手机。'}),
-      update('pair-device', {disabled: !devices.length || !!confirmation}),
-      update('pair-revoke', {disabled: !chosenDevice || !!confirmation}),
-      update('pair-selected-device', {text: chosenDevice && !confirmation ? deviceLabel(chosenDevice) +
-        (chosenDevice.lastContact ? ' · 最近连接 ' + chosenDevice.lastContact : '') : ''}),
-      update('pair-confirmation', {visible: !!confirmation}),
-      update('pair-revoke-detail', {text: confirmation ? '撤销「' + deviceLabel(confirmation) + '」？该手机将需要重新配对。' : ''}),
+  async function render(credentials) {
+    const now = Date.now();
+    const deadline = state?.autoPairingUntilMs;
+    const remaining = credentials && Number.isFinite(deadline) ? Math.max(0, Math.ceil((deadline - now) / 1000)) : 0;
+    const countdown = remaining ? [Math.floor(remaining / 60), remaining % 60]
+      .map(value => String(value).padStart(2, '0')).join(':') : '';
+    const pairedName = credentials && toast && now < toast.until ? toast.name : '';
+    const changed = await Promise.all([
+      update('pair-connection', {visible: !!credentials}),
+      update('pair-code', {text: credentials?.code || ''}),
+      update('pair-auto', {visible: !!credentials}),
+      update('pair-auto-switch', {checked: remaining > 0, disabled: !credentials}),
+      update('pair-manual', {visible: !!credentials}),
+      update('pair-address', {text: credentials?.address || ''}),
       update('pair-notice', {text: notice}),
-      updateOptions('pair-interface', '选择接口', (interfaces || []).map(({address, name}) =>
-        ({value: address, label: name ? name + ' · ' + address : address}))),
-      updateOptions('pair-device', '选择手机', devices.map(device => ({value: device.senderId,
-        label: (device.name || '未命名手机') + ' · ' + device.senderId.slice(-8)}))),
+      update('pair-auto-timer', {text: countdown, visible: remaining > 0}),
+      update('pair-toast', {visible: !!pairedName}),
+      update('pair-toast-message', {text: pairedName}),
     ]);
-    if (changes.some(Boolean) && !stopped) await syncAccessibility();
+    if (changed.some(Boolean) && !stopped) await syncAccessibility();
   }
 
-  const disclosures = [
-    ['pair-address', '手动连接时查看地址', '收起手机连接地址'],
-    ['pair-management', '管理手机连接', '收起手机连接管理'],
-    ['target', '绑定接收文稿', '收起文稿绑定'],
-    ['tools', '测试与缓存', '收起测试与缓存'],
-  ].map(([id, closedLabel, openLabel]) => {
-    let open = false;
-    async function show(visible) {
-      open = visible;
-      await Promise.all([
-        update(id + '-toggle', {text: open ? openLabel : closedLabel, active: open}),
-        update(id + '-body', {visible: open}),
-      ]);
+  function acceptStatus(next) {
+    if (typeof next?.networkReady !== 'boolean') throw Error('PAIRING_STATUS_UNAVAILABLE');
+    if (!voiceReceiverCredentials(next)) {
+      notice = '';
+      toast = null;
     }
-    panel.control(id + '-toggle').on('click', async () => {
-      await show(!open);
-      if (!stopped) await syncAccessibility();
-    });
-    return show;
-  });
+    state = next;
+    const pairing = next.lastPairing;
+    const epoch = typeof pairing?.epoch === 'string' && pairing.epoch ? pairing.epoch : null;
+    if (pairingEpoch !== undefined && epoch && epoch !== pairingEpoch && typeof pairing.name === 'string') {
+      toast = {name: pairing.name || '手机', until: Date.now() + 3000};
+    }
+    if (pairingEpoch === undefined || epoch) pairingEpoch = epoch;
+  }
+
+  function syncWaiting(request) {
+    feedbackQueue = feedbackQueue.then(async () => {
+      if (stopped) return;
+      const unavailable = !voiceReceiverCredentials(state);
+      const next = available && requested && unavailable;
+      if (waiting !== next) {
+        await setWaiting(next);
+        waiting = next;
+      }
+      if (!stopped && request === intent && requested && !voiceReceiverCredentials(state)) {
+        await notifyWaiting(available, state?.paused);
+      }
+    }).catch(() => {});
+    return feedbackQueue;
+  }
+
+  async function present(reveal) {
+    if (stopped) return;
+    const credentials = voiceReceiverCredentials(state);
+    if (visible && (!credentials || !requested)) {
+      await panel.hide();
+      visible = false;
+    }
+    if (!credentials || !requested) {
+      await render(null);
+      await syncWaiting();
+      return;
+    }
+    const currentIntent = intent;
+    await render(credentials);
+    if ((visible && !reveal) || stopped || !requested || currentIntent !== intent) return;
+    // Dispatch show from this fresh snapshot, before any other native operation.
+    acceptStatus(await api.status());
+    const current = voiceReceiverCredentials(state);
+    if (!current || current.address !== credentials.address || current.code !== credentials.code) {
+      if (visible) {
+        await panel.hide();
+        visible = false;
+      }
+      await render(null);
+      await syncWaiting();
+      return;
+    }
+    if (!stopped && requested && currentIntent === intent) {
+      await panel.show();
+      visible = true;
+      if (!stopped && requested && currentIntent === intent) await afterShow();
+    }
+    await syncWaiting();
+  }
 
   function stopTimer() {
     if (timer !== null) clearTimeout(timer);
     timer = null;
   }
 
-  function run(operation, failure) {
-    if (pending || stopped) return pending;
+  function run(operation) {
     stopTimer();
-    pending = Promise.resolve().then(() => {
-      if (!stopped) return operation();
-    }).catch(() => {
+    const task = queue.then(async () => {
+      if (!stopped) await operation();
+    }).catch(async () => {
       state = null;
-      confirmation = null;
-      notice = failure;
-    }).then(() => {
-      if (!stopped) return render();
-    }).catch(() => {
-      // A closed or unavailable window can reject control updates.
-    }).finally(() => {
-      pending = null;
-      if (available && !legacy && !stopped) timer = setTimeout(refresh, 2000);
+      notice = '';
+      toast = null;
+      if (!stopped) await present(false);
     });
-    return pending;
+    queue = task.catch(() => {}).finally(() => {
+      if (scheduled === queue && available && !stopped) timer = setTimeout(refresh, 500);
+    });
+    const scheduled = queue;
+    return queue;
   }
 
-  async function readStatus() {
-    const next = await api.status();
-    if (stopped) return;
-    legacy = typeof next.networkReady !== 'boolean';
-    if (legacy) return;
-    if (state?.enabled && !next.enabled) notice = '局域网监听已停止。请选择可信网络重新启用。';
-    if (next.enabled && !next.networkReady) notice = '';
-    state = next;
-    if (!state.enabled) interfaces = await api.interfaces();
+  async function readStatus(reveal, request) {
+    if (available) {
+      try {
+        acceptStatus(await api.status());
+      } catch (_) {
+        state = null;
+        notice = '';
+        toast = null;
+      }
+    }
+    await present(reveal);
+    if (request !== undefined) await syncWaiting(request);
+    if (!state || stopped || state.enabled || state.paused || Date.now() < retryLanStartAt) return;
+    const fixedInterface = (await api.interfaces()).find(({name}) => name === VOICE_RECEIVER_LAN_INTERFACE);
+    if (stopped || !fixedInterface) return;
+    binding = true;
+    try {
+      acceptStatus(await api.enable(fixedInterface.address));
+      lanStartFailed = false;
+    } catch (_) {
+      if (!lanStartFailed) console.log('VOICE_PAIRING_LAN_START_FAILED');
+      lanStartFailed = true;
+      retryLanStartAt = Date.now() + 5000;
+      return;
+    } finally {
+      binding = false;
+    }
+    await present(false);
   }
 
   function refresh() {
-    return run(available ? readStatus : () => {}, '');
+    return run(() => readStatus(false));
   }
 
-  function click(id, action, failure = '配对操作未确认。正在重新检查连接状态。') {
-    panel.control(id).on('click', async () => {
+  function acceptIntent(observedAtMs) {
+    const timestamp = Number.isFinite(observedAtMs) ? observedAtMs : Date.now();
+    if (timestamp < lastIntentAt) return false;
+    lastIntentAt = timestamp;
+    return true;
+  }
+
+  function requestOpen(observedAtMs) {
+    if (!acceptIntent(observedAtMs)) return;
+    requested = true;
+    const request = ++intent;
+    if (binding) return syncWaiting(request);
+    return run(() => request === intent && readStatus(true, request));
+  }
+
+  function cancelOpen(observedAtMs) {
+    // Events from the window host and tray can reach JS in either order.
+    if (!acceptIntent(observedAtMs)) return;
+    requested = false;
+    intent += 1;
+    if (binding && typeof api?.clearAutoPairing !== 'function') return syncWaiting();
+    return run(async () => {
+      if (typeof api?.clearAutoPairing === 'function') acceptStatus(await api.clearAutoPairing());
+      await present(false);
+    });
+  }
+
+  function on(id, event, action) {
+    if (!available) return;
+    panel.control(id).on(event, async input => {
       if (stopped || acting) return;
       acting = true;
       try {
-        await pending;
-        await run(action, failure);
+        await run(async () => {
+          acceptStatus(await api.status());
+          if (requested && visible && voiceReceiverCredentials(state)) await action(input);
+          await present(false);
+        });
       } finally {
         acting = false;
       }
     });
   }
 
-  if (available) {
-    panel.control('pair-interface').on('change', async event => {
-      if (stopped || !state || state.enabled) return;
-      selectedInterface = event.value;
-      notice = '';
-      await pending;
-      return run(() => {}, '');
-    });
-    panel.control('pair-device').on('change', async event => {
-      if (stopped || !state?.enabled || confirmation) return;
-      selectedDevice = event.value;
-      await pending;
-      return run(() => {}, '');
-    });
-    click('pair-enable', async () => {
-      if (!state || state.enabled) return;
-      const value = selectedInterface;
-      if (!interfaces?.some(item => item.address === value)) {
-        notice = '请先选择可信的私有局域网接口。';
-        return;
-      }
-      state = await api.enable(value);
-      if (stopped) return;
-      await panel.control('pair-interface').update({value: ''});
-      interfaces = null;
-      selectedInterface = '';
-      notice = '';
-    });
-    click('pair-generate', async () => {
-      if (state?.enabled && !state.paused) { state = await api.generate(); notice = '已更换配对码。已授权手机可以继续连接。'; }
-    });
-    click('pair-pause', async () => {
-      if (state?.enabled) { state = await api.setPaused(!state.paused); notice = ''; }
-    });
-    click('pair-disable', async () => {
-      if (!state?.enabled) return;
-      state = await api.disable();
-      confirmation = null;
-      selectedDevice = '';
-      notice = '';
-      if (!stopped && !state.enabled) interfaces = await api.interfaces();
-    });
-    click('pair-revoke', async () => {
-      confirmation = state?.devices.find(device => device.senderId === selectedDevice) || null;
-      notice = confirmation ? '' : '请先选择要撤权的手机。';
-    });
-    click('pair-cancel-revoke', () => { confirmation = null; });
-    click('pair-confirm-revoke', async () => {
-      if (!confirmation) return;
-      const device = currentDevice(confirmation);
-      confirmation = null;
-      if (!device) { notice = '该手机的授权已变更。请重新选择。'; return; }
-      state = await api.revoke(device.epoch);
-      if (!currentDevice(device)) selectedDevice = '';
-      notice = currentDevice(device) ? '撤权未确认。设备列表将自动更新。' : '已撤销所选手机的授权。';
-    });
-  }
+  on('pair-auto-switch', 'change', async event => {
+    // The checkbox changes locally before the host responds. Reapply host state even when it is unchanged.
+    patches.delete('pair-auto-switch');
+    if (typeof event.checked !== 'boolean') return;
+    notice = '';
+    await panel.control('pair-auto-switch').update({disabled: true});
+    if (!stopped && requested) acceptStatus(await api.setAutoPairing(event.checked));
+  });
+  on('pair-copy', 'click', async () => {
+    try {
+      await copyText(voiceReceiverCredentials(state).address);
+      notice = '已复制手动连接地址。';
+    } catch (_) {
+      notice = '无法复制地址，请手动输入。';
+    }
+  });
 
-  return {
-    refresh,
-    async resetDisclosures() {
-      await Promise.all(disclosures.map(show => show(false)));
-      if (!stopped) await syncAccessibility();
-    },
-    stop() { stopped = true; stopTimer(); },
-  };
+  return {refresh, requestOpen, cancelOpen, syncAccessibility, stop() { stopped = true; stopTimer(); }};
 };

@@ -76,22 +76,22 @@ static void ODTestSelection(void) {
     [controller dragTo:CGPointMake(-183, -368) inView:left];
     [controller endDragAt:CGPointMake(-183, -368) inView:left];
     ODAssertRect(controller.selection, CGRectMake(-501, -400, 311, 100));
-    [controller handleSelectionKey:kVK_DownArrow modifiers:0 focusedEdges:ODResizeNone];
-    [controller handleSelectionKey:kVK_RightArrow modifiers:NSEventModifierFlagOption focusedEdges:ODResizeNone];
-    [controller handleSelectionKey:kVK_UpArrow modifiers:NSEventModifierFlagShift focusedEdges:ODResizeNone];
-    [controller handleSelectionKey:kVK_LeftArrow modifiers:NSEventModifierFlagOption focusedEdges:ODResizeLeft];
+    [controller handleSelectionKey:kVK_DownArrow modifiers:0 focusedEdges:ODResizeNone inView:left];
+    [controller handleSelectionKey:kVK_RightArrow modifiers:NSEventModifierFlagOption focusedEdges:ODResizeNone inView:left];
+    [controller handleSelectionKey:kVK_UpArrow modifiers:NSEventModifierFlagShift focusedEdges:ODResizeNone inView:left];
+    [controller handleSelectionKey:kVK_LeftArrow modifiers:NSEventModifierFlagOption focusedEdges:ODResizeLeft inView:left];
     ODAssertRect(controller.selection, CGRectMake(-501, -399, 321, 99));
 
     [controller beginDragAt:CGPointMake(-350, -350) inView:left];
     [controller dragTo:CGPointMake(400, -1000) inView:left];
     [controller endDragAt:CGPointMake(400, -1000) inView:left];
     ODAssertRect(controller.selection, CGRectMake(-321, -500, 321, 99));
-    [controller handleSelectionKey:kVK_RightArrow modifiers:NSEventModifierFlagOption focusedEdges:ODResizeNone];
-    [controller handleSelectionKey:kVK_UpArrow modifiers:NSEventModifierFlagOption focusedEdges:ODResizeTop];
+    [controller handleSelectionKey:kVK_RightArrow modifiers:NSEventModifierFlagOption focusedEdges:ODResizeNone inView:left];
+    [controller handleSelectionKey:kVK_UpArrow modifiers:NSEventModifierFlagOption focusedEdges:ODResizeTop inView:left];
     ODAssertRect(controller.selection, CGRectMake(-321, -500, 321, 99));
     controller.movable = controller.resizable = NO;
-    assert(![controller handleSelectionKey:kVK_LeftArrow modifiers:0 focusedEdges:ODResizeNone]);
-    assert(![controller handleSelectionKey:kVK_LeftArrow modifiers:NSEventModifierFlagShift focusedEdges:ODResizeNone]);
+    assert(![controller handleSelectionKey:kVK_LeftArrow modifiers:0 focusedEdges:ODResizeNone inView:left]);
+    assert(![controller handleSelectionKey:kVK_LeftArrow modifiers:NSEventModifierFlagShift focusedEdges:ODResizeNone inView:left]);
     [controller beginDragAt:CGPointMake(-1, -1) inView:left];
     [controller dragTo:CGPointMake(-2, -3) inView:left];
     [controller endDragAt:CGPointMake(-2, -3) inView:left];
@@ -130,13 +130,18 @@ static void ODTestMaskAndControls(void) {
     NSSize actionsSize = NSMakeSize(210, 56), badgeSize = NSMakeSize(88, 20);
     NSRect selection = NSMakeRect(120, 250, 360, 150);
     NSRect actions = ODActionsFrame(screen, actionsSize, selection);
-    ODAssertRect(actions, NSMakeRect(195, 0, 210, 56));
-    ODAssertRect(ODDimensionsBadgeFrame(screen, badgeSize, selection, actions), NSMakeRect(256, 222, 88, 20));
+    ODAssertRect(actions, NSMakeRect(195, 176, 210, 56));
+    ODAssertRect(ODDimensionsBadgeFrame(screen, badgeSize, selection, actions), NSMakeRect(256, 268, 88, 20));
     selection = NSMakeRect(120, 0, 360, 150);
     actions = ODActionsFrame(screen, actionsSize, selection);
-    ODAssertRect(ODDimensionsBadgeFrame(screen, badgeSize, selection, actions), NSMakeRect(256, 158, 88, 20));
+    ODAssertRect(actions, NSMakeRect(195, 168, 210, 56));
+    ODAssertRect(ODDimensionsBadgeFrame(screen, badgeSize, selection, actions), NSMakeRect(256, 18, 88, 20));
+    ODAssertRect(ODActionsFrame(screen, actionsSize, NSMakeRect(0, 0, 300, 400)), NSMakeRect(318, 172, 210, 56));
+    ODAssertRect(ODActionsFrame(screen, actionsSize, NSMakeRect(300, 0, 300, 400)), NSMakeRect(72, 172, 210, 56));
+    ODAssertRect(ODActionsFrame(screen, actionsSize, NSMakeRect(0, 0, 80, 100)), NSMakeRect(0, 118, 210, 56));
+    assert(NSIsEmptyRect(ODActionsFrame(screen, NSMakeSize(601, 56), NSZeroRect)));
     assert(NSIsEmptyRect(ODActionsFrame(screen, actionsSize, screen)));
-    assert(NSIsEmptyRect(ODDimensionsBadgeFrame(screen, badgeSize, screen, NSZeroRect)));
+    ODAssertRect(ODDimensionsBadgeFrame(screen, badgeSize, screen, NSZeroRect), NSMakeRect(256, 18, 88, 20));
 }
 
 int main(void) {

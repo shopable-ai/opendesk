@@ -25,19 +25,25 @@ function fixture(initialEntries = []) {
       const controls = new Map();
       const listeners = new Map();
       const patches = [];
+      const visibilityReads = [];
       for (const match of spec.content.html.matchAll(/<\w+\b[^>]*\bid="([^"]+)"[^>]*>/g)) {
         const [, id] = match;
         assert.ok(!controls.has(id), 'duplicate control ' + id);
         controls.set(id, {visible: !match[0].includes(' hidden'), disabled: match[0].includes(' disabled')});
       }
       const window = {
-        spec, patches, controls, shows: 0,
+        spec, patches, visibilityReads, controls, shows: 0,
         async show() { assert.ok(!this.closed); this.shows++; },
         async close() { this.closed = true; await listeners.get('close')(); },
         on(type, listener) { listeners.set(type, listener); },
         control(id) {
           assert.ok(controls.has(id), 'undeclared control ' + id);
           return {
+            async getState() {
+              const page = id === 'back' ? 'detailView' : 'listView';
+              visibilityReads.push([id, controls.get(page).visible]);
+              return controls.get(id);
+            },
             async update(patch) {
               assert.ok(!window.closed, 'update after close');
               await settings.update?.(id, patch);
@@ -139,6 +145,7 @@ test('shows real file metadata and returns to the same filtered page and layout'
   assert.equal(window.state('heading').text, '视频详情');
   assert.equal(window.state('listView').visible, false);
   assert.equal(window.state('detailView').visible, true);
+  assert.deepEqual(window.visibilityReads.slice(-2), [['search', false], ['back', true]]);
   assert.equal(window.state('detailName').text, name);
   assert.equal(window.state('detailFormat').text, 'MOV');
   assert.equal(window.state('detailSize').text, '3.0 MiB');
@@ -161,6 +168,7 @@ test('shows real file metadata and returns to the same filtered page and layout'
   await window.click('details0');
   await window.click('back');
   assert.equal(window.state('heading').text, '视频列表');
+  assert.deepEqual(window.visibilityReads.slice(-2), [['search', true], ['back', false]]);
   await window.click('openDetail');
   assert.deepEqual(calls.open, [id]);
 });

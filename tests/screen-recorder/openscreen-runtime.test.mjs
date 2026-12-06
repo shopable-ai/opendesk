@@ -2,6 +2,23 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import backend from '../../apps/screen-recorder/openscreen-runtime.js';
 
+test('does not advertise OpenScreen when its staged helper cannot start', async () => {
+  const recorder = backend.makeOpenScreenBackend({
+    directory: '/app/bin/macos',
+    stat: () => ({type: 'file'}),
+    run: async (_program, [action]) => {
+      if (action === 'audio-features') return {stdout: '{"system":true}'};
+      assert.equal(action, 'region-capability');
+      throw new Error('Helper cannot run on this system');
+    },
+  });
+  await assert.rejects(recorder.discover(), /Helper cannot run/);
+  const capability = recorder.recordingCapabilities();
+  assert.equal(capability.supported, false);
+  assert.equal(capability.targets.region, false);
+  assert.equal(capability.audioModes, undefined);
+});
+
 for (const scenario of ['display', 'window', 'region', 'spotlight display', 'spotlight region', 'collision', 'lost stop reply', 'lost publish reply']) {
   test('OpenScreen stop and publication: ' + scenario, async () => {
     const directory = '/app/bin/macos';

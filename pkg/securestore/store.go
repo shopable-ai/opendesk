@@ -14,6 +14,7 @@ var (
 	ErrNotFound      = errors.New("secure store value not found")
 	ErrAlreadyExists = errors.New("secure store value already exists")
 	ErrUnavailable   = errors.New("secure store is unavailable")
+	ErrAccessDenied  = errors.New("secure store access denied")
 )
 
 const MaxValueSize = 16 * 1024

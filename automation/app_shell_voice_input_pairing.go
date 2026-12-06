@@ -9,18 +9,26 @@ import (
 	"opendesk/pkg/securestore"
 )
 
-const voiceInputReceiverPackageID = "com.opendesk.voice-input-receiver"
+const (
+	voiceInputReceiverPackageID        = "com.opendesk.voice-input-receiver"
+	voiceInputReceiverWorkflowWindowID = "voice-input-receiver-workflow"
+)
 
 func (a *AppShellRuntime) addVoiceInputPairing(object map[string]any) {
-	if runtime.GOOS != "darwin" || a.shell.Manifest().ID != voiceInputReceiverPackageID {
+	if runtime.GOOS != "darwin" || !a.voiceReceiver {
 		return
 	}
-	store, err := securestore.NewPlatformMutableStore(voiceInputReceiverPackageID)
+	legacy, err := securestore.NewPlatformStore(voiceInputReceiverPackageID)
+	if err != nil {
+		return
+	}
+	store, err := voiceinputingress.NewAppPairingStore(legacy)
 	if err != nil {
 		return
 	}
 	host := voiceinputingress.NewPairingHost(a.context, store)
 	a.voiceInputPairing = host
+	object["voiceInputPanelDraft"] = a.voiceInputPanelDraft(host)
 	control := func(action, argument string) goja.Value {
 		return a.startAsync("voiceInputPairing."+action, func(ctx context.Context) (any, error) {
 			return host.Control(ctx, action, argument)
@@ -45,6 +53,17 @@ func (a *AppShellRuntime) addVoiceInputPairing(object map[string]any) {
 		"disable":  func() goja.Value { return control("disable", "") },
 		"enable":   callWithString("enable"),
 		"revoke":   callWithString("revoke"),
+		"setAutoPairing": func(call goja.FunctionCall) goja.Value {
+			enabled, ok := call.Argument(0).Export().(bool)
+			if !ok {
+				panic(appShellJSError(a.runtime, "INVALID_ARGUMENT", "voiceInputPairing.setAutoPairing", "boolean argument required"))
+			}
+			if enabled {
+				return control("auto-on", "")
+			}
+			return control("auto-off", "")
+		},
+		"clearAutoPairing": func() goja.Value { return control("auto-clear", "") },
 		"setPaused": func(call goja.FunctionCall) goja.Value {
 			paused, ok := call.Argument(0).Export().(bool)
 			if !ok {

@@ -9,7 +9,7 @@ const copyableInputRejections=new Set([
 ]);
 const desktopCopyableRejections=new Set([
   ...copyableInputRejections,
-  'EDITOR_BINDING_UNAVAILABLE','NO_INPUT_FOCUS','FOCUS_UNVERIFIED','FOCUS_CHANGED',
+  'EDITOR_BINDING_UNAVAILABLE','AMBIGUOUS_TARGET','NO_INPUT_FOCUS','FOCUS_UNVERIFIED','FOCUS_CHANGED',
   'IME_ACTIVE','IME_UNVERIFIABLE','SELECTION_UNREADABLE','VALUE_UNREADABLE','BACKEND_FAILED',
   'WORKBUDDY_DIRECT_UNAVAILABLE',
 ]);
@@ -1768,7 +1768,7 @@ function pasteBinding(win,profile){
   return JSON.stringify([win.id,win.pid,win.handle,win.exePath,win.title,win.x,win.y,win.width,win.height,
     applicationPositionKey(originalTarget),profile.id,codeScene?.signature,workBuddyLayout?.draft?.key]);
 }
-function pasteInserterFor(win,profile,onPhase,pinEditor=false){
+function pasteInserterFor(win,profile,onPhase,pinEditor=false,workBuddyInput){
   const policy=OpenDeskPromptTargets.editorPolicy(profile,codeScene);
   if(!policy.selector&&!policy.discovery)
     throw Object.assign(failure('EDITOR_EVIDENCE_REQUIRED','此应用尚未确认输入区'),{actionState:'not_started'});
@@ -1776,11 +1776,13 @@ function pasteInserterFor(win,profile,onPhase,pinEditor=false){
   return insertionAPI().createRuntimeInserter({...insertionContext(win,profile),
     getTarget:()=>window.getAppWindow(scope),scope,expectedWindow:{...win},pinEditor,
     editorSelector:policy.selector||{role:'textField'},nativeRole:policy.nativeRole,
-    searchDepth:policy.maxDepth,inputMode:'paste',inputMethod:desktopFollow?'type':inputMethod,
-    editorModel:policy.model,onPhase});
+    searchDepth:policy.maxDepth,inputMode:'paste',
+    inputMethod:workBuddyInput?'paste':desktopFollow?(policy.model==='codex'?'auto':'type'):inputMethod,
+    editorModel:policy.model,onPhase,...workBuddyInput});
 }
 function warmInsertion(win,profile){
   if(copying||stopping||insertionBlocked||profile?.inputMode!=='paste'||hostManaged&&editorModel(profile)==='opencode')return;
+  if(desktopFollow&&editorModel(profile)==='workbuddy')return;
   const key=pasteBinding(win,profile);
   if(preparedInsertion?.key!==key){
     clearPreparedInsertion();preparedInsertion={key,inserter:pasteInserterFor(win,profile,undefined,desktopFollow)};
@@ -1796,7 +1798,7 @@ function warmInsertion(win,profile){
     if(preparedInsertion===entry)clearPreparedInsertion();logError(e);
   });
 }
-async function currentInserter(onPhase){
+async function currentInserter(onPhase,workBuddyInput){
   // A click belongs to the window where this toolbar was last presented.
   // A fresh foreground read may reject that binding, never replace it.
   const epoch=followEpoch,valid=()=>epoch===followEpoch&&!stopping;
@@ -1817,7 +1819,7 @@ async function currentInserter(onPhase){
       pendingSync=true;
       throw failure('TARGET_CHANGED','快捷栏绑定的窗口或会话已变化；未写入');
     }
-    if(desktopFollow&&inputMethod==='paste')
+    if(desktopFollow&&inputMethod==='paste'&&!workBuddyInput&&editorModel(owner?.profile)!=='codex')
       throw failure('PASTE_UNAVAILABLE','无法确认粘贴的目标及剪贴板结算');
   }catch(e){
     // This phase is entirely read-only; a failed observation must not latch
@@ -1828,6 +1830,8 @@ async function currentInserter(onPhase){
   // revalidates that exact window and finds its unique live editor once. Do
   // not repeat qualification, discovery snapshots and find on every click.
   const selectedProfile=originalTarget?.profile;
+  if(workBuddyInput&&selectedProfile?.inputMode==='paste')
+    return pasteInserterFor(expected,selectedProfile,onPhase,true,workBuddyInput);
   if(openCodeMenuBinding){
     const binding=openCodeMenuBinding;
     if(binding.error)throw Object.assign(binding.error,{actionState:'not_started'});
@@ -1838,7 +1842,7 @@ async function currentInserter(onPhase){
   if(desktopFollow){
     const entry=presented?.insertion;
     const model=editorModel(selectedProfile);
-    if(entry&&entry===preparedInsertion&&!entry.ready&&['opencode','codex','workbuddy'].includes(model)){
+    if(entry&&entry===preparedInsertion&&!entry.ready&&['opencode','codex'].includes(model)){
       // A Chromium renderer may publish its composer after the first show.
       // Join preparation or recheck a complete miss before dispatch.
       try{await entry.inserter.prepare();entry.ready=true;}
@@ -1889,7 +1893,8 @@ async function insertPrompt(id,dispatch=fn=>fn()){
   copying=true;
   const clickEpoch=followEpoch,clickView=viewVersion,clickPanel=bar,clickWindow=presentedTarget?.win||originalWin;
   const clickTarget=presentedTarget,clickFocus=focusRevision;
-  const workBuddy=desktopFollow&&editorModel(clickTarget?.match?.profile)==='workbuddy';
+  const model=desktopFollow&&editorModel(clickTarget?.match?.profile);
+  const workBuddy=model==='workbuddy',codex=model==='codex';
   sceneVersion++; // Fence any background scene read already in flight.
   if(syncing)pendingSync=true;
   const startedAt=Date.now();
@@ -1897,7 +1902,7 @@ async function insertPrompt(id,dispatch=fn=>fn()){
     startedAt,at:Date.now(),elapsedMs:Date.now()-startedAt}));
   const dispatchCurrent=fn=>dispatch(()=>{
     if(clickEpoch!==followEpoch||clickView!==viewVersion||clickPanel!==bar||stopping||openingManager||
-        desktopFollow&&appMode.readPermission()!==true)
+        desktopFollow&&appMode.readPermission()!==true||workBuddy&&!desktopCopyCurrent())
       throw failure('TARGET_CHANGED','快捷栏绑定或授权已变化');
     return fn();
   });
@@ -1942,13 +1947,19 @@ async function insertPrompt(id,dispatch=fn=>fn()){
     // A thrown helper result has no reliable action receipt. Never retry input.
     if(insertionBlocked)result={status:'blocked',code:'INPUT_BLOCKED',actionState:'unknown'};
     else try{
-      const input=await currentInserter(inputPhase);
+      const input=await currentInserter(inputPhase,workBuddy?{
+        editorRef:clickTarget.workBuddyEditor,
+        verifyContext:async()=>{
+          if((await readOriginalWorkBuddyDraft()).value!==workBuddyDraft.value)
+            throw failure('DRAFT_CHANGED','WorkBuddy 草稿正文已变化');
+        },
+      }:undefined);
       if(workBuddy){
         try{workBuddyDraft=await readOriginalWorkBuddyDraft();}
         catch(error){pendingSync=true;throw Object.assign(error,{actionState:'not_started'});}
       }
       result=await input.insert(item.body,desktopFollow?undefined:()=>copyForPaste('NO_INPUT_FOCUS'),
-        dispatchCurrent,desktopFollow?undefined:clipboardCurrent);
+        dispatchCurrent,!desktopFollow||workBuddy||codex?clipboardCurrent:undefined);
     }
     catch(e){result={status:e?.actionState==='not_started'?'rejected':'blocked',
       code:e?.code||'INSERT_FAILED',actionState:e?.actionState||'unknown'};}

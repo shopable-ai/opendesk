@@ -2304,6 +2304,7 @@ static void CDHandleCreate(NSDictionary *request, NSString *requestID) {
 		window = [[windowClass alloc] initWithContentRect:frame styleMask:style backing:NSBackingStoreBuffered defer:NO];
 	}
 	window.title = (isMeasurement || isReferenceSelection) ? @"" : (spec[@"title"] ?: @"");
+	if ([spec[@"disableWindowAnimation"] boolValue]) window.animationBehavior = NSWindowAnimationBehaviorNone;
 	[[window standardWindowButton:NSWindowCloseButton] setAccessibilityIdentifier:@"opendesk.window.close"];
 	[[window standardWindowButton:NSWindowMiniaturizeButton] setAccessibilityIdentifier:@"opendesk.window.minimize"];
 	[[window standardWindowButton:NSWindowZoomButton] setAccessibilityIdentifier:@"opendesk.window.zoom"];

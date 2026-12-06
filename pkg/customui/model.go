@@ -105,6 +105,9 @@ type WindowSpec struct {
 	// AppCloseBehavior is host-owned App Mode policy. It is absent from the
 	// public JavaScript declaration and is injected only for window.mainId.
 	AppCloseBehavior string `json:"appCloseBehavior,omitempty"`
+	// DisableWindowAnimation is internal presentation policy for a window whose
+	// ready state must be fully visible as soon as the host shows it.
+	DisableWindowAnimation bool `json:"disableWindowAnimation,omitempty"`
 }
 
 func (w WindowSpec) isHideOnCloseAppMainToolbar() bool {

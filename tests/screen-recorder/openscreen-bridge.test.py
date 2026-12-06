@@ -12,8 +12,10 @@ import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-BUILD = ROOT / '.runtime/screen-recorder/bridge-build'
+BUILD = Path(os.environ.get('OPENDESK_SCREEN_RECORDER_BRIDGE_BUILD_DIR',
+                            ROOT / '.runtime/screen-recorder/bridge-build')).resolve()
 BRIDGE = BUILD / 'openscreen-session'
+TEST_OUTPUT = ROOT / '.runtime/tests/screen-recorder'
 FAKE = r'''
 import json, os, shutil, sys, time
 
@@ -32,8 +34,9 @@ if sys.argv[1] == '--screen-access-status':
     emit('screen-access', granted=mode != 'denied', **guarded)
     sys.exit()
 if sys.argv[1] in ('--camera-status', '--request-camera-access'):
+    shapes = {} if mode == 'legacy-camera' else {'cameraShapes': ['rectangle', 'circle']}
     emit('camera-status', cameraPiPVersion=2 if mode == 'wrong-camera-capability' else 1, authorization='denied' if mode == 'camera-denied' else 'authorized',
-         devices=[] if mode == 'camera-missing' else [{'id': 'fixture-camera', 'label': 'Fixture Camera'}])
+         devices=[] if mode == 'camera-missing' else [{'id': 'fixture-camera', 'label': 'Fixture Camera'}], **shapes)
     sys.exit()
 assert mode != 'denied', 'Recording started after denied preflight'
 request = json.loads(sys.argv[1])
@@ -80,7 +83,9 @@ if mode == 'bad-media':
         output.write(b'invalid mp4')
 elif mode not in ('unsolicited', 'mismatch'):
     shutil.copyfile(os.environ['FAKE_MP4'], path)
-emit('recording-stopped', screenPath=path + ('.other' if mode == 'mismatch' else ''), droppedVideoFrames=2)
+shape = request['webcam'].get('shape')
+shape_receipt = {} if not shape or mode == 'missing-shape' else {'cameraShape': 'rectangle' if mode == 'wrong-shape' else shape}
+emit('recording-stopped', screenPath=path + ('.other' if mode == 'mismatch' else ''), droppedVideoFrames=2, **shape_receipt)
 if mode == 'duplicate-stop':
     emit('recording-stopped', screenPath=path, droppedVideoFrames=2)
 if mode == 'exit-error':
@@ -89,11 +94,23 @@ if mode == 'exit-error':
 
 
 class BridgeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not BRIDGE.is_file():
+            raise FileNotFoundError(f'{BRIDGE} is missing. Build the bridge first with build.sh --build-only.')
+        TEST_OUTPUT.mkdir(parents=True, exist_ok=True)
+        workspace = tempfile.TemporaryDirectory(prefix='bridge-', dir=TEST_OUTPUT)
+        cls.addClassCleanup(workspace.cleanup)
+        cls.workspace = Path(workspace.name)
+        cls.fixture = cls.workspace / 'fixture.mp4'
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=black:s=96x64:r=10',
+                        '-t', '0.4', '-c:v', 'libx264', str(cls.fixture)], check=True)
+
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(dir=BUILD)
+        self.temp = tempfile.TemporaryDirectory(dir=self.workspace)
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
-        self.env = dict(os.environ, TMPDIR=self.temp.name, FAKE_MP4=str(BUILD / 'bridge-fixture.mp4'))
+        self.env = dict(os.environ, TMPDIR=self.temp.name, FAKE_MP4=str(self.fixture))
         self.helper = self.base / 'fake-helper'
         self.helper.write_text(f'#!{sys.executable}\n' + FAKE)
         self.helper.chmod(0o700)
@@ -318,6 +335,7 @@ class BridgeTest(unittest.TestCase):
         for verb in ('camera-status', 'request-camera-access'):
             status = json.loads(self.run_bridge(verb, self.helper).stdout)
             self.assertEqual(status['cameraPiPVersion'], 1)
+            self.assertEqual(status['cameraShapes'], ['rectangle', 'circle'])
             self.assertEqual(status['authorization'], 'authorized')
             self.assertEqual(status['devices'], [{'id': 'fixture-camera', 'label': 'Fixture Camera'}])
 
@@ -344,12 +362,38 @@ class BridgeTest(unittest.TestCase):
 
     def test_camera_confirmation_is_carried_to_final_receipt(self):
         self.camera_request()
-        process = self.record()
+        process = self.record('legacy-camera')
         self.wait_recording()
         self.run_bridge('stop', self.directory)
         out, err = process.communicate(timeout=6)
         self.assertEqual(process.returncode, 0, err)
         self.assertEqual(json.loads(out)['cameraPiPVersion'], 1)
+        self.assertNotIn('cameraShape', json.loads(out))
+
+    def test_circle_requires_advertised_support(self):
+        self.camera_request()
+        self.request['webcam']['shape'] = 'circle'
+        self.assert_failed(self.record('legacy-camera'), 'CAMERA_SHAPE_UNAVAILABLE')
+
+    def test_circle_requires_terminal_confirmation(self):
+        self.camera_request()
+        self.request['webcam']['shape'] = 'circle'
+        self.wait_for_stop_failure('missing-shape', 'CAMERA_SHAPE_NOT_CONFIRMED')
+
+    def test_circle_rejects_wrong_terminal_shape(self):
+        self.camera_request()
+        self.request['webcam']['shape'] = 'circle'
+        self.wait_for_stop_failure('wrong-shape', 'CAMERA_SHAPE_NOT_CONFIRMED')
+
+    def test_circle_confirmation_is_carried_to_final_receipt(self):
+        self.camera_request()
+        self.request['webcam']['shape'] = 'circle'
+        process = self.record()
+        self.wait_recording()
+        self.run_bridge('stop', self.directory)
+        out, err = process.communicate(timeout=6)
+        self.assertEqual(process.returncode, 0, err)
+        self.assertEqual(json.loads(out)['cameraShape'], 'circle')
 
     def test_watermark_capability_missing(self):
         self.request['watermark'] = {'kind': 'image'}
@@ -477,8 +521,4 @@ class BridgeTest(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    if not BRIDGE.is_file():
-        sys.exit('Build the bridge first with build.sh --build-only.')
-    subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=black:s=96x64:r=10',
-                    '-t', '0.4', '-c:v', 'libx264', str(BUILD / 'bridge-fixture.mp4')], check=True)
     unittest.main()

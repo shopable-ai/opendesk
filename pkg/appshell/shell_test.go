@@ -167,10 +167,12 @@ func TestShellStateAndRepeatedQuit(t *testing.T) {
 }
 
 func TestShellNativeQuitGuard(t *testing.T) {
-	for _, source := range []string{"tray-menu", "window-menu"} {
+	for _, source := range []string{"tray-menu", "window-menu", QuitSourceWindowClose} {
 		t.Run(source, func(t *testing.T) {
 			shell, native := shellFixture(t)
 			defer shell.Teardown()
+			windowCloses := 0
+			shell.SetWindowCloseQuitHook(func() { windowCloses++ })
 			var events []ActionEvent
 			if err := shell.BindActionSink(func(event ActionEvent) error {
 				events = append(events, event)
@@ -188,13 +190,20 @@ func TestShellNativeQuitGuard(t *testing.T) {
 			shell.SetUserQuitGuard(true)
 			sendQuit()
 			want := []ActionEvent{{ID: ActionUserQuitRequested, Source: source}}
-			if shell.State() != StateRunning || !reflect.DeepEqual(events, want) {
+			if shell.State() != StateRunning || windowCloses != 0 || !reflect.DeepEqual(events, want) {
 				t.Fatalf("guarded quit: state=%s events=%+v", shell.State(), events)
 			}
 			shell.SetUserQuitGuard(false)
 			sendQuit()
 			if shell.State() != StateQuitting || !reflect.DeepEqual(events, want) {
 				t.Fatalf("unguarded quit: state=%s events=%+v", shell.State(), events)
+			}
+			wantCloses := 0
+			if source == QuitSourceWindowClose {
+				wantCloses = 1
+			}
+			if windowCloses != wantCloses {
+				t.Fatalf("native window close hook ran %d times, want %d", windowCloses, wantCloses)
 			}
 		})
 	}
@@ -505,6 +514,60 @@ func TestShellOpenAndQuitBuiltinsStillWork(t *testing.T) {
 	}
 	if quit != 1 || shell.State() != StateQuitting {
 		t.Fatalf("quit=%d state=%s", quit, shell.State())
+	}
+}
+
+func TestReceiverMenuActionsCarryCallbackTime(t *testing.T) {
+	for _, receiver := range []bool{true, false} {
+		manifest, err := ParseManifest([]byte(validManifestJSON()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if receiver {
+			manifest.ID = VoiceInputReceiverPackageID
+		}
+		actions := []string{"voice-pairing.open", "voice-pairing.cancel", "voice-workflow.open", "voice-buffer.clear"}
+		for _, action := range actions {
+			manifest.Tray.Menu = append(manifest.Tray.Menu, MenuItem{ID: action + ".menu", Label: action, Action: action})
+		}
+		native := &fakeNative{}
+		shell, err := New(manifest, native)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = shell.Teardown() })
+		if err := shell.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		before := time.Now().UnixMilli()
+		for _, action := range actions {
+			native.handler(action+".menu", "tray-menu")
+		}
+		native.handler(ActionOpen, "tray-primary")
+		after := time.Now().UnixMilli()
+		var got []ActionEvent
+		if err := shell.BindActionSink(func(event ActionEvent) error {
+			got = append(got, event)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != len(actions)+1 {
+			t.Fatalf("menu events = %+v", got)
+		}
+		for i, id := range append(actions, ActionOpen) {
+			event := got[i]
+			if event.ID != id {
+				t.Fatalf("menu event = %+v, want %s", event, id)
+			}
+			if receiver && id != "voice-buffer.clear" {
+				if event.ObservedAtMS < before || event.ObservedAtMS > after {
+					t.Fatalf("%s timestamp = %d, outside callback interval [%d, %d]", id, event.ObservedAtMS, before, after)
+				}
+			} else if event.ObservedAtMS != 0 {
+				t.Fatalf("%s unexpectedly received a timestamp for %s", id, manifest.ID)
+			}
+		}
 	}
 }
 

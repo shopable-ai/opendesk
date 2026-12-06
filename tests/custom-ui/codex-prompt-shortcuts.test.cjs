@@ -327,8 +327,8 @@ async function harness(initial = library(), follow = true, mode, shared, executi
       createRuntimeInserter: options => { (calls.liveInserterOptions??=[]).push(options);
         calls.inserterOptions.push(clone(options));hooks.inserterOptions?.(options);return {
         prepare:async()=>{if(options.pinEditor)await hooks.preparePinned?.(options);},
-        dispose:async()=>{if(options.pinEditor)await hooks.disposePinned?.(options);},setOnPhase(){},insert: async (body,onNoInputFocus) => {
-        calls.inserts.push(body); return hooks.insert ? hooks.insert(onNoInputFocus) : env.calibrated?{status:'inserted',verified:true,actionState:'acknowledged'}:
+        dispose:async()=>{if(options.pinEditor)await hooks.disposePinned?.(options);},setOnPhase(){},insert: async (body,onNoInputFocus,dispatch) => {
+        calls.inserts.push(body); return hooks.insert ? hooks.insert(onNoInputFocus,dispatch) : env.calibrated?{status:'inserted',verified:true,actionState:'acknowledged'}:
           {status:'rejected',code:'INPUT_STATE_UNVERIFIABLE',actionState:'not_started'};
       }};}
     },
@@ -444,15 +444,37 @@ async function harness(initial = library(), follow = true, mode, shared, executi
         await hooks.editorRead?.(field,r);return {properties:clone(field)};
       };
       context.Accessibility.release=async r=>{assert.equal(refs.delete(r),true);calls.editorReleases=(calls.editorReleases||0)+1;return true;};
-      context.keyboard={combination:async(...keys)=>{
-        (calls.editorKeys??=[]).push(keys);
-        assert.fail('unexpected key input: '+keys.join('+'));
-      },type:async text=>{
-        (calls.editorTypes??=[]).push(text);
+      const edit=async text=>{
         if(hooks.editorPaste)return hooks.editorPaste(field);
         const {location,length}=field.textInputState.selection;
         env.editorText=env.editorText.slice(0,location)+text+env.editorText.slice(location+length);
         field.value=env.editorText;field.textInputState.selection={location:location+text.length,length:0};
+      };
+      context.clipboard.stageText=text=>{
+        const previous=env.clipboard;
+        env.clipboard=text;env.clipboardRevision=(env.clipboardRevision??0)+1;
+        const stageRevision=env.clipboardRevision;
+        const isCurrent=()=>env.clipboard===text&&env.clipboardRevision===stageRevision;
+        return {isCurrent,restore:()=>{
+          if(!isCurrent())return false;
+          env.clipboard=previous;env.clipboardRevision++;return true;
+        }};
+      };
+      context.UI={getMenuItems:async options=>{
+        assert.deepEqual(clone(options),{within:env.active,maxDepth:1,timeout:1500});
+        return hooks.editorMenu?.()??{items:[{name:'编辑',nativeRole:'AXMenuBarItem',enabled:true}]};
+      },tapMenuItem:async(path,options)=>{
+        assert.deepEqual(clone(options),{within:env.active,timeout:2500});
+        (calls.editorMenus??=[]).push(clone(path));
+        await edit(env.clipboard);
+        return {actionState:'acknowledged',completedLevels:2};
+      }};
+      context.keyboard={combination:async(...keys)=>{
+        (calls.editorKeys??=[]).push(keys);
+        assert.fail('Unexpected Codex keyboard shortcut');
+      },type:async text=>{
+        (calls.editorTypes??=[]).push(text);
+        await edit(text);
       }};
       context.mouse={clickPoint:async point=>{(calls.editorFocus??=[]).push(clone(point));field.focused=true;}};
       return field;
@@ -1909,6 +1931,7 @@ for(const [scenario,code,canResume] of [
     appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
   t.after(()=>h.api.closeRecovery());
   const field=h.installCodexEditor(draft,'inactive');
+  h.hooks.windowPlatform='darwin';
   field.focused=false;h.env.clipboard=sentinel;
   await h.api.main(false);
   const bar=h.api.bar();
@@ -1932,12 +1955,16 @@ for(const [scenario,code,canResume] of [
   assert.ok(h.calls.logs.some(log=>log.startsWith('CODEX_SHORTCUT_INSERT=')&&log.includes(code)&&log.includes('not_started')));
   assert.equal(h.calls.toasts.some(toast=>toast.message==='已复制，可手动粘贴'),canResume);
   if(canResume){
+    const toastCount=h.calls.toasts.length;
     field.focused=true;
     await bar.click('p0');
     await bar.click('p1');
     assert.equal(h.env.editorText,draft+first+second);
     assert.equal(field.textInputState.selection.location,(draft+first+second).length);
-    assert.deepEqual(h.calls.editorTypes,[first,second]);
+    assert.deepEqual(h.calls.editorTypes,[second]);
+    assert.deepEqual(h.calls.editorMenus,[['编辑','粘贴']]);
+    assert.deepEqual(h.calls.editorKeys??[],[]);
+    assert.equal(h.calls.toasts.length,toastCount);
     assert.deepEqual(h.calls.copies,[first]);
   }
 });
@@ -2048,15 +2075,16 @@ test('desktop App Mode presents the next Codex window while its editor binding i
   assert.deepEqual(h.calls.editorTypes,[prompt.body]);
   await h.api.closeRecovery();
 });
+for(const code of ['MISSING_FIELD','AMBIGUOUS_TARGET'])
 for(const newerClipboard of [false,true])
-test('a complete Codex editor miss copies only if the clipboard is unchanged, newer='+newerClipboard,async()=>{
+test('Codex copies only with an unchanged clipboard after '+code+', newer='+newerClipboard,async()=>{
   const h=await harness(library(),null,undefined,undefined,{},{external:true,
     appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
   h.env.clipboard='original';
   let prepares=0;
   h.hooks.preparePinned=()=>{
     if(++prepares>1&&newerClipboard)h.env.clipboardRevision=1;
-    throw error('MISSING_FIELD');
+    throw error(code);
   };
   await h.api.main(false);
   await h.api.bar().click('p0');
@@ -2067,6 +2095,100 @@ test('a complete Codex editor miss copies only if the clipboard is unchanged, ne
   assert.equal(h.calls.toasts.some(t=>t.message==='已复制，可手动粘贴'),!newerClipboard);
   await h.api.closeRecovery();
 });
+test('desktop Codex pastes long or multiline text once and verifies the existing draft and clipboard',async t=>{
+  const doc=library(),first='第一行 😀\n第二行 e\u0301',second='长词条 😀 '.repeat(800);
+  doc.prompts[0].body=first;
+  doc.prompts.push({...prompt,id:'ps_12345679',name:'长文',body:second,order:1});
+  const h=await harness(doc,null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  t.after(()=>h.api.closeRecovery());
+  h.hooks.windowPlatform='darwin';
+  const field=h.installCodexEditor();
+  field.value='\n';
+  h.env.clipboard='clipboard sentinel';
+  await h.api.main(false);
+  const bar=h.api.bar();
+  const toastCount=h.calls.toasts.length;
+  await bar.click('p0');
+  assert.equal(field.value,first);
+  assert.deepEqual(field.textInputState.selection,{location:first.length,length:0});
+  field.textInputState.selection={location:4,length:2}; // Replace only the emoji.
+  await bar.click('p1');
+  const expected=first.slice(0,4)+second+first.slice(6);
+  assert.equal(field.value,expected);
+  assert.deepEqual(field.textInputState.selection,{location:4+second.length,length:0});
+  assert.deepEqual(h.calls.editorMenus,[['编辑','粘贴'],['编辑','粘贴']]);
+  assert.deepEqual(h.calls.editorKeys??[],[]);
+  assert.deepEqual(h.calls.editorTypes??[],[]);
+  assert.deepEqual(h.calls.copies,[]);
+  assert.equal(h.env.clipboard,'clipboard sentinel');
+  assert.equal(h.calls.toasts.length,toastCount);
+});
+
+test('desktop Codex leaves an unconfirmed paste in flight and dispatches no further input',async t=>{
+  const doc=library(),body='第一行\n第二行';
+  doc.prompts[0].body=body;
+  const h=await harness(doc,null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  t.after(()=>h.api.closeRecovery());
+  h.hooks.windowPlatform='darwin';
+  h.installCodexEditor('已存在的草稿');
+  h.env.clipboard='clipboard sentinel';
+  h.hooks.editorPaste=()=>{};
+  await h.api.main(false);
+  await h.api.bar().click('p0');
+  await h.api.bar().click('p0');
+  assert.deepEqual(h.calls.editorMenus,[['编辑','粘贴']]);
+  assert.deepEqual(h.calls.editorKeys??[],[]);
+  assert.deepEqual(h.calls.editorTypes??[],[]);
+  assert.deepEqual(h.calls.copies,[]);
+  assert.equal(h.env.editorText,'已存在的草稿');
+  assert.equal(h.env.clipboard,body);
+  assert.ok(h.calls.logs.some(log=>log.includes('READBACK_MISMATCH')&&log.includes('unknown')));
+  assert.equal(h.calls.toasts.some(t=>t.message==='已填写草稿'),false);
+});
+
+for(const scenario of ['menu unavailable','clipboard changed','not_started','unknown'])
+test('desktop Codex settles a native menu failure: '+scenario,async t=>{
+  const doc=library(),body='第一行\n第二行',draft='原稿',original='先前复制的内容';
+  doc.prompts[0].body=body;
+  const h=await harness(doc,null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  t.after(()=>h.api.closeRecovery());
+  h.hooks.windowPlatform='darwin';
+  h.installCodexEditor(draft);
+  h.env.clipboard=original;
+  if(scenario==='menu unavailable')h.hooks.editorMenu=()=>({items:[]});
+  if(scenario==='clipboard changed')h.hooks.editorMenu=()=>{
+    h.env.clipboard='并发复制';h.env.clipboardRevision=(h.env.clipboardRevision??0)+1;
+  };
+  if(scenario==='not_started'||scenario==='unknown')h.hooks.editorPaste=()=>{
+    throw Object.assign(new Error('Native menu failed'),{code:'TIMEOUT',actionState:scenario,
+      failedLevel:1,expansionOccurred:true});
+  };
+  await h.api.main(false);
+  const bar=h.api.bar();
+  await bar.click('p0');
+  const invoked=scenario==='not_started'||scenario==='unknown';
+  assert.deepEqual(h.calls.editorMenus??[],invoked?[['编辑','粘贴']]:[]);
+  assert.deepEqual(h.calls.editorKeys??[],[]);
+  assert.deepEqual(h.calls.editorTypes??[],[]);
+  assert.equal(h.env.editorText,draft);
+  const copied=scenario==='menu unavailable';
+  assert.deepEqual(h.calls.copies,copied?[body]:[]);
+  assert.equal(h.env.clipboard,copied||scenario==='unknown'?body:scenario==='clipboard changed'?'并发复制':original);
+  assert.equal(h.calls.toasts.some(toast=>toast.message==='已填写草稿'),false);
+  assert.equal(h.calls.toasts.some(toast=>toast.message==='已复制，可手动粘贴'),copied);
+  if(invoked)assert.ok(h.calls.logs.some(log=>log.includes('paste-menu-error')&&log.includes(scenario)));
+  if(scenario==='unknown'){
+    delete h.hooks.editorPaste;
+    await bar.click('p0');
+    assert.deepEqual(h.calls.editorMenus,[['编辑','粘贴']]);
+    assert.equal(h.env.editorText,draft);
+    assert.equal(h.env.clipboard,body);
+  }
+});
+
 test('desktop App Mode recovers from a transient Codex window miss on a new click in the same window',async()=>{
   const doc=library();
   doc.prompts.push({...prompt,id:'ps_12345679',name:'第二条',body:' 后续\n第二行',order:1});
@@ -2100,7 +2222,8 @@ test('desktop App Mode recovers from a transient Codex window miss on a new clic
   assert.deepEqual(field.textInputState.selection,{location:finalDraft.length,length:0});
   assert.equal(field.focused,true);
   assert.equal(h.calls.editorFinds.length,1);
-  assert.deepEqual(h.calls.editorTypes,[first,second]);
+  assert.deepEqual(h.calls.editorTypes,[first]);
+  assert.deepEqual(h.calls.editorMenus,[['编辑','粘贴']]);
   assert.deepEqual(h.calls.editorKeys??[],[]);
   assert.deepEqual(h.calls.copies,[]);
   assert.equal(h.env.clipboard,'synthetic sentinel');
@@ -6333,11 +6456,16 @@ test('WorkBuddy enables prompt buttons only while a New Task editor is bound',as
   assert.match(readyButton.label,/填写草稿/);
   await startupButton.callback();
 
+  h.hooks.insert=(_onNoInputFocus,dispatch)=>dispatch(()=>({status:'inserted',verified:true,actionState:'acknowledged'}));
+  await readyButton.callback();
+  assert.deepEqual(h.calls.inserts,[prompt.body],'a newly published button can dispatch against its bound editor');
+  assert.ok(h.calls.logs.some(log=>log.includes('"status":"inserted"')));
+
   loading=true;
   await h.api.sync(false,null,true);
   assert.equal(button().disabled,true);
   await readyButton.callback();
-  assert.deepEqual(h.calls.inserts,[]);
+  assert.deepEqual(h.calls.inserts,[prompt.body]);
   assert.deepEqual(h.calls.copies,[]);
 });
 

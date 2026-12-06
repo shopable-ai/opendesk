@@ -5,16 +5,19 @@ import test from 'node:test';
 import core from '../../apps/screen-recorder/native-core.js';
 import cameraPanel from '../../apps/screen-recorder/native-camera-panel.js';
 
-const settings = {enabled: false, deviceId: '', position: 'bottom-right', widthPercent: 28};
-const pip = {deviceId: 'fixture-camera', position: 'top-left', widthPercent: 45};
+const settings = {enabled: false, deviceId: '', shape: 'circle', position: 'bottom-right', widthPercent: 24};
+const pip = {deviceId: 'fixture-camera', shape: 'circle', position: 'top-left', widthPercent: 45};
 const target = {type: 'display', displayId: '1', displayIndex: 1};
 
 test('Camera PiP options are explicit, bounded and omitted from old requests', () => {
   const base = {confirmed: true, target};
   assert.equal('cameraPiP' in core.validateStart(base), false);
   assert.deepEqual(core.validateStart({...base, cameraPiP: pip}).cameraPiP, pip);
+  const {shape, ...legacy} = pip;
+  assert.deepEqual(core.validateStart({...base, cameraPiP: legacy}).cameraPiP, legacy);
+  assert.equal(core.validateStart({...base, cameraPiP: {...pip, shape: 'rectangle'}}).cameraPiP.shape, 'rectangle');
   for (const cameraPiP of [null, {...pip, deviceId: ''}, {...pip, position: 'center'},
-    {...pip, widthPercent: 46}, {...pip, widthPercent: 15.5}, {...pip, enabled: true}]) {
+    {...pip, widthPercent: 46}, {...pip, widthPercent: 15.5}, {...pip, enabled: true}, {...pip, shape: 'oval'}, {...pip, shape: null}]) {
     assert.throws(() => core.validateStart({...base, cameraPiP}), /CAMERA_PIP_INVALID/);
   }
 });
@@ -36,6 +39,7 @@ test('Camera panel probes without requesting, requires an enumerated device, and
   }};
   t.after(() => { globalThis.ui = originalUI; });
   let authorization = 'not-determined';
+  let cameraShapes = ['circle', 'rectangle'];
   let closed = 0;
   const options = {
     settings, supported: true,
@@ -43,7 +47,7 @@ test('Camera panel probes without requesting, requires an enumerated device, and
       assert.equal(signal.aborted, false);
       probes.push(requestAccess);
       if (requestAccess) authorization = 'authorized';
-      return {authorization, devices: [{id: pip.deviceId, label: 'Fixture'}]};
+      return {authorization, cameraShapes, devices: [{id: pip.deviceId, label: 'Fixture'}]};
     },
     onApply(value) { applied.push(value); return true; },
     onClose() { closed++; },
@@ -60,6 +64,11 @@ test('Camera panel probes without requesting, requires an enumerated device, and
   await send('apply', {enabled: true, ...pip, deviceId: 'gone'});
   assert.match(notices.at(-1).reason, /不可用/);
   assert.equal(applied.length, 0);
+  cameraShapes = ['rectangle'];
+  await send('apply', {enabled: true, ...pip});
+  assert.match(notices.at(-1).reason, /镜头形状/);
+  assert.equal(applied.length, 0);
+  cameraShapes = ['circle', 'rectangle'];
   await send('close');
   assert.equal(closed, 1);
   assert.equal(applied.length, 0);

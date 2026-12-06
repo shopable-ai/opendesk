@@ -194,6 +194,7 @@ type CustomUIRuntime struct {
 	nextToolbarID      uint64                     // event-loop owner only
 	nextNotificationID uint64                     // event-loop owner only
 	appShell           *AppShellRuntime           // event-loop owner only
+	receiverAppShell   atomic.Pointer[AppShellRuntime]
 }
 
 type customUIWorkers struct {
@@ -653,6 +654,18 @@ func (u *CustomUIRuntime) enqueueEvent(event customui.Event) {
 	if u.closing.Load() {
 		return
 	}
+	if event.Type == "appWindowHidden" {
+		// Queue the receiver's native hide alongside its app actions on receipt.
+		// The host timestamp also covers delays before the Go process sees it.
+		if app := u.receiverAppShell.Load(); app != nil && event.Reason == "user" &&
+			!event.Timestamp.IsZero() && event.WindowID == app.shell.Manifest().Window.MainID {
+			err := app.enqueue(appshell.ActionEvent{ID: "voice-pairing.window-hidden", Source: "window-close", ObservedAtMS: event.Timestamp.UnixMilli()})
+			if err != nil && !errors.Is(err, appshell.ErrTornDown) && u.eventFailed.CompareAndSwap(false, true) {
+				u.loop.RunOnLoop(func(*goja.Runtime) { u.reportAsyncError(err) })
+			}
+		}
+		return
+	}
 	if err := u.queue.Push(event); err != nil {
 		if u.eventFailed.CompareAndSwap(false, true) {
 			u.loop.RunOnLoop(func(*goja.Runtime) { u.reportAsyncError(err) })
@@ -665,13 +678,17 @@ func (u *CustomUIRuntime) enqueueEvent(event customui.Event) {
 }
 
 // appWindowSpec runs on the Goja owner before handing a spec to a worker.
-// App ownership covers auxiliary windows; close policy still belongs only to mainId.
+// The declared main window uses its manifest policy. The receiver's workflow
+// window also hides on native close so its draft stays mounted.
 func (u *CustomUIRuntime) appWindowSpec(spec customui.WindowSpec) customui.WindowSpec {
 	spec.AppOwned = u.appShell != nil
 	if u.appShell != nil {
 		manifest := u.appShell.shell.Manifest()
 		if spec.ID == manifest.Window.MainID {
 			spec.AppCloseBehavior = manifest.Window.CloseBehavior
+			spec.DisableWindowAnimation = u.appShell.voiceReceiver
+		} else if u.appShell.voiceReceiver && spec.ID == voiceInputReceiverWorkflowWindowID {
+			spec.AppCloseBehavior = "hide"
 		}
 	}
 	return spec
@@ -679,10 +696,10 @@ func (u *CustomUIRuntime) appWindowSpec(spec customui.WindowSpec) customui.Windo
 
 func (u *CustomUIRuntime) drainEvents(runtime *goja.Runtime) {
 	for _, event := range u.queue.Drain() {
-		if event.Type == "appWindowHidden" {
-			continue // Consumed by the native window visibility observer.
-		}
 		// Reserved native lifecycle intent must never become a public UI event.
+		if event.Type == "appWindowHidden" {
+			continue
+		}
 		if event.Type == "appQuit" {
 			if u.appShell != nil && !u.appShell.closing.Load() {
 				source := "window-menu"
@@ -691,7 +708,7 @@ func (u *CustomUIRuntime) drainEvents(runtime *goja.Runtime) {
 					if event.WindowID != manifest.Window.MainID || manifest.Window.CloseBehavior != "quit" {
 						continue // Only the declared main window can request quit by closing.
 					}
-					source = "window-close"
+					source = appshell.QuitSourceWindowClose
 				}
 				if err := u.appShell.shell.RequestUserQuit(source); err != nil &&
 					!errors.Is(err, appshell.ErrNotRunning) && !errors.Is(err, appshell.ErrTornDown) {

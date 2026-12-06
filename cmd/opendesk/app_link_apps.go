@@ -303,6 +303,9 @@ func (c *productLinkAppController) restoreWindows() {
 		if c.ctx.Err() != nil {
 			return
 		}
+		if productOwnsLinkedAppLifetime(entry.ID) {
+			continue
+		}
 		exit, err := c.startLinkedAppWindow(c.ctx, entry, true)
 		if err != nil {
 			log.Printf("[LINK_APPS] Could not restore %s: %v", entry.ID, err)
@@ -314,6 +317,12 @@ func (c *productLinkAppController) restoreWindows() {
 			}
 		}()
 	}
+}
+
+// The prompt toolbar is an accessory to the product menu. Only an explicit
+// open should start it, even if an older build left a window-restore marker.
+func productOwnsLinkedAppLifetime(id string) bool {
+	return runtime.GOOS == "darwin" && id == "com.opendesk.prompt-shortcuts.dev"
 }
 
 func (c *productLinkAppController) startLinkedAppWindow(ctx context.Context, entry linkapp.Entry, restore bool) (<-chan error, error) {
@@ -338,7 +347,8 @@ func (c *productLinkAppController) startLinkedAppWindow(ctx context.Context, ent
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if c.productRoot != "" {
+	owned := productOwnsLinkedAppLifetime(entry.ID)
+	if c.productRoot != "" && !owned {
 		cmd.Env = append(cmd.Env, linkedWindowRootEnv+"="+c.productRoot)
 	}
 	if c.miniRunRoot != "" {
@@ -350,7 +360,25 @@ func (c *productLinkAppController) startLinkedAppWindow(ctx context.Context, ent
 	if lease != nil {
 		cmd.ExtraFiles = []*os.File{lease}
 	}
+	var owner *os.File
+	stopOwnerWatch := func() bool { return false }
+	if owned {
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			return nil, err
+		}
+		defer reader.Close()
+		cmd.Stdin = reader
+		cmd.Env = append(cmd.Env, linkedOwnerPipeEnv+"=1")
+		owner = writer
+		// Use the product lifetime even when an installer view initiated open.
+		stopOwnerWatch = context.AfterFunc(c.ctx, func() { _ = writer.Close() })
+	}
 	if err := cmd.Start(); err != nil {
+		stopOwnerWatch()
+		if owner != nil {
+			_ = owner.Close()
+		}
 		return nil, err
 	}
 	if lease != nil {
@@ -359,7 +387,12 @@ func (c *productLinkAppController) startLinkedAppWindow(ctx context.Context, ent
 	}
 	exit := make(chan error, 1)
 	go func() {
-		exit <- cmd.Wait()
+		err := cmd.Wait()
+		stopOwnerWatch()
+		if owner != nil {
+			_ = owner.Close()
+		}
+		exit <- err
 		c.pruneReleases(c.ctx)
 	}()
 	return exit, nil

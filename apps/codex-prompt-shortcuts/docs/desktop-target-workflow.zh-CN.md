@@ -30,8 +30,8 @@
   确认完整的占位结构以后，才将已测的 `[0,0]`、`[1,0]` 映射到正文起点。旧版曾在键入前因选区不可读而复制正文。
   排查时分别记录意图、已加载版本、失败阶段、实际副作用和读回结果。 [版本记录](../VERSIONS.zh-CN.md) · [场景及占位校验](../insert.js) · [定向回归](../../../tests/custom-ui/codex-prompt-insert.test.cjs)
 - **跟窗、输入、发布各自验收。** 先证明应用和窗口身份，再核对控件与结果。按应用保存的相对拖动位置、避开输入框和发送控件的边界均来自实窗。
-  跟窗或复制通过时，继续按场景验证直接填写。每个新候选独立记录首次点击、已有草稿及适用的切窗、切任务结果。
-  [WorkBuddy 产品验收条件](requirements.zh-CN.md#workbuddy-跟窗与复制) · [目标回归](../../../tests/custom-ui/codex-prompt-targets.test.cjs)
+  受控粘贴需在目标编辑器已聚焦时实点。每个新候选独立记录首次点击、已有草稿、剪贴板结算及适用的切窗和切任务结果。
+  [WorkBuddy 产品验收条件](requirements.zh-CN.md#workbuddy-跟窗与受控粘贴) · [目标回归](../../../tests/custom-ui/codex-prompt-targets.test.cjs)
 
 ## 每次接入留下的记录
 

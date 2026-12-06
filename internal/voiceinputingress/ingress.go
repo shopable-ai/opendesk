@@ -26,6 +26,8 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -34,6 +36,7 @@ import (
 
 const maxBody = 256 * 1024
 const keyName = "voice-input-receiver-tls-p256-v1"
+const receiverPairingPort = "48448"
 
 var uuid = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
@@ -53,6 +56,10 @@ func route(method, path string) (Route, bool) {
 		return Route{Name: "pairing.start"}, true
 	case "POST /v1/pairing/finish":
 		return Route{Name: "pairing.finish"}, true
+	case "POST /v1/pairing/auto/start":
+		return Route{Name: "pairing.auto.start"}, true
+	case "POST /v1/pairing/auto/finish":
+		return Route{Name: "pairing.auto.finish"}, true
 	case "GET /v1/health":
 		return Route{Name: "health", Scope: "receive"}, true
 	case "POST /v1/pairing/revoke":
@@ -87,7 +94,7 @@ type Peer struct {
 
 type Owner interface {
 	Lookup(context.Context, [32]byte) (Peer, bool, error)
-	// Public receives the actual TLS state and source address for CPace v1.
+	// Public receives the actual TLS state and source address for pairing.
 	Public(*http.Request, Route, []byte, string) (int, []byte)
 	// Authenticated must enforce sender/target/epoch body binding, durable
 	// receipt, operation idempotency, revocation and local input consent.
@@ -104,47 +111,59 @@ type Options struct {
 type Listener struct {
 	Address, SPKISHA256 string
 	CertificatePEM      []byte
+	interfaceIndex      int
 	server              *http.Server
 	done                chan error
+	closing             atomic.Bool
 	closeOnce           sync.Once
 	closeErr            error
 }
 
 func (l *Listener) Done() <-chan error { return l.done }
 func (l *Listener) Close() error {
-	l.closeOnce.Do(func() { l.closeErr = l.server.Close() })
+	l.closeOnce.Do(func() {
+		l.closing.Store(true)
+		l.closeErr = l.server.Close()
+	})
 	return l.closeErr
-}
-
-func localIP(ip net.IP) bool {
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return false
-	}
-	for _, a := range addrs {
-		if n, ok := a.(*net.IPNet); ok && n.IP.Equal(ip) {
-			return true
-		}
-	}
-	return false
 }
 
 func Start(ctx context.Context, o Options) (*Listener, error) {
 	// No wildcard, public, auto-selected, or loopback bind in production.
-	if !o.Approved || o.IP == nil || !o.IP.IsPrivate() || o.IP.IsLoopback() || !localIP(o.IP) || o.Store == nil || o.Owner == nil {
+	if !o.Approved || o.IP.To4() == nil || !o.IP.IsPrivate() || o.IP.IsLoopback() || o.Store == nil || o.Owner == nil {
 		return nil, errors.New("explicit approved local private interface and pairing owner required")
 	}
-	return start(ctx, o)
+	index, err := receiverInterfaceIndex(o.IP)
+	if err != nil {
+		return nil, err
+	}
+	return startBound(ctx, o, index, receiverPairingPort)
+}
+
+func generateTLSKey() ([]byte, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	return x509.MarshalPKCS8PrivateKey(key)
+}
+
+func parseTLSKey(raw []byte) (*ecdsa.PrivateKey, error) {
+	parsed, err := x509.ParsePKCS8PrivateKey(raw)
+	if err != nil {
+		return nil, errors.New("invalid persisted TLS identity")
+	}
+	key, ok := parsed.(*ecdsa.PrivateKey)
+	if !ok || key.Curve != elliptic.P256() {
+		return nil, errors.New("unsupported persisted TLS identity")
+	}
+	return key, nil
 }
 
 func identity(ctx context.Context, store securestore.Store, ip net.IP) (tls.Certificate, []byte, string, error) {
 	raw, err := store.Load(ctx, keyName)
 	if errors.Is(err, securestore.ErrNotFound) {
-		key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if e != nil {
-			return tls.Certificate{}, nil, "", e
-		}
-		encoded, e := x509.MarshalPKCS8PrivateKey(key)
+		encoded, e := generateTLSKey()
 		if e != nil {
 			return tls.Certificate{}, nil, "", e
 		}
@@ -157,13 +176,9 @@ func identity(ctx context.Context, store securestore.Store, ip net.IP) (tls.Cert
 	if err != nil {
 		return tls.Certificate{}, nil, "", err
 	}
-	parsed, err := x509.ParsePKCS8PrivateKey(raw)
+	key, err := parseTLSKey(raw)
 	if err != nil {
-		return tls.Certificate{}, nil, "", errors.New("invalid persisted TLS identity")
-	}
-	key, ok := parsed.(*ecdsa.PrivateKey)
-	if !ok || key.Curve != elliptic.P256() {
-		return tls.Certificate{}, nil, "", errors.New("unsupported persisted TLS identity")
+		return tls.Certificate{}, nil, "", err
 	}
 	spki, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
 	if err != nil {
@@ -188,15 +203,23 @@ func identity(ctx context.Context, store securestore.Store, ip net.IP) (tls.Cert
 
 type limitedListener struct {
 	net.Listener
+	ctx   context.Context
 	slots chan struct{}
 }
 type limitedConn struct {
 	net.Conn
-	once  sync.Once
-	slots chan struct{}
+	once              sync.Once
+	slots             chan struct{}
+	stopCloseOnCancel func() bool
 }
 
-func (c *limitedConn) Close() error { e := c.Conn.Close(); c.once.Do(func() { <-c.slots }); return e }
+func (c *limitedConn) Close() error {
+	c.stopCloseOnCancel()
+	err := c.Conn.Close()
+	c.once.Do(func() { <-c.slots })
+	return err
+}
+
 func (l limitedListener) Accept() (net.Conn, error) {
 	for {
 		c, e := l.Listener.Accept()
@@ -205,7 +228,10 @@ func (l limitedListener) Accept() (net.Conn, error) {
 		}
 		select {
 		case l.slots <- struct{}{}:
-			return &limitedConn{Conn: c, slots: l.slots}, nil
+			// Cancellation aborts the underlying transport so TLS shutdown on an
+			// unavailable interface cannot hold up the owner or retain old sockets.
+			stop := context.AfterFunc(l.ctx, func() { _ = c.Close() })
+			return &limitedConn{Conn: c, slots: l.slots, stopCloseOnCancel: stop}, nil
 		default:
 			_ = c.Close()
 		}
@@ -213,6 +239,10 @@ func (l limitedListener) Accept() (net.Conn, error) {
 }
 
 func start(ctx context.Context, o Options) (*Listener, error) {
+	return startBound(ctx, o, 0, "0")
+}
+
+func startBound(ctx context.Context, o Options, interfaceIndex int, port string) (*Listener, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -220,15 +250,32 @@ func start(ctx context.Context, o Options) (*Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := net.Listen("tcp", net.JoinHostPort(o.IP.String(), "0"))
+	var config net.ListenConfig
+	network := "tcp"
+	if interfaceIndex != 0 {
+		network = "tcp4"
+		config.Control = func(_, _ string, socket syscall.RawConn) error {
+			if err := bindReceiverSocket(socket, interfaceIndex); err != nil {
+				return err
+			}
+			return verifyReceiverBind(o.IP, interfaceIndex)
+		}
+	}
+	raw, err := config.Listen(ctx, network, net.JoinHostPort(o.IP.String(), port))
 	if err != nil {
 		return nil, err
+	}
+	if interfaceIndex != 0 {
+		if err := verifyReceiverBind(o.IP, interfaceIndex); err != nil {
+			_ = raw.Close()
+			return nil, err
+		}
 	}
 	address := raw.Addr().String()
 	h := &handler{host: address, pin: pin, owner: o.Owner, rate: map[string]rateWindow{}}
 	server := &http.Server{Handler: h, BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 8 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16 * 1024, ErrorLog: log.New(io.Discard, "", 0)}
-	l := &Listener{Address: address, SPKISHA256: pin, CertificatePEM: certPEM, server: server, done: make(chan error, 1)}
-	transport := tls.NewListener(limitedListener{Listener: raw, slots: make(chan struct{}, 32)}, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13})
+	l := &Listener{Address: address, SPKISHA256: pin, CertificatePEM: certPEM, interfaceIndex: interfaceIndex, server: server, done: make(chan error, 1)}
+	transport := tls.NewListener(limitedListener{Listener: raw, ctx: ctx, slots: make(chan struct{}, 32)}, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13})
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
@@ -247,6 +294,14 @@ func start(ctx context.Context, o Options) (*Listener, error) {
 		}
 	}()
 	return l, nil
+}
+
+func verifyReceiverBind(ip net.IP, interfaceIndex int) error {
+	current, err := receiverInterfaceIndex(ip)
+	if err != nil || current != interfaceIndex {
+		return errors.New("selected address or en0 changed during LAN bind")
+	}
+	return nil
 }
 
 type rateWindow struct {

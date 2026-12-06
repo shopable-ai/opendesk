@@ -54,6 +54,7 @@ private struct CaptureResult: Encodable {
     let confirmedExcludedWindowIds: [UInt32]
     let confirmedRegion: CaptureRegion?
     let cameraPiPVersion: Int?
+    let cameraShape: String?
     let watermarkVersion: Int?
     let cameraWatermarkVersion: Int?
     let stopReason: StopReason?
@@ -69,6 +70,7 @@ private struct Request: Decodable {
         let deviceId: String?
         let position: String?
         let widthPercent: Int?
+        let shape: String?
     }
     struct Output: Decodable { let screenPath: String; let manifestPath: String? }
     struct Source: Decodable {
@@ -143,6 +145,7 @@ private struct Request: Decodable {
             guard let device = webcam.deviceId, !device.isEmpty, device.utf8.count <= 1024,
                   let position = webcam.position, ["top-left", "top-right", "bottom-left", "bottom-right"].contains(position),
                   let width = webcam.widthPercent, (15...45).contains(width),
+                  webcam.shape.map({ ["circle", "rectangle"].contains($0) }) ?? true,
                   let type = source?.type, ["display", "region", "window"].contains(type) else {
                 throw BridgeError("CAMERA_PIP_INVALID")
             }
@@ -225,6 +228,7 @@ private func verify(_ summary: CaptureSummary, session: Session, wantsAudio: Boo
                          pixelWidth: summary.width, pixelHeight: summary.height, droppedVideoFrames: summary.droppedFrames,
                          audioTracks: audioTracks.count, confirmedExcludedWindowIds: summary.confirmedExcludedWindowIds,
                          confirmedRegion: summary.confirmedRegion, cameraPiPVersion: summary.cameraPiPVersion,
+                         cameraShape: summary.cameraShape,
                          watermarkVersion: summary.watermarkVersion, cameraWatermarkVersion: summary.cameraWatermarkVersion,
                          stopReason: summary.stopReason)
 }
@@ -324,12 +328,16 @@ struct Bridge {
             try session.requireUnusedOutput()
             let helper = Helper(path: helperPath, interruption: interruption)
             try requireStartAllowed(session, interruption: interruption)
+            let cameraShape = decoded.webcam.enabled ? decoded.webcam.shape : nil
             try helper.preflight(requiresGuardedRegion: region != nil, watermark: decoded.watermark != nil, cameraPiP: decoded.webcam.enabled)
             if decoded.webcam.enabled {
                 let camera = try helper.cameraPiPStatus()
                 guard camera.authorization == "authorized" else { throw BridgeError("CAMERA_PERMISSION_REQUIRED") }
                 guard camera.devices.contains(where: { $0.id == decoded.webcam.deviceId }) else {
                     throw BridgeError("CAMERA_DEVICE_UNAVAILABLE")
+                }
+                if let cameraShape, camera.cameraShapes?.contains(cameraShape) != true {
+                    throw BridgeError("CAMERA_SHAPE_UNAVAILABLE")
                 }
             }
             try requireStartAllowed(session, interruption: interruption)
@@ -364,7 +372,7 @@ struct Bridge {
                         try requireStartAllowed(captureSession, interruption: interruption)
                         return try helper.record(helperRequest, session: captureSession, excluding: exclusions,
                                                  region: region, systemAudio: systemAudio, microphone: microphone,
-                                                 cameraPiP: cameraPiP, watermark: watermark, windowExists: nil)
+                                                 cameraPiP: cameraPiP, cameraShape: cameraShape, watermark: watermark, windowExists: nil)
                     }
                     if spotlight == nil, keys == nil, let drawing {
                         return try drawing.run(interruption: interruption, capture: capture)
@@ -376,7 +384,7 @@ struct Bridge {
             } else {
                 summary = try helper.record(request, session: session, excluding: exclusions,
                                             region: region, systemAudio: systemAudio, microphone: microphone,
-                                            cameraPiP: cameraPiP, watermark: watermark, windowExists: windowExists)
+                                            cameraPiP: cameraPiP, cameraShape: cameraShape, watermark: watermark, windowExists: windowExists)
             }
             let result = try await verify(summary, session: session,
                                           wantsAudio: decoded.audio.system.enabled || decoded.audio.microphone.enabled,

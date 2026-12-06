@@ -884,7 +884,7 @@ func (f *floatingWindow) show() goja.Value {
 			f.window = result.window
 			f.bounds = result.state.Bounds
 			f.creation = nil
-			if f.ui.appShell != nil && spec.AppCloseBehavior != "" {
+			if f.ui.appShell != nil && spec.AppCloseBehavior != "" && spec.ID == f.ui.appShell.shell.Manifest().Window.MainID {
 				f.ui.appShell.mainWindowReady()
 			}
 		}
