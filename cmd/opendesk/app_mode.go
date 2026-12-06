@@ -259,14 +259,12 @@ func executeAppMode(config *Config) error {
 	if err != nil {
 		return fmt.Errorf("resolve App Mode environment: %w", err)
 	}
-	var toolbarWindow, managerWindow, recorderWindow *productWindowState
+	var toolbarWindow, recorderWindow *productWindowState
 	if appshell.IsOpenDeskProduct(appPackage.Manifest) {
 		if root, stateErr := appModeDataRoot(appPackage.Manifest.ID, environment.Values); stateErr == nil {
-			toolbarWindow = loadProductWindowState(root, "flow-runner", true)
-			managerWindow = loadProductWindowState(root, "flow-manager", false)
+			toolbarWindow = loadFlowRunnerToolbarState(root)
 			recorderWindow = loadProductWindowState(root, "recorder", false)
 			environment.Values["OPENDESK_PRODUCT_RESTORE_TOOLBAR"] = strconv.FormatBool(toolbarWindow.open)
-			environment.Values["OPENDESK_PRODUCT_RESTORE_MANAGER"] = strconv.FormatBool(managerWindow.open)
 		} else {
 			log.Printf("[WINDOW_STATE] Could not load product window state: %v", stateErr)
 		}
@@ -856,7 +854,6 @@ func executeAppMode(config *Config) error {
 				toolbarWindow.watch(appContext, session, flowRunnerToolbarID, true, func() {
 					_ = shell.DispatchAction("opendesk.flow-runner.hidden", "window")
 				})
-				managerWindow.watch(appContext, session, appPackage.Manifest.Window.MainID, false, nil)
 			}
 			if linkedWindow != nil {
 				watchLinkedAppWindow(appContext, session, appPackage.Manifest.Window.MainID, linkedWindow)

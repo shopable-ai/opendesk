@@ -417,10 +417,6 @@
           }
         }
       }
-      if (app && typeof app.openList === 'function') {
-        await app.openList(text);
-        return 'flow-runner-status';
-      }
       return 'log-only';
     }
 
@@ -521,7 +517,6 @@
       lastError = null;
       const current = start();
       await current.prepareList();
-      if (settings.showManagerOnStart) await current.openList();
       return state();
     }
 

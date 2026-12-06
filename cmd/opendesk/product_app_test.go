@@ -8,6 +8,40 @@ import (
 	"testing"
 )
 
+func TestFlowRunnerToolbarStartupState(t *testing.T) {
+	for _, tc := range []struct {
+		name, legacyToolbar, legacyManager, currentToolbar string
+		wantOpen                                           bool
+	}{
+		{name: "fresh install", wantOpen: true},
+		{name: "legacy toolbar visible", legacyToolbar: "1", wantOpen: true},
+		{name: "legacy toolbar explicitly hidden", legacyToolbar: "0", legacyManager: "0"},
+		{name: "legacy toolbar hidden without manager state", legacyToolbar: "0"},
+		{name: "legacy manager was the only window", legacyToolbar: "0", legacyManager: "1", wantOpen: true},
+		{name: "toolbar hidden after upgrade", legacyToolbar: "0", legacyManager: "1", currentToolbar: "0"},
+		{name: "toolbar shown after upgrade", legacyToolbar: "0", currentToolbar: "1", wantOpen: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			for name, value := range map[string]string{
+				"window-flow-runner":         tc.legacyToolbar,
+				"window-flow-manager":        tc.legacyManager,
+				"window-flow-runner-toolbar": tc.currentToolbar,
+			} {
+				if value != "" {
+					if err := os.WriteFile(filepath.Join(root, name), []byte(value), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			state := loadFlowRunnerToolbarState(root)
+			if state.open != tc.wantOpen || state.saved != (tc.currentToolbar != "") {
+				t.Fatalf("toolbar open=%v saved=%v", state.open, state.saved)
+			}
+		})
+	}
+}
+
 func TestProductAppPackageOwnsFlowRunnerButNotReservedRecorderAction(t *testing.T) {
 	root := filepath.Join("..", "..", "apps", "opendesk")
 	appPackage, err := appshell.LoadPackage(root)

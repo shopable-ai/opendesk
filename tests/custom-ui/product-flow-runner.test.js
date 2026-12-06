@@ -93,6 +93,7 @@ function createHarness(options = {}) {
       return {status: 'shown'};
     },
     async toast(message) {
+      if (options.toastError) throw options.toastError;
       notifications.push(String(message && typeof message === 'object' ? message.message : message));
       return {
         status: 'shown',
@@ -265,11 +266,11 @@ function createHarness(options = {}) {
   };
 }
 
-test('product Open action keeps the toolbar visible without opening the prepared list window', async () => {
+test('product startup and Open action keep the list hidden even with a legacy restore request', async () => {
   const createWindowGate = deferred();
   const harness = createHarness({createWindowGate: createWindowGate.promise});
   const loaded = loadProductRunner(harness);
-  const runner = loaded.api.create({officialShell: harness.officialShell});
+  const runner = loaded.api.create({officialShell: harness.officialShell, showManagerOnStart: true});
 
   let launchSettled = false;
   const launch = runner.launch().then(state => {
@@ -287,6 +288,7 @@ test('product Open action keeps the toolbar visible without opening the prepared
 
   createWindowGate.resolve();
   const state = await launch;
+  assert.equal(harness.windows[0].showCount, 0, 'launch must keep the list hidden after window registration');
   assert.equal(state.mainWindowId, 'main');
   assert.equal(state.toolbarMaxWidth, 590);
   assert.equal(state.windowTitle, 'OpenDesk — 自动化');
@@ -329,6 +331,15 @@ test('developer reference actions notify the user about missing configuration an
   await runner.activateOfficialAction('opendesk.api-docs', {notifyOnSuccess: false});
   await runner.activateOfficialAction('opendesk.examples', {notifyOnSuccess: false});
   assert.deepEqual(harness.notifications, [missing.message, '无法打开参考资料：示例代码 · No browser available']);
+});
+
+test('failed official action notification keeps the manager hidden', async () => {
+  const harness = createHarness({toastError: new Error('notification unavailable')});
+  const loaded = loadProductRunner(harness);
+  const runner = loaded.api.create({officialShell: harness.officialShell});
+  await runner.launch();
+  await runner.activateOfficialAction('opendesk.help');
+  assert.equal(harness.windows[0].showCount, 0);
 });
 
 test('product Flow Runner injects one title into the main window and FloatingWindow', async () => {

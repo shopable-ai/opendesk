@@ -1070,11 +1070,15 @@
 
     async function ensureListCapacity() {
       if (!listWindow || entries.length <= listRowCapacity) return false;
-      listRowCapacity = Math.max(entries.length, listRowCapacity * 2);
       const previous = listWindow;
+      const visible = await previous.getState().then(state => state.visible, () => false);
+      if (listWindow !== previous) return false;
+      listRowCapacity = Math.max(entries.length, listRowCapacity * 2);
+      listVisible = listVisible && visible;
       listWindow = null;
       try { await previous.close(); } catch (_) {}
-      await openList(statusMessage);
+      if (listVisible) await openList(statusMessage);
+      else await prepareList();
       return true;
     }
 
@@ -1302,7 +1306,7 @@
     async function bindListWindow(window) {
       if (openRuntimeLog) {
         bind(window, 'openRuntimeLog', () => openRuntimeLog(async () => {
-          // App Shell can show the prepared main window directly.
+          // The log may finish after the user closes the manager.
           if (closed || listWindow !== window) return;
           const current = await window.getState();
           if (current.visible && !closed && listWindow === window) await window.show();

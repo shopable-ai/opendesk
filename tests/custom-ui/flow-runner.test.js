@@ -950,6 +950,28 @@ test('Manage scripts closes compact selector and opens the existing full manager
   }
 });
 
+test('refresh that outgrows the natively hidden manager keeps it hidden', async () => {
+  const f = await fixture({openListOnStart: false, hideListOnClose: true});
+  try {
+    const original = await f.app.openList();
+    await original.hide(); // The App Mode title-bar close hides without a JS close event.
+    assert.equal(f.app.state().listVisible, true);
+    for (let i = 0; i < 32; i++) {
+      fs.writeFileSync(path.join(f.runnableRoot, 'extra-' + i + '.js'), '');
+    }
+    assert.equal(await f.app.rescan(), true);
+    assert.equal(original.closed, true);
+    assert.equal(f.app.state().listVisible, false);
+    const rebuilt = await f.app.prepareList();
+    assert.equal(rebuilt.showCount, 0);
+    await f.toolbar.buttons.get('list').callback();
+    await click(f.ui.windows.at(-1), 'compactManage');
+    assert.equal(rebuilt.showCount, 1);
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test('script-list toolbar button toggles only the compact selector', async () => {
   const f = await fixture({openListOnStart: false, scriptNames: ['a.js', 'b.js']});
   try {

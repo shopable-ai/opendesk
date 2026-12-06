@@ -27,6 +27,19 @@ type productWindowState struct {
 	mu    sync.Mutex
 }
 
+func loadFlowRunnerToolbarState(root string) *productWindowState {
+	state := loadProductWindowState(root, "flow-runner-toolbar", true)
+	if state.saved {
+		return state
+	}
+	// An old manager-only session should reopen on the toolbar. Save the
+	// toolbar's next observed visibility under its own key so later hides win.
+	legacyToolbar := loadProductWindowState(root, "flow-runner", true)
+	legacyManager := loadProductWindowState(root, "flow-manager", false)
+	state.open = legacyToolbar.open || legacyManager.open
+	return state
+}
+
 func loadProductWindowState(root, name string, defaultOpen bool) *productWindowState {
 	path := filepath.Join(root, "window-"+name)
 	state := &productWindowState{path: path, open: defaultOpen}

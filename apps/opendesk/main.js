@@ -134,7 +134,6 @@ const flowRunner = OpenDeskProductFlowRunner.create({
   officialShell,
   toolbarId: 'flowRunnerToolbar',
   showToolbarOnStart: System.getEnv('OPENDESK_PRODUCT_RESTORE_TOOLBAR') !== 'false',
-  showManagerOnStart: System.getEnv('OPENDESK_PRODUCT_RESTORE_MANAGER') === 'true',
   openRuntimeLog: restoreFocus => appController.dispatch({id: 'runtime.log', source: 'main-window'}, restoreFocus),
   openPermissions: () => appController.dispatch({id: 'permissions.open', source: 'main-window'}),
 });

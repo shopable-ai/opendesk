@@ -800,6 +800,10 @@ func (a *AppShellRuntime) drain(runtime *goja.Runtime) {
 }
 
 func (a *AppShellRuntime) requestOpenMainWindow() {
+	// OpenDesk handles activation in its Flow Runner and leaves its manager hidden.
+	if appshell.IsOpenDeskProduct(a.shell.Manifest()) {
+		return
+	}
 	if a.ui == nil || !a.ui.appMainWindowReady(a.shell.Manifest().Window.MainID) {
 		a.openPending = true
 		return
