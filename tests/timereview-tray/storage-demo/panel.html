@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>TimeReview 采集端</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font: 14px/1.5 -apple-system, system-ui, "PingFang SC", sans-serif;
+      --canvas: #f4f6f4;
+      --surface: #ffffff;
+      --ink: #1e2924;
+      --muted: #505e56;
+      --line: #cdd5cf;
+      --accent: #28624c;
+      --accent-hover: #1b4d3b;
+      --on-accent: #ffffff;
+      --inactive: #e7ece8;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --canvas: #1b201d;
+        --surface: #252b27;
+        --ink: #edf2ed;
+        --muted: #b7c3ba;
+        --line: #49544c;
+        --accent: #a0d9b9;
+        --accent-hover: #b6e8cc;
+        --on-accent: #123222;
+        --inactive: #313a34;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    body, p { margin: 0; }
+    body { background: var(--canvas); color: var(--ink); }
+    main {
+      max-width: 560px;
+      min-height: min(100vh, 380px);
+      margin: 0 auto;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .masthead, .title, .scope, footer { display: flex; align-items: center; }
+    .masthead, footer { flex-wrap: wrap; justify-content: space-between; gap: 8px 12px; }
+    .title { gap: 9px; font-size: 24px; font-weight: 680; line-height: 1.25; }
+    .clock {
+      width: 24px;
+      height: 24px;
+      position: relative;
+      flex: none;
+      color: var(--accent);
+      border: 2px solid currentColor;
+      border-radius: 50%;
+    }
+    .clock::after {
+      content: "";
+      position: absolute;
+      left: 9px;
+      top: 3px;
+      width: 5px;
+      height: 7px;
+      border-left: 2px solid currentColor;
+      border-bottom: 2px solid currentColor;
+      border-bottom-left-radius: 2px;
+    }
+    .environment { font-size: 12px; font-weight: 600; color: var(--muted); }
+    .scope { flex-wrap: wrap; gap: 4px 12px; margin-top: 7px; color: var(--muted); }
+    .scope span + span { border-left: 1px solid var(--line); padding-left: 12px; }
+
+    .record {
+      padding: 14px 16px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--surface);
+    }
+    .section-title { font-size: 16px; font-weight: 650; }
+    .instruction { margin-top: 4px; color: var(--muted); font-size: 13px; }
+    .readback {
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--line);
+      overflow-wrap: anywhere;
+    }
+    .readback p { white-space: pre-wrap; }
+    #store-status { font-weight: 600; }
+    #sample-detail {
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+    #sample-detail:empty { display: none; }
+
+    footer { margin-top: auto; }
+    button {
+      min-height: 34px;
+      max-width: 100%;
+      padding: 5px 13px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: var(--surface);
+      color: var(--ink);
+      font: inherit;
+      font-weight: 600;
+    }
+    button:hover { background: var(--inactive); }
+    #save-sample { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+    #save-sample:hover { background: var(--accent-hover); }
+    #save-sample:disabled { border-color: var(--line); background: var(--inactive); color: var(--muted); opacity: 1; }
+    button:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+    @media (max-width: 360px), (max-height: 320px) {
+      main { padding: 12px 14px; gap: 10px; }
+      .record { padding: 10px 13px; }
+      .readback { margin-top: 8px; padding-top: 8px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="masthead">
+        <p class="title" role="heading" aria-level="1"><span class="clock" aria-hidden="true"></span>TimeReview</p>
+        <span class="environment">采集端 · 开发验证</span>
+      </div>
+      <p class="scope"><span id="account-status">未连接账户</span><span id="capture-status">采集未启动</span></p>
+    </header>
+    <section class="record" aria-label="本地合成记录">
+      <p id="record-title" class="section-title" role="heading" aria-level="2">本地合成记录</p>
+      <p id="record-instruction" class="instruction">保存到隔离数据库，重启应用后核对编号和创建时间。</p>
+      <div class="readback" role="status" aria-live="polite" aria-atomic="true">
+        <p id="store-status">等待读取本地记录…</p>
+        <p id="sample-detail"></p>
+      </div>
+    </section>
+    <footer>
+      <button id="save-sample" type="button" disabled>保存合成记录</button>
+      <button id="quit" type="button">退出应用</button>
+    </footer>
+  </main>
+</body>
+</html>

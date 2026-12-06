@@ -20,6 +20,7 @@ __debug*
 # runtime and build output
 # ESP32 USB HID staged runtime and independent receipts live under .runtime/tests/esp32-usb-hid/.
 .runtime/
+# TimeReview local SQLite, logs and browser evidence stay under .runtime/tests/timereview-migration/.
 /apps/screen-recorder/bin/macos/
 # Secure Tunnel prepared runs, profiles, nonce proofs and synthetic regression evidence stay under .runtime/tests/mcp-chatgpt-web/.
 # Includes Agent-to-Recipe Calculator qualification output under .runtime/tests/workflows/calculator/.
@@ -59,6 +60,10 @@ screenshot_cut.png
 
 # build/release payloads; keep source and release metadata, not binaries/archives
 /testMonkey.exe
+
+# generated test output
+automation/test_images_output/
+test_images_output/
 
 # ShopMe local generated state
 .shopme/

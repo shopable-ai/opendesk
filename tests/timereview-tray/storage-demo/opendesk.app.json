@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "com.opendesk.timereview.storage-demo",
+  "version": "0.2.0",
+  "name": "TimeReview",
+  "runtime": { "minVersion": "2.8.0" },
+  "entry": "main.js",
+  "singleInstance": true,
+  "window": { "mainId": "timereview-main", "closeBehavior": "hide" },
+  "tray": {
+    "enabled": true,
+    "icons": { "macos": "assets/tray.png", "windows": "assets/tray.ico" },
+    "tooltip": "TimeReview",
+    "primaryAction": "opendesk.open",
+    "menuMode": "merge",
+    "menu": [
+      { "id": "timereview.status", "label": "未连接账户", "enabled": false }
+    ]
+  },
+  "capabilities": ["custom-ui"]
+}

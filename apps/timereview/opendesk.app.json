@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "com.opendesk.timereview.dev",
+  "version": "0.4.2",
+  "name": "TimeReview",
+  "runtime": { "minVersion": "2.9.0" },
+  "entry": "main.js",
+  "singleInstance": true,
+  "window": { "mainId": "timereview-main", "closeBehavior": "hide" },
+  "tray": {
+    "enabled": true,
+    "icons": { "macos": "assets/tray.png", "windows": "assets/tray.ico" },
+    "tooltip": "TimeReview",
+    "primaryAction": "opendesk.open",
+    "menuMode": "custom",
+    "menu": [
+      { "id": "timereview.status", "label": "TimeReview", "enabled": false, "visible": false },
+      { "id": "timereview.login", "label": "登录", "action": "timereview.login" },
+      { "id": "timereview.logout", "label": "退出登录", "action": "timereview.logout", "visible": false },
+      { "type": "separator" },
+      { "id": "timereview.report", "label": "时间报表", "action": "timereview.report" },
+      { "id": "timereview.pause", "label": "暂停记录", "action": "timereview.pause", "enabled": false },
+      { "id": "timereview.autostart", "label": "开机启动", "action": "timereview.autostart", "enabled": false },
+      { "id": "timereview.autostart.approval", "label": "允许开机启动…", "action": "timereview.autostart.approval", "enabled": false, "visible": false },
+      { "id": "timereview.autostart.hint", "label": "TimeReview", "enabled": false, "visible": false },
+      { "id": "timereview.language", "label": "界面语言", "children": [
+        { "id": "timereview.language.system", "label": "跟随系统", "action": "timereview.language.system" },
+        { "id": "timereview.language.zh", "label": "简体中文", "action": "timereview.language.zh" },
+        { "id": "timereview.language.en", "label": "English", "action": "timereview.language.en" },
+        { "id": "timereview.language.reload", "label": "重新读取系统语言", "action": "timereview.language.reload" }
+      ] },
+      { "id": "timereview.account", "label": "账户与充值…", "action": "timereview.account" },
+      { "id": "timereview.tasks", "label": "待办任务…", "action": "timereview.tasks" },
+      { "type": "separator" },
+      { "id": "timereview.quit", "label": "退出程序", "action": "timereview.quit" }
+    ]
+  }
+}

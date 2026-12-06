@@ -1,0 +1,344 @@
+package activity
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"timereview/internal/appdata"
+	"timereview/internal/config"
+	"timereview/internal/desktop"
+)
+
+const migrationToken = "deterministic-synthetic-activity"
+
+type migrationInputs struct {
+	Version           int
+	AccountID         int
+	DesktopIntervalMs int
+	ReplayAt          time.Time
+	Samples           []migrationSample
+	Guards            []struct {
+		ID        string
+		SampleID  string
+		AgeMs     int
+		IdleMs    int
+		WantSlice bool
+	}
+}
+
+type migrationSample struct {
+	ID              string
+	ObservedAt      time.Time
+	ReportAt        time.Time
+	IdleMs          int
+	UploadInitially bool
+	Foreground      struct {
+		Name  string
+		Path  string
+		Title string
+		HWND  uint64
+	}
+	WantForm map[string]string
+}
+
+func loadMigrationInputs(t *testing.T) migrationInputs {
+	t.Helper()
+	data, err := os.ReadFile(os.Getenv("TIMEREVIEW_MIGRATION_FIXTURE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inputs migrationInputs
+	if err := json.Unmarshal(data, &inputs); err != nil {
+		t.Fatal(err)
+	}
+	if inputs.Version != 1 || inputs.AccountID <= 0 || inputs.DesktopIntervalMs <= 0 || len(inputs.Samples) != 3 || len(inputs.Guards) == 0 {
+		t.Fatalf("unexpected migration fixture version or inputs")
+	}
+	return inputs
+}
+
+type migrationTransport func(*http.Request) (*http.Response, error)
+
+func (send migrationTransport) RoundTrip(r *http.Request) (*http.Response, error) { return send(r) }
+
+type migrationReceipt struct {
+	Form  url.Values
+	Queue []map[string]string
+	Ack   string
+}
+
+type migrationReceiver struct {
+	url      string
+	mu       sync.Mutex
+	receipts []migrationReceipt
+	ackCode  atomic.Int32
+}
+
+func newMigrationReceiver(t *testing.T, queuePath string) *migrationReceiver {
+	t.Helper()
+	r := &migrationReceiver{}
+	r.ackCode.Store(1000)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.RequestURI() != "/app/todo/action/add" || req.Method != http.MethodPost ||
+			req.Header.Get("Authorization") != migrationToken || req.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {
+			t.Error("unexpected activity method, route, credential, or content type")
+			http.Error(w, "fixture request mismatch", http.StatusBadRequest)
+			return
+		}
+		if err := req.ParseForm(); err != nil {
+			t.Errorf("parse activity form: %v", err)
+			http.Error(w, "fixture form unreadable", http.StatusBadRequest)
+			return
+		}
+		queue, err := readMigrationQueue(queuePath)
+		if err != nil {
+			t.Errorf("independent queue read during request: %v", err)
+			http.Error(w, "fixture queue unreadable", http.StatusInternalServerError)
+			return
+		}
+		ack := "{}"
+		if code := r.ackCode.Load(); code >= 0 {
+			ack = fmt.Sprintf("{\"code\":%d}", code)
+		}
+		r.mu.Lock()
+		r.receipts = append(r.receipts, migrationReceipt{Form: req.PostForm, Queue: queue, Ack: ack})
+		r.mu.Unlock()
+		_, _ = w.Write([]byte(ack))
+	}))
+	r.url = server.URL
+	t.Cleanup(server.Close)
+	return r
+}
+
+func readMigrationQueue(path string) ([]map[string]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var entries []map[string]any
+	decoder := json.NewDecoder(strings.NewReader(string(data)))
+	decoder.UseNumber()
+	if err := decoder.Decode(&entries); err != nil {
+		return nil, err
+	}
+	queue := make([]map[string]string, 0, len(entries))
+	for _, entry := range entries {
+		row := make(map[string]string, len(entry))
+		for key, field := range entry {
+			switch value := field.(type) {
+			case string:
+				row[key] = value
+			case json.Number:
+				row[key] = value.String()
+			default:
+				return nil, fmt.Errorf("unexpected cached field type for %q", key)
+			}
+		}
+		queue = append(queue, row)
+	}
+	return queue, nil
+}
+
+func migrationQueueForms(samples []migrationSample) []map[string]string {
+	queue := make([]map[string]string, 0, len(samples))
+	for _, sample := range samples {
+		row := make(map[string]string, len(sample.WantForm)-1)
+		for key, value := range sample.WantForm {
+			// The old client adds app=0 when it builds the form.
+			if key != "app" {
+				row[key] = value
+			}
+		}
+		queue = append(queue, row)
+	}
+	return queue
+}
+
+func assertMigrationQueue(t *testing.T, path string, samples []migrationSample) {
+	t.Helper()
+	queue, err := readMigrationQueue(path)
+	want := migrationQueueForms(samples)
+	if err != nil || !reflect.DeepEqual(queue, want) {
+		t.Fatalf("readback queue = %v, want %v, error: %v", queue, want, err)
+	}
+	t.Logf("disk queue: %v", queue)
+}
+
+func (r *migrationReceiver) assertReceipts(t *testing.T, front []migrationSample, queue []migrationSample) {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.receipts) != len(front) {
+		t.Fatalf("received %d POSTs, want %d: %+v", len(r.receipts), len(front), r.receipts)
+	}
+	for i, receipt := range r.receipts {
+		form := make(url.Values, len(front[i].WantForm))
+		for key, field := range front[i].WantForm {
+			form.Set(key, field)
+		}
+		if want := migrationQueueForms(queue[i:]); !reflect.DeepEqual(receipt.Queue, want) || !reflect.DeepEqual(receipt.Form, form) {
+			t.Fatalf("%s receipt = %+v, want form %v and queue %v", front[i].ID, receipt, form, want)
+		}
+		t.Logf("%s loopback receipt: form=%v disk=%v ack=%s", front[i].ID, receipt.Form, receipt.Queue, receipt.Ack)
+	}
+	r.receipts = nil
+}
+
+func migrationState(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, key := range []string{appdata.EnvDataDir, appdata.EnvStateDir, appdata.EnvConfigDir, appdata.EnvCacheDir, appdata.EnvLogsDir} {
+		t.Setenv(key, dir)
+	}
+	return filepath.Join(dir, "actionCache.json")
+}
+
+type migrationDriver struct {
+	now       time.Time
+	idle      time.Duration
+	offline   bool
+	blocked   int
+	monitor   *Monitor
+}
+
+func newMigrationDriver(t *testing.T, inputs migrationInputs, r *migrationReceiver) *migrationDriver {
+	t.Helper()
+	d := &migrationDriver{}
+	provider := isolatedDesktop{idle: func(context.Context) (time.Duration, error) { return d.idle, nil }}
+	d.monitor = NewMonitorWithOptions(&config.Config{ActionBase: r.url}, &config.LoginData{
+		UserID: inputs.AccountID, Index: inputs.AccountID, Token: migrationToken,
+	}, nil, MonitorOptions{
+		Desktop: provider, DesktopInterval: time.Duration(inputs.DesktopIntervalMs) * time.Millisecond, RequestTimeout: 2 * time.Second,
+	})
+	d.monitor.migrationClock = func() time.Time { return d.now }
+	transport := &http.Transport{}
+	d.monitor.client.Transport = migrationTransport(func(req *http.Request) (*http.Response, error) {
+		if d.offline {
+			d.blocked++
+			return nil, errors.New("synthetic offline")
+		}
+		return transport.RoundTrip(req)
+	})
+	t.Cleanup(func() {
+		d.monitor.Stop()
+		transport.CloseIdleConnections()
+	})
+	return d
+}
+
+func (d *migrationDriver) observe(at time.Time, sample migrationSample) {
+	d.now = at
+	info := sample.Foreground
+	// Keep the activity lane isolated from the independent icon worker.
+	d.monitor.iconCache[info.Path] = iconUploadAcknowledged
+	d.monitor.updateActiveWindow(&desktop.WindowInfo{
+		Platform: "synthetic", WindowID: info.HWND, Title: info.Title, ProcessName: info.Name, ProcessPath: info.Path,
+	})
+}
+
+func (d *migrationDriver) report(at time.Time, idleMs int) {
+	d.now, d.idle = at, time.Duration(idleMs)*time.Millisecond
+	d.monitor.checkAndReport()
+}
+
+func TestMigrationDeterministicReplay(t *testing.T) {
+	inputs := loadMigrationInputs(t)
+	variants := []struct {
+		name  string
+		lateF1 bool
+	}{{"initial_F1_ACK", false}, {"late_F1_across_date", true}}
+	for _, variant := range variants {
+		t.Run(variant.name, func(t *testing.T) {
+			queuePath := migrationState(t)
+			receiver := newMigrationReceiver(t, queuePath)
+			driver := newMigrationDriver(t, inputs, receiver)
+			var pending []migrationSample
+			interval := time.Duration(inputs.DesktopIntervalMs) * time.Millisecond
+			for i, sample := range inputs.Samples {
+				if i > 0 {
+					previous := inputs.Samples[i-1]
+					for at := previous.ObservedAt.Add(interval); at.Before(sample.ObservedAt); at = at.Add(interval) {
+						driver.observe(at, previous)
+					}
+				}
+				driver.observe(sample.ObservedAt, sample)
+				driver.offline = variant.lateF1 || !sample.UploadInitially
+				attempts := driver.blocked
+				driver.report(sample.ReportAt, sample.IdleMs)
+				t.Logf("%s observed=%s report=%s offline=%t", sample.ID, sample.ObservedAt.Format(time.RFC3339Nano), driver.now.Format(time.RFC3339Nano), driver.offline)
+				if driver.offline {
+					if driver.blocked != attempts+1 {
+						t.Fatal("expected one attempt blocked by synthetic offline transport")
+					}
+					pending = append(pending, sample)
+					receiver.assertReceipts(t, nil, nil)
+				} else {
+					receiver.assertReceipts(t, []migrationSample{sample}, []migrationSample{sample})
+				}
+				assertMigrationQueue(t, queuePath, pending)
+			}
+			if len(pending) == 0 {
+				t.Fatal("fixture must leave pending slices for replay")
+			}
+
+			driver.monitor.Stop()
+			reopened := newMigrationDriver(t, inputs, receiver)
+			reopened.now = inputs.ReplayAt
+			t.Logf("reconstructed monitor at %s", reopened.now.Format(time.RFC3339Nano))
+			receiver.ackCode.Store(-1)
+			reopened.monitor.uploadCachedActions()
+			receiver.assertReceipts(t, pending[:1], pending)
+			assertMigrationQueue(t, queuePath, pending)
+
+			receiver.ackCode.Store(0)
+			reopened.monitor.uploadCachedActions()
+			receiver.assertReceipts(t, pending, pending)
+			assertMigrationQueue(t, queuePath, nil)
+		})
+	}
+}
+
+func TestMigrationDeterministicGuards(t *testing.T) {
+	inputs := loadMigrationInputs(t)
+	samples := make(map[string]migrationSample, len(inputs.Samples))
+	for _, sample := range inputs.Samples {
+		samples[sample.ID] = sample
+	}
+	for _, guard := range inputs.Guards {
+		t.Run(guard.ID, func(t *testing.T) {
+			sample, ok := samples[guard.SampleID]
+			if !ok {
+				t.Fatalf("unknown sample %q", guard.SampleID)
+			}
+			queuePath := migrationState(t)
+			receiver := newMigrationReceiver(t, queuePath)
+			driver := newMigrationDriver(t, inputs, receiver)
+			observedAt := sample.ReportAt.Add(-time.Duration(guard.AgeMs) * time.Millisecond)
+			driver.observe(observedAt, sample)
+			driver.report(sample.ReportAt, guard.IdleMs)
+			t.Logf("ageMs=%d idleMs=%d expectedSlice=%t", guard.AgeMs, guard.IdleMs, guard.WantSlice)
+			if guard.WantSlice {
+				receiver.assertReceipts(t, []migrationSample{sample}, []migrationSample{sample})
+				assertMigrationQueue(t, queuePath, nil)
+				return
+			}
+			receiver.assertReceipts(t, nil, nil)
+			if _, err := os.Stat(queuePath); !os.IsNotExist(err) {
+				t.Fatalf("report guard unexpectedly touched the queue: %v", err)
+			}
+		})
+	}
+}

@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "accountId": 42,
+  "desktopIntervalMs": 1000,
+  "replayAt": "2026-12-04T09:00:00.000+08:00",
+  "samples": [
+    {
+      "id": "F1",
+      "observedAt": "2026-12-03T23:58:59.625+08:00",
+      "reportAt": "2026-12-03T23:59:00.125+08:00",
+      "idleMs": 0,
+      "uploadInitially": true,
+      "foreground": {"name": "Editor", "path": "/fixture/Editor.app", "title": "Draft", "hwnd": 11},
+      "wantForm": {
+        "from": "1", "title": "Draft", "hwnd": "11", "name": "Editor", "path": "/fixture/Editor.app",
+        "userId": "42", "createTime": "2026-12-03 23:59:00.042125", "timestamp": "1796313540125", "duration": "1", "app": "0"
+      }
+    },
+    {
+      "id": "F2",
+      "observedAt": "2026-12-03T23:59:59.750+08:00",
+      "reportAt": "2026-12-04T00:00:00.250+08:00",
+      "idleMs": 0,
+      "uploadInitially": false,
+      "foreground": {"name": "Browser", "path": "/fixture/Browser.app", "title": "Fixture", "hwnd": 22},
+      "wantForm": {
+        "from": "1", "title": "Fixture", "hwnd": "22", "name": "Browser", "path": "/fixture/Browser.app",
+        "userId": "42", "createTime": "2026-12-04 00:00:00.042250", "timestamp": "1796313600250", "duration": "1", "app": "0"
+      }
+    },
+    {
+      "id": "F3",
+      "observedAt": "2026-12-04T00:00:59.875+08:00",
+      "reportAt": "2026-12-04T00:01:00.375+08:00",
+      "idleMs": 0,
+      "uploadInitially": false,
+      "foreground": {"name": "Chat", "path": "/fixture/Chat.app", "title": "", "hwnd": 33},
+      "wantForm": {
+        "from": "1", "title": "", "hwnd": "33", "name": "Chat", "path": "/fixture/Chat.app",
+        "userId": "42", "createTime": "2026-12-04 00:01:00.042375", "timestamp": "1796313660375", "duration": "1", "app": "0"
+      }
+    }
+  ],
+  "guards": [
+    {"id": "idle_29999ms", "sampleId": "F1", "ageMs": 500, "idleMs": 29999, "wantSlice": true},
+    {"id": "idle_30000ms", "sampleId": "F1", "ageMs": 500, "idleMs": 30000, "wantSlice": false},
+    {"id": "fresh_2999ms", "sampleId": "F1", "ageMs": 2999, "idleMs": 0, "wantSlice": true},
+    {"id": "fresh_3000ms", "sampleId": "F1", "ageMs": 3000, "idleMs": 0, "wantSlice": true},
+    {"id": "stale_3001ms", "sampleId": "F1", "ageMs": 3001, "idleMs": 0, "wantSlice": false}
+  ],
+  "late401": [
+    {"id": "different_token_control", "sameToken": false, "wantReplacementSession": true},
+    {"id": "same_token", "sameToken": true, "wantReplacementSession": true}
+  ]
+}

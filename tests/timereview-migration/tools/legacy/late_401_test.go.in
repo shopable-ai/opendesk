@@ -1,0 +1,166 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sync"
+	"testing"
+	"time"
+
+	"timereview/internal/activity"
+	"timereview/internal/config"
+	"timereview/internal/mockbackend"
+)
+
+// The original migration overlay staged the callback dispatched by the real
+// monitor. Use the shared fixture for the queued payload and session oracle.
+func TestMigrationProbeLate401(t *testing.T) {
+	data, err := os.ReadFile(os.Getenv("TIMEREVIEW_MIGRATION_FIXTURE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		AccountID int
+		Samples   []struct {
+			ID       string
+			WantForm map[string]string
+		}
+		Late401 []struct {
+			ID                     string
+			SameToken              bool
+			WantReplacementSession bool
+		}
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.AccountID != 42 || len(fixture.Samples) == 0 || fixture.Samples[0].ID != "F1" || len(fixture.Late401) != 2 {
+		t.Fatal("expected the F1 payload and both late-401 scenarios")
+	}
+	wantForm := make(url.Values)
+	entry := make(map[string]any)
+	for key, value := range fixture.Samples[0].WantForm {
+		wantForm.Set(key, value)
+		switch key {
+		case "from", "hwnd", "timestamp", "duration":
+			entry[key] = json.Number(value)
+		case "app": // Only present on the wire.
+		default:
+			entry[key] = value
+		}
+	}
+	queued, err := json.Marshal([]map[string]any{entry})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-launchDispatchReady:
+		t.Fatal("legacy native startup is already enabled")
+	default:
+	}
+	for _, scenario := range fixture.Late401 {
+		t.Run(scenario.ID, func(t *testing.T) {
+			oldToken := "old-synthetic-token"
+			if scenario.SameToken {
+				oldToken = mockbackend.TokenSuccess
+			}
+			backend := mockbackend.New(mockbackend.ScenarioSuccess).Handler()
+			_, dir := setupIntegrationApp(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/app/todo/action/add" {
+					backend.ServeHTTP(w, r)
+					return
+				}
+				if err := r.ParseForm(); err != nil || r.Method != http.MethodPost || r.Header.Get("Authorization") != oldToken || !reflect.DeepEqual(r.PostForm, wantForm) {
+					t.Error("unexpected old activity request")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				w.WriteHeader(http.StatusUnauthorized)
+			}))
+			old := &config.LoginData{UserID: fixture.AccountID, Token: oldToken}
+			replaceLoginData(old)
+			queuePath := filepath.Join(dir, "actionCache.json")
+			if err := os.WriteFile(queuePath, queued, 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			dispatched, proceed, completed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			var releaseOnce sync.Once
+			release := func() { releaseOnce.Do(func() { close(proceed) }) }
+			monitor := activity.NewMonitorWithOptions(cfg, old, func() {
+				close(dispatched)
+				<-proceed
+				invalidateLoginToken(old.Token)
+				close(completed)
+			}, activity.MonitorOptions{Context: appContext, Desktop: integrationDesktop{}, ReportInterval: time.Hour})
+			if !installActivityMonitor(monitor) {
+				t.Fatal("old monitor not installed")
+			}
+			defer func() {
+				// Join any dispatched callback before setupIntegrationApp restores globals.
+				release()
+				monitor.Stop()
+				select {
+				case <-dispatched:
+					migrationAwait(t, completed, "old callback completion")
+				default:
+				}
+			}()
+			go monitor.Start()
+			migrationAwait(t, dispatched, "old activity 401 callback dispatch")
+			if monitor.Status().LastHTTPStatus != http.StatusUnauthorized {
+				t.Fatal("old activity did not receive HTTP 401")
+			}
+			before, err := os.ReadFile(queuePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Log("old activity 401 dispatched and callback blocked")
+
+			if status := callbackStatus(t, pendingLogin(t), mockbackend.TokenSuccess); status != http.StatusOK {
+				t.Fatalf("replacement login HTTP status=%d", status)
+			}
+			if login := currentLoginData(); login == nil || login == old || login.UserID != fixture.AccountID || login.Token != mockbackend.TokenSuccess {
+				t.Fatal("replacement login was not published")
+			}
+			committed, err := loginRepository.Load()
+			if err != nil || committed == nil || committed.UserID != fixture.AccountID || committed.Token != mockbackend.TokenSuccess {
+				t.Fatalf("replacement login could not be read back before releasing the callback: %v", err)
+			}
+			t.Log("replacement session published and read back before releasing callback")
+			release()
+			migrationAwait(t, completed, "old callback completion")
+			after, err := os.ReadFile(queuePath)
+			if err != nil || !bytes.Equal(before, after) {
+				t.Fatalf("old callback changed the durable queue: %v", err)
+			}
+			survived := currentLoginData() != nil
+			persisted, err := loginRepository.Load()
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatalf("read back login after old callback: %v", err)
+			}
+			if survived != (persisted != nil) {
+				t.Fatal("replacement login memory and durable state disagree")
+			}
+			t.Logf("old callback completed; original queue retained; replacement present in memory and on disk: %t", survived)
+			if survived != scenario.WantReplacementSession {
+				t.Fatalf("late 401 replacement session: want=%t got=%t", scenario.WantReplacementSession, survived)
+			}
+		})
+	}
+}
+
+func migrationAwait(t *testing.T, ch <-chan struct{}, step string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for %s", step)
+	}
+}

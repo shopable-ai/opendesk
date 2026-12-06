@@ -569,3 +569,16 @@ OPENDESK_LIVE_CLIPBOARD_TEST=1 go test ./automation -run '^TestDarwinRichClipboa
 | `extensions/esp32-usb-hid/windows/ledger_review_test.go` | `KEEP_PACKAGE` | 是：私有审阅与账本状态迁移 | 证据摘要、未决结案与双向高水位交接 | 合成证据和账本快照 | 拒绝失效审阅、回退、重放与未决交接 | 覆盖独立于公开 JS 的维护决策。 |
 | `extensions/esp32-usb-hid/windows/wire_test.go` | `KEEP_PACKAGE` | 是：私有封包及命令参数 | WinUSB 扩展响应与账本维护命令解析 | 合成请求及原始响应数据 | 拒绝越界输入，保留诊断及状态字段 | 私有解析测试，公开契约另由 Runtime JS 验证。 |
 | `internal/voiceinputingress/pairing_auto_test.go` | `KEEP_PACKAGE` | Private receiver state and local approval | TLS 1.3 exporter, authorization and cancellation | Isolated loopback TLS and in-memory trust store | Covers approval, expiration, rate limits and preservation of existing bindings | Private transport and host behavior. Real desktop and browser integration are tested separately. |
+
+### TimeReview 合成业务核心（2026-12-03）
+
+| 文件 | 分类 | 私有访问 | 业务边界 | 依赖 | 断言价值 | 保留理由 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `internal/timereview/owner_test.go` | `KEEP_PACKAGE` | 是：进程租约、SQLite 故障和迟到响应屏障 | 合成采样、耐久 FIFO、分区和会话代数 | 共享固定时钟夹具、私有 SQLite、回环接收端 | 用独立读回核对原载荷及写盘失败后的停发 | 内部 Go 业务 owner，App Mode 另行验证。 |
+| `internal/timereview/transport_test.go` | `KEEP_PACKAGE` | 是：私有上传及 HTTP 客户端 | 回环及配置的 HTTPS、原样认证、拒绝重定向及严格 ACK | 回环服务、内存 transport | 失败保持未确认，检测隐式重发和回执上限 | 内部 Go 传输合同。 |
+| `apps/timereview/native/autostart/controller_test.go` | `KEEP_PACKAGE` | 是：隔离注册与启动脚本边界 | 登录启动意图、参数和失败恢复 | 私有目录、合成 executable | 复核 plist、命令参数、持久配置及拒绝符号链接 | 不注册实际系统登录项。 |
+| `apps/timereview/native/autostart/system_darwin_test.go` | `KEEP_PACKAGE` | 是：私有 launchctl 注入 | 注册、批准及系统禁用的映射 | 合成 launchctl 回执 | 复核状态与系统动作序列 | Darwin 私有映射白盒测试。 |
+| `apps/timereview/native/bridge/bridge_test.go` | `KEEP_PACKAGE` | 是：helper 进程租约和夹具构建 | 单 owner、父退出和 SQLite 重启补传 | 子进程、固定时钟、独立读库与回环 | 复核退出后锁释放及原记录重放 | 不启动桌面，签名 App Mode 另验。 |
+| `apps/timereview/native/session/fixture_store_test.go` | `KEEP_PACKAGE` | 是：隔离 build tag 下的凭据替身 | 跨进程重启、目录绑定 | 独立 profile 和合成账号 | 防止夹具凭据指向真实环境 | 核对仅夹具构建可用的私有凭据存储与隔离路径合同。 |
+| `apps/timereview/native/session/lifecycle_test.go` | `KEEP_PACKAGE` | 是：会话提交及后台恢复生命周期 | 手动登出、等待回调、显式登录、退出 | 内存凭据、回环、阻塞替身 | 核对注销标记、回调代数及异常恢复 | 私有 Go 状态迁移。 |
+| `apps/timereview/native/session/session_test.go` | `KEEP_PACKAGE` | 是：私有凭据读写和浏览器 seam | 恢复、会话归属、回调和报表 URL | 回环、合成账号、内存凭据 | 错误回调不消费事务、重启及不同后端隔离 | 签名入口与 Keychain 另验。 |
