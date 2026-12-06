@@ -189,6 +189,29 @@ A future permission system must define enforceable Runtime behavior separately r
 
 ## Tray menu presentation and localization
 
+Since OpenDesk 2.9.0, ordinary apps with an enabled tray can select `tray.menuMode: "custom"`. App Shell renders the declared menu in order. The app supplies its own exit action and calls `automation.app.quit()` after any required cleanup. Omitting `menuMode` selects the existing `merge` behavior with host commands.
+
+This fragment belongs inside `tray`. Both menu modes accept nested `children`.
+
+```json
+{
+  "menuMode": "custom",
+  "primaryAction": "opendesk.open",
+  "menu": [
+    {"id": "language", "label": "Language", "children": [
+      {"id": "language.en", "label": "English", "action": "select.en"},
+      {"id": "language.zh", "label": "简体中文", "action": "select.zh"}
+    ]},
+    {"type": "separator"},
+    {"id": "exit", "label": "Quit", "action": "quit"}
+  ]
+}
+```
+
+Every parent and leaf has a unique ID across the tree. Submenu parents declare a label or label key and a nonempty child array. Selectable leaves declare actions. A status-only leaf declares `enabled: false`. The same `updateMenuItem(id, patch)` fields apply at every level. A separator consists solely of `{"type":"separator"}`.
+
+A custom tray app can complete startup without calling `ui.createWindow`. The manifest still declares `window.mainId` for an optional main window. A secondary launch delivers `opendesk.open` to the existing execution. If the main window exists the runtime shows it, otherwise the application can simply ignore the event.
+
 A normal menu item may use a legacy inline label:
 
 ```json

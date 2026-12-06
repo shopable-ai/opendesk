@@ -22,10 +22,13 @@ declare global {
     visible?: boolean;
   }
 
+  type OpenDeskAppTrayPatch = { icon: string; tooltip?: string } | { icon?: string; tooltip: string };
+
   interface OpenDeskAutomationApp {
     getCapabilities(): OpenDeskAppShellCapabilities;
     onAction(handler: (event: OpenDeskAppActionEvent) => void | Promise<void>, options?: { guardQuit?: boolean }): () => void;
     updateMenuItem(id: string, patch: OpenDeskAppMenuItemPatch): Promise<void>;
+    updateTray(patch: OpenDeskAppTrayPatch): Promise<void>;
     quit(): Promise<void>;
   }
 

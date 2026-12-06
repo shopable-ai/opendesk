@@ -14,6 +14,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"unsafe"
@@ -246,6 +248,51 @@ func (h *darwinNativeHost) ConfirmMarketplaceInstall(ctx context.Context, prompt
 	default:
 		return FlowTrustCancel, nil
 	}
+}
+
+func (h *darwinNativeHost) updateTray(ctx context.Context, patch TrayPatch) error {
+	if h.appPackage == nil {
+		return ErrTrayUpdateUnsupported
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var icon, tooltip *C.char
+	var iconTemplate C.int
+	if patch.Icon != nil {
+		relative, err := validateSafeRelativePath("icon", *patch.Icon, true)
+		if err != nil {
+			return err
+		}
+		if !strings.EqualFold(filepath.Ext(relative), ".png") {
+			return fmt.Errorf("tray icon must reference a .png file")
+		}
+		path, err := resolvePackageFile(h.appPackage.Root, "icon", relative)
+		if err != nil {
+			return err
+		}
+		template, err := validateMacOSTrayIcon(path)
+		if err != nil {
+			return fmt.Errorf("validate tray icon: %w", err)
+		}
+		icon = C.CString(path)
+		defer C.free(unsafe.Pointer(icon))
+		if template {
+			iconTemplate = 1
+		}
+	}
+	if patch.Tooltip != nil {
+		tooltip = C.CString(*patch.Tooltip)
+		defer C.free(unsafe.Pointer(tooltip))
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var nativeError *C.char
+	if C.ODAppShellUpdateTray(icon, iconTemplate, tooltip, &nativeError) == 0 {
+		return darwinError("update macOS menu bar item", nativeError)
+	}
+	return nil
 }
 
 func (h *darwinNativeHost) UpdateMenuItem(_ context.Context, id string, patch MenuItemPatch) error {

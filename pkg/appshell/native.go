@@ -56,10 +56,7 @@ func shouldConfigureLocalization(manifest Manifest) bool {
 	if IsOpenDeskProduct(manifest) || manifest.ID == OpenDeskAssistantPackageID {
 		return true
 	}
-	for _, item := range manifest.Tray.Menu {
-		if strings.TrimSpace(item.LabelKey) != "" {
-			return true
-		}
-	}
-	return false
+	return findMenuItem(manifest.Tray.Menu, func(item MenuItem) bool {
+		return strings.TrimSpace(item.LabelKey) != ""
+	}) != nil
 }

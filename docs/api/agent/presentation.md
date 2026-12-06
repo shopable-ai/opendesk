@@ -127,6 +127,7 @@ docType: index
 | `automation.app.onAction(handler: (event: OpenDeskAppActionEvent) => void \| Promise<void>, options?: { guardQuit?: boolean }): () => void;` | 接收当前 App Shell action，可选接管用户退出请求。 | 需核对正文；不能假定无副作用；继承本节限制 | [automation.app.onAction](../automation-app.md#automationapponactionhandler)；`read automation-app automation.app.onAction` |
 | `automation.app.quit(): Promise<void>;` | 请求当前 App Mode 应用沿统一 Execution 生命周期退出。 | 需核对正文；不能假定无副作用；继承本节限制 | [automation.app.quit](../automation-app.md#automationappquit)；`read automation-app automation.app.quit` |
 | `automation.app.updateMenuItem(id: string, patch: OpenDeskAppMenuItemPatch): Promise<void>;` | 更新 Manifest 中一个已经存在的菜单项显示状态。 | 有：输入/应用或系统状态改变；继承本节限制 | [automation.app.updateMenuItem](../automation-app.md#automationappupdatemenuitemid-patch)；`read automation-app automation.app.updateMenuItem` |
+| `automation.app.updateTray(patch: OpenDeskAppTrayPatch): Promise<void>;` | 更新 macOS 上现有菜单栏图标和提示文字。 | 有：输入/应用或系统状态改变；继承本节限制 | [automation.app.updateTray](../automation-app.md#automationappupdatetraypatch)；`read automation-app automation.app.updateTray` |
 
 
 ## 生成依据
@@ -148,6 +149,6 @@ docType: index
 
 - `types/global.d.ts` SHA-256 `1cf9e19b27cd13fb50d7147713d1a2a67c2176a0be2de6791a2e325b5519da8c`
 
-- `docs/api/automation-app.md` SHA-256 `6f900860d419b28f0a2d4e5e2b5be0ad1e60132cc29fc3879ff1d938ae8a69d2`
+- `docs/api/automation-app.md` SHA-256 `ecb63e36d17e980e4eb82a7d61976bb428debc679c78b5fe7a7f468c1d28eaff`
 
-- `types/automation-app.d.ts` SHA-256 `3c94cb2b192b5d0e06d028e047ccc5999672799a1c3397ae64744d104e547d80`
+- `types/automation-app.d.ts` SHA-256 `42cba9cfc8828d478e999b257bff9eeaf2710ebdd6f6662adbd781c514076407`

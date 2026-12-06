@@ -11,13 +11,18 @@ OPENDESK_APP_SHELL_EVIDENCE_DIR="$PWD/.runtime/tests/app-shell/macos-live" \
 ```
 
 The evidence directory records the Execution ID, `main.js` start count, action
-events, activation window identity, and programmatic-close result. A complete
+events, activation window identity, and programmatic-close result. Before opening
+the window, the fixture checks the `automation.app.updateTray()` return value and
+rejection codes for invalid package resources. A complete
 macOS live pass also captures the real `NSStatusItem` menu while checking:
 
 1. the template PNG is proportionally rendered at 18 points, remains clear and
-   unclipped, and uses the system tint; record both light and dark appearance
+   unclipped, and uses the system tint. The initial tooltip is
+   **OpenDesk App Shell Runtime Test — ready** after the rejected updates.
+   Record both light and dark appearance
    screenshots when the current desktop can be switched and restored safely;
-2. the action label and enabled state change after **Run same-runtime action**;
+2. the action label and enabled state change after **Run same-runtime action**,
+   and the current menu-bar item's tooltip changes to **Same-runtime action ran**;
 3. the action disappears and returns after **Toggle action visibility**;
 4. the user's window close button hides the window without terminating either
    the main process or UI host;

@@ -172,7 +172,7 @@ if (caps.enabled) {
 
 如果一个文件明确就是 App Mode 的 `main.js`，通常不需要在每次 `onAction()`、`updateMenuItem()` 或 `quit()` 前重复调用 `getCapabilities()`。
 
-四个公开方法的签名、返回值、错误和示例统一见 [automation.app API](automation-app.md)。
+公开方法的签名、返回值、错误和示例统一见 [automation.app API](automation-app.md)。
 
 ## Manifest 与 Runtime 状态的边界
 
@@ -182,6 +182,7 @@ if (caps.enabled) {
 
 - 接收当前 Shell action；
 - 更新 Manifest 中已经存在的菜单项状态；
+- 更新 macOS 已有菜单栏图标和提示文字；
 - 请求当前应用退出；
 - 查询当前 App Shell capability / package identity。
 

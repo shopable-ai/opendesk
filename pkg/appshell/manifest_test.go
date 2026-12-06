@@ -569,6 +569,34 @@ func TestManifestRejectsInvalidMenuModeCloseBehaviorAndSeparator(t *testing.T) {
 	}
 }
 
+func TestManifestValidatesSubmenuTree(t *testing.T) {
+	const original = `{"id":"sync.now","label":"Sync now","action":"sync.now"}`
+	const group = `{"id":"languages","label":"Languages","children":[{"id":"choice","labelKey":"menu.language","action":"select.language"}]}`
+	base := strings.NewReplacer(original, group, `"merge"`, `"custom"`, `"hide"`, `"quit"`, `"primaryAction": "opendesk.open"`, `"primaryAction": "select.language"`).Replace(validManifestJSON())
+	manifest, err := ParseManifest([]byte(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if action, ok := manifest.MenuAction("choice"); !ok || action != manifest.Tray.PrimaryAction || !shouldConfigureLocalization(manifest) {
+		t.Fatalf("nested primary action or localization missing: %+v", manifest.Tray)
+	}
+	for _, test := range []struct{ old, replacement, want string }{
+		{`"choice"`, `"sync.pause"`, "duplicate tray menu item id"},
+		{`"choice"`, `"languages"`, "duplicate tray menu item id"},
+		{`"choice"`, `"opendesk.open"`, "reserved"},
+		{`"action":"select.language"`, `"action":"opendesk.quit"`, "reserved"},
+		{`"children":[`, `"action":"trigger","children":[`, "cannot declare an action"},
+		{group, `{"id":"empty","label":"Empty","children":[]}`, "nonempty children"},
+		{group, `{"type":"separator","children":[]}`, "separator"},
+		{`"com.opendesk.sample"`, `"com.opendesk.desktop"`, "ordinary app tray"},
+		{`"enabled": true`, `"enabled": false`, "enabled ordinary app tray"},
+	} {
+		if _, err := ParseManifest([]byte(strings.Replace(base, test.old, test.replacement, 1))); err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("replacing %s with %s: got %v, want %q", test.old, test.replacement, err, test.want)
+		}
+	}
+}
+
 func TestManifestHideRequiresReopenPath(t *testing.T) {
 	input := strings.Replace(validManifestJSON(), `"primaryAction": "opendesk.open"`, `"primaryAction": "sync.now"`, 1)
 	if _, err := ParseManifest([]byte(input)); err == nil || !strings.Contains(err.Error(), "opendesk.open") {

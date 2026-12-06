@@ -34,16 +34,24 @@ func TestWindowsNativeHostMapsReusablePrimaryActionToItemIdentity(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest.Tray.PrimaryAction = "sync.pause"
+	manifest.Tray.MenuMode = "custom"
+	manifest.Tray.PrimaryAction = "choose.language"
+	manifest.Window.CloseBehavior = "quit"
+	manifest.Tray.Menu = []MenuItem{{ID: "languages", Label: "Languages", Children: []MenuItem{
+		{ID: "choose-en", Label: "English", Action: "choose.language"},
+	}}}
+	if err := manifest.Validate(); err != nil {
+		t.Fatal(err)
+	}
 	hostValue, err := newPlatformNativeHost(&Package{Manifest: manifest}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	host := hostValue.(*windowsNativeHost)
-	if host.primaryItemID != "sync.pause" {
+	if host.primaryItemID != "choose-en" {
 		t.Fatalf("primary item id=%q", host.primaryItemID)
 	}
-	state, ok := host.menuState["sync.pause"]
+	state, ok := host.menuState["choose-en"]
 	if !ok || state.Enabled == nil || !*state.Enabled || state.Visible == nil || !*state.Visible {
 		t.Fatalf("unexpected menu state: %+v", state)
 	}

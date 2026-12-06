@@ -1,4 +1,5 @@
 ---
+docType: reference
 title: automation.app API
 description: 当前 App Mode 应用的 Shell action、菜单状态、退出与 capability introspection API。
 order: 210
@@ -18,6 +19,7 @@ order: 210
 | --- | --- |
 | `automation.app.onAction(handler, options?)` | 接收当前 App Shell action，可选接管用户退出请求。 |
 | `automation.app.updateMenuItem(id, patch)` | 更新 Manifest 中一个已经存在的菜单项显示状态。 |
+| `automation.app.updateTray(patch)` | 更新 macOS 上现有菜单栏图标和提示文字。 |
 | `automation.app.quit()` | 请求当前 App Mode 应用沿统一 Execution 生命周期退出。 |
 | `automation.app.getCapabilities()` | 可选的 execution-context / capability 探测；主要用于共享代码和兼容性判断。 |
 
@@ -61,7 +63,7 @@ opendesk -script task.js
 在非 App Mode execution 中：
 
 - `getCapabilities()` 返回 disabled / unavailable capability 信息，不触发 App Mode；
-- `onAction()`、`updateMenuItem()`、`quit()` 失败并返回/抛出 `APP_MODE_DISABLED`。
+- `onAction()`、`updateMenuItem()`、`updateTray()`、`quit()` 失败并返回/抛出 `APP_MODE_DISABLED`。
 
 ### Action id 与 menu item id
 
@@ -190,6 +192,47 @@ Native menu mutation 完成后 resolve `undefined` 的 Promise。
 await automation.app.updateMenuItem('sync.menu', {
   label: 'Syncing…',
   enabled: false,
+});
+```
+
+## automation.app.updateTray(patch)
+
+更新当前 macOS App Mode 应用已有的菜单栏图标和提示文字。
+
+**签名**
+
+```ts
+automation.app.updateTray(patch: OpenDeskAppTrayPatch): Promise<void>;
+```
+
+**参数**
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `patch` | `OpenDeskAppTrayPatch` | 是 | 无 | 至少提供 `icon` 或 `tooltip`。 |
+| `patch.icon` | `string` | 否 | 保留当前图标 | 包根目录相对的 PNG 路径，沿用 Manifest 的 macOS 托盘图标校验。 |
+| `patch.tooltip` | `string` | 否 | 保留当前提示文字 | 同时用于菜单栏按钮的无障碍名称。空字符串清除提示文字和设置的无障碍名称。 |
+
+**返回值**
+
+当前菜单栏按钮应用更新后 resolve `undefined`。
+
+**行为与错误**
+
+- 需要已启动、启用托盘的 macOS AppKit 宿主。Windows 的通知区域继续使用 Manifest 定义的图标及提示文字。使用 Windows 等不支持的原生托盘后端时，合法更新拒绝为 `UNSUPPORTED_PLATFORM`。
+- PNG 必须是包内常规文件，符号链接的目标也必须位于包内。接受 16–1024 像素的方形 PNG。带透明度的单色图标由系统着色，彩色图标保留原色。菜单栏显示尺寸沿用启动时的 18 点。
+- 图标与提示文字可在同一次调用中更新。AppKit 在主线程变更现有按钮，保留 status item 和菜单。图标加载失败时两项均保留原值。需要确定多次调用的次序时，逐次 `await`。
+- 空 patch、未知字段、无效字段类型和含 NUL 的字符串同步抛出 `INVALID_ARGUMENT`。非 App Mode execution 同步抛出 `APP_MODE_DISABLED`。
+- 路径或 PNG 校验失败、托盘未启动或原生更新失败时，Promise 以 `APP_SHELL_ERROR` 拒绝。退出时更新也会被拒绝。
+
+**示例**
+
+将以下片段放到启用了托盘的 macOS App Mode 入口脚本中。应用包内需有 `assets/tray-template.png`。仓库内可从根目录使用 [macOS App Shell 验证包](../../tests/runtime-api/app-shell-macos/README.md)运行这个 API。
+
+```js
+await automation.app.updateTray({
+  icon: 'assets/tray-template.png',
+  tooltip: 'Sync is paused',
 });
 ```
 

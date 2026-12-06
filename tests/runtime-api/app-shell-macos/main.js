@@ -15,6 +15,25 @@ if (typeof App !== 'object' || typeof App.list !== 'function') {
   throw new Error('the existing external-application App global was replaced');
 }
 
+async function expectTrayError(patch, code) {
+  try {
+    await automation.app.updateTray(patch);
+  } catch (error) {
+    if (error.code === code && error.operation === 'updateTray') return;
+    throw error;
+  }
+  throw new Error('updateTray accepted invalid patch: ' + JSON.stringify(patch));
+}
+
+const updatedTray = await automation.app.updateTray({
+  icon: 'assets/tray-template.png',
+  tooltip: 'OpenDesk App Shell Runtime Test — ready',
+});
+if (updatedTray !== undefined) throw new Error('updateTray must resolve undefined');
+for (const icon of ['../outside.png', 'assets/tray.ico', 'assets/missing.png']) {
+  await expectTrayError({icon, tooltip: 'Must not be applied'}, 'APP_SHELL_ERROR');
+}
+
 const panel = await ui.createWindow({
   id: 'main',
   title: 'OpenDesk App Shell Runtime Evidence',
@@ -58,6 +77,7 @@ automation.app.onAction(async event => {
     }) + '\n');
     await panel.control('status').update({ text: 'Open handled in this same Execution (' + event.source + ').' });
   } else if (event.id === 'test.dynamic') {
+    await automation.app.updateTray({tooltip: 'Same-runtime action ran'});
     await automation.app.updateMenuItem('test.dynamic', { label: 'Action running…', enabled: false });
     await automation.app.updateMenuItem('test.status', { label: 'Status: same Runtime ' + Execution.id.slice(-6) });
     await panel.control('status').update({ text: 'Tray action entered this same Runtime.' });

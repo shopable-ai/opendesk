@@ -32,6 +32,7 @@ requireText('docs/api/app-shell.md', '[automation.app API](automation-app.md)', 
 requireText('docs/api/automation-app.md', '[App Mode 与 App Shell](app-shell.md)', 'automation.app Reference -> App Mode guide');
 requireText('docs/api/automation-app.md', '## automation.app.onAction(handler)');
 requireText('docs/api/automation-app.md', '## automation.app.updateMenuItem(id, patch)');
+requireText('docs/api/automation-app.md', '## automation.app.updateTray(patch)');
 requireText('docs/api/automation-app.md', '## automation.app.quit()');
 requireText('docs/api/automation-app.md', '## automation.app.getCapabilities()');
 requireBefore(

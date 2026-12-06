@@ -560,6 +560,7 @@ func disabledAutomationApp(runtime *goja.Runtime) map[string]any {
 		},
 		"onAction":               disabled("onAction"),
 		"updateMenuItem":         disabled("updateMenuItem"),
+		"updateTray":             disabled("updateTray"),
 		"getPermission":          disabled("getPermission"),
 		"getPermissions":         disabled("getPermissions"),
 		"requestPermission":      disabled("requestPermission"),
@@ -689,6 +690,15 @@ func (a *AppShellRuntime) jsObject() map[string]any {
 				return nil, a.shell.UpdateMenuItem(ctx, id, patch)
 			})
 		},
+		"updateTray": func(call goja.FunctionCall) goja.Value {
+			patch, err := decodeTrayPatch(call.Argument(0))
+			if err != nil {
+				panic(appShellJSError(a.runtime, "INVALID_ARGUMENT", "updateTray", err.Error()))
+			}
+			return a.startAsync("updateTray", func(ctx context.Context) (any, error) {
+				return nil, a.shell.UpdateTray(ctx, patch)
+			})
+		},
 		"quit": func(goja.FunctionCall) goja.Value {
 			var source string
 			if a.quitRequest != nil {
@@ -722,6 +732,39 @@ func decodeMenuItemPatch(value goja.Value) (appshell.MenuItemPatch, error) {
 	}
 	if patch.Label == nil && patch.Enabled == nil && patch.Visible == nil {
 		return patch, errors.New("menu item patch is empty")
+	}
+	return patch, nil
+}
+
+func decodeTrayPatch(value goja.Value) (appshell.TrayPatch, error) {
+	var patch appshell.TrayPatch
+	object, ok := value.(*goja.Object)
+	if !ok || object.ClassName() != "Object" {
+		return patch, errors.New("tray patch must be an object")
+	}
+	for _, key := range object.Keys() {
+		field, ok := object.Get(key).(goja.String)
+		if !ok {
+			return patch, fmt.Errorf("tray patch %s must be a string without NUL characters", key)
+		}
+		value := field.String()
+		if strings.ContainsRune(value, '\x00') {
+			return patch, fmt.Errorf("tray patch %s cannot contain NUL characters", key)
+		}
+		switch key {
+		case "icon":
+			if strings.TrimSpace(value) == "" {
+				return patch, errors.New("tray patch icon cannot be empty")
+			}
+			patch.Icon = &value
+		case "tooltip":
+			patch.Tooltip = &value
+		default:
+			return patch, fmt.Errorf("unknown tray patch field %q", key)
+		}
+	}
+	if patch.Icon == nil && patch.Tooltip == nil {
+		return patch, errors.New("tray patch is empty")
 	}
 	return patch, nil
 }
@@ -840,17 +883,18 @@ func (a *AppShellRuntime) drain(runtime *goja.Runtime) {
 }
 
 func (a *AppShellRuntime) requestOpenMainWindow() {
+	manifest := a.shell.Manifest()
 	// OpenDesk handles activation in its Flow Runner and leaves its manager hidden.
-	if a.voiceReceiver || appshell.IsOpenDeskProduct(a.shell.Manifest()) {
+	if a.voiceReceiver || appshell.IsOpenDeskProduct(manifest) {
 		return
 	}
-	if a.ui == nil || !a.ui.appMainWindowReady(a.shell.Manifest().Window.MainID) {
-		a.openPending = true
+	if a.ui == nil || !a.ui.appMainWindowReady(manifest.Window.MainID) {
+		a.openPending = !manifest.UsesCustomTrayMenu()
 		return
 	}
 	a.openPending = false
 	a.startDetached("open", func(ctx context.Context) error {
-		return a.ui.showAppMainWindow(ctx, a.shell.Manifest().Window.MainID)
+		return a.ui.showAppMainWindow(ctx, manifest.Window.MainID)
 	})
 }
 
@@ -967,7 +1011,7 @@ func (a *AppShellRuntime) finishAsync(runtime *goja.Runtime, id uint64, value an
 	}
 	// Normalize this void mutation on the Runtime owner, without changing
 	// nullable results returned by other App Shell operations.
-	if pending.operation == "updateMenuItem" && value == nil {
+	if value == nil && (pending.operation == "updateMenuItem" || pending.operation == "updateTray") {
 		_ = pending.resolve(goja.Undefined())
 		return
 	}
@@ -1155,6 +1199,9 @@ func appShellJSError(runtime *goja.Runtime, code, operation, message string) *go
 }
 
 func appShellAsyncJSError(runtime *goja.Runtime, operation string, operationErr error) *goja.Object {
+	if errors.Is(operationErr, appshell.ErrTrayUpdateUnsupported) {
+		return appShellJSError(runtime, "UNSUPPORTED_PLATFORM", operation, operationErr.Error())
+	}
 	var scriptErr *AppOwnedScriptRunError
 	if errors.As(operationErr, &scriptErr) {
 		code := strings.TrimSpace(scriptErr.Code)

@@ -793,6 +793,69 @@ func TestShellMapsNativeItemIDToReusableBusinessAction(t *testing.T) {
 	}
 }
 
+func TestCustomTrayMenuDispatchAndActivation(t *testing.T) {
+	manifest, err := ParseManifest([]byte(validManifestJSON()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.Tray.MenuMode = "custom"
+	manifest.Tray.Menu = []MenuItem{
+		{ID: "settings", Label: "Settings", Children: []MenuItem{
+			{ID: "language", Label: "Language", Children: []MenuItem{
+				{ID: "english", Label: "English", Action: "choose.en"},
+				{ID: "status", Label: "Current language", Enabled: boolPtr(false)},
+			}},
+		}},
+		{Type: "separator"},
+		{ID: "exit", Label: "Exit", Action: "quit"},
+	}
+	manifest = EnsureRecorderMenu(manifest)
+	menu := nativeMenuForManifest(manifest)
+	var ids []string
+	visitNativeMenu(menu, func(item nativeMenuItem) { ids = append(ids, item.ID) })
+	wantIDs := []string{"settings", "language", "english", "status", "", "exit"}
+	if !reflect.DeepEqual(ids, wantIDs) || len(menu) != 3 || len(menu[0].Children) != 1 || len(menu[0].Children[0].Children) != 2 {
+		t.Fatalf("unexpected native menu: %+v", menu)
+	}
+	native := &fakeNative{}
+	shell, err := New(manifest, native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := shell.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(shell.CancelAsync)
+	var events []ActionEvent
+	if err := shell.BindActionSink(func(event ActionEvent) error { events = append(events, event); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	label := "English ✓"
+	if err := shell.UpdateMenuItem(ctx, "english", MenuItemPatch{Label: &label}); err != nil {
+		t.Fatal(err)
+	}
+	if err := shell.UpdateMenuItem(ctx, "language", MenuItemPatch{Enabled: boolPtr(true), Visible: boolPtr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := shell.UpdateMenuItem(ctx, "status", MenuItemPatch{Enabled: boolPtr(true)}); err == nil {
+		t.Fatal("enabled a status-only child")
+	}
+	if !reflect.DeepEqual(native.updates, []string{"english", "language"}) {
+		t.Fatalf("native updates = %v", native.updates)
+	}
+	native.handler("language", "tray-menu")
+	native.handler("english", "tray-menu")
+	if err := shell.Activate("second-instance"); err != nil {
+		t.Fatal(err)
+	}
+	native.handler("exit", "tray-menu")
+	wantEvents := []ActionEvent{{"choose.en", "tray-menu"}, {ActionOpen, "second-instance"}, {"quit", "tray-menu"}}
+	if !reflect.DeepEqual(events, wantEvents) || native.activate != 0 || native.started != 1 || shell.State() != StateRunning {
+		t.Fatalf("events=%+v activations=%d starts=%d state=%s", events, native.activate, native.started, shell.State())
+	}
+}
+
 func TestShellActionVersusQuitHasNoCallbackAfterTransition(t *testing.T) {
 	shell, _ := shellFixture(t)
 	entered := make(chan struct{})

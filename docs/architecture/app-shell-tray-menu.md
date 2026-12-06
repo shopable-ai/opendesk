@@ -92,7 +92,7 @@ P0 / Localization L0 不解决：
 - 用 Node.js `child_process` 作为 App Shell；
 - 在 JS polyfill 中实现 OpenDesk 专用原生 Tray；
 - Linux Tray；
-- 对第三方 App 开放复杂 recursive submenu DSL；
+- 在运行时增删、移动子菜单节点；
 - arbitrary checked/radio/accelerator/badge/reorder public menu API；
 - 安装器、自动更新、代码签名、Protected Recipe Package 的完整分发流程；
 - 浏览器式生命周期 API；
@@ -131,7 +131,7 @@ Open / Show
 Quit
 ```
 
-Repository-owned OpenDesk product additionally composes Developer、Language、Help 等 recursive native items. This recursive shape is an internal `nativeMenuItem.Children` contract and is not added to third-party `opendesk.app.json`.
+OpenDesk 2.9.0 起，普通应用可用 `tray.menuMode: "custom"` 只呈现应用声明的菜单。宿主按 `tray.menu` 的层次和顺序构造原生菜单，点击叶节点时用其 ID 查回应用声明的 action。默认 `merge` 继续合并系统项、适用的 Recorder 入口和业务菜单。官方产品继续使用自身的 Developer、Language、Help 等菜单。
 
 在 native backend 接收菜单树之前，presentation 经过 Localization Core：
 
@@ -147,7 +147,7 @@ nativeMenuItem
 Windows / macOS backend
 ```
 
-业务菜单不能通过错误配置让应用失去退出入口。`Quit` 为框架保留项。
+`merge` 提供宿主 Quit 项。`custom` 应用自行提供退出项，例如令 `exit` 菜单项分发业务动作 `quit`，由应用处理后调用 `automation.app.quit()`。
 
 保留 `opendesk.*` 作为系统 Action / Menu ID 前缀，应用 Manifest 不得声明该前缀。翻译只改变 label，不改变机器 ID。
 
@@ -217,8 +217,7 @@ P0 Manifest 示例：
   - `hide`：关闭主窗口仅隐藏，App Shell 保持运行；
   - `quit`：关闭行为进入应用退出流程。
 - `window.mainId: string`
-  - 必填；必须与入口脚本创建的稳定 Custom UI window `id` 一致；
-  - `opendesk.open` 显示并聚焦这个现有窗口。
+  - 必填。脚本创建主窗时使用此 ID。自定义托盘应用可以省略主窗，入口完成后由托盘维持当前 Execution。
 - `tray`
   - 托盘 / 菜单栏配置。
 
@@ -229,7 +228,7 @@ P0 Manifest 示例：
 - `icons.macos: string`：macOS Menu Bar 使用的真实正方形 PNG 包内相对路径；
 - `tooltip: string`：平台支持时显示；
 - `primaryAction: string`：托盘主激活动作对应的业务 Action ID；
-- `menuMode: "merge"`：P0 只冻结 `merge`；
+- `menuMode` 默认为 `"merge"`。普通应用启用托盘后可选 `"custom"`；
 - `menu: array`：静态初始菜单。
 
 两端 icon 均在创建 native host 前完成 package containment、格式和内容验证。Windows backend 按当前 DPI 的 small-icon metrics 选择 ICO frame；macOS 使用 18-point proportional-down template image 语义。
@@ -269,10 +268,10 @@ Separator:
 
 Design requirements:
 
-- Runtime-updateable items have stable unique `id`;
+- IDs are unique across the entire tree. Both modes accept a submenu parent with a nonempty `children` array, a label or label key, and no action. Parents and leaves accept runtime state patches by ID;
 - `action` may be reused; `event.id` is the action, not the native item ID;
 - `labelKey` is presentation only and cannot replace `id` / `action`;
-- no-action status item must remain disabled;
+- a leaf without an action is a permanently disabled status item;
 - separator cannot carry `labelKey`, label, ID or action;
 - app manifests cannot claim reserved `opendesk.*` IDs/actions except documented first-party resource exceptions;
 - `primaryAction` resolves to a declared business action or `opendesk.open`;
@@ -414,7 +413,7 @@ Strong constraints:
 
 Cross-platform semantics use `primaryAction`, not public left/right-click details.
 
-`opendesk.open` first shows/focuses `window.mainId`, then exposes the same open event to the current Runtime for observation; business code cannot replace the system reopen behavior.
+`opendesk.open` reaches the current Execution. The runtime shows the existing `window.mainId` when present. A custom tray app with no main window receives the same event without creating a window or taking foreground focus.
 
 Platform mapping remains native:
 
@@ -465,7 +464,7 @@ Second launch
 
 Primary instance
   -> receive activate/reopen
-  -> show/activate current app
+  -> deliver opendesk.open with source second-instance; show the existing main window if present
   -> DO NOT rerun main.js
 ```
 
@@ -527,8 +526,8 @@ A locale preference persistence failure prevents that locale change from being t
 
 - App Manifest parsing/validation and App Mode entry;
 - Windows Tray and macOS Menu Bar/status item;
-- Open/Show + Quit system menu;
-- manifest business-menu merge;
+- default merge with Open/Show + Quit, or the ordinary app's opt-in custom tray menu;
+- recursive manifest menu items;
 - stable-ID runtime label/enabled/visible patching;
 - same-Execution business action dispatch;
 - hide/quit lifecycle and single-instance behavior;
@@ -542,7 +541,7 @@ A locale preference persistence failure prevents that locale change from being t
 
 ### 15.2 Later / outside L0
 
-- public third-party recursive submenu API;
+- runtime menu insertion or removal;
 - public checked/radio/badge/accelerator/menu-reorder abstractions;
 - Linux tray;
 - installer/self-update/login startup;
@@ -593,6 +592,8 @@ Qualification must verify status-item lifecycle, callback safety, WKWebView coex
 | 无效 Manifest | Yes | Yes | 启动阶段明确失败 |
 | 默认系统菜单 | Yes | Yes | Open / Show 与 Quit 存在 |
 | 业务菜单 merge | Yes | Yes | 顺序和 actionId 正确 |
+| 自定义托盘菜单 | Yes | Yes | 仅呈现应用项，嵌套叶节点按 action 分发，应用处理退出 |
+| 自定义托盘无主窗 | Yes | Yes | 入口返回后常驻，二次启动由原实例接收，不抢前台 |
 | legacy `label` only | Yes | Yes | 兼容 |
 | `labelKey + label` | Yes | Yes | current → fallback → legacy |
 | `labelKey` missing translation | Yes | Yes | safe fallback，action 不变 |
@@ -698,7 +699,7 @@ The unchecked platform-live items are intentionally delegated to the local quali
 2. Business menu actions target the app's **current Execution** only.
 3. Manifest owns initial business structure; Runtime owns limited dynamic state.
 4. Dynamic business state uses stable-ID local patches, not routine whole-tree replacement.
-5. System Quit stays reachable.
+5. Merge menus include system Quit. Custom tray apps own the exit item and call the unified quit API.
 6. `closeBehavior` remains `hide | quit`.
 7. Single-instance secondary launch activates the existing instance and does not rerun `main.js`.
 8. Windows/macOS expose unified product semantics; platform click details remain native.

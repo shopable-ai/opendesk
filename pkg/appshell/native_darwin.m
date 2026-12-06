@@ -379,6 +379,24 @@ static BOOL ODInstallMenu(ODAppShellStatusController *controller, const char *me
     return YES;
 }
 
+static NSImage *ODLoadTrayImage(const char *iconPath, int iconTemplate, char **errorMessage) {
+    NSString *path = iconPath ? [NSString stringWithUTF8String:iconPath] : @"";
+    NSImage *image = [[[NSImage alloc] initWithContentsOfFile:path] autorelease];
+    if (!image) {
+        ODSetError(errorMessage, [NSString stringWithFormat:@"cannot load menu bar icon at %@", path]);
+        return nil;
+    }
+    image.template = iconTemplate != 0;
+    // Normalize Retina-sized assets to the point size used for the status item.
+    image.size = NSMakeSize(18.0, 18.0);
+    return image;
+}
+
+static void ODSetTrayTooltip(NSStatusBarButton *button, NSString *tooltip) {
+    button.toolTip = tooltip.length ? tooltip : nil;
+    [button setAccessibilityLabel:button.toolTip];
+}
+
 int ODAppShellStart(const char *iconPath, int iconTemplate, const char *tooltip, const char *menuJSON, char **errorMessage) {
     __block BOOL success = NO;
     ODOnMainThread(^{
@@ -392,18 +410,8 @@ int ODAppShellStart(const char *iconPath, int iconTemplate, const char *tooltip,
             // the primordial main thread before creating the status item.
             [NSApplication sharedApplication];
             [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-            NSString *path = iconPath ? [NSString stringWithUTF8String:iconPath] : @"";
-            NSImage *image = [[NSImage alloc] initWithContentsOfFile:path];
-            if (!image) {
-                ODSetError(errorMessage, [NSString stringWithFormat:@"cannot load menu bar icon at %@", path]);
-                return;
-            }
-            image.template = iconTemplate != 0;
-            // Package icons may contain Retina-sized pixels. NSStatusItem uses
-            // the image's point size for accessibility geometry, so normalize
-            // it instead of allowing (for example) a 1024 px source to create
-            // a 1024-point menu extra extending off-screen.
-            image.size = NSMakeSize(18.0, 18.0);
+            NSImage *image = ODLoadTrayImage(iconPath, iconTemplate, errorMessage);
+            if (!image) return;
             ODAppShellStatusController *controller = [ODAppShellStatusController new];
             if (!ODInstallMenu(controller, menuJSON, errorMessage)) {
                 [controller release];
@@ -414,8 +422,7 @@ int ODAppShellStart(const char *iconPath, int iconTemplate, const char *tooltip,
             controller.statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
             controller.statusItem.button.image = image;
             controller.statusItem.button.imageScaling = NSImageScaleProportionallyDown;
-            controller.statusItem.button.toolTip = tooltip ? [NSString stringWithUTF8String:tooltip] : @"";
-            [controller.statusItem.button setAccessibilityLabel:controller.statusItem.button.toolTip];
+            ODSetTrayTooltip(controller.statusItem.button, tooltip ? [NSString stringWithUTF8String:tooltip] : nil);
             controller.statusItem.menu = controller.menu;
 
             ODAppShellController = controller;
@@ -466,6 +473,30 @@ int ODAppShellStartReopen(uint64_t generation, char **errorMessage) {
         [previous release];
         return 1;
     }
+}
+
+int ODAppShellUpdateTray(const char *iconPath, int iconTemplate, const char *tooltip, char **errorMessage) {
+    __block BOOL success = NO;
+    ODOnMainThread(^{
+        @autoreleasepool {
+            NSStatusBarButton *button = ODAppShellController.statusItem.button;
+            if (!button) {
+                ODSetError(errorMessage, @"the App Shell status item is no longer active");
+                return;
+            }
+            NSString *text = tooltip ? [NSString stringWithUTF8String:tooltip] : nil;
+            if (tooltip && !text) {
+                ODSetError(errorMessage, @"tray tooltip is not valid UTF-8");
+                return;
+            }
+            NSImage *image = iconPath ? ODLoadTrayImage(iconPath, iconTemplate, errorMessage) : nil;
+            if (iconPath && !image) return;
+            if (image) button.image = image;
+            if (tooltip) ODSetTrayTooltip(button, text);
+            success = YES;
+        }
+    });
+    return success ? 1 : 0;
 }
 
 int ODAppShellReplaceMenu(const char *menuJSON, char **errorMessage) {

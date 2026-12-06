@@ -54,12 +54,9 @@ var _ nativeMenuReplacer = (*windowsNativeHost)(nil)
 
 func newPlatformNativeHost(appPackage *Package, policy *ProductMenuPolicy) (NativeHost, error) {
 	primaryItemID := appPackage.Manifest.Tray.PrimaryAction
-	if primaryItemID != "opendesk.open" {
-		for _, item := range appPackage.Manifest.Tray.Menu {
-			if item.Action == primaryItemID {
-				primaryItemID = item.ID
-				break
-			}
+	if primaryItemID != ActionOpen {
+		if item := findMenuItem(appPackage.Manifest.Tray.Menu, func(item MenuItem) bool { return item.Action == primaryItemID }); item != nil {
+			primaryItemID = item.ID
 		}
 	}
 	items := nativeMenuWithProductPolicy(appPackage.Manifest, policy)
@@ -251,7 +248,7 @@ func (h *windowsNativeHost) showMenu() {
 	nextID := uint32(100)
 	h.mu.RLock()
 	items := h.menuItems
-	if IsOpenDeskProduct(h.appPackage.Manifest) {
+	if IsOpenDeskProduct(h.appPackage.Manifest) || h.appPackage.Manifest.UsesCustomTrayMenu() {
 		items = visibleProductMenu(items, h.menuState)
 	}
 	insertWindowsMenuEntries(menu, items, h.menuState, commands, &nextID)

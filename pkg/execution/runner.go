@@ -523,7 +523,7 @@ func runJavaScript(req Request, emitter *Emitter) error {
 			if err := rt.Set("__opendeskComplete", func(call goja.FunctionCall) goja.Value {
 				scriptErr = toScriptError(call.Argument(0))
 				scriptDone = true
-				if scriptErr == "" && lifecycle != nil && lifecycle.AppShell != nil && !lifecycle.AppShell.MainWindowReady() {
+				if scriptErr == "" && lifecycle != nil && lifecycle.AppShell != nil && !lifecycle.AppShell.MainWindowReady() && !req.AppShell.Manifest().UsesCustomTrayMenu() {
 					runtimeErr = fmt.Errorf("App Mode entry completed without creating window.mainId %q", req.AppShell.Manifest().Window.MainID)
 					loop.StopNoWait()
 					return goja.Undefined()

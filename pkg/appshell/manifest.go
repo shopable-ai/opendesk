@@ -78,13 +78,14 @@ type TrayIcons struct {
 }
 
 type MenuItem struct {
-	Type     string `json:"type,omitempty"`
-	ID       string `json:"id,omitempty"`
-	LabelKey string `json:"labelKey,omitempty"`
-	Label    string `json:"label,omitempty"`
-	Action   string `json:"action,omitempty"`
-	Enabled  *bool  `json:"enabled,omitempty"`
-	Visible  *bool  `json:"visible,omitempty"`
+	Type     string     `json:"type,omitempty"`
+	ID       string     `json:"id,omitempty"`
+	LabelKey string     `json:"labelKey,omitempty"`
+	Label    string     `json:"label,omitempty"`
+	Action   string     `json:"action,omitempty"`
+	Enabled  *bool      `json:"enabled,omitempty"`
+	Visible  *bool      `json:"visible,omitempty"`
+	Children []MenuItem `json:"children,omitempty"`
 
 	system bool
 }
@@ -266,8 +267,14 @@ func (m *Manifest) Validate() error {
 	if m.Tray.MenuMode == "" {
 		m.Tray.MenuMode = "merge"
 	}
-	if m.Tray.MenuMode != "merge" {
-		return fmt.Errorf("invalid tray.menuMode %q: P0 supports only merge", m.Tray.MenuMode)
+	switch m.Tray.MenuMode {
+	case "merge":
+	case "custom":
+		if !m.Tray.Enabled || IsOpenDeskProduct(*m) {
+			return errors.New("tray.menuMode=custom requires an enabled ordinary app tray")
+		}
+	default:
+		return fmt.Errorf("invalid tray.menuMode %q: expected merge or custom", m.Tray.MenuMode)
 	}
 	if m.Tray.Enabled {
 		windowsIcon, err := validateSafeRelativePath("tray.icons.windows", m.Tray.Icons.Windows, true)
@@ -292,48 +299,8 @@ func (m *Manifest) Validate() error {
 
 	actions := make(map[string]struct{})
 	ids := make(map[string]struct{}, len(m.Tray.Menu))
-	for i := range m.Tray.Menu {
-		item := &m.Tray.Menu[i]
-		field := fmt.Sprintf("tray.menu[%d]", i)
-		switch item.Type {
-		case "separator":
-			if item.ID != "" || item.LabelKey != "" || item.Label != "" || item.Action != "" || item.Enabled != nil || item.Visible != nil {
-				return fmt.Errorf("%s: separator must be exactly {\"type\":\"separator\"}", field)
-			}
-		case "":
-			item.ID = strings.TrimSpace(item.ID)
-			item.LabelKey = strings.TrimSpace(item.LabelKey)
-			item.Label = strings.TrimSpace(item.Label)
-			item.Action = strings.TrimSpace(item.Action)
-			if item.ID == "" {
-				return fmt.Errorf("%s.id is required", field)
-			}
-			if item.LabelKey == "" && item.Label == "" {
-				return fmt.Errorf("%s.label or %s.labelKey is required", field, field)
-			}
-			if item.LabelKey != "" && !localizationKeyPattern.MatchString(item.LabelKey) {
-				return fmt.Errorf("%s.labelKey %q is invalid", field, item.LabelKey)
-			}
-			if err := validateActionID(field+".id", item.ID, item.system); err != nil {
-				return err
-			}
-			if _, exists := ids[item.ID]; exists {
-				return fmt.Errorf("duplicate tray menu item id %q", item.ID)
-			}
-			ids[item.ID] = struct{}{}
-			if item.Action == "" {
-				if item.Enabled == nil || *item.Enabled {
-					return fmt.Errorf("%s without action must be permanently disabled", field)
-				}
-			} else {
-				if err := validateActionID(field+".action", item.Action, item.system); err != nil && !allowsOpenDeskProductManifestAction(*m, item.Action) {
-					return err
-				}
-				actions[item.Action] = struct{}{}
-			}
-		default:
-			return fmt.Errorf("%s.type %q is invalid: expected separator or omitted", field, item.Type)
-		}
+	if err := m.validateMenuItems(m.Tray.Menu, "tray.menu", ids, actions); err != nil {
+		return err
 	}
 
 	m.Tray.PrimaryAction = strings.TrimSpace(m.Tray.PrimaryAction)
@@ -359,6 +326,60 @@ func (m *Manifest) Validate() error {
 		}
 		if !m.Tray.Enabled && !m.SingleInstance {
 			return errors.New("window.closeBehavior=hide requires singleInstance=true when tray is disabled")
+		}
+	}
+	return nil
+}
+
+func (m *Manifest) validateMenuItems(items []MenuItem, path string, ids, actions map[string]struct{}) error {
+	for i := range items {
+		item := &items[i]
+		field := fmt.Sprintf("%s[%d]", path, i)
+		switch item.Type {
+		case "separator":
+			if item.ID != "" || item.LabelKey != "" || item.Label != "" || item.Action != "" || item.Enabled != nil || item.Visible != nil || item.Children != nil {
+				return fmt.Errorf("%s: separator must be exactly {\"type\":\"separator\"}", field)
+			}
+		case "":
+			item.ID = strings.TrimSpace(item.ID)
+			item.LabelKey = strings.TrimSpace(item.LabelKey)
+			item.Label = strings.TrimSpace(item.Label)
+			item.Action = strings.TrimSpace(item.Action)
+			if item.ID == "" {
+				return fmt.Errorf("%s.id is required", field)
+			}
+			if item.LabelKey == "" && item.Label == "" {
+				return fmt.Errorf("%s.label or %s.labelKey is required", field, field)
+			}
+			if item.LabelKey != "" && !localizationKeyPattern.MatchString(item.LabelKey) {
+				return fmt.Errorf("%s.labelKey %q is invalid", field, item.LabelKey)
+			}
+			if err := validateActionID(field+".id", item.ID, item.system); err != nil {
+				return err
+			}
+			if _, exists := ids[item.ID]; exists {
+				return fmt.Errorf("duplicate tray menu item id %q", item.ID)
+			}
+			ids[item.ID] = struct{}{}
+			if item.Children != nil {
+				if len(item.Children) == 0 || item.Action != "" {
+					return fmt.Errorf("%s: submenu requires nonempty children and cannot declare an action", field)
+				}
+				if err := m.validateMenuItems(item.Children, field+".children", ids, actions); err != nil {
+					return err
+				}
+			} else if item.Action == "" {
+				if item.Enabled == nil || *item.Enabled {
+					return fmt.Errorf("%s without action must be permanently disabled", field)
+				}
+			} else {
+				if err := validateActionID(field+".action", item.Action, item.system); err != nil && !allowsOpenDeskProductManifestAction(*m, item.Action) {
+					return err
+				}
+				actions[item.Action] = struct{}{}
+			}
+		default:
+			return fmt.Errorf("%s.type %q is invalid: expected separator or omitted", field, item.Type)
 		}
 	}
 	return nil
@@ -440,26 +461,43 @@ func (m Manifest) InstanceKey() string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (m Manifest) MenuAction(itemID string) (string, bool) {
-	for _, item := range m.Tray.Menu {
-		if item.Type == "" && item.ID == itemID {
-			return item.Action, item.Action != ""
+// UsesCustomTrayMenu reports whether the application owns its tray and may run without a main window.
+func (m Manifest) UsesCustomTrayMenu() bool {
+	return m.Tray.Enabled && m.Tray.MenuMode == "custom" && !IsOpenDeskProduct(m)
+}
+
+// findMenuItem searches in display order, including nested submenus.
+func findMenuItem(items []MenuItem, matches func(MenuItem) bool) *MenuItem {
+	for i := range items {
+		item := &items[i]
+		if matches(*item) {
+			return item
 		}
+		if found := findMenuItem(item.Children, matches); found != nil {
+			return found
+		}
+	}
+	return nil
+}
+
+func (m Manifest) menuItem(itemID string) *MenuItem {
+	return findMenuItem(m.Tray.Menu, func(item MenuItem) bool { return item.Type == "" && item.ID == itemID })
+}
+
+func (m Manifest) MenuAction(itemID string) (string, bool) {
+	if item := m.menuItem(itemID); item != nil && item.Action != "" {
+		return item.Action, true
 	}
 	return "", false
 }
 
 func (m Manifest) StatusOnlyMenuItem(itemID string) bool {
-	for _, item := range m.Tray.Menu {
-		if item.Type == "" && item.ID == itemID {
-			return item.Action == ""
-		}
-	}
-	return false
+	item := m.menuItem(itemID)
+	return item != nil && item.Children == nil && item.Action == ""
 }
 
 func EnsureRecorderMenu(manifest Manifest) Manifest {
-	if !manifest.Tray.Enabled || manifest.ID == OpenDeskAssistantPackageID || manifest.ID == screenRecorderPackageID {
+	if !manifest.Tray.Enabled || manifest.UsesCustomTrayMenu() || manifest.ID == OpenDeskAssistantPackageID || manifest.ID == screenRecorderPackageID {
 		return manifest
 	}
 	for _, item := range manifest.Tray.Menu {

@@ -31,10 +31,11 @@ const (
 )
 
 var (
-	ErrNotRunning = errors.New("app shell is not running")
-	ErrTornDown   = errors.New("app shell is torn down")
-	ErrQueueFull  = errors.New("app shell event queue is full")
-	ErrNotStarted = errors.New("app shell native host is not started")
+	ErrNotRunning            = errors.New("app shell is not running")
+	ErrTornDown              = errors.New("app shell is torn down")
+	ErrQueueFull             = errors.New("app shell event queue is full")
+	ErrNotStarted            = errors.New("app shell native host is not started")
+	ErrTrayUpdateUnsupported = errors.New("updating tray appearance is supported only by the macOS AppKit host")
 	// ErrMainLoopReturned prevents a native main-thread event loop from
 	// silently ending a live App Mode process. Normal teardown transitions the
 	// Shell out of StateRunning and/or cancels its owning context first.
@@ -51,6 +52,16 @@ type MenuItemPatch struct {
 	Label   *string `json:"label,omitempty"`
 	Enabled *bool   `json:"enabled,omitempty"`
 	Visible *bool   `json:"visible,omitempty"`
+}
+
+// TrayPatch changes the package-local icon or the tooltip of an existing tray.
+type TrayPatch struct {
+	Icon    *string
+	Tooltip *string
+}
+
+type trayAppearanceHost interface {
+	updateTray(context.Context, TrayPatch) error
 }
 
 // NativeHost is owned by the opendesk process. Implementations exchange only
@@ -605,13 +616,11 @@ func (s *Shell) dispatchAction(id, source string, observedAtMS int64) error {
 	s.mu.Lock()
 	policy := s.productMenu
 	_, hidden := s.hiddenMenuState[id]
-	for _, item := range s.manifest.Tray.Menu {
-		if item.Action == id {
-			if _, itemHidden := s.hiddenMenuState[item.ID]; itemHidden {
-				hidden = true
-				break
-			}
-		}
+	if len(s.hiddenMenuState) > 0 && !hidden {
+		hidden = findMenuItem(s.manifest.Tray.Menu, func(item MenuItem) bool {
+			_, itemHidden := s.hiddenMenuState[item.ID]
+			return itemHidden && item.Action == id
+		}) != nil
 	}
 	s.mu.Unlock()
 	if id == ActionUserQuitRequested {
@@ -779,7 +788,9 @@ func (s *Shell) ActivateObserved(source string, observedAtMS int64) error {
 	native := s.native
 	started := s.started
 	s.mu.Unlock()
-	if native != nil && started {
+	// Custom tray apps can be windowless. The runtime shows the actual main
+	// window if present; activating the status-item process would steal focus.
+	if native != nil && started && !s.manifest.UsesCustomTrayMenu() {
 		if err := native.Activate(context.Background()); err != nil {
 			return err
 		}
@@ -793,6 +804,29 @@ func normalizedOpenSource(source string) string {
 		return "app-activation"
 	}
 	return source
+}
+
+func (s *Shell) UpdateTray(ctx context.Context, patch TrayPatch) error {
+	s.mu.Lock()
+	if s.teardown || s.state != StateRunning {
+		s.mu.Unlock()
+		return ErrNotRunning
+	}
+	native := s.native
+	started := s.started
+	enabled := s.manifest.Tray.Enabled
+	s.mu.Unlock()
+	if !enabled {
+		return errors.New("app shell tray is disabled")
+	}
+	if !started {
+		return ErrNotStarted
+	}
+	host, ok := native.(trayAppearanceHost)
+	if !ok {
+		return ErrTrayUpdateUnsupported
+	}
+	return host.updateTray(ctx, patch)
 }
 
 func (s *Shell) UpdateMenuItem(ctx context.Context, id string, patch MenuItemPatch) error {

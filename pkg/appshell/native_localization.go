@@ -81,6 +81,14 @@ func (h *localizedNativeHost) Activate(ctx context.Context) error {
 	return h.inner.Activate(ctx)
 }
 
+func (h *localizedNativeHost) updateTray(ctx context.Context, patch TrayPatch) error {
+	host, ok := h.inner.(trayAppearanceHost)
+	if !ok {
+		return ErrTrayUpdateUnsupported
+	}
+	return host.updateTray(ctx, patch)
+}
+
 func (h *localizedNativeHost) UpdateMenuItem(ctx context.Context, id string, patch MenuItemPatch) error {
 	h.opMu.Lock()
 	defer h.opMu.Unlock()

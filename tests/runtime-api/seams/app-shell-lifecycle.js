@@ -3,6 +3,20 @@
 const menuUpdate = await automation.app.updateMenuItem('opendesk.quit', { label: 'Quit' });
 if (menuUpdate !== undefined) throw new Error('updateMenuItem must resolve undefined');
 
+async function expectTrayError(patch, code) {
+  try {
+    await automation.app.updateTray(patch);
+  } catch (error) {
+    if (error.code === code && error.operation === 'updateTray') return;
+    throw error;
+  }
+  throw new Error('updateTray should have rejected: ' + JSON.stringify(patch));
+}
+for (const patch of [null, {}, {tooltip: null}, {tooltip: 'bad\0data'}, {icon: ' '}, {color: 'red'}]) {
+  await expectTrayError(patch, 'INVALID_ARGUMENT');
+}
+await expectTrayError({tooltip: 'No native tray is running'}, 'APP_SHELL_ERROR');
+
 const panel = await ui.createWindow({
   id: 'main',
   title: 'App Shell lifecycle seam',

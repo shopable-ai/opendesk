@@ -130,6 +130,72 @@ func TestRunJavaScriptAppShellKeepsOneExecutionAliveUntilUnifiedQuit(t *testing.
 	}
 }
 
+func TestAppShellWindowlessEntryCompletion(t *testing.T) {
+	scriptPath := filepath.Join("testdata", "windowless-tray.js")
+	script, err := os.ReadFile(scriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"custom", "merge"} {
+		t.Run(mode, func(t *testing.T) {
+			manifest := appshell.Manifest{
+				ID: "com.example.tray", Entry: "main.js", SingleInstance: true,
+				Window: appshell.WindowManifest{MainID: "main"},
+				Tray: appshell.TrayManifest{Enabled: true, MenuMode: mode, PrimaryAction: appshell.ActionOpen,
+					Icons: appshell.TrayIcons{MacOS: "icon.png", Windows: "icon.ico"},
+					Menu:  []appshell.MenuItem{{ID: "exit", Label: "Exit", Action: "quit"}},
+				},
+			}
+			shell, err := appshell.New(manifest, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			shell.SetQuitHook(cancel)
+			if err := shell.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			driver := customui.NewMemoryDriver()
+			executionID := NewExecutionID("windowless")
+			var activations int
+			result, _, runErr := Run(Request{
+				Context: ctx, WorkDir: t.TempDir(), Ext: ".js", ScriptContent: script,
+				ExecutionID: executionID, AppShell: shell, EnableCustomUI: true, CustomUIDriver: driver,
+				Selection:            TerminalSelection{Mode: "quiet"},
+				GracefulCancellation: func() bool { return shell.State() != appshell.StateRunning },
+				InternalResultSink: func(value []byte) error {
+					if string(value) == `"ready"` {
+						return shell.Activate("second-instance")
+					}
+					var event appshell.ActionEvent
+					if err := json.Unmarshal(value, &event); err != nil {
+						return err
+					}
+					if event.ID != appshell.ActionOpen || event.Source != "second-instance" {
+						return fmt.Errorf("unexpected activation %+v", event)
+					}
+					activations++
+					shell.DispatchMenuItem("exit", "tray-menu")
+					return nil
+				},
+			})
+			if _, ok := driver.WindowState(executionID, "main"); ok {
+				t.Fatal("host created a main window")
+			}
+			if mode == "merge" {
+				if runErr == nil || !strings.Contains(runErr.Error(), "without creating window.mainId") || activations != 0 {
+					t.Fatalf("missing-window guard: activations=%d error=%v", activations, runErr)
+				}
+				return
+			}
+			if ctx.Err() == context.DeadlineExceeded || runErr != nil || result.Status != ExecutionStatusSucceeded || activations != 1 || shell.State() != appshell.StateStopped {
+				t.Fatalf("windowless quit: activations=%d state=%s status=%s error=%v", activations, shell.State(), result.Status, runErr)
+			}
+		})
+	}
+}
+
 func TestRunJavaScriptTeardownInterruptsWatchWaitRejectionHandler(t *testing.T) {
 	workDir := t.TempDir()
 	writeRunnerTeardownWAV(t, filepath.Join(workDir, "reference.wav"))

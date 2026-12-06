@@ -42,10 +42,8 @@ const (
 	menuProductBrowser   = "opendesk.menu.browser"
 )
 
-// nativeMenuItem is an App Shell implementation detail. Its recursive shape
-// deliberately does not extend the public opendesk.app.json menu contract.
-// Only the repository-owned OpenDesk product package receives this composed
-// menu; ordinary Script Apps keep the flat manifest menu they declared.
+// nativeMenuItem contains resolved presentation and native callback IDs.
+// Manifest actions stay in the Shell and are looked up after a native click.
 type nativeMenuItem struct {
 	Type     string           `json:"type,omitempty"`
 	ID       string           `json:"id,omitempty"`
@@ -97,6 +95,9 @@ func nativeMenuForManifest(manifest Manifest) []nativeMenuItem {
 func nativeMenuWithProductPolicy(manifest Manifest, policy *ProductMenuPolicy) []nativeMenuItem {
 	if IsOpenDeskProduct(manifest) {
 		return openDeskProductMenu(manifest, policy.forManifest(manifest))
+	}
+	if manifest.UsesCustomTrayMenu() {
+		return nativeMenuItems(manifest.Tray.Menu)
 	}
 	items := []nativeMenuItem{
 		{ID: ActionOpen, Label: translatedProductLabel("menu.open", "Open / Show")},
@@ -270,10 +271,14 @@ func automaticProductLabel(preference string) string {
 func nativeMenuItems(items []MenuItem) []nativeMenuItem {
 	result := make([]nativeMenuItem, 0, len(items))
 	for _, item := range items {
-		result = append(result, nativeMenuItem{
+		entry := nativeMenuItem{
 			Type: item.Type, ID: item.ID, Label: ResolveMenuLabel(item),
 			Enabled: item.Enabled, Visible: item.Visible,
-		})
+		}
+		if len(item.Children) > 0 {
+			entry.Children = nativeMenuItems(item.Children)
+		}
+		result = append(result, entry)
 	}
 	return result
 }

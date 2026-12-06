@@ -5,7 +5,7 @@
   test({
     name: 'automation.app is fail-closed outside explicit App Mode without replacing global App',
     tier: 'unit',
-    covers: ['automation.app', 'automation.app.getCapabilities', 'automation.app.onAction', 'automation.app.updateMenuItem', 'automation.app.quit'],
+    covers: ['automation.app', 'automation.app.getCapabilities', 'automation.app.onAction', 'automation.app.updateMenuItem', 'automation.app.updateTray', 'automation.app.quit'],
   }, async () => {
     assert(typeof App === 'object' && typeof App.list === 'function', 'existing external-application App global was replaced');
     assert(automation && typeof automation.app === 'object', 'automation.app capability handle is missing');
@@ -16,6 +16,7 @@
     for (const invoke of [
       () => automation.app.onAction(() => {}),
       () => automation.app.updateMenuItem('status', { label: 'changed' }),
+      () => automation.app.updateTray({ tooltip: 'changed' }),
       () => automation.app.quit(),
     ]) {
       let error = null;

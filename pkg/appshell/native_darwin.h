@@ -15,6 +15,7 @@ enum {
     ODAppShellReopenRequested,
     ODAppShellReopenQuitRequested,
 };
+int ODAppShellUpdateTray(const char *iconPath, int iconTemplate, const char *tooltip, char **errorMessage);
 int ODAppShellUpdateMenuItem(const char *itemID, const char *label, int hasLabel, int enabled, int hasEnabled, int visible, int hasVisible, char **errorMessage);
 int ODAppShellReplaceMenu(const char *menuJSON, char **errorMessage);
 void ODAppShellActivate(void);

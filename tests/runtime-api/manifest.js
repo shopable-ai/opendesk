@@ -43,7 +43,7 @@ globalThis.RuntimeAPIObjects = {
 	automation: {
 		docs: 'docs/api/app-shell.md', types: 'types/automation-app.d.ts', source: 'automation/app_shell.go + pkg/appshell',
 		status: 'app-mode', platforms: ['darwin', 'windows'], methods: [], properties: ['app'],
-		handle: { family: 'automation.app', typeName: 'OpenDeskAutomationApp', methods: ['getCapabilities', 'onAction', 'updateMenuItem', 'quit'] },
+		handle: { family: 'automation.app', typeName: 'OpenDeskAutomationApp', methods: ['getCapabilities', 'onAction', 'updateMenuItem', 'updateTray', 'quit'] },
 	},
   Accessibility: {
     docs: 'docs/api/accessibility.md', types: 'types/Accessibility.d.ts',
