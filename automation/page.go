@@ -718,15 +718,10 @@ func (p *Page) CheckScreenshotPermissions() map[string]interface{} {
 	okScreen := darwinScreenCaptureStatus()
 	msgScreen := ""
 	if !okScreen {
-		tmpPath := filepath.Join(os.TempDir(), fmt.Sprintf("testmonkey_perm_%d.png", time.Now().UnixNano()))
-		okScreen, msgScreen = runCommandProbe("screencapture", "-x", "-R0,0,2,2", tmpPath)
-		if okScreen {
-			if stat, err := os.Stat(tmpPath); err != nil || stat.Size() == 0 {
-				okScreen = false
-				msgScreen = "screencapture returned success but file missing or empty"
-			}
-		}
-		_ = os.Remove(tmpPath)
+		// Keep the check side-effect free. Running screencapture here can itself
+		// enter the macOS consent flow, which makes a status probe look like a
+		// repeated permission request when invoked from short-lived SSH processes.
+		msgScreen = "CGPreflightScreenCaptureAccess returned false; approve Screen Recording for the current app identity and relaunch it"
 	}
 
 	okAX := darwinAccessibilityStatus()
@@ -1115,7 +1110,6 @@ func (p *Page) triggerMacPermissionPrompts(sections []string) map[string]interfa
 	if requestScreen {
 		screenProbe["ok"] = false
 		screenOK := darwinScreenCaptureStatus()
-		screenMsg := ""
 		screenPromptSkipped := false
 		if !screenOK {
 			if markMacPermissionPromptRequested("screenCapture") {
@@ -1125,24 +1119,14 @@ func (p *Page) triggerMacPermissionPrompts(sections []string) map[string]interfa
 				screenPromptSkipped = true
 			}
 		}
-		if !screenOK && !screenPromptSkipped {
-			tmpPath := filepath.Join(os.TempDir(), fmt.Sprintf("testmonkey_prompt_%d.png", time.Now().UnixNano()))
-			screenOK, screenMsg = runCommandProbe("screencapture", "-x", "-R0,0,2,2", tmpPath)
-			if screenOK {
-				if stat, err := os.Stat(tmpPath); err != nil || stat.Size() == 0 {
-					screenOK = false
-					screenMsg = "probe file missing or empty"
-				}
-			}
-			_ = os.Remove(tmpPath)
-		}
 		if screenOK {
 			screenProbe["ok"] = true
 		} else if screenPromptSkipped {
 			screenProbe["skipped"] = true
 			screenProbe["reason"] = "screen capture prompt was already triggered in this process"
-		} else if screenMsg != "" {
-			screenProbe["error"] = screenMsg
+		} else {
+			screenProbe["pendingUserConsent"] = true
+			screenProbe["error"] = "Screen Recording permission is still denied; approve the app in System Settings, then quit and relaunch it"
 		}
 	} else {
 		screenProbe["skipped"] = true
