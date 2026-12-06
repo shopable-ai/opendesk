@@ -35,6 +35,20 @@
 
 APPLIED 表示通过全文读回，RECEIVED 表示只缓存，UNKNOWN 表示可能已经写入。结果未知时先到目标应用核对正文，勿重发该条。同一包按原投递 ID 查回执，换绑后仍返回旧回执。撤销使旧配置及其会话回执失效。重连后可用新配置查询 `GET /v1/voice-input/unconfirmed/{deliveryId}`，只返回协议版本、投递 ID 和 UNKNOWN 状态。接收器会拦截这些 ID 的重投，退出时清除记录。
 
+### macOS 手机直写模式（0.11.2 helper）
+
+将使用 macOS CGO 构建的 Go 接收器放入小应用的暂存目录。Apple Silicon 使用 `assets/desktop-receiver-darwin-arm64`，Intel 使用 `assets/desktop-receiver-darwin-amd64`。构建源码位于 voice-input 的 `apps/desktop-receiver/cmd/desktop-receiver`。保留 App ID `com.opendesk.voice-input-receiver`，将 Manifest、入口和其他资源放在 ZIP 根目录或同一个第一级目录中。
+
+打开接收器面板。等面板完成启动检查后，点「打开管理页」以显示六位配对码或管理原有配对。如果缺少辅助功能权限，在管理页点「打开辅助功能设置」，授权后回到面板点「重新检查」。接收暂停时也可在管理页恢复。配对后，在 Mac 的可编辑文本框里放置光标或选中文字，再从手机起录。松手或点「停止」后，有效终稿自动写入起录时的文本框。关闭小应用窗口会隐藏窗口并继续接收。退出小应用或启动它的 OpenDesk 主程序会停止接收。
+
+小应用在私有局域网地址上启动 Go 接收器的默认模式，沿用 0.9.8 的状态目录和可执行文件路径。0.11.2 需要配套 helper，面板使用 `-management-status -state-dir` 检查运行中的管理服务，通过后才可通过 `-open-management -state-dir` 打开本机管理页。
+
+接收器在原状态目录记住分配的局域网端口。首次升级到此版时，如手机仍使用旧地址，可在管理页核对并更新地址一次，继续使用既有配对和公钥信任。以后 Mac 的局域网 IP 不变时，重启后地址保持相同。若面板提示端口冲突，释放该端口后点「重试启动」。
+
+日常启动和「重试启动」使用非交互模式。面板提示需要钥匙串授权或解锁时，点「恢复钥匙串访问」，再按 macOS 提示操作。「取消等待」会停止本次启动。如系统提示仍在，请在该提示中点「取消」。若面板提示身份缺失或无效，请先恢复原接收器身份，保留与手机的既有配对，再重试。
+
+保留 `focused-input.js`、`focused-input.html`、`focused-voice-buffer.js`、`catalog-lifetime.js` 和 `buffer-automation.js`。`assets/direct-input` 显式选择直写模式，缺少匹配的 helper 时面板会报告。未放置标记时，macOS 上有匹配的 helper 且未设置 `OPENDESK_VOICE_RECEIVER_LAN_DIR` 才启用直写模式。
+
 - [独立客户端与验收命令](../../tests/voice-input-receiver/README.md)
 - [手机发现、限时自动配对与关键 UI 验收](PAIRING-UI-ACCEPTANCE.zh-CN.md)
 - [Mac96 专项 PRD 与历史验收](MAC96-PRD.zh-CN.md)

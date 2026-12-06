@@ -5,6 +5,20 @@ const caps = app.getCapabilities();
 if (!caps.available || caps.packageId !== 'com.opendesk.voice-input-receiver') {
   throw Error('Use OpenDesk -app with this package');
 }
+const focusedPlatform = System.getPlatformInfo();
+const focusedBinary = File.join(Execution.scriptDir, 'assets', 'desktop-receiver-' + focusedPlatform.os + '-' + focusedPlatform.arch);
+const focusedPackage = File.exists(File.join(Execution.scriptDir, 'assets', 'direct-input'));
+if (focusedPackage || (focusedPlatform.os === 'darwin' && !System.getEnv('OPENDESK_VOICE_RECEIVER_LAN_DIR') && File.exists(focusedBinary))) {
+  for (const name of ['catalog-lifetime.js', 'buffer-automation.js', 'focused-voice-buffer.js', 'focused-input.js']) {
+    (0, eval)(File.read(File.join(Execution.scriptDir, name)) + '\n//# sourceURL=' + name);
+  }
+  await app.updateMenuItem('voice-pairing.open.menu', {visible: false});
+  await app.updateMenuItem('voice-workflow.open.menu', {visible: false});
+  const binary = focusedPlatform.os === 'darwin' && File.exists(focusedBinary) ? focusedBinary : '';
+  await VoiceReceiverFocusedInput({app, caps, binary, processId: focusedPlatform.processId});
+  return;
+}
+
 let dispatchAction;
 const startupActions = [];
 app.onAction(event => {
