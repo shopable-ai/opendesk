@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Windows trusted-window fixture</title>
+<button type="button">Send test message</button>
+<script>
+'use strict';
+const api = window.OpenDeskApp;
+let seen = 0;
+document.querySelector('button').onclick = () => api.postMessage({clicked: true});
+const fileHost = document.createElement('div');
+const shadow = fileHost.attachShadow({mode: 'closed'});
+const picker = document.createElement('input');
+picker.type = 'file';
+picker.setAttribute('aria-label', 'Closed shadow file chooser test');
+picker.onclick = () => api.postMessage({pickerActivated: true});
+picker.onchange = () => api.postMessage({fileSelected: picker.files.length});
+shadow.append(picker);
+document.body.append(fileHost);
+
+api.onMessage(async value => {
+  switch (value?.command) {
+    case 'null': api.postMessage(null); return;
+    case 'navigate': location.href = 'https://example.invalid/escape'; return;
+    case 'popup': window.open('https://example.invalid/escape'); return;
+    case 'source-change': history.replaceState(null, '', '#changed'); return;
+    case 'flood':
+      for (let i = 0; i < 64; i++) api.postMessage({flood: i});
+      return;
+    case 'boundary':
+      api.postMessage('€'.repeat(21844) + 'ab'); // With quotes, exactly 64 KiB UTF-8.
+      return;
+    case 'probe': {
+      const violations = [];
+      const collect = event => violations.push(event.effectiveDirective);
+      addEventListener('securitypolicyviolation', collect);
+      let invalid = 0;
+      const cycle = {};
+      cycle.self = cycle;
+      for (const input of [undefined, () => 1, NaN, {v: undefined}, cycle, '€'.repeat(21845),
+        Array(4096).fill(null), JSON.parse('['.repeat(33) + 'null' + ']'.repeat(33))]) {
+        try { api.postMessage(input); } catch { invalid++; }
+      }
+      const raw = window.chrome.webview;
+      raw.postMessage(JSON.stringify({kind: 'message', nonce: 'wrong-window', json: '"forged"'}));
+      raw.postMessage({kind: 'message', json: '"not-a-string-envelope"'});
+
+      let evalBlocked = false;
+      try { eval('1'); } catch { evalBlocked = true; }
+      const child = document.createElement('iframe');
+      child.srcdoc = '<script>parent.OpenDeskApp.postMessage("frame ran")<\/script>';
+      document.body.append(child);
+      const script = document.createElement('script');
+      script.src = new URL('neighbor.js', location.href).href;
+      document.head.append(script);
+      const image = new Image();
+      image.src = new URL('neighbor.png', location.href).href;
+      document.body.append(image);
+      let connectBlocked = false;
+      const probeUrl = value.probeOrigin ? value.probeOrigin + '/trusted-fetch' : 'https://example.invalid/escape';
+      try { await fetch(probeUrl); } catch { connectBlocked = true; }
+      await new Promise(resolve => setTimeout(resolve, 200));
+      removeEventListener('securitypolicyviolation', collect);
+      api.postMessage({invalid, evalBlocked, connectBlocked, violations,
+        peerConnection: typeof RTCPeerConnection, filePicker: typeof showOpenFilePicker,
+        menu: typeof api.showMenu, focusOwner: typeof api.linkFocusOwner});
+      return;
+    }
+    default:
+      api.postMessage({value, seen: ++seen, globals: [typeof File.read, typeof Runtime, typeof desktop, typeof ui], bridge: typeof api.onMessage});
+  }
+});
+</script>
+</html>

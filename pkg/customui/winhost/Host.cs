@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Microsoft.Web.WebView2.Core;
 
 namespace OpenDesk.UIHost;
 
@@ -6,7 +7,12 @@ internal sealed class Host : IDisposable
 {
     internal readonly Dictionary<string, Surface> Windows = new();
     private readonly Dictionary<string, JsonObject> closed = new();
+    private readonly string? trustedWindowUnavailable;
+    private readonly Dictionary<string, CoreWebView2Environment?> trustedProfiles = new();
+    internal readonly TrustedMessageRate TrustedMessages = new(64);
     private bool disposed;
+    private Task? shutdown;
+    internal Host(string? trustedWindowUnavailable) => this.trustedWindowUnavailable = trustedWindowUnavailable;
     internal static string Key(string session,string id) => session+"/"+id;
     internal void Closed(Surface surface)
     {
@@ -25,7 +31,7 @@ internal sealed class Host : IDisposable
             if(J.S(request,"version")!=Program.Protocol) throw new HostError("UI_DRIVER_FAILURE","custom UI protocol version mismatch");
             if(J.S(request,"kind")!="request") throw new HostError("UI_DRIVER_FAILURE","expected a request frame");
             JsonNode? result=null;
-            if(operation=="shutdown") { Dispose(); }
+            if(operation=="shutdown") { await Shutdown(); }
             else if(operation=="closeSession") {
                 var list=Windows.Values.Where(w=>w.Session==session).ToArray();
                 foreach(var w in list) w.Close("session");
@@ -35,11 +41,14 @@ internal sealed class Host : IDisposable
                 var spec=J.O(request,"payload");
                 if(string.IsNullOrWhiteSpace(session)||string.IsNullOrWhiteSpace(id)) throw new HostError("INVALID_SPEC","session and window id are required");
                 if(Windows.Count>=64) throw new HostError("UI_BUSY","native window limit reached");
-                Surface w = spec["notification"] is JsonObject
+                if (spec.ContainsKey("trustedContent") && trustedWindowUnavailable is not null)
+                    throw new HostError("UNSUPPORTED_CAPABILITY", trustedWindowUnavailable, "trustedWindow");
+                Surface w = spec.ContainsKey("trustedContent") ? new TrustedWebSurface(this,session,id,spec)
+                    : spec["notification"] is JsonObject
                     ? new NotificationSurface(this,session,id,spec)
                     : spec["toolbar"] is JsonObject ? new ToolbarSurface(this,session,id,spec)
                     : new WebSurface(this,session,id,spec);
-                try { await w.Initialize(); Windows.Add(Key(session,id),w); result=w.State(); w.Registered=true; }
+                try { await w.Initialize(); result=w.State(); Windows.Add(Key(session,id),w); w.Registered=true; }
                 catch { w.Dispose(); throw; }
             } else {
                 if(!Windows.TryGetValue(Key(session,id),out var w)) {
@@ -49,10 +58,45 @@ internal sealed class Host : IDisposable
             }
             Program.Emit(new JsonObject { ["version"]=Program.Protocol,["kind"]="response",["requestId"]=requestID,["ok"]=true,["result"]=result });
         } catch(Exception error) {
-            Program.Emit(new JsonObject { ["version"]=Program.Protocol,["kind"]="response",["requestId"]=requestID,["ok"]=false,
-                ["error"]=new JsonObject { ["code"]=(error as HostError)?.Code ?? "UI_DRIVER_FAILURE",["operation"]=operation,["windowId"]=id,["message"]=error.Message } });
+            var details=new JsonObject { ["code"]=(error as HostError)?.Code ?? "UI_DRIVER_FAILURE",["operation"]=operation,["windowId"]=id,["message"]=error.Message };
+            if (error is HostError { Capability: string capability }) details["capability"]=capability;
+            Program.Emit(new JsonObject { ["version"]=Program.Protocol,["kind"]="response",["requestId"]=requestID,["ok"]=false,["error"]=details });
         }
     }
+    // Retain the environment until deletion so BrowserProcessExited can retry
+    // independently of the disposed Form and WebView2 control.
+    internal void TrackTrustedProfile(string folder, CoreWebView2Environment? environment) => trustedProfiles[folder] = environment;
+
+    internal void TryDeleteTrustedProfile(string folder)
+    {
+        try { Directory.Delete(folder, true); }
+        catch (DirectoryNotFoundException) { }
+        catch (IOException) { return; }
+        catch (UnauthorizedAccessException) { return; }
+        trustedProfiles.Remove(folder);
+    }
+
+    internal Task Shutdown() => shutdown ??= ShutdownCore();
+
+    private async Task ShutdownCore()
+    {
+        Dispose();
+        // Keep the STA pumping while WebView2 exits and releases profile files.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(750));
+        try
+        {
+            while (trustedProfiles.Count > 0)
+            {
+                foreach (string folder in trustedProfiles.Keys.ToArray()) TryDeleteTrustedProfile(folder);
+                if (trustedProfiles.Count > 0) await Task.Delay(50, timeout.Token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            Console.Error.WriteLine($"trusted WebView2 profile cleanup pending at host shutdown: {trustedProfiles.Count}");
+        }
+    }
+
     public void Dispose() { if(disposed)return; disposed=true; foreach(var w in Windows.Values.ToArray())w.Close("session"); Windows.Clear();closed.Clear(); }
 }
 
@@ -122,7 +166,7 @@ internal abstract class Surface : IDisposable
             ["hostPid"]=Environment.ProcessId,["nativeWindowId"]=NativeID.ToInt64(),["onScreen"]=!Closed&&Native.OnScreen(NativeID),
             ["layer"]=Form.TopMost?1:0,["alpha"]=Closed?0:Form.Opacity,["revision"]=Revision,["lastSequence"]=Sequence };
     }
-    internal void Emit(string type,string? target=null,JsonNode? value=null,bool? check=null,JsonObject? bounds=null,string? reason=null,JsonObject? fields=null)
+    internal void Emit(string type,string? target=null,JsonNode? value=null,bool? check=null,JsonObject? bounds=null,string? reason=null,JsonObject? fields=null,string? messageJson=null)
     {
         if(!Registered || (Closed&&type!="close"))return;
         var e=new JsonObject { ["sessionId"]=Session,["windowId"]=ID,["type"]=type,["sequence"]=++Sequence,["timestamp"]=DateTimeOffset.UtcNow.ToString("O") };
@@ -132,7 +176,8 @@ internal abstract class Surface : IDisposable
         if(bounds is not null)e["bounds"]=bounds;
         if(reason is not null)e["reason"]=reason;
         if(fields is not null)e["fields"]=fields.DeepClone();
-        Program.Emit(new JsonObject { ["version"]=Program.Protocol,["kind"]="event",["event"]=e });
+        if (messageJson is null) Program.Emit(new JsonObject { ["version"]=Program.Protocol,["kind"]="event",["event"]=e });
+        else Program.EmitTrustedMessage(e, messageJson);
     }
     internal virtual async Task<JsonNode?> Apply(string operation,JsonObject payload)
     {

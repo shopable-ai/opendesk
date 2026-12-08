@@ -10,6 +10,8 @@ on:
       - 'internal/appcli/**'
       - 'internal/appmodepayload/**'
       - 'pkg/appshell/**'
+      - 'pkg/nativeextension/**'
+      - 'examples/app-mode/windows-native-calculator/**'
       - 'scripts/build_macos_app.sh'
       - 'scripts/build_windows_app.ps1'
       - 'scripts/build_windows_distribution.ps1'
@@ -28,6 +30,8 @@ on:
       - 'internal/appcli/**'
       - 'internal/appmodepayload/**'
       - 'pkg/appshell/**'
+      - 'pkg/nativeextension/**'
+      - 'examples/app-mode/windows-native-calculator/**'
       - 'scripts/build_macos_app.sh'
       - 'scripts/build_windows_app.ps1'
       - 'scripts/build_windows_distribution.ps1'
@@ -103,12 +107,32 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Stage the offline calculator App package
+        shell: pwsh
+        run: node examples/app-mode/windows-native-calculator/stage.mjs --name ci
       - name: Build the release Runtime template once
         shell: pwsh
-        run: pwsh -NoProfile -File scripts/build_windows_distribution.ps1 -Runtime win-x64
+        run: pwsh -NoProfile -File scripts/build_windows_distribution.ps1 -Runtime win-x64 -AppModePackage .runtime/examples/windows-native-calculator/ci
       - name: Preflight the installed Runtime template
         shell: pwsh
         run: pwsh -NoProfile -File scripts/windows_release_preflight.ps1 -ArtifactDirectory dist/windows/win-x64 -Kind Runtime -EvidencePath .runtime/tests/app-builder/windows-runtime-preflight.json
+      - name: Build and validate the private extension portable payload
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $runtime = '.\dist\windows\win-x64\opendesk.exe'
+          $app = '.runtime/examples/windows-native-calculator/ci'
+          $portable = '.runtime/tests/app-builder/private-portable'
+          & $runtime app build $app --target windows --output $portable --json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $moved = '.runtime/tests/app-builder/moved-private-portable'
+          Move-Item -LiteralPath $portable -Destination $moved
+          & $runtime app validate (Join-Path $moved 'app-mode') --json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -NoProfile -File scripts/windows_release_preflight.ps1 -ArtifactDirectory $moved -Kind App -EvidencePath .runtime/tests/app-builder/windows-private-preflight.json
       - name: Build a portable product from an isolated installed Runtime without Go in PATH
         shell: pwsh
         run: |

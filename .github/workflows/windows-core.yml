@@ -76,6 +76,10 @@ jobs:
         shell: pwsh
         run: go test ./internal/appcli ./pkg/appshell -count=1
 
+      - name: Test Windows private native process and registry ownership
+        shell: pwsh
+        run: go test ./pkg/nativeextension -run 'Test(WindowsCallApp|WindowsAppSnapshot|InspectAppDependencies|DiscoverForApp|ValidateAppDependencies)' -count=1 -v
+
       - name: Run deterministic Windows process and Window Manager seams
         shell: pwsh
         run: go test ./automation -run '^TestWindows(CommandHideWindow|WindowManager)' -count=1

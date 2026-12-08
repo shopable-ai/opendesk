@@ -96,6 +96,10 @@ const notice={message:'正在执行 · Native UI smoke',caption:'Task progress a
     // WebSurface navigation requires a real interactive desktop/WebView environment.
     // Keep it in the full native-host smoke rather than weakening the hosted CI gate with a fake fallback.
     const webspec={id:'web',kind:'normal',title:'Restricted UI smoke',bounds:{x:120,y:200,width:420,height:200},alwaysOnTop:false,draggable:false,content:{html:'<div id="root"><span id="text">Ready</span><input id="input" type="text" value="a"><button id="ok">OK</button></div>',css:'body { margin: 12px; }',basePath:process.cwd()},controls:[{id:'root',type:'container',order:0},{id:'text',type:'text',order:1},{id:'input',type:'input',order:2},{id:'ok',type:'button',order:3}]};
+    if (process.platform === 'win32') {
+      // Bypass the public markup validator to exercise WebView2's script gate.
+      webspec.content.html += '<script>document.getElementById("text").textContent="document script ran"</script>';
+    }
     await call('create',webspec,'web');await call('show',{},'web');
     assert.equal((await call('getControlState',{id:'text'},'web')).text,'Ready');
     assert.equal((await call('updateControl',{id:'text',patch:{text:'Updated from host'}},'web')).text,'Updated from host');
@@ -134,6 +138,7 @@ const notice={message:'正在执行 · Native UI smoke',caption:'Task progress a
   const coverage = hostedDeterministic
     ? {profile,verified:['hello','icon-registry','toolbar-lifecycle','toolbar-state','notification-lifecycle','notification-follow','notification-timeout'],requiresInteractive:['web-surface-navigation','web-surface-control-bridge','measurement-local-image']}
     : {profile,verified:['hello','icon-registry','toolbar-lifecycle','toolbar-state','notification-lifecycle','notification-follow','notification-timeout','web-surface-navigation','web-surface-control-bridge','measurement-local-image',...(interactiveMeasurement?['measurement-pointer-and-key-input']:[])],requiresInteractive:interactiveMeasurement?[]:['measurement-pointer-and-key-input']};
+  if (!hostedDeterministic && process.platform === 'win32') coverage.verified.push('ordinary-web-surface-document-script-blocked');
   const stdinOpenBeforeShutdown=!child.stdin.destroyed&&!child.stdin.writableEnded;
   assert(stdinOpenBeforeShutdown,'stdin must remain open for protocol shutdown');
   const shutdownStarted=Date.now();

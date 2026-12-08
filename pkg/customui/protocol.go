@@ -14,17 +14,23 @@ const (
 )
 
 type protocolFrame struct {
-	Version   string          `json:"version"`
-	Kind      string          `json:"kind"`
-	RequestID string          `json:"requestId,omitempty"`
-	SessionID string          `json:"sessionId,omitempty"`
-	WindowID  string          `json:"windowId,omitempty"`
-	Operation string          `json:"operation,omitempty"`
-	Payload   json.RawMessage `json:"payload,omitempty"`
-	OK        bool            `json:"ok,omitempty"`
-	Result    json.RawMessage `json:"result,omitempty"`
-	Error     *protocolError  `json:"error,omitempty"`
-	Event     *Event          `json:"event,omitempty"`
+	Version      string                `json:"version"`
+	Kind         string                `json:"kind"`
+	RequestID    string                `json:"requestId,omitempty"`
+	SessionID    string                `json:"sessionId,omitempty"`
+	WindowID     string                `json:"windowId,omitempty"`
+	Operation    string                `json:"operation,omitempty"`
+	Payload      json.RawMessage       `json:"payload,omitempty"`
+	OK           bool                  `json:"ok,omitempty"`
+	Result       json.RawMessage       `json:"result,omitempty"`
+	Error        *protocolError        `json:"error,omitempty"`
+	Event        *Event                `json:"event,omitempty"`
+	Capabilities *protocolCapabilities `json:"capabilities,omitempty"`
+}
+
+type protocolCapabilities struct {
+	TrustedWindow       bool   `json:"trustedWindow"`
+	TrustedWindowReason string `json:"trustedWindowReason,omitempty"`
 }
 
 type protocolError struct {
@@ -41,10 +47,21 @@ func (event *Event) UnmarshalJSON(data []byte) error {
 	alias := eventAlias(*event)
 	wire := struct {
 		*eventAlias
-		Timestamp string `json:"timestamp"`
+		Timestamp string          `json:"timestamp"`
+		Value     json.RawMessage `json:"value"`
 	}{eventAlias: &alias}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
+	}
+	if alias.Type == "message" {
+		if err := ValidateTrustedJSON(wire.Value); err != nil {
+			return fmt.Errorf("invalid trusted message event: %w", err)
+		}
+	}
+	if wire.Value != nil {
+		if err := json.Unmarshal(wire.Value, &alias.Value); err != nil {
+			return err
+		}
 	}
 	if wire.Timestamp != "" {
 		timestamp, err := time.Parse(time.RFC3339Nano, wire.Timestamp)

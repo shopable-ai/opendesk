@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace OpenDesk.UIHost;
@@ -6,6 +7,9 @@ namespace OpenDesk.UIHost;
 internal static class Program
 {
     internal const string Protocol = "1.16.0";
+    private const int MaxFrameBytes = 8 * 1024 * 1024;
+    // A fixed 8 MiB HTML snapshot can expand sixfold as a JSON string.
+    private const int MaxTrustedFrameBytes = 6 * TrustedWebPolicy.MaxHtmlBytes + 64 * 1024;
     private static readonly object OutputLock = new();
     private static StreamWriter? output;
     [STAThread]
@@ -14,22 +18,30 @@ internal static class Program
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        using var input = new StreamReader(Console.OpenStandardInput(), Encoding.UTF8, false, 65536);
+        using var input = new StreamReader(Console.OpenStandardInput(), TrustedWebPolicy.Utf8, false, 65536);
         output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
         using var dispatcher = new Control();
         _ = dispatcher.Handle;
         using var context = new ApplicationContext();
-        using var host = new Host();
-        Emit(new JsonObject { ["version"] = Protocol, ["kind"] = "hello" });
+        string? trustedWindowReason = TrustedWebSurface.ProbeUnavailableReason();
+        using var host = new Host(trustedWindowReason);
+        var capabilities = new JsonObject { ["trustedWindow"] = trustedWindowReason is null };
+        if (trustedWindowReason is not null) capabilities["trustedWindowReason"] = trustedWindowReason;
+        Emit(new JsonObject { ["version"] = Protocol, ["kind"] = "hello", ["capabilities"] = capabilities });
         // One request at a time, all GUI/COM operations on the STA owner. Native
         // callbacks may still run while an awaited WebView2 operation completes.
         var reader = Task.Run(async () => {
             try {
+                var frames = new ProtocolInput(input);
                 while (true) {
-                    var line = await input.ReadLineAsync();
+                    var line = await frames.Read();
                     if (line is null) break;
-                    if (Encoding.UTF8.GetByteCount(line) > 8 * 1024 * 1024) throw new InvalidDataException("UI protocol frame exceeds 8 MiB");
+                    int bytes = TrustedWebPolicy.Utf8.GetByteCount(line);
+                    if (bytes > MaxTrustedFrameBytes) throw new InvalidDataException("UI protocol frame exceeds the trusted HTML transport limit");
                     var request = JsonNode.Parse(line) as JsonObject ?? throw new InvalidDataException("UI request must be an object");
+                    if (bytes > MaxFrameBytes &&
+                        (J.S(request, "operation") != "create" || request["payload"] is not JsonObject payload || payload["trustedContent"] is not JsonObject))
+                        throw new InvalidDataException("ordinary UI protocol frame exceeds 8 MiB");
                     var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     dispatcher.BeginInvoke(new Action(async () => {
                         try {
@@ -41,15 +53,76 @@ internal static class Program
                     if (J.S(request, "operation") == "shutdown") break;
                 }
             } catch (Exception e) { Console.Error.WriteLine("native UI transport: " + e.Message); }
-            finally { if (!dispatcher.IsDisposed) dispatcher.BeginInvoke(new Action(() => { host.Dispose(); context.ExitThread(); })); }
+            finally { if (!dispatcher.IsDisposed) dispatcher.BeginInvoke(new Action(async () => { await host.Shutdown(); context.ExitThread(); })); }
         });
         Application.Run(context);
         host.Dispose();
         output.Dispose();
     }
+
+    private sealed class ProtocolInput(StreamReader input)
+    {
+        private readonly char[] buffer = new char[65536];
+        private int position, end;
+
+        internal async Task<string?> Read()
+        {
+            StringBuilder? frame = null;
+            while (true)
+            {
+                if (position == end)
+                {
+                    end = await input.ReadAsync(buffer.AsMemory());
+                    position = 0;
+                    if (end == 0) return frame?.ToString();
+                }
+                int newline = Array.IndexOf(buffer, '\n', position, end - position);
+                int length = (newline < 0 ? end : newline) - position;
+                if ((frame?.Length ?? 0) + length > MaxTrustedFrameBytes)
+                    throw new InvalidDataException("UI protocol frame exceeds the trusted HTML transport limit");
+                if (newline >= 0 && frame is null)
+                {
+                    string line = new(buffer, position, length);
+                    position = newline + 1;
+                    return line;
+                }
+                (frame ??= new StringBuilder()).Append(buffer, position, length);
+                position += length;
+                if (newline >= 0)
+                {
+                    position++;
+                    return frame.ToString();
+                }
+            }
+        }
+    }
     internal static void Emit(JsonObject value)
     {
         lock (OutputLock) output?.WriteLine(value.ToJsonString());
+    }
+
+    internal static void EmitTrustedMessage(JsonObject fields, string messageJson)
+    {
+        using var line = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(line))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("version", Protocol);
+            writer.WriteString("kind", "event");
+            writer.WriteStartObject("event");
+            foreach (var (name, value) in fields)
+            {
+                writer.WritePropertyName(name);
+                if (value is null) writer.WriteNullValue();
+                else value.WriteTo(writer);
+            }
+            writer.WritePropertyName("value");
+            // Preserve the validated UTF-8 length across the NDJSON boundary.
+            writer.WriteRawValue(messageJson);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }
+        lock (OutputLock) output?.WriteLine(Encoding.UTF8.GetString(line.GetBuffer(), 0, (int)line.Length));
     }
 }
 
@@ -76,5 +149,6 @@ internal static class J
 internal sealed class HostError : Exception
 {
     internal readonly string Code;
-    internal HostError(string code, string message) : base(message) { Code = code; }
+    internal readonly string? Capability;
+    internal HostError(string code, string message, string? capability = null) : base(message) { Code = code; Capability = capability; }
 }

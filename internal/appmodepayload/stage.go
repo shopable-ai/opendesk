@@ -9,8 +9,12 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+
+	"opendesk/pkg/appshell"
+	"opendesk/pkg/nativeextension"
 )
 
 // ReleasePolicyPath is repository/build metadata. It is not part of the
@@ -25,6 +29,42 @@ var blockedReleaseExtensions = map[string]struct{}{
 type Result struct {
 	PolicyApplied bool
 	Files         []string
+}
+
+// StageForTarget checks the source and the actual release payload using the
+// same package rules as -app. Menu ZIPs use their own install policy.
+func StageForTarget(sourceRoot, destinationRoot, target string) (Result, error) {
+	if target != "windows" && target != "macos" {
+		return Result{}, fmt.Errorf("unsupported App Mode staging target %q", target)
+	}
+	source, err := appshell.ValidatePackage(sourceRoot)
+	if err != nil {
+		return Result{}, err
+	}
+	if source.Package.NativeExtensions != nil && target != "windows" {
+		return Result{}, errors.New("private Native Extensions require a standalone Windows App Mode package")
+	}
+	result, err := Stage(sourceRoot, destinationRoot)
+	if err != nil {
+		return Result{}, err
+	}
+	staged, err := appshell.ValidatePackage(destinationRoot)
+	if err != nil {
+		return Result{}, fmt.Errorf("validate staged App Mode payload: %w", err)
+	}
+	if staged.Package.NativeExtensions != nil && target != "windows" {
+		return Result{}, errors.New("staged private Native Extensions require a standalone Windows App Mode package")
+	}
+	if !slices.Equal(source.Package.Manifest.NativeExtensions, staged.Package.Manifest.NativeExtensions) {
+		return Result{}, errors.New("private Native Extension declarations changed during staging")
+	}
+	if staged.Package.NativeExtensions != nil {
+		root := nativeextension.DiscoveryRoot{Kind: nativeextension.RootPortable, Path: filepath.Join(filepath.Dir(staged.Package.Root), nativeextension.AppBundleDirectory)}
+		if _, err := nativeextension.DiscoverForApp(nativeextension.DiscoveryOptions{Roots: []nativeextension.DiscoveryRoot{root}}, staged.Package.NativeExtensions); err != nil {
+			return Result{}, fmt.Errorf("validate private and Runtime extensions in staged App Mode payload: %w", err)
+		}
+	}
+	return result, nil
 }
 
 func Stage(sourceRoot, destinationRoot string) (Result, error) {

@@ -17,6 +17,18 @@ Real-window scripts require a visible, logged-in WeChat window and the macOS
 permissions documented by the project. They must fail rather than guess when a
 window or target cannot be identified.
 
+## Customer-service draft integration
+
+Run the offline combined scenarios with Node.js 24 from the repository root.
+
+~~~sh
+node --test tests/wechat/customer-service-draft-integration.test.mjs
+~~~
+
+The [acceptance report](../../docs/quality/wechat/qiangqiang-draft-integration.md)
+lists the assertions and commands that capture TAP under
+`.runtime/tests/wechat/qiangqiang-draft-integration/`.
+
 ## Layout
 
 ```text

@@ -1,6 +1,6 @@
 # macOS 截图排障手册（App/CLI/Agent）
 
-本文整理 OpenDesk 在 macOS 下截图能力的稳定调用经验，以及常见失败模式和处理方式。
+本文整理了 OpenDesk 在 macOS 下截图能力的稳定调用经验，以及常见失败模式和处理方式。
 
 适用场景：
 - 通过 `OpenDesk.app` 调用脚本
@@ -18,7 +18,7 @@
 
 ```bash
 ./scripts/build_macos_app.sh
-./scripts/open_macos_app.sh -script examples/mac/screenshot_multi_display_test.js -timeout 20
+./scripts/open_macos_app.sh -script /Users/a0000/Documents/workspace/clawdesk/examples/mac/screenshot_multi_display_test.js -timeout 20
 ```
 
 该示例会把时间戳命名的截图写入 `.runtime/temp/mac/`，并在终端列出

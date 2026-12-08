@@ -79,11 +79,12 @@ docType: index
 | `WindowHandle.show(): Promise<ClawdeskUIWindowState>;` | 显示 native 窗口。 无。 可见后的 `WindowState`。 Floating kind 不主动抢焦点；只有 host 确认真正 on-screen 后才 r…（摘要） | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [WindowHandle.show](../ui.md#windowhandleshow)；`read ui WindowHandle.show` |
 | `WindowHandle.waitUntilClosed(): Promise<ClawdeskUIWindowState>;` | 显式等待窗口终结。 无。 关闭终态。 参与 execution 生命周期；不要用长 sleep 代替。 | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [WindowHandle.waitUntilClosed](../ui.md#windowhandlewaituntilclosed)；`read ui WindowHandle.waitUntilClosed` |
 | `ui.closeAll(): Promise<void>;` | 幂等关闭当前 execution 的所有 Custom UI 窗口。 | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [ui.closeAll](../ui.md#uicloseall)；`read ui ui.closeAll` |
-| `ui.createTrustedWindow(spec: ClawdeskUITrustedWindowSpec): Promise<ClawdeskUITrustedWindowHandle>;` | macOS 11+ 本地自包含脚本页面，返回 `TrustedWindowHandle`。 | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [ui.createTrustedWindow](../ui.md#uicreatetrustedwindowspec)；`read ui ui.createTrustedWindow` |
+| `ui.createTrustedWindow(spec: ClawdeskUITrustedWindowSpec): Promise<ClawdeskUITrustedWindowHandle>;` | macOS 和 Windows 本地自包含脚本页面，返回 `TrustedWindowHandle`。 | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [ui.createTrustedWindow](../ui.md#uicreatetrustedwindowspec)；`read ui ui.createTrustedWindow` |
 | `ui.createWindow(spec: ClawdeskUIWindowSpec): Promise<ClawdeskUIWindowHandle>;` | 创建受限 HTML/CSS `WindowHandle`。 | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [ui.createWindow](../ui.md#uicreatewindowspec)；`read ui ui.createWindow` |
 | `ui.getCapabilities(): ClawdeskUICapabilities;` | 读取当前 execution 的 UI 授权、平台和 driver 能力。 | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [ui.getCapabilities](../ui.md#uigetcapabilities)；`read ui ui.getCapabilities` |
 | `ui.notify(messageOrOptions: string \| ClawdeskUIToastOptions): Promise<ClawdeskUIToastHandle>;` | Deprecated/Compatibility：`ui.toast()` 的历史名称。 | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [ui.notify](../ui.md#uinotifymessageoroptions)；`read ui ui.notify` |
 | `ui.on(type: ClawdeskUIEventSelector, listener: ClawdeskUIEventListener): ClawdeskUIUnsubscribe;` | 监听当前 execution 的 Custom UI 事件。 | 等待/订阅；回调副作用由调用方决定，须清理；继承本节限制 | [ui.on](../ui.md#uiontype-listener)；`read ui ui.on` |
+| `ui.probeCapabilities(): Promise<ClawdeskUICapabilities>;` | 异步探测原生宿主的窗口能力。 | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [ui.probeCapabilities](../ui.md#uiprobecapabilities)；`read ui ui.probeCapabilities` |
 | `ui.toast(messageOrOptions: string \| ClawdeskUIToastOptions): Promise<ClawdeskUIToastHandle>;` | 推荐的 transient feedback；返回可更新 `ToastHandle`。 | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [ui.toast](../ui.md#uitoastmessageoroptions)；`read ui ui.toast` |
 
 
@@ -135,9 +136,9 @@ docType: index
 维护命令：`node scripts/api-docs.js generate`；校验：`node scripts/api-docs.js check`。不能手工改本表；修改 canonical 正文/类型后重生成。下面是内容版本，不把旧行号当成当前定位。
 
 
-- `docs/api/ui.md` SHA-256 `2cb9083e83cb373e5f2ec402e8a10869f3e43f5ae40aa4a7d04b60f273f70ba3`
+- `docs/api/ui.md` SHA-256 `5665f61b5307aed7744db4c29cc4bbdd5184e585e46006c16af56047b3ada358`
 
-- `types/CustomUI.d.ts` SHA-256 `58ca90ff9181bf04db09c9daf9de76a82b631bba6e73eaa93d109e93ab883298`
+- `types/CustomUI.d.ts` SHA-256 `936484ada285281d67c84d18df3c58d85ef66a7b8c406db222426e669bfff8e9`
 
 - `types/FloatingWindow.d.ts` SHA-256 `32da29325abe201d7c6c912634e428708d6c17355005a25e32622079aafce7a1`
 

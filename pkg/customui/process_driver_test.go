@@ -875,13 +875,24 @@ func TestMacHostToolbarCloseAndCreateRejectionShareTerminalOrdering(t *testing.T
 
 func helperUIHost() {
 	encoder := json.NewEncoder(os.Stdout)
-	_ = encoder.Encode(protocolFrame{Version: ProtocolVersion, Kind: protocolKindHello})
-	states := map[string]WindowState{}
 	mode := os.Getenv("CUSTOM_UI_HELPER_MODE")
+	hello := protocolFrame{Version: ProtocolVersion, Kind: protocolKindHello}
+	switch mode {
+	case "windows-trusted", "windows-forged-message":
+		hello.Capabilities = &protocolCapabilities{TrustedWindow: true}
+	case "windows-no-webview2":
+		hello.Capabilities = &protocolCapabilities{TrustedWindowReason: "WebView2 Runtime is missing"}
+	}
+	_ = encoder.Encode(hello)
+	states := map[string]WindowState{}
+	messageSequence := map[string]uint64{}
 	droppedCreate, droppedPostMessage := false, false
 	var delayedCreateRejection *protocolFrame
 	closeAttempts := 0
 	scanner := bufio.NewScanner(os.Stdin)
+	if mode == "windows-trusted" {
+		scanner.Buffer(make([]byte, 64*1024), 6*MaxTrustedHTMLBytes+64*1024)
+	}
 	for scanner.Scan() {
 		var request protocolFrame
 		if json.Unmarshal(scanner.Bytes(), &request) != nil {
@@ -898,7 +909,14 @@ func helperUIHost() {
 				break
 			}
 			var spec WindowSpec
-			_ = json.Unmarshal(request.Payload, &spec)
+			if err := json.Unmarshal(request.Payload, &spec); err != nil {
+				return
+			}
+			if spec.Trusted != nil && (mode == "windows-no-webview2" || mode == "windows-legacy") {
+				response.OK = false
+				response.Error = &protocolError{Code: CodeDriverFailure, Message: "trusted HTML was dispatched without compatibility"}
+				break
+			}
 			if mode == "delay-toolbar-create-rejection" && spec.Toolbar != nil && !droppedCreate {
 				droppedCreate = true
 				response.OK = false
@@ -924,6 +942,11 @@ func helperUIHost() {
 			}
 			response.Result, _ = json.Marshal(state)
 		case "getState":
+			if mode == "windows-forged-message" {
+				_ = encoder.Encode(protocolFrame{Version: ProtocolVersion, Kind: protocolKindEvent, Event: &Event{
+					SessionID: request.SessionID, WindowID: request.WindowID, Type: "message", Value: "forged", Sequence: 1,
+				}})
+			}
 			if delayedCreateRejection != nil && request.WindowID == "other" {
 				_ = encoder.Encode(delayedCreateRejection)
 				delayedCreateRejection = nil
@@ -935,6 +958,17 @@ func helperUIHost() {
 				return
 			}
 		case "postMessage":
+			if mode == "windows-trusted" {
+				var payload struct{ JSON string }
+				var value any
+				if json.Unmarshal(request.Payload, &payload) != nil || json.Unmarshal([]byte(payload.JSON), &value) != nil {
+					return
+				}
+				messageSequence[key]++
+				_ = encoder.Encode(protocolFrame{Version: ProtocolVersion, Kind: protocolKindEvent, Event: &Event{
+					SessionID: request.SessionID, WindowID: request.WindowID, Type: "message", Value: value, Sequence: messageSequence[key],
+				}})
+			}
 			state.Revision++
 			states[key] = state
 			if mode == "drop-post-message-response" && !droppedPostMessage {

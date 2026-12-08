@@ -25,13 +25,13 @@ declare global {
     readonly id: string;
     readonly version: string;
     readonly namespace: string;
-    readonly rootKind: "portable" | "app_bundled" | "builtin";
+    readonly rootKind: "portable" | "app_bundled" | "app_private" | "builtin";
     readonly methods: readonly string[];
     readonly executableSha256: string;
   }
 
   interface OpenDeskNativeExtensionDiscoveryDiagnostic {
-    readonly rootKind: "portable" | "app_bundled" | "test";
+    readonly rootKind: "portable" | "app_bundled" | "app_private" | "test";
     readonly pluginId: string;
     readonly namespace: string;
     readonly schemaVersion: number;
@@ -45,7 +45,7 @@ declare global {
   interface OpenDeskNativeExtensionEvidence {
     readonly pluginId: string;
     readonly namespace: string;
-    readonly rootKind: "portable" | "app_bundled" | "test" | "builtin";
+    readonly rootKind: "portable" | "app_bundled" | "app_private" | "test" | "builtin";
     readonly executable: string;
     readonly executableSha256: string;
     readonly method: string;

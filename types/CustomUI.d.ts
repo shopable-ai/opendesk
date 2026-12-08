@@ -93,8 +93,10 @@ declare global {
   interface OpenDeskTrustedPageBridge {
     postMessage(value: ClawdeskUITrustedJSON): void;
     onMessage(handler: (value: ClawdeskUITrustedJSON) => void): () => void;
-    showMenu(items: readonly (OpenDeskTrustedMenuItem | null)[]): Promise<string | null>;
-    linkFocusOwner(ownerId: string): Promise<boolean>;
+    /** macOS only. */
+    showMenu?(items: readonly (OpenDeskTrustedMenuItem | null)[]): Promise<string | null>;
+    /** macOS only. */
+    linkFocusOwner?(ownerId: string): Promise<boolean>;
   }
   interface Window {
     /** Injected only in trusted Custom UI HTML pages. */
@@ -315,8 +317,9 @@ declare global {
     /** @deprecated Use toast(). */
     notify(messageOrOptions: string | ClawdeskUIToastOptions): Promise<ClawdeskUIToastHandle>;
     getCapabilities(): ClawdeskUICapabilities;
+    probeCapabilities(): Promise<ClawdeskUICapabilities>;
     createWindow(spec: ClawdeskUIWindowSpec): Promise<ClawdeskUIWindowHandle>;
-    /** macOS 11+, local self-contained HTML with required SHA-256. */
+    /** SHA-256-pinned local HTML, on macOS 11+ or Windows x64 with WebView2. */
     createTrustedWindow(spec: ClawdeskUITrustedWindowSpec): Promise<ClawdeskUITrustedWindowHandle>;
     closeAll(): Promise<void>;
     on(type: ClawdeskUIEventSelector, listener: ClawdeskUIEventListener): ClawdeskUIUnsubscribe;

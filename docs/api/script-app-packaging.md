@@ -258,6 +258,7 @@ $opendesk = 'C:\OpenDesk\opendesk.exe'
 
 ```text
 MyApp/
+├── opendesk-desktop.exe
 ├── opendesk.exe
 ├── ui-host/
 ├── app-mode/
@@ -267,7 +268,9 @@ MyApp/
 └── app-build-provenance.json
 ```
 
-用户从 Explorer 启动 `MyApp\opendesk.exe`，Runtime 自动发现 `app-mode/`。当前 Builder 不生成 MSI、MSIX、installer、Start Menu shortcut、desktop shortcut 或 auto-update。
+用户从 Explorer 启动 `MyApp\opendesk-desktop.exe`，Runtime 自动发现 `app-mode/`。声明了 [私有 Native Extensions](app-shell.md#windows-独立-app-的私有-native-extensions) 的包需要在启动时确认本次原生代码授权。当前 Builder 不生成 MSI、MSIX、installer、Start Menu shortcut、desktop shortcut 或 auto-update。
+
+包内的 `native-extensions/<扩展 ID>/` 会随应用进入 `MyApp/app-mode/native-extensions/<扩展 ID>/`。解压或复制到其他位置时，扩展随完整的 `MyApp/` 一起移动。开发包、便携包和菜单 ZIP 的磁盘布局见 [随包扩展示例](../../examples/app-mode/windows-native-calculator/README.md#开发发布和安装后的目录)。
 
 Builder 的详细前置条件、签名边界、provenance 和 CI 规则见 [Installed Runtime App Builder](app-builder.md)。
 
@@ -292,6 +295,8 @@ Builder 的详细前置条件、签名边界、provenance 和 CI 规则见 [Inst
 9. 发布产物从源码目录之外启动，不能偷偷依赖开发仓库路径。
 
 ### 通过 ZIP 分发和安装
+
+OpenDesk 菜单 ZIP 安装会拒绝声明应用私有 Native Extension 的包。此类 Windows x64 小应用使用独立便携目录交付。[私有扩展声明和授权](app-shell.md#windows-独立-app-的私有-native-extensions)
 
 可以把 App Mode 目录压成普通 ZIP，通过本地文件分发，或发布到 HTTPS 地址。把 Manifest、入口脚本和资源放在 ZIP 根目录，或一起放在唯一的第一级目录中。ZIP 不接受符号链接、重复或冲突的路径；最多 4,096 个条目、32 MiB 压缩体积和 128 MiB 解压体积。
 

@@ -126,6 +126,51 @@ function Compare-ProvenanceFile {
     }
 }
 
+function Compare-AppPackageProvenance {
+    param($Package)
+    $packageRoot = Join-Path $artifactRoot 'app-mode'
+    if (!(Test-Path -LiteralPath $packageRoot -PathType Container)) { return }
+    if ((Get-Item -LiteralPath $packageRoot -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        Add-Blocked 'WINDOWS_APP_PAYLOAD_REPARSE_POINT' 'App Mode package root is a reparse point.'
+        return
+    }
+    $actual = [System.Collections.Generic.SortedDictionary[string,string]]::new([System.StringComparer]::Ordinal)
+    foreach ($file in Get-ChildItem -LiteralPath $packageRoot -Recurse -Force) {
+        if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            Add-Blocked 'WINDOWS_APP_PAYLOAD_REPARSE_POINT' 'App Mode package contains a reparse point.'
+            return
+        }
+        if ($file.PSIsContainer) { continue }
+        $relative = [IO.Path]::GetRelativePath($packageRoot, $file.FullName).Replace([char]92, [char]47)
+        $actual.Add($relative, (Get-SHA256Lower $file.FullName))
+    }
+    $entries = @($Package.files)
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    if ($entries.Count -ne $actual.Count) {
+        Add-Blocked 'WINDOWS_APP_PAYLOAD_HASH_MISMATCH' 'App Mode file count differs from Builder provenance.'
+    }
+    foreach ($entry in $entries) {
+        $path = [string]$entry.path
+        if (!$seen.Add($path) -or !$actual.ContainsKey($path) -or $actual[$path] -cne [string]$entry.sha256) {
+            Add-Blocked 'WINDOWS_APP_PAYLOAD_HASH_MISMATCH' "App Mode file differs from Builder provenance: $path"
+        }
+    }
+    # Go sorts UTF-8 byte strings. Re-sort valid Windows UTF-16 filenames by
+    # their UTF-8 bytes before applying the same path-NUL-hash-LF encoding.
+    $ordered = [System.Collections.Generic.SortedDictionary[string,string]]::new([System.StringComparer]::Ordinal)
+    foreach ($path in $actual.Keys) {
+        $ordered.Add([Convert]::ToHexString([Text.Encoding]::UTF8.GetBytes($path)), $path)
+    }
+    $payload = [Text.StringBuilder]::new()
+    foreach ($path in $ordered.Values) {
+        [void]$payload.Append($path).Append([char]0).Append($actual[$path]).Append([char]10)
+    }
+    $sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($payload.ToString()))).ToLowerInvariant()
+    if ($sha256 -cne [string]$Package.sha256) {
+        Add-Blocked 'WINDOWS_APP_PAYLOAD_HASH_MISMATCH' 'App Mode payload digest differs from Builder provenance.'
+    }
+}
+
 $required = [ordered]@{
     cli = 'opendesk.exe'
     desktop = 'opendesk-desktop.exe'
@@ -247,6 +292,7 @@ foreach ($directory in @('polyfills','jslibs')) {
 
 $runtimeVersion = $null
 $provenanceKind = $null
+$manifest = $null
 if ($Kind -eq 'Runtime') {
     $distribution = Read-JsonFile $paths.distributionProvenance 'WINDOWS_DISTRIBUTION_PROVENANCE_INVALID'
     if ($null -ne $distribution) {
@@ -273,6 +319,12 @@ if ($Kind -eq 'Runtime') {
         if ($distribution.files.runtime.peSubsystem -ne 3 -or $distribution.files.desktopEntry.peSubsystem -ne 2) {
             Add-Blocked 'WINDOWS_DISTRIBUTION_PE_PROVENANCE_INVALID' 'Distribution provenance records incorrect CLI/Desktop PE subsystem values.'
         }
+        if ($distribution.layout.appModePackage -eq 'app-mode/') {
+            $manifestPath = Require-File 'app-mode/opendesk.app.json' 'WINDOWS_APP_MODE_MANIFEST_INVALID'
+            if ($null -ne $manifestPath) {
+                $manifest = Read-JsonFile $manifestPath 'WINDOWS_APP_MODE_MANIFEST_INVALID'
+            }
+        }
     }
 } else {
     $appBuild = Read-JsonFile $paths.appBuildProvenance 'WINDOWS_APP_BUILD_PROVENANCE_INVALID'
@@ -285,6 +337,40 @@ if ($Kind -eq 'Runtime') {
         }
         if ($null -ne $manifest -and $appBuild.package.id -ne $manifest.id) {
             Add-Blocked 'WINDOWS_APP_MODE_PROVENANCE_MISMATCH' 'Staged App Mode manifest id does not match App Builder provenance.'
+        }
+        Compare-AppPackageProvenance $appBuild.package
+    }
+}
+
+# Use the packaged CLI's inert validator before deriving any extension paths
+# from its manifest. Preflight is for a trusted build tree.
+$privateExtensionFiles = [ordered]@{}
+$appModeManifestPath = Join-Path $artifactRoot 'app-mode/opendesk.app.json'
+if ($null -eq $manifest -and (Test-Path -LiteralPath $appModeManifestPath -PathType Leaf)) {
+    $manifest = Read-JsonFile $appModeManifestPath 'WINDOWS_APP_MODE_MANIFEST_INVALID'
+}
+if ($null -ne $manifest -and $manifest.PSObject.Properties.Name -contains 'nativeExtensions') {
+    if ($null -eq $paths.cli) {
+        Add-Blocked 'WINDOWS_APP_NATIVE_EXTENSIONS_INVALID' 'App-private extension validation requires the packaged CLI.'
+    } else {
+        $null = & $paths.cli app validate (Split-Path -Parent $appModeManifestPath) --json
+        if ($LASTEXITCODE -ne 0) {
+            Add-Blocked 'WINDOWS_APP_NATIVE_EXTENSIONS_INVALID' 'The packaged CLI rejected the private Native Extension payload.'
+        } else {
+            foreach ($dependency in $manifest.nativeExtensions) {
+                $bundle = Join-Path (Split-Path -Parent $appModeManifestPath) (Join-Path 'native-extensions' $dependency.id)
+                $extension = Read-JsonFile (Join-Path $bundle 'extension.json') 'WINDOWS_APP_NATIVE_EXTENSIONS_INVALID'
+                if ($null -eq $extension -or $extension.executable -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,123}\.exe$') {
+                    Add-Blocked 'WINDOWS_APP_NATIVE_EXTENSIONS_INVALID' 'Expected an exact extension executable basename.'
+                    continue
+                }
+                $file = Join-Path $bundle $extension.executable
+                if (!(Test-Path -LiteralPath $file -PathType Leaf) -or (Get-SHA256Lower $file) -cne $dependency.executableSha256) {
+                    Add-Blocked 'WINDOWS_APP_NATIVE_EXTENSIONS_INVALID' 'The private executable differs from its pinned digest.'
+                    continue
+                }
+                $privateExtensionFiles["appPrivate/$($dependency.id)"] = $file
+            }
         }
     }
 }
@@ -315,8 +401,13 @@ if (-not $webView2Detected) {
 
 $signingEntries = [ordered]@{}
 $unsigned = $false
-foreach ($role in @('cli','desktop','nativeUIHost')) {
-    $path = $paths[$role]
+$signatureFiles = [ordered]@{ cli = $paths.cli; desktop = $paths.desktop; nativeUIHost = $paths.nativeUIHost }
+foreach ($entry in $privateExtensionFiles.GetEnumerator()) {
+    $signatureFiles[$entry.Key] = $entry.Value
+}
+foreach ($entry in $signatureFiles.GetEnumerator()) {
+    $role = $entry.Key
+    $path = $entry.Value
     if ($null -eq $path) { continue }
     try {
         $signature = Get-AuthenticodeSignature -LiteralPath $path
@@ -336,6 +427,9 @@ foreach ($role in @('cli','desktop','nativeUIHost')) {
 }
 if ($unsigned) {
     Add-Warning 'WINDOWS_AUTHENTICODE_NOT_RELEASE_QUALIFIED' 'One or more executables do not have a valid Authenticode publisher signature. Internal CI artifacts may proceed; consumer release qualification remains pending.'
+}
+if ($privateExtensionFiles.Count -ne 0) {
+    Add-Warning 'WINDOWS_APP_ARCHIVE_AUTHENTICATION_PENDING' 'Verify the publisher authentication of the complete portable archive separately from its PE signatures.'
 }
 
 $hashes = [ordered]@{}
@@ -379,8 +473,9 @@ $report = [ordered]@{
         cleanMachineQualification = 'PENDING'
     }
     signing = [ordered]@{
-        releaseQualified = (-not $unsigned)
+        releaseQualified = (-not $unsigned -and $privateExtensionFiles.Count -eq 0 -and $blocked.Count -eq 0)
         entries = $signingEntries
+        archiveAuthentication = 'NOT_CHECKED'
     }
     interactiveQualification = 'PENDING'
     reasons = $reasons

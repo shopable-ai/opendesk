@@ -14,11 +14,14 @@ import (
 	"regexp"
 	"strings"
 
+	"opendesk/pkg/nativeextension"
 	"opendesk/pkg/officialconfig"
 )
 
 const ManifestFileName = "opendesk.app.json"
 const CurrentManifestSchemaVersion = 1
+
+const appNativeExtensionsMinRuntimeVersion = "2.17.0"
 
 const (
 	ActionOpen     = "opendesk.open"
@@ -40,18 +43,20 @@ var (
 )
 
 type Manifest struct {
-	SchemaVersion      int                          `json:"schemaVersion,omitempty"`
-	ID                 string                       `json:"id"`
-	Version            string                       `json:"version,omitempty"`
-	Name               string                       `json:"name,omitempty"`
-	Runtime            RuntimeCompatibilityManifest `json:"runtime,omitempty"`
-	Entry              string                       `json:"entry"`
-	SingleInstance     bool                         `json:"singleInstance"`
-	Window             WindowManifest               `json:"window"`
-	Tray               TrayManifest                 `json:"tray"`
-	Capabilities       []string                     `json:"capabilities,omitempty"`
+	SchemaVersion      int                             `json:"schemaVersion,omitempty"`
+	ID                 string                          `json:"id"`
+	Version            string                          `json:"version,omitempty"`
+	Name               string                          `json:"name,omitempty"`
+	Runtime            RuntimeCompatibilityManifest    `json:"runtime,omitempty"`
+	Entry              string                          `json:"entry"`
+	SingleInstance     bool                            `json:"singleInstance"`
+	Window             WindowManifest                  `json:"window"`
+	Tray               TrayManifest                    `json:"tray"`
+	Capabilities       []string                        `json:"capabilities,omitempty"`
+	NativeExtensions   []nativeextension.AppDependency `json:"nativeExtensions,omitempty"`
 	productSupportMenu []officialconfig.SupportMenuItem
 	productMarketplace bool
+	instanceScope      string
 }
 
 type RuntimeCompatibilityManifest struct {
@@ -104,6 +109,7 @@ type Package struct {
 	// application icons preserve their authored brand colors.
 	MacOSIconTemplate bool
 	Manifest          Manifest
+	NativeExtensions  *nativeextension.Registry
 }
 
 func LoadManifest(packageDir string) (Manifest, error) {
@@ -147,16 +153,17 @@ func ParseManifest(data []byte) (Manifest, error) {
 	}
 
 	type manifestWire struct {
-		SchemaVersion  *int                         `json:"schemaVersion"`
-		ID             string                       `json:"id"`
-		Version        string                       `json:"version"`
-		Name           string                       `json:"name"`
-		Runtime        RuntimeCompatibilityManifest `json:"runtime"`
-		Entry          string                       `json:"entry"`
-		SingleInstance *bool                        `json:"singleInstance"`
-		Window         WindowManifest               `json:"window"`
-		Tray           TrayManifest                 `json:"tray"`
-		Capabilities   []string                     `json:"capabilities"`
+		SchemaVersion    *int                         `json:"schemaVersion"`
+		ID               string                       `json:"id"`
+		Version          string                       `json:"version"`
+		Name             string                       `json:"name"`
+		Runtime          RuntimeCompatibilityManifest `json:"runtime"`
+		Entry            string                       `json:"entry"`
+		SingleInstance   *bool                        `json:"singleInstance"`
+		Window           WindowManifest               `json:"window"`
+		Tray             TrayManifest                 `json:"tray"`
+		Capabilities     []string                     `json:"capabilities"`
+		NativeExtensions json.RawMessage              `json:"nativeExtensions"`
 	}
 	var wire manifestWire
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -181,6 +188,13 @@ func ParseManifest(data []byte) (Manifest, error) {
 		Window:         wire.Window,
 		Tray:           wire.Tray,
 		Capabilities:   wire.Capabilities,
+	}
+	if wire.NativeExtensions != nil {
+		decoder := json.NewDecoder(bytes.NewReader(wire.NativeExtensions))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&manifest.NativeExtensions); err != nil || len(manifest.NativeExtensions) == 0 {
+			return Manifest{}, newPackageError(ErrManifestInvalid, "nativeExtensions", "a non-empty array of declared bundles", "invalid", "omit this field or declare pinned private bundles", err)
+		}
 	}
 	if wire.SchemaVersion != nil {
 		manifest.SchemaVersion = *wire.SchemaVersion
@@ -238,6 +252,11 @@ func ensureJSONEOF(decoder *json.Decoder) error {
 func (m *Manifest) Validate() error {
 	if err := m.validateContractMetadata(); err != nil {
 		return err
+	}
+	if m.NativeExtensions != nil {
+		if err := m.validateNativeExtensionDeclarations(); err != nil {
+			return newPackageError(ErrManifestInvalid, "nativeExtensions", "valid pinned Windows x64 dependencies", "invalid", "correct the dependency declarations and Runtime minimum", err)
+		}
 	}
 
 	m.ID = strings.TrimSpace(m.ID)
@@ -447,6 +466,21 @@ func ValidateRuntimeCompatibility(manifest Manifest, currentRuntimeVersion strin
 	return nil
 }
 
+func (m Manifest) validateNativeExtensionDeclarations() error {
+	if m.SchemaVersion != CurrentManifestSchemaVersion {
+		return fmt.Errorf("nativeExtensions requires schemaVersion %d", CurrentManifestSchemaVersion)
+	}
+	if len(m.NativeExtensions) == 0 {
+		return errors.New("nativeExtensions must be omitted or be a non-empty array")
+	}
+	minimum, ok := parseSemVersion(strings.TrimSpace(m.Runtime.MinVersion))
+	firstRelease, _ := parseSemVersion(appNativeExtensionsMinRuntimeVersion)
+	if !ok || compareSemVersion(minimum, firstRelease) < 0 {
+		return fmt.Errorf("nativeExtensions requires runtime.minVersion >= %s", appNativeExtensionsMinRuntimeVersion)
+	}
+	return nativeextension.ValidateAppDependencies(m.NativeExtensions)
+}
+
 func validPackageIDSegments(value string) bool {
 	for _, segment := range strings.Split(value, ".") {
 		if len(segment) == 0 || len(segment) > 63 {
@@ -457,8 +491,19 @@ func validPackageIDSegments(value string) bool {
 }
 
 func (m Manifest) InstanceKey() string {
-	sum := sha256.Sum256([]byte(m.ID))
+	identity := m.ID
+	if m.instanceScope != "" {
+		identity += "\x00" + m.instanceScope
+	}
+	sum := sha256.Sum256([]byte(identity))
 	return hex.EncodeToString(sum[:])
+}
+
+// WithPrivateInstanceScope keeps standalone copies at distinct canonical roots
+// from activating an unrelated instance with the same application ID.
+func (m Manifest) WithPrivateInstanceScope(packageSnapshot string) Manifest {
+	m.instanceScope = packageSnapshot
+	return m
 }
 
 // UsesCustomTrayMenu reports whether the application owns its tray and may run without a main window.

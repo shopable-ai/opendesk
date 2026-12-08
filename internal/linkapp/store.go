@@ -294,6 +294,9 @@ func validate(root string) (appshell.Manifest, error) {
 		return appshell.Manifest{}, err
 	}
 	m := v.Package.Manifest
+	if len(m.NativeExtensions) != 0 {
+		return appshell.Manifest{}, errors.New("private Native Extensions require a standalone Windows App Mode package and are unavailable to linked apps")
+	}
 	if m.SchemaVersion != appshell.CurrentManifestSchemaVersion || !appshell.IsThirdPartyPackageID(m.ID) || !displayable(m.Version, 128) || (m.Name != "" && !displayable(m.Name, 128)) {
 		return appshell.Manifest{}, errors.New("linked apps require a versioned manifest with a valid third-party identity and display name")
 	}

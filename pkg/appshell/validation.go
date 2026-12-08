@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"opendesk/pkg/nativeextension"
 	"opendesk/pkg/runtimeversion"
 )
 
@@ -29,6 +30,7 @@ const (
 	CheckEntry                = "entry"
 	CheckWindowsTrayResource  = "resource.tray.windows"
 	CheckMacOSTrayResource    = "resource.tray.macos"
+	CheckNativeExtensions     = "resource.native-extensions"
 	CheckPathContainment      = "security.path-containment"
 )
 
@@ -116,6 +118,17 @@ func validatePackageForRuntime(packageDir, currentRuntimeVersion string) (*Packa
 	result.pass(CheckEntry, fmt.Sprintf("Entry %s is a package-local regular file.", manifest.Entry))
 
 	appPackage := &Package{Root: root, ManifestPath: manifestPath, EntryPath: entryPath, Manifest: manifest}
+	if len(manifest.NativeExtensions) == 0 {
+		result.skip(CheckNativeExtensions, "The package declares no private Native Extensions.")
+	} else {
+		appPackage.NativeExtensions, err = nativeextension.InspectAppDependencies(root, manifest.NativeExtensions)
+		if err != nil {
+			err = newPackageError(ErrPackageResourceInvalid, "nativeExtensions", "declared Windows x64 extension bundles with matching digests", "invalid", "replace the bundle or update its declaration from the verified release bytes", err)
+			result.fail(CheckNativeExtensions, err)
+			return result, err
+		}
+		result.pass(CheckNativeExtensions, "All declared private Native Extensions match the package pins.")
+	}
 	if !manifest.Tray.Enabled {
 		result.skip(CheckWindowsTrayResource, "Tray is disabled; the Windows tray resource is not required.")
 		result.skip(CheckMacOSTrayResource, "Tray is disabled; the macOS tray resource is not required.")
@@ -168,6 +181,7 @@ func newPackageValidation(runtimeVersion string) *PackageValidation {
 		{ID: CheckEntry},
 		{ID: CheckWindowsTrayResource},
 		{ID: CheckMacOSTrayResource},
+		{ID: CheckNativeExtensions},
 		{ID: CheckPathContainment},
 	}
 	for index := range checks {

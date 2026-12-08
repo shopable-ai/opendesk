@@ -1,0 +1,11 @@
+flask>=3.0
+requests>=2.31
+python-dotenv>=1.0
+wcferry
+websocket-client
+cryptography
+pywin32
+pyautogui
+rapidocr-onnxruntime
+numpy
+pywebview

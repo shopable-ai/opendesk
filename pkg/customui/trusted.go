@@ -1,6 +1,7 @@
 package customui
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -77,34 +78,35 @@ func ValidateTrustedJSON(data []byte) error {
 	if len(data) > MaxTrustedMessageBytes || !utf8.Valid(data) || !json.Valid(data) {
 		return fmt.Errorf("message must be valid UTF-8 JSON of at most 64 KiB")
 	}
-	var value any
-	if err := json.Unmarshal(data, &value); err != nil {
-		return err
-	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
 	nodes := 0
-	var visit func(any, int) error
-	visit = func(v any, depth int) error {
+	var visit func(int) error
+	visit = func(depth int) error {
 		nodes++
 		if depth > 32 || nodes > 4096 {
 			return fmt.Errorf("message exceeds depth 32 or 4096 values")
 		}
-		switch x := v.(type) {
-		case []any:
-			for _, item := range x {
-				if err := visit(item, depth+1); err != nil {
+		value, err := decoder.Token() // Reports numbers outside the finite float64 range.
+		if err != nil {
+			return err
+		}
+		if value != json.Delim('[') && value != json.Delim('{') {
+			return nil
+		}
+		for decoder.More() {
+			if value == json.Delim('{') {
+				if _, err := decoder.Token(); err != nil { // Property names are not values.
 					return err
 				}
 			}
-		case map[string]any:
-			for _, item := range x {
-				if err := visit(item, depth+1); err != nil {
-					return err
-				}
+			if err := visit(depth + 1); err != nil {
+				return err
 			}
 		}
-		return nil
+		_, err = decoder.Token()
+		return err
 	}
-	return visit(value, 0)
+	return visit(0)
 }
 
 func (w *Window) PostMessage(ctx context.Context, data json.RawMessage) error {

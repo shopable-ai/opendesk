@@ -19,6 +19,7 @@ type RootKind string
 const (
 	RootPortable    RootKind = "portable"
 	RootAppBundled  RootKind = "app_bundled"
+	RootAppPrivate  RootKind = "app_private"
 	RootCurrentUser RootKind = "current_user"
 	RootTest        RootKind = "test"
 )
@@ -77,6 +78,7 @@ type Registry struct {
 	plugins     map[string]Plugin
 	namespaces  map[string]string
 	diagnostics []DiscoveryDiagnostic
+	appSnapshot *appDependencySnapshot
 }
 
 type discoveryCandidate struct {
@@ -129,6 +131,9 @@ func Discover(options DiscoveryOptions) (*Registry, error) {
 	}
 	candidates := make([]discoveryCandidate, 0)
 	for _, root := range roots {
+		if root.Kind == RootAppPrivate {
+			return nil, &RegistryError{Code: "invalid_root", Message: "app-private roots require a declared App snapshot"}
+		}
 		candidates = append(candidates, registry.discoverRoot(root)...)
 	}
 	registry.resolveCandidates(candidates)
@@ -366,6 +371,14 @@ func (r *Registry) ValidateArtifact(pluginID string) (Plugin, error) {
 	plugin, ok := r.Lookup(pluginID)
 	if !ok {
 		return Plugin{}, &RegistryError{Code: "unknown_plugin", Message: "native extension plugin is not registered"}
+	}
+	if plugin.RootKind == RootAppPrivate {
+		executable, err := r.OpenAppExecutable(pluginID)
+		if err != nil {
+			return Plugin{}, err
+		}
+		executable.Close()
+		return plugin, nil
 	}
 	if err := validateNoSymlinkPath(plugin.RootPath, plugin.ManifestPath); err != nil {
 		return Plugin{}, artifactChanged(err)

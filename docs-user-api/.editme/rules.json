@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "projectRoot": ".",
+  "docsConfigPath": null,
+  "docsRoot": ".",
+  "localeRoot": ".",
+  "defaultLocale": "en",
+  "editableRoots": [
+    "."
+  ],
+  "forbiddenRoots": [
+    ".editme",
+    "dist",
+    "build",
+    ".next",
+    "node_modules"
+  ],
+  "optionalContentRoots": {
+    "reference": null,
+    "blog": null,
+    "news": null,
+    "portfolio": null
+  },
+  "sidecars": {
+    "humanRules": ".editme/rules.md",
+    "machineRules": ".editme/rules.json",
+    "linkIndex": ".editme/link-index.json",
+    "projectMap": ".editme/project-map.md"
+  },
+  "orderPolicy": {
+    "frontmatterField": "order",
+    "requiredFrontmatter": [
+      "title",
+      "description",
+      "order"
+    ],
+    "landingPageFilename": "index.md",
+    "preferredValues": [
+      10,
+      20,
+      30,
+      40
+    ]
+  },
+  "internalLinks": {
+    "preferredLabelField": "title",
+    "labelIndexPath": ".editme/link-index.json",
+    "resolutionOrder": [
+      "find target page in link-index.json",
+      "copy frontmatter title exactly",
+      "if title missing, add frontmatter title before linking"
+    ],
+    "discouragedFallbacks": [
+      "english filename",
+      "slug"
+    ]
+  },
+  "preferredCommands": {
+    "preview": "editme .",
+    "help": "editme --help",
+    "initHelp": "editme init --help",
+    "build": "editme build . --out dist",
+    "mountCheck": "editme mount check dist/html --base-path / --canonical https://example.com"
+  },
+  "autoBootstrap": {
+    "initWritesSidecars": true,
+    "devAndBuildBackfillMissingSidecars": true
+  },
+  "projectConventions": {
+    "projectMap": ".editme/project-map.md",
+    "deliverablesRoot": "deliverables",
+    "preferRulesUnderEditme": true,
+    "avoidExplanationOnlyIndexes": true,
+    "archiveReferenceRoots": [],
+    "activeRootPolicy": {
+      "root": "active working docs only",
+      "deliverables": "directly usable assets",
+      "editme": "governance and routing rules"
+    }
+  }
+}

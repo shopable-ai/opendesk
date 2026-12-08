@@ -16,8 +16,8 @@ import (
 	"net/http"
 	"opendesk/automation"
 	"opendesk/internal/aicli"
-	"opendesk/internal/browsercli"
 	"opendesk/internal/appcli"
+	"opendesk/internal/browsercli"
 	"opendesk/internal/flowcli"
 	"opendesk/internal/licensecli"
 	"opendesk/internal/packagecli"
@@ -284,6 +284,7 @@ type Config struct {
 	ExperimentalNativeExtension           bool
 	ExperimentalUnsafeNativeExtensionCall bool
 	AllowRecorderCapture                  bool
+	AllowAppNativeExtensions              bool
 	AllowBrowserDOM                       bool
 	BrowserCoreRoot                       string
 	BrowserOrigin                         string
@@ -321,6 +322,7 @@ func parseFlags() *Config {
 	config := &Config{}
 
 	flag.StringVar(&config.AppPath, "app", "", "Run an OpenDesk App Mode package directory")
+	flag.BoolVar(&config.AllowAppNativeExtensions, "allow-app-native-extensions", false, "Authorize the pinned private Native Extensions of an explicit local -app package")
 	flag.StringVar(&config.ScriptPath, "script", "", "Script file path (.txt, .js, .mjs, or .odpkg)")
 	flag.StringVar(&config.ScriptText, "script-text", "", "Execute JavaScript source directly from the command line")
 	flag.StringVar(&config.StackMode, "stack", "legacy", "Legacy compatibility selector; new scripts should omit this flag")
@@ -468,7 +470,11 @@ func main() {
 	config := parseFlags()
 	config.FlowDocumentPaths = flowDocumentPaths(commandLineArgs())
 	if config.AppPath == "" && (len(commandLineArgs()) == 0 || len(config.FlowDocumentPaths) > 0) {
-		if defaultAppMode := bundledAppModePath(); defaultAppMode != "" {
+		defaultAppMode := bundledAppModePath()
+		if defaultAppMode == "" && len(commandLineArgs()) == 0 {
+			defaultAppMode = expectedWindowsDesktopApp()
+		}
+		if defaultAppMode != "" {
 			config.AppPath = defaultAppMode
 			config.bundledAppMode = true
 			// A staged App Mode package is the trusted desktop entry point. Keep
@@ -503,6 +509,7 @@ func main() {
 	if config.AppPath != "" {
 		if err := executeAppMode(config); err != nil {
 			terminalPrintf(os.Stderr, "[ERROR] App Mode failed: %v\n", err)
+			showPortableAppError(config, err)
 			os.Exit(1)
 		}
 		return

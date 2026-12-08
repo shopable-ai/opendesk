@@ -20,6 +20,7 @@ __debug*
 # runtime and build output
 # ESP32 USB HID staged runtime and independent receipts live under .runtime/tests/esp32-usb-hid/.
 .runtime/
+# WeChat draft integration receipts stay under .runtime/tests/wechat/qiangqiang-draft-integration/.
 # TimeReview local SQLite, logs and browser evidence stay under .runtime/tests/timereview-migration/.
 /apps/screen-recorder/bin/macos/
 # Secure Tunnel prepared runs, profiles, nonce proofs and synthetic regression evidence stay under .runtime/tests/mcp-chatgpt-web/.

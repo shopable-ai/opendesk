@@ -418,6 +418,8 @@ func checkLabel(id string) string {
 		return "tray.icons.windows"
 	case appshell.CheckMacOSTrayResource:
 		return "tray.icons.macos"
+	case appshell.CheckNativeExtensions:
+		return "nativeExtensions"
 	case appshell.CheckPathContainment:
 		return "path containment"
 	default:

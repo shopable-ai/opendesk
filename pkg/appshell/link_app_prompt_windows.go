@@ -32,9 +32,10 @@ var (
 )
 
 type windowsLinkAppDialog struct {
-	ctx      context.Context
-	hasInput bool
-	value    string // Written and consumed on the dialog thread.
+	ctx           context.Context
+	hasInput      bool
+	defaultCancel bool
+	value         string // Written and consumed on the dialog thread.
 
 	mu   sync.Mutex // Protects the window handle used by the cancellation callback.
 	hwnd win.HWND
@@ -47,7 +48,7 @@ func PromptLinkApp(ctx context.Context, prompt LinkAppPrompt) (value string, acc
 		return "", false
 	}
 	template := linkAppDialogTemplate(prompt)
-	dialog := &windowsLinkAppDialog{ctx: ctx, hasInput: prompt.InputLabel != ""}
+	dialog := &windowsLinkAppDialog{ctx: ctx, hasInput: prompt.InputLabel != "", defaultCancel: prompt.DefaultCancel && prompt.Cancel != ""}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	thread := win.GetCurrentThreadId()
@@ -88,6 +89,8 @@ func linkAppDialogProc(hwnd win.HWND, msg uint32, wParam, _ uintptr) uintptr {
 		focus := int32(linkAppOK)
 		if dialog.hasInput {
 			focus = linkAppInput
+		} else if dialog.defaultCancel {
+			focus = linkAppCancel
 		}
 		win.SetFocus(win.GetDlgItem(hwnd, focus))
 		return 0 // We assigned focus explicitly.
@@ -188,9 +191,13 @@ func linkAppDialogTemplate(prompt LinkAppPrompt) []uint16 {
 	if accept == "" {
 		accept = "OK"
 	}
-	addControl(buttonClass, linkAppOK, win.WS_TABSTOP|win.BS_DEFPUSHBUTTON, 0, x, buttonY, buttonWidth, 18, strings.ReplaceAll(accept, "&", "&&"))
+	acceptStyle, cancelStyle := uint32(win.BS_DEFPUSHBUTTON), uint32(win.BS_PUSHBUTTON)
+	if prompt.DefaultCancel && prompt.Cancel != "" {
+		acceptStyle, cancelStyle = cancelStyle, acceptStyle
+	}
+	addControl(buttonClass, linkAppOK, win.WS_TABSTOP|acceptStyle, 0, x, buttonY, buttonWidth, 18, strings.ReplaceAll(accept, "&", "&&"))
 	if prompt.Cancel != "" {
-		addControl(buttonClass, linkAppCancel, win.WS_TABSTOP|win.BS_PUSHBUTTON, 0, x+buttonWidth+6, buttonY, buttonWidth, 18,
+		addControl(buttonClass, linkAppCancel, win.WS_TABSTOP|cancelStyle, 0, x+buttonWidth+6, buttonY, buttonWidth, 18,
 			strings.ReplaceAll(prompt.Cancel, "&", "&&"))
 	}
 	return template

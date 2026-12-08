@@ -71,8 +71,9 @@ HTTP UI 还要求 server 已启用 UI、单次请求声明 `"capabilities":["ui"
 | --- | --- |
 | `ui.toast(messageOrOptions)` | 推荐的 transient feedback；返回可更新 `ToastHandle`。 |
 | `ui.getCapabilities()` | 读取当前 execution 的 UI 授权、平台和 driver 能力。 |
+| `ui.probeCapabilities()` | 异步探测原生宿主的窗口能力。 |
 | `ui.createWindow(spec)` | 创建受限 HTML/CSS `WindowHandle`。 |
-| `ui.createTrustedWindow(spec)` | macOS 11+ 本地自包含脚本页面，返回 `TrustedWindowHandle`。 |
+| `ui.createTrustedWindow(spec)` | macOS 和 Windows 本地自包含脚本页面，返回 `TrustedWindowHandle`。 |
 | `TrustedWindowHandle.show(options?)` | 显示可信窗口，可显式请求无边框浮动面板获得键盘焦点。 |
 | `TrustedWindowHandle.postMessage(value)` | 向可信页面发送有界 JSON 数据。 |
 | `window.OpenDeskApp.showMenu(items)` | 在聚焦的页面按钮旁显示 macOS 原生菜单。 |
@@ -382,12 +383,41 @@ ui.getCapabilities(): Capabilities
 
 **行为与错误**
 
-这是诊断读取，不是调用 `ui.toast()` / `ui.createWindow()` 前的强制握手。
+此方法读取当前快照。Windows 在原生宿主完成能力协商前报告 `window.trustedWindow: false`。`ui.createWindow()` 和 `ui.createTrustedWindow()` 可直接调用。
 
 **示例**
 
 ```js
 console.log(ui.getCapabilities());
+```
+
+## ui.probeCapabilities()
+
+在可选的 Windows 可信窗口分支前主动读取宿主能力。
+
+**签名**
+
+```ts
+ui.probeCapabilities(): Promise<Capabilities>
+```
+
+**参数**
+
+无。
+
+**返回值**
+
+`Promise<Capabilities>`，字段与 [ui.getCapabilities()](#uigetcapabilities) 相同。
+
+**行为与错误**
+
+需要已获授权的 UI capability。Windows 会启动原生宿主并读取协议 hello。旧宿主或不具备所需 WebView2 的宿主报告 `window.trustedWindow: false`，普通窗口按其原有条件可用。宿主找不到、无法启动或协议版本不符时返回相应宿主错误。其他平台读取当前能力。该方法不创建窗口。
+
+**示例**
+
+```js
+const capabilities = await ui.probeCapabilities();
+console.log(capabilities.window.trustedWindow);
 ```
 
 ## ui.createTrustedWindow(spec)
@@ -422,7 +452,9 @@ ui.createTrustedWindow(spec: TrustedWindowSpec): Promise<TrustedWindowHandle>
 
 **行为与错误**
 
-仅支持 macOS 11+ 与匹配协议的原生 host。需要通常的 UI 授权；未授权为 `UI_DISABLED`，无可信窗口能力为 `UNSUPPORTED_CAPABILITY`。`ui.getCapabilities().window.trustedWindow` 可用于可选分支；它不替代 host 加载时的协议校验。
+支持 macOS 11+，以及 OpenDesk 2.17.0 起的 Windows x64、配套原生宿主和 Microsoft Edge WebView2 Runtime 131.0.2903.40 以上版本。Windows 支持 `kind: "normal"`、`chrome: "system"` 与双向 JSON 消息。`draggable: true`、`resizableWidth: true`、正值 `cornerRadius`、`show({focus: true})` 和页面的原生菜单、焦点关联仅用于对应的 macOS 配置。
+
+需要通常的 UI 授权。未授权返回 `UI_DISABLED`。Windows 宿主版本过旧、缺 WebView2 或宿主无法启用所需 WebView2 接口时返回 `UNSUPPORTED_CAPABILITY`。`ui.probeCapabilities()` 可确认宿主是否声明支持。实际创建还须完成原生初始化和页面握手。
 
 无标题栏的浮动面板在用户点击后可以接收键盘输入。页面负责提供关闭入口。配置了关闭策略的 App Mode 主浮窗在拥有键盘焦点时也可用 Cmd+W 执行该策略。用 `data-opendesk-drag` 标记独立、可见的矩形区域，并与交互控件并列放置。宿主随布局更新拖动区，避开重叠的已识别控件和对话框。原生 HTML 对话框打开时，或可见元素声明 `aria-modal="true"` 时，拖动区暂停。可通过 [setDraggable](#windowhandlesetdraggableenabled) 切换拖动。使用系统标题栏的可信窗口沿用原有的窗口背景拖动行为。
 
@@ -432,7 +464,7 @@ ui.createTrustedWindow(spec: TrustedWindowSpec): Promise<TrustedWindowHandle>
 
 文件只读取一次，限制为 8 MiB UTF-8；摘要不符、越界路径、未知字段及混入 `html/css/assets/controls/trust/trustedContent` 等字段均为 `INVALID_SPEC`。内容须自包含：脚本与样式内联，图片可用 data URL；不提供相邻文件资源加载。普通 `ui.createWindow()` 仍拒绝脚本与所有 trusted 标记。
 
-每个窗口使用独立非持久 WebKit 配置、随机唯一 scheme 与固定 HTML 字节、严格 CSP 和加载前安装的远程资源阻断规则。禁止后续导航、子框架、新窗口、下载、远程连接、worker、form、object、eval 与外部脚本。允许内联打包脚本/样式及 data 图片。消息桥核对主 frame、确切 URL、security origin 与窗口 nonce；不同窗口/execution 不共享桥。页面不拥有 OpenDesk 的 `desktop`、`File`、`Runtime` 或 `ui` 全局。
+每窗使用固定 HTML 快照和独立随机 URL。macOS 使用非持久 WebKit 配置，Windows 使用独立的 WebView2 InPrivate 控制器、随机 HTTPS `.invalid` 源和内存文档响应。页面策略禁止后续导航、子框架、新窗口、下载、外部资源、连接、worker、form、object、eval 与外部脚本；支持内联脚本、样式和 data 图片。消息桥核对顶层文档、确切 URL 和窗口 nonce。桥只提供窗口消息，页面无法访问 OpenDesk Runtime 全局对象。Windows 平台的浏览器维护流量有独立的系统边界。
 
 消息仅传 JSON 数据，不解释指令，不执行 Runtime 权限操作。接收方脚本自行决定如何处理数据。关闭或 execution 取消会停止加载并释放原生消息 handler、内容规则与固定资源；关闭后的 `postMessage` 返回 `INVALID_STATE`。不提供任意页面 JavaScript 执行 API。
 

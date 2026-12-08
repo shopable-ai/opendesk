@@ -57,6 +57,29 @@ func TestTrustedJSONLimitsAndNull(t *testing.T) {
 	}
 }
 
+func TestTrustedMessageEventValidatesWireBytesAndStructure(t *testing.T) {
+	exact := `"` + strings.Repeat("€", 21844) + `ab"`
+	for _, tc := range []struct {
+		name, wireValue string
+		valid           bool
+	}{
+		{"null", `,"value":null`, true},
+		{"exact UTF-8 byte boundary", `,"value":` + exact, true},
+		{"over byte boundary", `,"value":` + strings.Replace(exact, "ab", "abc", 1), false},
+		{"missing value", "", false},
+		{"non-finite number", `,"value":1e500`, false},
+		{"duplicate keys still count as values", `,"value":{` + strings.Repeat(`"duplicate":0,`, 4096) + `"duplicate":1}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var event Event
+			err := json.Unmarshal([]byte(`{"type":"message"`+tc.wireValue+`}`), &event)
+			if (err == nil) != tc.valid {
+				t.Fatalf("validation error = %v, want accepted = %t", err, tc.valid)
+			}
+		})
+	}
+}
+
 func TestTrustedNormalizeKeepsSeparateSurface(t *testing.T) {
 	root := t.TempDir()
 	spec := WindowSpec{ID: "trusted", Kind: "floating", Bounds: Bounds{Width: 380, Height: 480}, Trusted: &TrustedContent{HTML: "<script>window.React={}</script>"}}

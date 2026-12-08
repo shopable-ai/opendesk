@@ -54,23 +54,24 @@ type ProcessDriverOptions struct {
 type ProcessDriver struct {
 	opts ProcessDriverOptions
 
-	mu              sync.RWMutex
-	process         hostProcess
-	stdin           io.WriteCloser
-	pending         map[string]pendingHostCall
-	sinks           map[string]*processWindow
-	controls        map[string]map[string]struct{}
-	sequences       map[string]uint64
-	ready           chan struct{}
-	readyOnce       sync.Once
-	exited          chan struct{}
-	startErr        error
-	fatalErr        error
-	helloReceived   bool
-	started         bool
-	closed          bool
-	leased          bool
-	fileDropHandler func(FileDropEvent)
+	mu               sync.RWMutex
+	process          hostProcess
+	stdin            io.WriteCloser
+	pending          map[string]pendingHostCall
+	sinks            map[string]*processWindow
+	controls         map[string]map[string]struct{}
+	sequences        map[string]uint64
+	ready            chan struct{}
+	readyOnce        sync.Once
+	exited           chan struct{}
+	startErr         error
+	fatalErr         error
+	helloReceived    bool
+	hostCapabilities protocolCapabilities
+	started          bool
+	closed           bool
+	leased           bool
+	fileDropHandler  func(FileDropEvent)
 
 	writeGate operationGate
 	nextID    atomic.Uint64
@@ -116,16 +117,29 @@ func (d *ProcessDriver) Capabilities(context.Context) Capabilities {
 			reason = err.Error()
 		}
 	}
+	trusted := available && platform == "darwin"
+	if available && platform == "windows" {
+		trusted, _ = d.windowsTrustedCapability()
+	}
 	return Capabilities{
 		ProtocolVersion: ProtocolVersion, Enabled: true, Available: available,
 		Platform: platform, Driver: "native-process", MaxSessions: 1,
 		Window: map[string]bool{
-			"trustedWindow": available && platform == "darwin", "position": available, "placement": available, "relativePlacement": available, "size": available, "alwaysOnTop": available,
+			"trustedWindow": trusted, "position": available, "placement": available, "relativePlacement": available, "size": available, "alwaysOnTop": available,
 			"draggable": available, "chrome": available, "keyEvents": available, "interactionGroup": available, "nativeIdentity": available, "notify": available,
 		},
 		Controls: []string{"button", "text", "img", "switch", "input", "select", "container"},
 		Reason:   reason,
 	}
+}
+
+func (d *ProcessDriver) probeCapabilities(ctx context.Context) (Capabilities, error) {
+	if d.platform() == "windows" {
+		if err := d.ensureStarted(ctx); err != nil {
+			return Capabilities{}, err
+		}
+	}
+	return d.Capabilities(ctx), nil
 }
 
 func (d *ProcessDriver) ResourceCounts() DriverResourceCounts {
@@ -184,10 +198,34 @@ func (d *ProcessDriver) resourceCountsLocked(sessionID string) DriverResourceCou
 	return counts
 }
 
+func (d *ProcessDriver) windowsTrustedCapability() (bool, string) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if !d.helloReceived || d.closed || d.fatalErr != nil || d.startErr != nil {
+		return false, "a running compatible Windows native UI host is required"
+	}
+	if d.hostCapabilities.TrustedWindow {
+		return true, ""
+	}
+	if reason := d.hostCapabilities.TrustedWindowReason; reason != "" {
+		return false, reason
+	}
+	return false, "the Windows native UI host does not advertise trustedWindow; update the OpenDesk UI host"
+}
+
+func windowsTrustedError(id, message string) *Error {
+	return &Error{Code: CodeUnsupportedCapability, Operation: "createTrustedWindow", WindowID: id, Capability: "trustedWindow", Message: message}
+}
+
 func (d *ProcessDriver) Create(ctx context.Context, sessionID string, spec WindowSpec, sink func(Event)) (DriverWindow, error) {
 	platform := d.platform()
-	if spec.Trusted != nil && platform != "darwin" {
-		return nil, &Error{Code: CodeUnsupportedPlatform, Operation: "createTrustedWindow", Capability: "trustedWindow", Message: "trusted windows require macOS 11 or later"}
+	windowsTrusted := spec.Trusted != nil && platform == "windows"
+	if spec.Trusted != nil && platform != "darwin" && !windowsTrusted {
+		return nil, &Error{Code: CodeUnsupportedPlatform, Operation: "createTrustedWindow", Capability: "trustedWindow", Message: "trusted windows require macOS or Windows"}
+	}
+	if windowsTrusted && ((spec.Kind != "" && spec.Kind != "normal") || (spec.Chrome != "" && spec.Chrome != "system") ||
+		spec.Draggable || spec.ResizableWidth || spec.CornerRadius != 0) {
+		return nil, windowsTrustedError(spec.ID, "Windows trusted windows require normal kind and system chrome, without draggable, resizableWidth, or cornerRadius options")
 	}
 	if platform != "darwin" && platform != "windows" && d.opts.Command == nil {
 		return nil, &Error{Code: CodeUnsupportedPlatform, Operation: "createWindow", WindowID: spec.ID, Capability: "ui", Message: "custom UI v1 is not available on " + platform}
@@ -205,8 +243,13 @@ func (d *ProcessDriver) Create(ctx context.Context, sessionID string, spec Windo
 		}
 		return nil, err
 	}
+	if windowsTrusted {
+		if supported, reason := d.windowsTrustedCapability(); !supported {
+			return nil, windowsTrustedError(spec.ID, reason)
+		}
+	}
 	key := windowKey(sessionID, spec.ID)
-	window := &processWindow{driver: d, sessionID: sessionID, id: spec.ID, sink: sink, requireCloseProof: platform == "darwin" && spec.Toolbar != nil}
+	window := &processWindow{driver: d, sessionID: sessionID, id: spec.ID, sink: sink, trusted: spec.Trusted != nil, requireCloseProof: platform == "darwin" && spec.Toolbar != nil}
 	d.mu.Lock()
 	if _, exists := d.sinks[key]; exists {
 		d.mu.Unlock()
@@ -504,6 +547,9 @@ func (d *ProcessDriver) readFrames(reader io.Reader) {
 				return
 			}
 			d.helloReceived = true
+			if frame.Capabilities != nil {
+				d.hostCapabilities = *frame.Capabilities
+			}
 			ready := d.ready
 			d.mu.Unlock()
 			d.readyOnce.Do(func() { close(ready) })
@@ -540,6 +586,10 @@ func (d *ProcessDriver) readFrames(reader io.Reader) {
 			d.mu.RUnlock()
 			if window == nil {
 				d.failTransport(&Error{Code: CodeDriverFailure, Operation: "readHostEvent", WindowID: frame.Event.WindowID, TargetID: frame.Event.TargetID, Message: "native UI host emitted an event for an unknown window"})
+				return
+			}
+			if frame.Event.Type == "message" && !window.trusted {
+				d.failTransport(&Error{Code: CodeDriverFailure, Operation: "readHostEvent", WindowID: window.id, Message: "native UI host emitted a trusted message for an ordinary window"})
 				return
 			}
 			if frame.Event.Type == "fileDrop" {
@@ -659,8 +709,7 @@ func validateHostEvent(event Event, controls map[string]struct{}, lastSequence u
 			return &Error{Code: CodeDriverFailure, Operation: "readHostEvent", WindowID: event.WindowID, TargetID: event.TargetID, Message: "native UI event target is not a declared control"}
 		}
 	case "message":
-		data, err := json.Marshal(event.Value)
-		if err != nil || ValidateTrustedJSON(data) != nil || event.TargetID != "" {
+		if event.TargetID != "" {
 			return &Error{Code: CodeDriverFailure, Message: "invalid trusted message"}
 		}
 	case "move", "resize", "key", "interactionOutside", "close", "appQuit", "appWindowHidden":
@@ -970,6 +1019,7 @@ type processWindow struct {
 	sessionID         string
 	id                string
 	sink              func(Event)
+	trusted           bool
 	requireCloseProof bool
 	createRequestID   string // guarded by driver.mu
 	createRejected    atomic.Bool

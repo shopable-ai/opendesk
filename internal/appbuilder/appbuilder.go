@@ -114,16 +114,18 @@ type FileChecksum struct {
 }
 
 type builderTemplate struct {
-	SchemaVersion int    `json:"schemaVersion"`
-	Kind          string `json:"kind"`
-	Target        string `json:"target"`
+	AppPrivateNativeExtensions bool   `json:"appPrivateNativeExtensions,omitempty"`
+	SchemaVersion              int    `json:"schemaVersion"`
+	Kind                       string `json:"kind"`
+	Target                     string `json:"target"`
 }
 
 type runtimeTemplate struct {
-	target         string
-	sourceRoot     string
-	executablePath string
-	templatePath   string
+	appPrivateNativeExtensions bool
+	target                     string
+	sourceRoot                 string
+	executablePath             string
+	templatePath               string
 }
 
 // Build creates an atomic desktop artifact from the installed same-platform
@@ -142,6 +144,9 @@ func Build(options Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if validation.Package.NativeExtensions != nil && target != TargetWindows {
+		return Result{}, buildError("APP_BUILD_TARGET_INVALID", "target", "windows", target, "Use a Windows x64 Runtime template for this package.", "private Native Extensions require a standalone Windows App Mode package")
+	}
 	output, err := normalizedOutput(options.Output, target, validation.Package.Root)
 	if err != nil {
 		return Result{}, err
@@ -149,6 +154,9 @@ func Build(options Options) (Result, error) {
 	runtime, err := locateRuntimeTemplate(target, options.RuntimeExecutable)
 	if err != nil {
 		return Result{}, err
+	}
+	if validation.Package.NativeExtensions != nil && !runtime.appPrivateNativeExtensions {
+		return Result{}, templateInvalid(target, errors.New("Builder Template lacks the Windows App-private Native Extension entry"))
 	}
 
 	parent := filepath.Dir(output)
@@ -200,14 +208,9 @@ func Build(options Options) (Result, error) {
 		stagedProvenancePath = filepath.Join(stagedOutput, "app-build-provenance.json")
 	}
 
-	stage, err := appmodepayload.Stage(validation.Package.Root, packageDestination)
+	stage, err := appmodepayload.StageForTarget(validation.Package.Root, packageDestination, target)
 	if err != nil {
 		return Result{}, stageError(err)
-	}
-	// Staging may apply a repository-owned release policy, but it never owns
-	// manifest semantics. Validate the exact payload that will be launched.
-	if _, err := appshell.ValidatePackage(packageDestination); err != nil {
-		return Result{}, stageError(fmt.Errorf("validate staged App Mode payload: %w", err))
 	}
 
 	packageFiles, packageDigest, err := checksums(packageDestination)
@@ -353,30 +356,31 @@ func locateRuntimeTemplate(target, explicitExecutable string) (runtimeTemplate, 
 			return runtimeTemplate{}, templateInvalid(target, err)
 		}
 	}
-	if err := validateTemplate(templatePath, target); err != nil {
+	template, err := readTemplate(templatePath, target)
+	if err != nil {
 		return runtimeTemplate{}, err
 	}
-	return runtimeTemplate{target: target, sourceRoot: sourceRoot, executablePath: executable, templatePath: templatePath}, nil
+	return runtimeTemplate{target: target, sourceRoot: sourceRoot, executablePath: executable, templatePath: templatePath, appPrivateNativeExtensions: template.AppPrivateNativeExtensions}, nil
 }
 
-func validateTemplate(filename, target string) error {
+func readTemplate(filename, target string) (builderTemplate, error) {
+	var template builderTemplate
 	data, err := os.ReadFile(filename)
 	if err != nil {
-		return templateInvalid(target, fmt.Errorf("read Builder Template: %w", err))
+		return template, templateInvalid(target, fmt.Errorf("read Builder Template: %w", err))
 	}
 	decoder := json.NewDecoder(strings.NewReader(string(data)))
 	decoder.DisallowUnknownFields()
-	var template builderTemplate
 	if err := decoder.Decode(&template); err != nil {
-		return templateInvalid(target, fmt.Errorf("decode Builder Template: %w", err))
+		return template, templateInvalid(target, fmt.Errorf("decode Builder Template: %w", err))
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		return templateInvalid(target, errors.New("Builder Template must contain one JSON object"))
+		return template, templateInvalid(target, errors.New("Builder Template must contain one JSON object"))
 	}
 	if template.SchemaVersion != templateSchemaVersion || template.Kind != templateKind || template.Target != target {
-		return templateInvalid(target, fmt.Errorf("unsupported Builder Template (schemaVersion=%d kind=%q target=%q)", template.SchemaVersion, template.Kind, template.Target))
+		return template, templateInvalid(target, fmt.Errorf("unsupported Builder Template (schemaVersion=%d kind=%q target=%q)", template.SchemaVersion, template.Kind, template.Target))
 	}
-	return nil
+	return template, nil
 }
 
 func copyTree(source, destination string, skip func(string) bool) error {

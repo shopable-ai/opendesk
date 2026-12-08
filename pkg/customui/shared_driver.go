@@ -2,6 +2,17 @@ package customui
 
 import "context"
 
+// ProbeCapabilities requests a negotiated snapshot from a driver that supports
+// on-demand probing. Other drivers return their regular capabilities.
+func ProbeCapabilities(ctx context.Context, driver Driver) (Capabilities, error) {
+	if probe, ok := driver.(interface {
+		probeCapabilities(context.Context) (Capabilities, error)
+	}); ok {
+		return probe.probeCapabilities(ctx)
+	}
+	return driver.Capabilities(ctx), nil
+}
+
 // NewSessionScopedDriver returns a driver view whose Close only releases the
 // execution session. The owner that constructed inner remains responsible for
 // closing the underlying native host after every scoped execution has stopped.
@@ -28,6 +39,10 @@ type sessionScopedDriver struct {
 
 func (d sessionScopedDriver) Capabilities(ctx context.Context) Capabilities {
 	return d.inner.Capabilities(ctx)
+}
+
+func (d sessionScopedDriver) probeCapabilities(ctx context.Context) (Capabilities, error) {
+	return ProbeCapabilities(ctx, d.inner)
 }
 
 func (d sessionScopedDriver) Create(ctx context.Context, sessionID string, spec WindowSpec, sink func(Event)) (DriverWindow, error) {

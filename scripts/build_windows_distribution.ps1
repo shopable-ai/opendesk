@@ -3,7 +3,9 @@ param(
     [ValidateSet('win-x64','win-arm64')][string]$Runtime = 'win-x64',
     [string]$OutputDirectory = '',
     [string]$AppModePackage = '',
-    [string]$Version = ''
+    [string]$Version = '',
+    [string]$SigningCertificateThumbprint = '',
+    [string]$TimestampServer = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,6 +32,17 @@ if ($Runtime -ne 'win-x64') {
 }
 if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne [Runtime.InteropServices.Architecture]::X64) {
     throw 'The verified win-x64 distribution build currently requires an x64 Windows builder.'
+}
+
+$signingCertificate = $null
+if ($SigningCertificateThumbprint) {
+    if ($SigningCertificateThumbprint -notmatch '^[A-Fa-f0-9]{40}$' -or !$TimestampServer) {
+        throw 'Signing requires a current-user code signing certificate thumbprint and a timestamp server.'
+    }
+    $signingCertificate = Get-Item -LiteralPath "Cert:\CurrentUser\My\$SigningCertificateThumbprint"
+    if (!$signingCertificate.HasPrivateKey) { throw 'The selected certificate has no accessible private key.' }
+} elseif ($TimestampServer) {
+    throw 'A timestamp server requires -SigningCertificateThumbprint.'
 }
 
 if (!$OutputDirectory) {
@@ -201,6 +214,17 @@ try {
     $uiHostDirectory = Join-Path $OutputDirectory 'ui-host'
     $uiHostPath = Join-Path $uiHostDirectory 'opendesk-ui-host.exe'
     $uiHostProvenancePath = Join-Path $uiHostDirectory 'build-provenance.json'
+    if ($null -ne $signingCertificate) {
+        foreach ($image in @($runtimePath, $desktopRuntimePath, $uiHostPath, (Join-Path $uiHostDirectory 'opendesk-ui-host.dll'))) {
+            $signature = Set-AuthenticodeSignature -LiteralPath $image -Certificate $signingCertificate -HashAlgorithm SHA256 -TimestampServer $TimestampServer
+            if ($signature.Status -ne 'Valid' -or $null -eq $signature.TimeStamperCertificate) {
+                throw "Signing did not produce a valid timestamped signature for $image."
+            }
+        }
+        $hostBuild = Get-Content -LiteralPath $uiHostProvenancePath -Raw | ConvertFrom-Json
+        $hostBuild.sha256 = (Get-FileHash -LiteralPath $uiHostPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $hostBuild | ConvertTo-Json -Depth 7 | Set-Content -LiteralPath $uiHostProvenancePath -Encoding utf8
+    }
     $inspectorWebFiles = @(
         'inspector_web/index.html',
         'inspector_web/assets/app.css',
@@ -225,6 +249,7 @@ try {
         schemaVersion = 1
         kind = 'opendesk-app-builder-template'
         target = 'windows'
+        appPrivateNativeExtensions = $true
     } | ConvertTo-Json | Set-Content -Encoding utf8 $appBuilderTemplatePath
 
     $requiredRuntimeAssets = @($runtimeAssetManifest | ForEach-Object { Join-Path $OutputDirectory $_.path })

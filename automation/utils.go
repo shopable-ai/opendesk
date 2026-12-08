@@ -39,6 +39,7 @@ type InitJSOptions struct {
 	EnableESP32HID                  bool
 	EnableUnsafeNativeExtensionCall bool
 	NativeExtensionRoots            []nativeextension.DiscoveryRoot
+	AppNativeExtensions             *nativeextension.Registry
 	EnableCustomUI                  bool
 	CustomUIActivationSource        customui.ActivationSource
 	CustomUIDriver                  customui.Driver
@@ -1177,7 +1178,7 @@ func InitJSWithOptions(runtime *goja.Runtime, opts InitJSOptions) error {
 		return fmt.Errorf("failed to register ESP32HID: %w", err)
 	}
 	if opts.EnableNativeExtensions {
-		if err := registerNativeExtensionsWithESP32(runtime, opts.Context, opts.EventSink, opts.NativeExtensionRoots, esp32HID); err != nil {
+		if err := registerNativeExtensionsWithESP32(runtime, opts.Context, opts.EventSink, opts.NativeExtensionRoots, esp32HID, opts.AppNativeExtensions); err != nil {
 			return fmt.Errorf("failed to register NativeExtensions: %w", err)
 		}
 	}

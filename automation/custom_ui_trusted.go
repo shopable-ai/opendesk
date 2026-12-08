@@ -56,8 +56,9 @@ func (u *CustomUIRuntime) jsCreateTrustedWindow(call goja.FunctionCall) goja.Val
 	}
 	return u.startAsync("createTrustedWindow", func(ctx context.Context) (any, error) {
 		caps := u.driver.Capabilities(ctx)
-		if caps.Platform != "darwin" || !caps.Window["trustedWindow"] {
-			return nil, &customui.Error{Code: customui.CodeUnsupportedCapability, Capability: "trustedWindow", Message: "trusted windows require macOS 11 or later and a compatible native host"}
+		// The Windows process driver negotiates this capability on demand.
+		if caps.Platform != "windows" && (caps.Platform != "darwin" || !caps.Window["trustedWindow"]) {
+			return nil, &customui.Error{Code: customui.CodeUnsupportedCapability, Capability: "trustedWindow", Message: "trusted windows require a compatible macOS or Windows native host"}
 		}
 		content, err := customui.LoadTrustedContent(declaration.Content, u.baseDir)
 		if err != nil {

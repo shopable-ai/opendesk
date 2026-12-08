@@ -582,3 +582,7 @@ OPENDESK_LIVE_CLIPBOARD_TEST=1 go test ./automation -run '^TestDarwinRichClipboa
 | `apps/timereview/native/session/fixture_store_test.go` | `KEEP_PACKAGE` | 是：隔离 build tag 下的凭据替身 | 跨进程重启、目录绑定 | 独立 profile 和合成账号 | 防止夹具凭据指向真实环境 | 核对仅夹具构建可用的私有凭据存储与隔离路径合同。 |
 | `apps/timereview/native/session/lifecycle_test.go` | `KEEP_PACKAGE` | 是：会话提交及后台恢复生命周期 | 手动登出、等待回调、显式登录、退出 | 内存凭据、回环、阻塞替身 | 核对注销标记、回调代数及异常恢复 | 私有 Go 状态迁移。 |
 | `apps/timereview/native/session/session_test.go` | `KEEP_PACKAGE` | 是：私有凭据读写和浏览器 seam | 恢复、会话归属、回调和报表 URL | 回环、合成账号、内存凭据 | 错误回调不消费事务、重启及不同后端隔离 | 签名入口与 Keychain 另验。 |
+| `pkg/customui/process_driver_trusted_windows_contract_test.go` | `KEEP_PACKAGE` | 是：Windows hello、NDJSON 与 session 路由 | 协商新旧宿主、完整可信帧、拒绝普通窗消息 | 假协议宿主 | 约束 Windows host 能力和隔离 | macOS Go 白盒测试，Windows 行为另由可信窗口 JS gate 验收。 |
+| `pkg/nativeextension/app_dependencies_test.go` | `KEEP_PACKAGE` | 是：PE fixture 与 registry 内部来源 | 验证 ID、目标、摘要、链接、布局、冲突和调用前重验 | 合成文件，无设备 | 约束 App scope 与表结构 | macOS 本机测试。 |
+| `pkg/nativeextension/app_artifact_windows_test.go` | `KEEP_PACKAGE` | 是：Windows 目录重解析点和句柄 | 拒绝 junction | Windows 文件系统 | 防止越过 App 根目录 | macOS 上交叉编译，Windows 运行另记。 |
+| `pkg/nativeextension/app_launch_windows_test.go` | `KEEP_PACKAGE` | 是：Win32 进程句柄、Job、ACL、备用数据流 | 验证单一进程、超时、取消、崩溃和启动镜像锁 | Windows 文件系统和子进程 | 防止未校验镜像或残留进程 | macOS 上交叉编译，Windows 运行另记。 |

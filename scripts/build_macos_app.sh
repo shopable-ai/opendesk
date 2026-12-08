@@ -268,7 +268,8 @@ if [[ -n "${APP_MODE_PACKAGE}" ]]; then
     printf 'APP_MODE_PACKAGE staging rejects symlinks: %s\n' "${APP_MODE_PACKAGE}" >&2
     exit 1
   fi
-  "${GO_BIN}" run ./scripts/tools/app-mode-payload \
+  "${GO_BIN}" run -ldflags "-X opendesk/pkg/runtimeversion.Current=${VERSION}" ./scripts/tools/app-mode-payload \
+    -target macos \
     -source "${APP_MODE_PACKAGE}" \
     -destination "${RESOURCES_DIR}/AppMode"
   if [[ -n "${MENU_SETTINGS_PANEL_STAGE}" ]]; then

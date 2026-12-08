@@ -2,6 +2,33 @@
 
 这份说明只处理一件事: 让当前 macOS 机器上的 OpenDesk 权限绑定到正确的主体, 并且能稳定触发授权窗口。
 
+## mac4g 当前验证结果（2026-08-30）
+
+已在 `mac4g` 的 `/Users/mac/Documents/workspace/clawdesk` 使用当前仓库的
+`dist/opendesk` 和 `dist/OpenDesk.app` 运行时完成实测：
+
+- SSH 可以进入项目目录并读取仓库文件，OpenDesk 二进制可以正常启动。
+- `page.checkScreenshotPermissions()` 返回 `screenCapture=true`、`accessibility=false`、`ok=false`。
+- OpenDesk 的 `page.screenshot({ target: "screen" })` 成功写出 `1280x1024` PNG，整屏截图链路当前可用。
+- `AXIsProcessTrusted()` 返回 `false`，所以窗口枚举、活动窗口截图、窗口聚焦以及鼠标/键盘自动化仍未就绪。
+- `page.requestMacAutomationPermission("System Events")` 返回 `ok=true`；TCC 记录显示
+  `com.opendesk.cli -> com.apple.systemevents` 已允许。
+- 当前机器只有一块主屏，尺寸为 `1280x1024`，缩放为 `1`。
+
+结论：只做整屏截图时不需要补 Screen Recording 授权；要继续做桌面窗口自动化，必须在
+“系统设置 -> 隐私与安全性 -> 辅助功能”中手动允许固定的 `OpenDesk.app`。Automation
+对 `System Events` 已通过，但首次控制 Safari、微信等其他目标应用时，仍可能按目标应用
+分别出现 AppleEvents 弹窗。`Input Monitoring` 尚未作为本次基础链路的一部分验证。
+
+本次使用的最小复核命令：
+
+```bash
+./dist/opendesk -console-mode agent -timeout 1 \
+  -script-text 'const r = page.checkScreenshotPermissions(); console.log(JSON.stringify(r, null, 2));'
+./dist/opendesk -console-mode agent -timeout 1 \
+  -script-text 'await page.screenshot({path: "temp/mac/permission-screen.png", target: "screen"});'
+```
+
 ## 需要哪些权限
 
 1. `辅助功能 (Accessibility)`

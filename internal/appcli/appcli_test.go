@@ -266,8 +266,12 @@ func TestDoctorReportsAuthoritativeStagesAndNotChecked(t *testing.T) {
 	}
 	valid := decodeDoctorResult(t, validOut.Bytes())
 	for _, check := range valid.Checks {
-		if check.Status != appshell.CheckPass {
-			t.Fatalf("official package check %s=%s: %s", check.ID, check.Status, check.Message)
+		want := appshell.CheckPass
+		if check.ID == appshell.CheckNativeExtensions {
+			want = appshell.CheckSkip
+		}
+		if check.Status != want {
+			t.Fatalf("basic package check %s=%s, want %s: %s", check.ID, check.Status, want, check.Message)
 		}
 	}
 

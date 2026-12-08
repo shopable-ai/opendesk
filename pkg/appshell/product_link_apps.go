@@ -15,7 +15,10 @@ import (
 )
 
 // LinkAppPrompt is the internal native dialog used by the desktop product.
-type LinkAppPrompt struct{ Title, Body, Accept, Cancel, InputLabel string }
+type LinkAppPrompt struct {
+	Title, Body, Accept, Cancel, InputLabel string
+	DefaultCancel                           bool
+}
 
 // ProductLinkApp is presentation only. Key identifies one saved release.
 type ProductLinkApp struct {

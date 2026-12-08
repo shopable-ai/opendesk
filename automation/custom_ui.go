@@ -329,6 +329,7 @@ func registerDisabledCustomUI(runtime *goja.Runtime, source customui.ActivationS
 	}
 	_ = runtime.Set("ui", map[string]any{
 		"getCapabilities":     func() any { return jsonCompatible(capabilities) },
+		"probeCapabilities":   disabled("probeCapabilities"),
 		"createWindow":        disabled("createWindow"),
 		"createTrustedWindow": disabled("createTrustedWindow"),
 		"notify":              disabled("ui.notify"),
@@ -346,6 +347,14 @@ func (u *CustomUIRuntime) jsUIObject() map[string]any {
 			capabilities.Enabled = true
 			capabilities.ActivationSource = u.activationSource
 			return jsonCompatible(capabilities)
+		},
+		"probeCapabilities": func(goja.FunctionCall) goja.Value {
+			return u.startAsync("probeCapabilities", func(ctx context.Context) (any, error) {
+				capabilities, err := customui.ProbeCapabilities(ctx, u.driver)
+				capabilities.Enabled = true
+				capabilities.ActivationSource = u.activationSource
+				return capabilities, err
+			}, nil)
 		},
 		"createWindow": func(call goja.FunctionCall) goja.Value {
 			var declaration customUIWindowDeclaration

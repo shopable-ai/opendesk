@@ -190,6 +190,20 @@ if (caps.enabled) {
 
 Manifest schema、版本、路径安全和兼容性见 [App Package Format](../architecture/app-package-format.md)。
 
+## Windows 独立 App 的私有 Native Extensions
+
+在 `schemaVersion: 1` 中设置 `runtime.minVersion` 为 `2.17.0` 或以上，并通过可选 `nativeExtensions` 数组声明 1–16 个依赖。每项包含标准 V1 扩展的 `id`、完整 `version`、`target`（`windows-amd64`）、`manifestSha256` 和 `executableSha256`（各为 64 位小写十六进制）。每个 `native-extensions/<id>/` 仅放 `extension.json` 和由它声明的、自包含的 Windows x64 `.exe`。该 exe 与 manifest 位于同一目录。应用与扩展无需全局安装。
+
+`app validate` 核验包和扩展布局及摘要。开发态从包父目录执行以下命令，并事先确认包来源。Windows portable 从 Explorer 打开 `opendesk-desktop.exe`，宿主显示当前包与摘要并要求本次启动的单独确认。授权涵盖当前 App 的私有 Native Extension 绑定，App JS 仍遵守现有 App Mode 的执行合同。
+
+```powershell
+opendesk.exe -app .\my-app -allow-app-native-extensions -console-mode script
+```
+
+声明的 bundle 缺失、版本或摘要不匹配，或启动缺少本次授权时，App 在入口 JavaScript 执行前停止。Runtime 不会用同名的 Runtime 级扩展替代该依赖。获准绑定只提供给该 App 的主 execution，来源为 `app_private`。
+
+同一 ID、规范化包路径、目录文件身份、入口和声明快照的再次启动可唤醒已有实例。路径、目录身份、入口或快照变化时独立启动和授权。未声明该字段的旧包保留现有行为，包内同名目录不会进入扩展发现。提供授权开关却缺少声明时返回 `APP_NATIVE_EXTENSIONS_UNDECLARED`。OpenDesk 菜单 ZIP 和 macOS 打包入口拒绝带该声明的包。OpenDesk 2.16 或更早版本会按严格 schema 拒绝未知字段，需要先升级 Runtime。参见 [随包扩展 Demo](../../examples/app-mode/windows-native-calculator/README.md) 和 [Native Extensions](native-extension.md)。
+
 ## 文档职责
 
 按问题类型使用下面的文档，不要把所有 App Mode 内容重新堆回一个 API 页面：

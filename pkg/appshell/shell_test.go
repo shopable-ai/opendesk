@@ -850,7 +850,11 @@ func TestCustomTrayMenuDispatchAndActivation(t *testing.T) {
 		t.Fatal(err)
 	}
 	native.handler("exit", "tray-menu")
-	wantEvents := []ActionEvent{{"choose.en", "tray-menu"}, {ActionOpen, "second-instance"}, {"quit", "tray-menu"}}
+	wantEvents := []ActionEvent{
+		{ID: "choose.en", Source: "tray-menu"},
+		{ID: ActionOpen, Source: "second-instance"},
+		{ID: "quit", Source: "tray-menu"},
+	}
 	if !reflect.DeepEqual(events, wantEvents) || native.activate != 0 || native.started != 1 || shell.State() != StateRunning {
 		t.Fatalf("events=%+v activations=%d starts=%d state=%s", events, native.activate, native.started, shell.State())
 	}

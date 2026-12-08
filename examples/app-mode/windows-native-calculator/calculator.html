@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>离线加法</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: clamp(16px, 5vw, 28px);
+    background: #f5f7f8;
+    color: #192c2d;
+    font: 16px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  }
+  main { max-width: 34rem; margin-inline: auto; }
+  h1 { margin: 0 0 1rem; font-size: 1.55rem; line-height: 1.25; }
+  .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+  label { display: grid; gap: .35rem; font-weight: 600; }
+  input, button { font: inherit; border-radius: .5rem; padding: .55rem .75rem; }
+  input { width: 100%; min-width: 0; background: #fff; color: inherit; border: 1px solid #6e8486; }
+  button {
+    min-width: 6rem;
+    margin: .9rem 0;
+    border: 1px solid transparent;
+    background: #135b54;
+    color: #fff;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled, [aria-disabled="true"]) { background: #0e4843; }
+  button:disabled, button[aria-disabled="true"] { background: #516c6a; cursor: default; }
+  :focus-visible { outline: 3px solid #236fbd; outline-offset: 2px; }
+  .result {
+    display: grid;
+    gap: .2rem;
+    padding: .65rem .85rem;
+    border-radius: .5rem;
+    background: #e5efee;
+  }
+  .result label { font-size: .85rem; }
+  output { display: block; min-height: 1.5em; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  @media (max-width: 16rem) { .fields { grid-template-columns: 1fr; } }
+  @media (max-height: 17rem) {
+    body { padding: 12px 16px; font-size: 14px; }
+    h1 { margin-bottom: .55rem; font-size: 1.3rem; }
+    label { gap: .2rem; }
+    input, button { padding: .35rem .6rem; }
+    button { margin: .5rem 0; }
+    .result { padding: .45rem .7rem; }
+  }
+</style>
+<main>
+  <h1>离线加法</h1>
+  <form id="calculator">
+    <div class="fields">
+      <label>第一个数 <input id="a" type="number" step="any" required></label>
+      <label>第二个数 <input id="b" type="number" step="any" required></label>
+    </div>
+    <button id="calculate" type="button" disabled>计算</button>
+    <div class="result">
+      <label for="result">结果</label>
+      <output id="result" for="a b" aria-live="polite">正在连接 OpenDesk…</output>
+    </div>
+  </form>
+</main>
+<script>
+  (() => {
+    'use strict';
+    const form = document.getElementById('calculator');
+    const first = document.getElementById('a');
+    const second = document.getElementById('b');
+    const button = document.getElementById('calculate');
+    const output = document.getElementById('result');
+    const bridge = window.OpenDeskApp;
+
+    if (!bridge) {
+      output.textContent = '无法连接 OpenDesk 可信窗口。';
+      return;
+    }
+
+    let sequence = 0;
+    let pendingId = null;
+    let responseTimer;
+    const startupTimer = setTimeout(() => {
+      output.textContent = 'OpenDesk 窗口连接超时。请退出后重新打开。';
+    }, 30_000);
+
+    function finish(text) {
+      clearTimeout(responseTimer);
+      pendingId = null;
+      button.removeAttribute('aria-disabled');
+      output.textContent = text;
+    }
+
+    bridge.onMessage(message => {
+      if (!message) return;
+      if (message.type === 'ready' && button.disabled) {
+        clearTimeout(startupTimer);
+        button.disabled = false;
+        output.textContent = '—';
+        return;
+      }
+      if (pendingId === null || message.id !== pendingId) return;
+      if (message.type === 'result' && Number.isFinite(message.value)) {
+        finish(String(message.value));
+      } else if (message.type === 'error') {
+        finish('计算未完成（' + message.code + '）。');
+      }
+    });
+
+    function calculate() {
+      if (button.disabled || pendingId !== null) return;
+      const a = first.valueAsNumber;
+      const b = second.valueAsNumber;
+      if (!form.reportValidity() || !Number.isFinite(a) || !Number.isFinite(b)) {
+        output.textContent = '请输入两个有效数值。';
+        return;
+      }
+
+      const id = ++sequence;
+      pendingId = id;
+      button.setAttribute('aria-disabled', 'true');
+      output.textContent = '计算中…';
+      responseTimer = setTimeout(() => finish('等待计算结果超时，可重新提交。'), 8_000);
+      try {
+        bridge.postMessage({ action: 'add', id, a, b });
+      } catch (error) {
+        finish('无法向 OpenDesk 提交计算。');
+      }
+    }
+
+    // The trusted host's CSP sandbox disables native form submission.
+    button.addEventListener('click', calculate);
+    for (const field of [first, second]) {
+      field.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.isComposing) return;
+        event.preventDefault();
+        if (!event.repeat) calculate();
+      });
+    }
+  })();
+</script>
+</html>

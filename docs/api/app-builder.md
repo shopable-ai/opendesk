@@ -118,6 +118,10 @@ Builder 的 Windows signing status 是 `not-signed-by-builder`：它不生成 MS
 
 仓库的 App Builder workflow 配置在原生 Windows runner 上构建 portable payload、移动它并再次 validation。Hosted runner 通过仍不等于真实用户桌面、信誉或目标客户机器通过。在目标 Windows 环境中另行执行这些交互和安全验证；macOS 或 Linux 上的 cross/package 检查不能替代它。
 
+对于 [私有 Native Extensions](app-shell.md#windows-独立-app-的私有-native-extensions)，使用 OpenDesk 2.17.0 或更新的完整 Windows x64 Runtime 模板。Builder 校验拷贝后的 package 和 Runtime 扩展冲突。Explorer 首次启动时由用户授权本次 App 实例。发布者先签最终 PE，再生成摘要和 staging，最后认证覆盖 Runtime、UI 宿主与依赖、HTML、JS、Manifest 和扩展的完整发行归档。Builder provenance 记录构建输入和输出摘要，Windows release preflight 核对 PE 签名，归档认证需由发布方另行验证。
+
+源码分发可由发布者在 Windows x64 构建机使用 `build_windows_distribution.ps1 -SigningCertificateThumbprint <thumbprint> -TimestampServer <url>` 对 Runtime 和 UI 宿主签名后生成 provenance。证书位于发布账户的当前用户证书存储。随包扩展由发布方先签名，再从最终文件重新生成 App pins。完整发行归档仍由发布方认证。
+
 ## CI 与可追溯性
 
 CI 应固定同平台 Runtime/SDK 版本，使用全新的 output 目录，并只解析 `--json` 的 stdout。下例从包含 `my-app/` 的工作目录运行；`OPENDESK` 必须是已安装 Runtime 中的真实 CLI executable，不是源码构建步骤。这里的 `OPENDESK` 只是 CI job 自己定义的变量名，不是 OpenDesk Runtime 的环境变量 contract。

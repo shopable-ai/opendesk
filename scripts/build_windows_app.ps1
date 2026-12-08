@@ -79,8 +79,9 @@ $runtimePath = Join-Path $OutputDirectory 'opendesk.exe'
 $desktopRuntimePath = Join-Path $OutputDirectory 'opendesk-desktop.exe'
 $uiOutputDirectory = Join-Path $OutputDirectory 'ui-host'
 
-$desktopLdflags = "$runtimeVersionLdflags -H=windowsgui"
+$desktopLdflags = "$runtimeVersionLdflags -H=windowsgui -X main.windowsDesktopEntry=1"
 if ($AppModePackage) {
+    $desktopLdflags += ' -X main.windowsDesktopAppRequired=1'
     if (![IO.Path]::IsPathRooted($AppModePackage)) {
         $AppModePackage = Join-Path $root $AppModePackage
     }
@@ -166,7 +167,7 @@ console.log('Windows ESP32 HID capabilities: ' + JSON.stringify(capability));
             throw "App Mode package must contain opendesk.app.json: $AppModePackage"
         }
         $appModeOutput = Join-Path $OutputDirectory 'app-mode'
-        & $go.Source run ./scripts/tools/app-mode-payload -source $AppModePackage -destination $appModeOutput
+        & $go.Source run -ldflags $runtimeVersionLdflags ./scripts/tools/app-mode-payload -target windows -source $AppModePackage -destination $appModeOutput
         if ($LASTEXITCODE -ne 0) {
             throw "App Mode release payload staging failed ($LASTEXITCODE)."
         }

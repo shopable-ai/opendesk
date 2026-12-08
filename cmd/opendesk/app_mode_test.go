@@ -8,7 +8,72 @@ import (
 	"testing"
 
 	"opendesk/pkg/appshell"
+	"opendesk/pkg/nativeextension"
 )
+
+func TestPrivateAppInstanceScopeIsBoundToLoadedPackage(t *testing.T) {
+	manifest := appshell.Manifest{ID: "com.example.app", Version: "1.0.0"}
+	app := &appshell.Package{Manifest: manifest, Root: filepath.Join("test-root", "A"), NativeExtensions: &nativeextension.Registry{}}
+	entry := []byte("approved entry")
+	key := privateAppInstanceManifest(app, entry).InstanceKey()
+	if key == manifest.InstanceKey() || key != privateAppInstanceManifest(app, entry).InstanceKey() {
+		t.Fatal("private launches must have a stable key distinct from legacy App Mode")
+	}
+	if privateAppInstanceManifest(app, []byte("changed entry")).InstanceKey() == key {
+		t.Fatal("a changed entry can activate the previous snapshot")
+	}
+	app.Manifest.Version = "1.0.1"
+	if privateAppInstanceManifest(app, entry).InstanceKey() == key {
+		t.Fatal("another package version can activate the previous snapshot")
+	}
+	app.Manifest = manifest
+	app.Root = filepath.Join("test-root", "B")
+	if privateAppInstanceManifest(app, entry).InstanceKey() == key {
+		t.Fatal("another package root can activate the previous snapshot")
+	}
+}
+
+func TestIncompleteWindowsPortableStillSelectsAppMode(t *testing.T) {
+	root := t.TempDir()
+	app := filepath.Join(root, "app-mode")
+	if got := windowsDesktopAppPath(root, false); got != "" {
+		t.Fatalf("bare Runtime selected an App: %q", got)
+	}
+	if got := windowsDesktopAppPath(root, true); got != app {
+		t.Fatalf("required App payload fell back to legacy startup: %q", got)
+	}
+	provenance := filepath.Join(root, "app-build-provenance.json")
+	if err := os.WriteFile(provenance, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := windowsDesktopAppPath(root, false); got != app {
+		t.Fatalf("Builder artifact fell back to legacy startup: %q", got)
+	}
+	if err := os.Remove(provenance); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(app, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := windowsDesktopAppPath(root, false); got != app {
+		t.Fatalf("incomplete App directory fell back to legacy startup: %q", got)
+	}
+}
+
+func TestPrivateNativeExtensionFlagRequiresExplicitApp(t *testing.T) {
+	for _, config := range []*Config{
+		{AllowAppNativeExtensions: true},
+		{AllowAppNativeExtensions: true, AppPath: "bundled", bundledAppMode: true},
+		{AllowAppNativeExtensions: true, AppPath: "development", ScriptPath: "script.js"},
+	} {
+		if err := validateAppModeConfig(config); err == nil {
+			t.Fatalf("non-App-Mode entry accepted: %+v", config)
+		}
+	}
+	if err := validateAppModeConfig(&Config{AllowAppNativeExtensions: true, AppPath: "development"}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestAppModeInstanceHandoffQueuesUntilPrimaryIsReady(t *testing.T) {
 	handoff := &appModeInstanceHandoff{}

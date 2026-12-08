@@ -21,7 +21,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
   </ItemGroup>
-  <ItemGroup><EmbeddedResource Include="bridge.js" /><EmbeddedResource Include="icons.json" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="bridge.js" /><EmbeddedResource Include="trusted-bridge.js" /><EmbeddedResource Include="icons.json" /></ItemGroup>
   <Target Name="RemoveUnusedWebView2WpfReference" BeforeTargets="ResolveAssemblyReferences">
     <ItemGroup>
       <Reference Remove="@(Reference)" Condition="'%(Reference.Filename)' == 'Microsoft.Web.WebView2.Wpf'" />

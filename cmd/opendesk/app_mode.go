@@ -33,10 +33,16 @@ func validateAppModeConfig(config *Config) error {
 		return nil
 	}
 	if strings.TrimSpace(config.AppPath) == "" {
+		if config.AllowAppNativeExtensions {
+			return errors.New("-allow-app-native-extensions requires an explicit -app package")
+		}
 		if strings.TrimSpace(config.MarketplaceDevelopmentConfig) != "" {
 			return errors.New("-marketplace-development-config requires -app")
 		}
 		return nil
+	}
+	if config.bundledAppMode && config.AllowAppNativeExtensions {
+		return errors.New("-allow-app-native-extensions requires an explicit -app package")
 	}
 	conflicts := make([]string, 0, 6)
 	if config.ScriptPath != "" || config.ScriptText != "" || config.ScriptStdin {
@@ -150,6 +156,9 @@ func executeAppMode(config *Config) error {
 	if err != nil {
 		return err
 	}
+	if err := checkAppNativeExtensionEntry(config, appPackage); err != nil {
+		return err
+	}
 	appPackage.Manifest = appshell.EnsureRecorderMenu(appPackage.Manifest)
 	if appshell.IsOpenDeskProduct(appPackage.Manifest) {
 		appPackage.Manifest = appPackage.Manifest.WithOfficialProductMenu(loadProductMenuConfig(appPackage.Root))
@@ -193,7 +202,7 @@ func executeAppMode(config *Config) error {
 		}()
 	}
 	instanceHandoff := &appModeInstanceHandoff{}
-	instanceManifest := appPackage.Manifest
+	instanceManifest := privateAppInstanceManifest(appPackage, content)
 	var miniCatalog *miniMarketplaceCatalog
 	var miniRunRoot string
 	if bundledMiniMarketplaceDemo == "1" && appshell.IsOpenDeskProduct(appPackage.Manifest) {
@@ -222,6 +231,10 @@ func executeAppMode(config *Config) error {
 			lease.Wait()
 		}
 	}()
+	appNativeExtensions, err := authorizeAppNativeExtensions(appContext, config, appPackage, content)
+	if err != nil {
+		return err
+	}
 
 	inheritedEnvironment := os.Environ()
 	var recoveredMarketplaceSession *marketplaceDevelopmentSession
@@ -845,6 +858,7 @@ func executeAppMode(config *Config) error {
 		// App Mode intentionally has no implicit 30-minute CLI deadline.
 		TimeoutMinutes:                  0,
 		EnableNativeExtensions:          true,
+		AppNativeExtensions:             appNativeExtensions,
 		EnableESP32HID:                  true,
 		EnableUnsafeNativeExtensionCall: config.ExperimentalUnsafeNativeExtensionCall,
 		EnableCommand:                   true,

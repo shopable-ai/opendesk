@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -457,7 +458,7 @@ func TestEnsureRecorderMenuLeavesScreenRecorderTrayAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest := EnsureRecorderMenu(app.Manifest)
-	if !manifest.Tray.Enabled || manifest.Tray.PrimaryAction != ActionOpen || len(manifest.Tray.Menu) != 0 {
+	if !manifest.Tray.Enabled || manifest.Tray.PrimaryAction != ActionOpen || !reflect.DeepEqual(manifest.Tray.Menu, app.Manifest.Tray.Menu) {
 		t.Fatalf("unexpected Screen Recorder tray: %+v", manifest.Tray)
 	}
 }
@@ -1069,7 +1070,7 @@ func TestRuntimeVersionBuildWiringUsesCanonicalVariable(t *testing.T) {
 		"scripts/build_windows_app.ps1": {
 			`$versionFile = Join-Path $root 'VERSION'`,
 			`$runtimeVersionLdflags = "-X opendesk/pkg/runtimeversion.Current=$Version"`,
-			`go build -trimpath -ldflags $runtimeVersionLdflags -o $runtimePath ./cmd/opendesk`,
+			`& $go.Source build -trimpath -ldflags $runtimeVersionLdflags -o $runtimePath ./cmd/opendesk`,
 		},
 		"scripts/build_windows_distribution.ps1": {
 			`$versionFile = Join-Path $root 'VERSION'`,

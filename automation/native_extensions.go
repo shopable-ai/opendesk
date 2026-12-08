@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -27,19 +28,23 @@ type nativeExtensionsRuntime struct {
 }
 
 func registerNativeExtensions(runtime *goja.Runtime, ctx context.Context, sink EventSink, roots []nativeextension.DiscoveryRoot) error {
-	return registerNativeExtensionsWithESP32(runtime, ctx, sink, roots, nil)
+	return registerNativeExtensionsWithESP32(runtime, ctx, sink, roots, nil, nil)
 }
 
-func registerNativeExtensionsWithESP32(runtime *goja.Runtime, ctx context.Context, sink EventSink, roots []nativeextension.DiscoveryRoot, hid *esp32HIDRuntime) error {
+func registerNativeExtensionsWithESP32(runtime *goja.Runtime, ctx context.Context, sink EventSink, roots []nativeextension.DiscoveryRoot, hid *esp32HIDRuntime, app *nativeextension.Registry) error {
 	if runtime == nil {
 		return fmt.Errorf("runtime is required")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	registry, err := nativeextension.Discover(nativeextension.DiscoveryOptions{Roots: roots})
-	if err != nil {
-		return fmt.Errorf("discover Native Extensions: %w", err)
+	registry := app
+	if registry == nil {
+		var err error
+		registry, err = nativeextension.Discover(nativeextension.DiscoveryOptions{Roots: roots})
+		if err != nil {
+			return fmt.Errorf("discover Native Extensions: %w", err)
+		}
 	}
 	bridge := &nativeExtensionsRuntime{
 		runtime: runtime, context: ctx, sink: sink, host: nativeextension.NewHost(),
@@ -208,26 +213,50 @@ func (n *nativeExtensionsRuntime) methodClosure(plugin nativeextension.Plugin, m
 			n.throwCallError(optionErr.code, plugin, method.Name, "", method.Name+": "+optionErr.message, evidence)
 		}
 
-		validatedPlugin, err := n.registry.ValidateArtifact(plugin.ID)
+		var source *os.File
+		var err error
+		callContext := n.context
+		validatedPlugin := plugin
+		if plugin.RootKind == nativeextension.RootAppPrivate {
+			var cancel context.CancelFunc
+			callContext, cancel = context.WithTimeout(n.context, timeout)
+			defer cancel()
+			source, err = n.registry.OpenAppExecutableContext(callContext, plugin.ID)
+		} else {
+			validatedPlugin, err = n.registry.ValidateArtifact(plugin.ID)
+		}
 		if err != nil {
 			code := "artifact_changed"
+			status := nativeextension.StatusFailed
 			var registryErr *nativeextension.RegistryError
-			if errors.As(err, &registryErr) {
+			switch {
+			case errors.Is(err, context.DeadlineExceeded):
+				code, status = string(nativeextension.CodeTimeout), nativeextension.StatusTimedOut
+			case errors.Is(err, context.Canceled):
+				code, status = string(nativeextension.CodeCanceled), nativeextension.StatusCanceled
+			case errors.As(err, &registryErr):
 				code = registryErr.Code
 			}
 			evidence := n.baseCallEvidence(plugin, method.Name)
-			evidence["status"] = nativeextension.StatusFailed
+			evidence["status"] = status
 			evidence["errorCode"] = code
 			n.emitCallEvidence(evidence)
 			n.throwCallError(code, plugin, method.Name, "", method.Name+": native extension artifact validation failed", evidence)
 		}
 
-		result, err := n.host.Call(n.context, nativeextension.CallOptions{
+		options := nativeextension.CallOptions{
 			Executable: validatedPlugin.ExecutablePath,
 			Method:     method.WireMethod,
 			Params:     params,
 			Timeout:    timeout,
-		})
+		}
+		var result nativeextension.CallResult
+		if source != nil {
+			defer source.Close()
+			result, err = n.host.CallApp(callContext, options, source, validatedPlugin.ExecutableSHA256)
+		} else {
+			result, err = n.host.Call(n.context, options)
+		}
 		evidence := n.callEvidence(plugin, method.Name, result.Evidence)
 		if err == nil {
 			n.emitCallEvidence(evidence)

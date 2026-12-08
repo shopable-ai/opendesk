@@ -1,5 +1,6 @@
 // Parent-owned live gate; from repository root, after refreshing the native host:
 // ./dist/opendesk -ui -script-text "await (0,eval)(File.read('tests/runtime-api/trusted-app-window.js'))" -console-mode script
+// Windows uses ./dist/opendesk.exe with the same arguments and its matching UI host.
 // script-text deliberately keeps the content root at the repository root;
 // all generated HTML/evidence remains under .runtime/, never tests/.
 (async () => {
@@ -11,7 +12,7 @@
     assert(caught && caught.code === code, 'expected ' + code + ', got ' + caught);
   };
   assert(typeof ui.createTrustedWindow === 'function', 'trusted entry missing');
-  const caps = ui.getCapabilities();
+  let caps = ui.getCapabilities();
   const position = { mode: 'absolute', bounds: { x: 120, y: 120, width: 380, height: 480 } };
   const spec = { id: 'trustedA', position, content: { file: '.runtime/tests/trusted-app-window/app.html', sha256: '0'.repeat(64) } };
   if (!caps.enabled) {
@@ -23,7 +24,15 @@
     await rejected(() => ui.createTrustedWindow({ ...spec, content: { ...spec.content, [field]: null } }), 'INVALID_SPEC');
   }
   await rejected(() => ui.createWindow({ ...spec, trustedContent: { html: '<script></script>' } }), 'INVALID_SPEC');
-  if (!caps.window.trustedWindow) {
+  const windowsPlatform = caps.platform === 'windows';
+  const observePicker = windowsPlatform && System.getEnv('OPENDESK_TRUSTED_TEST_PICKER') === '1';
+  const probeOrigin = windowsPlatform ? System.getEnv('OPENDESK_TRUSTED_TEST_PROBE_ORIGIN', '') : '';
+  assert(!probeOrigin || /^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/.test(probeOrigin), 'probe requires a local IPv4 endpoint');
+  if (windowsPlatform) {
+    caps = await ui.probeCapabilities();
+    assert(ui.getCapabilities().window.trustedWindow === caps.window.trustedWindow, 'negotiated capability was not cached');
+  }
+  if (!windowsPlatform && !caps.window.trustedWindow) {
     await rejected(() => ui.createTrustedWindow(spec), 'UNSUPPORTED_CAPABILITY');
     console.log('TRUSTED_APP_WINDOW_UNSUPPORTED_OK'); return;
   }
@@ -42,28 +51,62 @@
     });
     document.querySelector('button').onclick=()=>api.postMessage({clicked:true});
   </script></body></html>`;
-  File.write(spec.content.file, html);
+  File.write(spec.content.file, windowsPlatform ? File.read('tests/runtime-api/custom-ui/trusted-windows.html') : html);
   spec.content.sha256 = RuntimeAPICrypto.hashFile(spec.content.file);
   await rejected(() => ui.createTrustedWindow({ ...spec, content: { ...spec.content, sha256: '' } }), 'INVALID_SPEC');
   await rejected(() => ui.createTrustedWindow({ ...spec, content: { ...spec.content, sha256: '0'.repeat(64) } }), 'INVALID_SPEC');
   await rejected(() => ui.createTrustedWindow({ ...spec, content: { ...spec.content, file: '../escape.html' } }), 'INVALID_SPEC');
   await rejected(() => ui.createWindow({ id: 'restrictedScript', position, content: { html: '<script>1</script>' } }), 'INVALID_SPEC');
+  if (windowsPlatform && !caps.window.trustedWindow) {
+    await rejected(() => ui.createTrustedWindow(spec), 'UNSUPPORTED_CAPABILITY');
+    console.log('TRUSTED_APP_WINDOW_UNSUPPORTED_OK'); return;
+  }
   const windows = [];
-  async function exchange(window, value) {
-    let off;
-    const response = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { if (off) off(); reject(new Error('message timeout')); }, 5000);
-      off = window.on('message', event => { clearTimeout(timer); off(); resolve(event.value); });
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  function nextEvent(window, type) {
+    return new Promise((resolve, reject) => {
+      const off = window.on(type, event => { clearTimeout(timer); off(); resolve(event); });
+      const timer = setTimeout(() => { off(); reject(new Error(type + ' timeout')); }, 5000);
     });
-    await window.postMessage(value);
-    return response;
+  }
+  async function exchange(window, value) {
+    const response = nextEvent(window, 'message');
+    const [event] = await Promise.all([response, window.postMessage(value)]);
+    return event.value;
   }
   try {
+    let ordinaryEvents = 0;
+    if (windowsPlatform) {
+      await rejected(() => ui.createWindow({ id: 'restrictedHandler', position, content: { html: '<button onclick="1">Blocked</button>' } }), 'INVALID_SPEC');
+      const ordinary = await ui.createWindow({ id: 'ordinary', position, content: { html: '<button id="plain">Restricted native window</button>' } });
+      windows.push(ordinary);
+      ordinary.on('message', () => { ordinaryEvents++; });
+      assert(typeof ordinary.postMessage === 'undefined', 'ordinary surface exposed the trusted bridge');
+      assert((await ordinary.show()).visible && ordinary.controls().some(control => control.id === 'plain'), 'ordinary surface startup failed');
+      await rejected(() => ui.createTrustedWindow({ ...spec, id: 'unsupportedChrome', kind: 'floating', chrome: 'none' }), 'UNSUPPORTED_CAPABILITY');
+    }
     const a = await ui.createTrustedWindow(spec); windows.push(a);
     assert(Array.isArray(a.controls()) && a.controls().length === 0, "trusted controls must be empty");
     await a.setSize(380, 480);
-    await a.setDraggable(false);
-    const b = await ui.createTrustedWindow({ ...spec, id: 'trustedB', kind: 'floating' }); windows.push(b);
+    if (windowsPlatform) {
+      await rejected(() => a.setDraggable(false), 'UNSUPPORTED_CAPABILITY');
+      await rejected(() => a.show({focus: true}), 'UNSUPPORTED_CAPABILITY');
+      assert((await a.show()).visible, 'Windows system window did not show');
+    } else await a.setDraggable(false);
+    if (observePicker) {
+      let activations = 0, selections = 0;
+      const off = a.on('message', ({value}) => {
+        if (value?.pickerActivated) activations++;
+        if (Number.isInteger(value?.fileSelected)) selections++;
+      });
+      console.log('PICKER_READY: click the file input once within 20 seconds');
+      await wait(20000);
+      off();
+      assert(activations === 1 && selections === 0, 'picker event counts ' + JSON.stringify({activations, selections}));
+      console.log('PICKER_EVENTS ' + JSON.stringify({activations, selections}));
+    }
+    const b = await ui.createTrustedWindow({ ...spec, id: 'trustedB', kind: windowsPlatform ? 'normal' : 'floating' }); windows.push(b);
+    if (windowsPlatform) assert((await b.show()).visible, 'second Windows system window did not show');
     // Snapshot integrity: subsequent filesystem writes must not change the loaded bytes.
     File.write(spec.content.file, '<script>throw Error("mutated")</script>');
     const payload = { text: '</script>\u2028\u2029 " \\', list: [null, true, 1] };
@@ -71,13 +114,23 @@
     assert(answer.value.text === payload.text && JSON.stringify(answer.value.list) === JSON.stringify(payload.list) && Object.keys(answer.value).length === 2, 'data encoding changed');
     assert(answer.globals.every(value => value === 'undefined'), 'Runtime authority leaked');
     assert(answer.bridge === 'function', 'page bridge missing');
-    let cross = 0;
-    const off = b.on('message', () => { cross++; });
+    const count = {a: 0, b: 0};
+    a.on('message', () => { count.a++; });
+    b.on('message', () => { count.b++; });
     assert(await exchange(a, { command: 'null' }) === null, 'root JSON null lost');
-    const probe = await exchange(a, { command: 'probe' });
-    assert(probe.invalid === 4 && probe.evalBlocked && probe.connectBlocked, 'page JSON/CSP boundary failed');
+    const probe = await exchange(a, { command: 'probe', probeOrigin });
+    assert(probe.invalid === (windowsPlatform ? 8 : 4) && probe.evalBlocked && probe.connectBlocked, 'page JSON/CSP boundary failed');
+    if (windowsPlatform) {
+      assert(probe.violations.includes('connect-src') && probe.violations.some(name => name.startsWith('script-src')) && probe.violations.includes('img-src'), 'CSP did not reject the connection, external script and neighboring image');
+      assert([probe.peerConnection, probe.filePicker, probe.menu, probe.focusOwner].every(value => value === 'undefined'), 'Windows page exposed an excluded capability');
+    }
     await exchange(a, null);
-    assert(cross === 0, 'window isolation failed'); off();
+    assert(count.a === 3 && count.b === 0 && ordinaryEvents === 0, 'unexpected message or cross-window delivery');
+    if (windowsPlatform) {
+      assert((await exchange(b, 'second surface')).seen === 1, 'second window did not have independent page state');
+      assert(count.a === 3 && count.b === 1, 'reverse cross-window delivery');
+      assert((await exchange(a, {command: 'boundary'})) === '€'.repeat(21844) + 'ab', 'exact 64 KiB UTF-8 payload changed');
+    }
     for (const value of [undefined, () => 1, { value: undefined }, NaN, 'x'.repeat(65536)]) {
       await rejected(() => a.postMessage(value), 'INVALID_SPEC');
     }
@@ -85,11 +138,20 @@
     await rejected(() => a.postMessage(cycle), 'INVALID_SPEC');
     await a.postMessage({ command: 'navigate' });
     await a.postMessage({ command: 'popup' });
-    await new Promise(resolve => setTimeout(resolve, 100));
+    await wait(100);
     assert((await exchange(a, 'still here')).value === 'still here', 'navigation escaped');
-    await a.close();
+    if (windowsPlatform) {
+      assert(count.a === 5 && count.b === 1 && ordinaryEvents === 0, 'negative probes leaked messages');
+      const closed = nextEvent(a, 'close');
+      await a.postMessage({command: 'source-change'});
+      assert((await closed).reason === 'document-changed', 'source change did not revoke and close the bridge');
+      const floodClosed = nextEvent(b, 'close');
+      await b.postMessage({command: 'flood'});
+      assert((await floodClosed).reason === 'message-rate-limit' && count.b > 1 && count.b < 65, 'message flood did not revoke its window');
+      assert((await windows[0].getState()).visible && ordinaryEvents === 0, 'trusted browser shutdown affected the ordinary window');
+    } else await a.close();
     await rejected(() => a.postMessage(null), 'INVALID_STATE');
-    const result = { trustedAppWindow: 'passed', protocol: caps.protocolVersion, platform: caps.platform };
+    const result = { trustedAppWindow: 'passed', protocol: caps.protocolVersion, platform: caps.platform, messageCounts: {...count, ordinary: ordinaryEvents} };
     File.write(root + '/result.json', JSON.stringify(result, null, 2));
     console.log(JSON.stringify(result));
   } finally { for (const window of windows) await window.close(); }

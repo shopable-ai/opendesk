@@ -1,0 +1,19 @@
+# 文本消息编排与会话隔离
+
+地址为 Windows x64 主程序 RVA，镜像基址为 `0x140000000`。样本 SHA-256 见[主报告](static-decompilation.md#样本与技术栈)。前序对普通规则与 AI 回退的分支记录已和本轮直接读取 PE 得到的专用规则包装器、兜底资格、队列 worker 和结果交付交叉复核。见[前序分支证据](../../../.runtime/analysis/qiangqiang-1.5.2-business/caller/priority-report.md)、[函数边界](../../../.runtime/analysis/qiangqiang-1.5.2-completion/bot/functions.tsv)和[反编译日志](../../../.runtime/analysis/qiangqiang-1.5.2-completion/bot/ghidra.log)。
+
+| 函数与入口 | 指令及分支 |
+| --- | --- |
+| `Bot._process_message` `0x15e3f70` | 取址 `0x1603870`，注册 `0x16038af`。`0x15e465a` 先调普通 `match`。有动作跳过专用 AI 规则。空结果还检查 `_blocked_hit`，随后非卡片可在 `0x15e6629` 调 `_match_ai_rules`。非 `None` 的结果包装为单元素动作列表（`0x15e663a–0x15e6689`）。列表通过接龙去重和发送者冷却（`0x15e683d`、`0x15e6a89`），冷却阻断直接结束。`ai_question` 为真且 `notify_only` 为假时分发至 `_ask_ai_for`（`0x15e7ebb`），常规动作进入 `_run_actions`（`0x15e8cfa`）。无动作且非卡片才可从 `0x15e841d` 以「规则未命中」请求通用队列。 |
+| `Bot._match_ai_rules` `0x157f6a0` | 取址 `0x1605936`，注册 `0x160596e`。`0x157f785–0x157f7ad` 检查引擎存在，`0x157f7b6–0x157f841` 以消息、监控群与群主映射计算配置归属。`0x157f8a8` 调 `has_rules_for(owner)`，未配置则早退（`0x157f8f3`）。`0x157fa48–0x157fa76` 调同一引擎的 `match`，传消息、高级配置，以及 `at_me`、`sender_name`、`group_name`、`conversation_id`，其中 `conversation_id` 是解析后的归属。异常分支记录并跳过（`0x157fc0e–0x157fc2e`）。 |
+| `AiRuleEngine.match` `0x144de80` | 取址 `0x147dae4`，注册 `0x147db1e`。函数体读取启用、会话和已编译规则表（`0x144e2a0–0x144e3e2`），随后检查工作时间、群成员及消息类型（`0x144fd1a–0x144fdea`），交给配置规则处理器（`0x14502ee`、`0x1452d8c`）。固定文本使用动作构造路径 `0x14519b8`。专用现场回答路径设置 `ai_question` 和 `ai_instruction`（`0x1451534–0x14515d4`），由 `Bot._ask_ai_for`（`0x15b7790`）派到独立线程池（`0x15b7e66–0x15b7e84`、`0x15b9643`）。 |
+| `Bot._ai_fallback_allowed` `0x1558870` | 注册取址 `0x1605ae1`。按 AI 启用（`0x1558944`）、队列存在（`0x1558af8`）、会话在托管范围（`0x1558b98`）、发送者未被忽略（`0x1558ef0–0x1558f29`）、群触发通过（`0x15594c8`）、没有活动人工接管（`0x155952f–0x1559543`）短路求值。`_ai_group_trigger_passes`（`0x15aa090`）放行私聊，群聊可选全部、提及账号或提及账号／像问题。`_looks_like_question`（`0x156e8f0`）先去首尾空白，检查问号后缀与疑问词（`0x156e9d5`、`0x156eb34–0x156eb56`、`0x156ee10`）。 |
+| `Bot._enqueue_ai` `0x1590030` | 取址 `0x1606036`，注册 `0x1606077`。资格检查后以 `history_key(conversation_id, sender_wxid, is_group)`（`0x1590464`）入队（`0x159053b`）。`history_key`（`0x1387730`）私聊优先用会话 ID，空时用发送者 ID。群聊为 `group:{会话}:{发送者}`，发送者空时使用 `?`（`0x138780c`、`0x1387840`）。队列拒绝正常返回 Python `False` 时仍可发出「已排队」事件，参考入口单独返回 `accepted`。 |
+| `Bot._ai_worker` `0x1568000` | 注册取址 `0x16060d3`。用队列保留的首条 payload 和 `merge_user_texts(item.texts)`（`0x1568939–0x1568969`），合并结果为空时用原消息正文。`merge_user_texts`（`0x13d5830`，注册 `0x13dbaac`）去空白、丢弃空文本、按第一次出现去重，以换行连接（`0x13d59b7`、`0x13d5c58`、`0x13d63ad`）。`0x1568dda–0x1568de6` 把正文、会话、发送者、群标记、场景、`inquiry` 和来源交给 `reply`。私聊是 inquiry，群聊按提及或合并正文的疑问特征判定。 |
+| `Bot._begin_handoff` `0x15991a0` 与 `Bot._deliver_ai_result` `0x15e9110` | worker 比较 `ACTION_HUMAN`，命中先调 `_begin_handoff`（`0x156a46e`），再调交付（`0x15690dc`）。接管按相同的会话键启动，读取静默分钟及通知目标（`0x159959f`、`0x1599632`、`0x1599bc6`）。交付读取 `should_send`（`0x15e92b0`）。转人工话术和兜底话术都为空时，可以有人工通知而没有客户文本。 |
+
+## 参考边界
+
+[消息编排实现](reference/customer-support-reference.mjs)接受已经规范化的消息。`configFor` 取得普通与专用规则共用的高级配置。专用规则的配置归属、处理器返回的动作、发送者冷却和活跃接管由调用方注入。`receive` 返回普通动作、专用 AI 动作、队列接受状态或短路原因。AI worker 通过 `onHandoff` 交付接管事件，再以 `onDecision` 交付生成的结果和可选文本动作。专用规则脚本的执行环境、渠道调用和计时发出均为外部边界。样本的 `_send_ai_reply` 在发出时再次检查会话授权（`0x15d2028–0x15d2079`）及人工接管（`0x15d359e`）。
+
+[消息编排回归](reference/customer-support-reference.test.mjs)验证两类规则优先级、卡片、冷却、通用回退门控、群发送者隔离、待处理文本合并、首条 payload 和通知动作。原始反汇编见[专用规则包装器](../../../.runtime/analysis/qiangqiang-1.5.2-completion/bot/match_ai_rules.asm)、[专用规则引擎](../../../.runtime/analysis/qiangqiang-1.5.2-completion/bot/ai_rules_match.asm)、[回退资格](../../../.runtime/analysis/qiangqiang-1.5.2-completion/bot/ai_fallback_allowed.asm)、[队列 worker](../../../.runtime/analysis/qiangqiang-1.5.2-completion/bot/ai_worker.asm)和[结果交付](../../../.runtime/analysis/qiangqiang-1.5.2-completion/bot/deliver_ai_result.asm)。

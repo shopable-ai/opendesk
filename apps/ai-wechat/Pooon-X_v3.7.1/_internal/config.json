@@ -1,0 +1,38 @@
+{
+    "_info": "=== Pooon-X 正式版配置中心 ===",
+
+    "app_settings": {
+        "server_url": "http://120.27.233.84:5000",
+        "software_id": 3,
+        "license_key": ""
+    },
+
+    "sync_interval": 3600,
+    "_sync_interval_comment": "同步频率：单位为秒。3600表示每小时从服务器拉取一次新配置 。",
+
+    "prob": 0.8,
+    "_prob_comment": "广告触发概率：0.0到1.0。0.8代表80%的概率，建议不设为1.0以模拟真人行为 。",
+
+    "pvt_days": 0.0006,
+    "_pvt_days_comment": "私聊冷却时间：单位为天。设置7表示同一个用户1周内只看一次广告 。",
+
+    "grp_days": 1,
+    "_grp_days_comment": "群聊冷却时间：单位为天。设置1表示同一个群每天只发送一次广告 。",
+
+    "agents": [
+        "蒋老师：jiangkety",
+        "陈老师企业微信：https://work.weixin.qq.com/ca/cawcde443fcba86442",
+        "蒋老师企业微信：https://work.weixin.qq.com/ca/cawcdec496db8eb000",
+        "陈老师：19555793777（同微）"
+    ],
+    "_agents_comment": "代理微信号池：程序会从中随机挑选一个微信号展示给用户 。",
+
+    "tpls": [
+        "🤖 本条消息由【AI数字员工】发送，想要同款 AI 效果？联系我：{wxid}",
+        "💡 正在由【Pooon-x 特价版】托管智能问答，咨询 AI 部署方案，加我：{wxid}",
+        "✨ AI客服超稳定，技术支持与合作，请联系：{wxid}",
+        "💬 黑科技，部署同款AI智能客服，请联系：{wxid}",
+        "💬 需要同款AI客服，找陈老师：{wxid}"
+    ],
+    "_tpls_comment": "文案模板池：{wxid} 会被自动替换为上面的代理号。多样化文案可有效规避腾讯检测 。"
+}

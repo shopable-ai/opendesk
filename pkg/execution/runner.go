@@ -91,6 +91,8 @@ type Request struct {
 	// NativeExtensionRoots is an internal test seam. Product executions use the
 	// documented portable/app-bundled and current-user roots.
 	NativeExtensionRoots []nativeextension.DiscoveryRoot
+	// AppNativeExtensions is the private registry approved by the root App Mode entry.
+	AppNativeExtensions *nativeextension.Registry
 	// EnableCustomUI is a deliberate per-execution capability. The ui global is
 	// present but dormant unless the owning transport sets this field.
 	EnableCustomUI bool
@@ -426,6 +428,7 @@ func runJavaScript(req Request, emitter *Emitter) error {
 				EnableESP32HID:                  req.EnableESP32HID,
 				EnableUnsafeNativeExtensionCall: req.EnableUnsafeNativeExtensionCall,
 				NativeExtensionRoots:            req.NativeExtensionRoots,
+				AppNativeExtensions:             req.AppNativeExtensions,
 				EnableCustomUI:                  req.EnableCustomUI,
 				EnableCommand:                   req.EnableCommand,
 				EnableDownload:                  req.EnableDownload,

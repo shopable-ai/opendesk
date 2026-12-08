@@ -272,6 +272,12 @@ macOS app 的 `OpenDesk.app/Contents/Resources/NativeExtensions/`。程序路径
 该 root 中的重复 plugin id 或重复 namespace 会把所有冲突项 quarantine；其他唯一且健康的
 plugin 仍可用。
 
+### Windows 独立 App 的随包扩展
+
+OpenDesk 2.17.0 起，Windows x64 独立 App 可在 Manifest 中声明私有扩展。Runtime 只从包内对应的 `native-extensions/<id>/` 目录解析声明的 bundle，并在该 App 的主 execution 中以 `rootKind: "app_private"` 报告来源。普通脚本和辅助 execution 继续使用各自的 Runtime 级发现规则。同一 App 的依赖之间或与 Runtime 扩展存在大小写折叠后的 ID 或 namespace 冲突时，App 在运行入口前失败。不同 App 可以各自声明同一 ID 和 namespace。
+
+启动经授权后，每次方法调用重新校验所声明的 manifest、目标和 PE 摘要，核对被调用文件，再在独立的 Windows Job 中启动单个进程。Windows 端拒绝带备用数据流（含 `Zone.Identifier`）的扩展可执行文件。one-shot 进程负责当前请求，其文件和网络权限来自 Windows 用户账户。声明、布局及启动方式见 [App Mode 私有 Native Extensions](app-shell.md#windows-独立-app-的私有-native-extensions)。
+
 ### NativeExtensions：Experimental prototype 目录迁移
 
 当前已维护 release tag `v0.2.2` 早于 Native Extension V1。旧 prototype 目录不扫描，也不

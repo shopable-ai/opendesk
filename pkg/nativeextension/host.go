@@ -162,6 +162,24 @@ func NewHostWithOptions(opts HostOptions) *Host {
 // Call starts the configured executable, writes one request to stdin, reads one
 // response from stdout, waits for process exit, and validates the V0 envelope.
 func (h *Host) Call(ctx context.Context, opts CallOptions) (CallResult, error) {
+	return h.call(ctx, opts, nil)
+}
+
+// CallApp invokes a previously validated Windows x64 App-private extension.
+// executableSHA256 is the approved executable's hexadecimal SHA-256 digest.
+// The app registry owns package validation and authorization. The caller owns
+// source, which must remain open until the call returns. Executable supplies
+// the original path for evidence; the host reads only the open source handle.
+func (h *Host) CallApp(ctx context.Context, opts CallOptions, source *os.File, executableSHA256 string) (CallResult, error) {
+	return h.call(ctx, opts, &appExecutable{source: source, digest: executableSHA256})
+}
+
+type appExecutable struct {
+	source *os.File
+	digest string
+}
+
+func (h *Host) call(ctx context.Context, opts CallOptions, app *appExecutable) (CallResult, error) {
 	startedAt := time.Now()
 	host := h
 	if host == nil {
@@ -206,15 +224,19 @@ func (h *Host) Call(ctx context.Context, opts CallOptions) (CallResult, error) {
 		return finishError(CodeInvalidRequest, StatusFailed, "timeout must not be negative", nil, nil)
 	}
 
-	executable, err := validateExecutable(opts.Executable)
-	if err != nil {
-		var validationErr *executableValidationError
-		if errors.As(err, &validationErr) {
-			return finishError(validationErr.code, StatusFailed, validationErr.message, validationErr.cause, nil)
+	var executable string
+	if app == nil {
+		var err error
+		executable, err = validateExecutable(opts.Executable)
+		if err != nil {
+			var validationErr *executableValidationError
+			if errors.As(err, &validationErr) {
+				return finishError(validationErr.code, StatusFailed, validationErr.message, validationErr.cause, nil)
+			}
+			return finishError(CodeInvalidExecutable, StatusFailed, "validate extension executable", err, nil)
 		}
-		return finishError(CodeInvalidExecutable, StatusFailed, "validate extension executable", err, nil)
+		evidence.Executable = executable
 	}
-	evidence.Executable = executable
 
 	params, err := marshalParams(opts.Params)
 	if err != nil {
@@ -248,6 +270,17 @@ func (h *Host) Call(ctx context.Context, opts CallOptions) (CallResult, error) {
 
 	stdout := newLimitedBuffer(config.maxStdoutBytes)
 	stderr := newLimitedBuffer(config.maxStderrBytes)
+	if app != nil {
+		process := runAppExtension(runContext, *app, requestPayload, stdout, stderr)
+		evidence.StartupDurationMS = process.startup.Milliseconds()
+		evidence.ExitCode = process.exitCode
+		setStderrEvidence(&evidence, stderr, config.stderrSummaryBytes)
+		if process.code != "" {
+			return finishError(process.code, process.status, process.message, process.err, nil)
+		}
+		return decodeExtensionResult(stdout, evidence, startedAt, finishError)
+	}
+
 	cmd := exec.Command(executable)
 	configureCommand(cmd)
 	cmd.Stdin = bytes.NewReader(requestPayload)
@@ -307,7 +340,20 @@ func (h *Host) Call(ctx context.Context, opts CallOptions) (CallResult, error) {
 		}
 		return finishError(CodeProcessFailed, StatusFailed, "wait for extension process", runErr, nil)
 	}
+	return decodeExtensionResult(stdout, evidence, startedAt, finishError)
+}
 
+type appProcessResult struct {
+	startup  time.Duration
+	exitCode *int
+	code     ErrorCode
+	status   string
+	message  string
+	err      error
+}
+
+func decodeExtensionResult(stdout *limitedBuffer, evidence Evidence, startedAt time.Time, finishError finishErrorFunc) (CallResult, error) {
+	requestID := evidence.RequestID
 	if stdout.Truncated() {
 		return finishError(CodeResponseTooLarge, StatusFailed, "extension response exceeded the stdout limit", nil, nil)
 	}

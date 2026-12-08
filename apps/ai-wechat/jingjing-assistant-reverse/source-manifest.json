@@ -1,0 +1,62 @@
+{
+  "2-启动微信-兼容版.bat": {
+    "sha256": "734b586d93a33627de29908a376b034a2c1b03f0ff2f4ce3578c54cd57b6490b",
+    "bytes": 378
+  },
+  "README.md": {
+    "sha256": "cb23f32c084f2bfaa295b0326a053f3e0e8611368e671fbcde2991ae123f2572",
+    "bytes": 1305
+  },
+  "ai.py": {
+    "sha256": "9a2dbe7ddc78b76c95393e395c381c6fe4bf77bb5d98f521ab7132bd7b76316a",
+    "bytes": 2545
+  },
+  "app.py": {
+    "sha256": "1f8f256bfa61d4e9ee23a49a5375999e7236e7f2181e2b11d38f5aaa4b477b5d",
+    "bytes": 10468
+  },
+  "bot_core.py": {
+    "sha256": "fe8990c9b0390918b0c52ab102d07ee5936e65f30406cb5cecc4c16292984254",
+    "bytes": 12473
+  },
+  "desktop_app.py": {
+    "sha256": "3c95adf9f01a9a1cc5f1a4b445f9d332287c812af8de308f1c73fd5a6823f7ce",
+    "bytes": 708
+  },
+  "index.html": {
+    "sha256": "08f6fe5303468dbaae051a7fca30147358ecc04f6bb5fd1363a2982c56082edd",
+    "bytes": 24552
+  },
+  "qq_bot.py": {
+    "sha256": "8aba04c20a69c4f8dfe2d3686ebbcd40c7e7a1ac900667008bf21eab83bb1b27",
+    "bytes": 3779
+  },
+  "requirements.txt": {
+    "sha256": "1930673ef4e617fc0e8352630b95c316582490a4030fa57a95edbf2d7b8a1cee",
+    "bytes": 139
+  },
+  "screen_bot.py": {
+    "sha256": "68fa43d312f833c8f89908b1672b2a0ee3bd2ca8a822d5ca6a269fba2865efa4",
+    "bytes": 22256
+  },
+  "start.bat": {
+    "sha256": "8dce2d75d277d11b69b6c4f70f9fe86e634186e8082e53ac18d075392d78f299",
+    "bytes": 253
+  },
+  "wecom.py": {
+    "sha256": "1c236967af3239c3c35f9733c0d25990ced1b9c2ea0fe73337f73ced7631e17f",
+    "bytes": 4027
+  },
+  "wecom_bot.py": {
+    "sha256": "2004bbc247485614992f7bc3c6c5df995f1e35b340bb6fae937ba4c759caa99e",
+    "bytes": 6061
+  },
+  "启动京京助手.vbs": {
+    "sha256": "f9a5a11162405e477aab6ed2a11ee1cf0b0e211229e737f0f38076a937048a8e",
+    "bytes": 5388
+  },
+  "启动服务.bat": {
+    "sha256": "84f37c20d0eb617a798902ce95f9061bd796d516b31f627b008c64a23fc56391",
+    "bytes": 87
+  }
+}
