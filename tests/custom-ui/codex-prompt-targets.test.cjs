@@ -893,6 +893,7 @@ test('default profiles match stable app identities and retain metadata through b
     ['claude-code','com.anthropic.claudefordesktop','paste'],
     ['opencode','ai.opencode.desktop','paste'],
     ['workbuddy','com.tencent.workbuddy.mac','paste'],
+    ['antigravity','com.google.antigravity','paste'],
   ];
   assert.deepEqual(plain(h.helper.defaultProfiles.map(p=>p.id)),expected.map(([id])=>id));
   assert.equal(Object.isFrozen(h.helper.defaultProfiles),true);
@@ -984,4 +985,70 @@ test('scoped defaults and supplementation retain paste while explicit replacemen
   for(const id of ['codex','claude-code','opencode'])assert.equal(h.registry.getProfile(id),null);
   h.registry.matchPid(11);
   assert.deepEqual(h.calls,[alpha]);
+});
+
+test('Antigravity uses the same position identity, avoids expanded or collapsed Sidebar and composer, and retains editor refs',async()=>{
+  const h=fixture(),bundleId='com.google.antigravity',app={bundleId};
+  h.groups.set(key(app),group(app,[17]));
+  const posKey=({positionProfileId,identity})=>[positionProfileId,identity.kind,identity.value];
+  const expected=['antigravity','bundleId',bundleId];
+  for(const match of [h.registry.matchPid(17),h.registry.matchBundle(bundleId,''),
+      h.registry.matchPid(17,bundleId),h.registry.matchBundle(bundleId,bundleId)]){
+    assert.deepEqual(posKey(match),expected);
+    assert.equal(match.profile.inputMode,'paste');
+    assert.equal(match.profile.standardWindow,true);
+    assert.equal(match.profile.shareStandaloneDrag,false);
+  }
+  assert.equal(h.helper.editorPolicy({app:{path:'/Applications/Antigravity.app/Contents/MacOS/Antigravity'},inputMode:'paste'}).model,'antigravity');
+  const win={x:149,y:103,width:1400,height:900};
+  const rect=(x,y,width,height)=>({x,y,width,height,coordinateSpace:'screen'});
+  const node=(nativeRole,name,bounds,children=[],extra={})=>({nativeRole,name,bounds,children,...extra});
+  const sidebar=node('AXGroup','Sidebar',rect(149,103,256,900),[],{nativeSubrole:'AXLandmarkNavigation'});
+  const editor=node('AXTextArea','Message input',rect(595,878,758,64),[],{role:'textField',enabled:true,value:'draft'});
+  const addCtx=node('AXPopUpButton','Add context',rect(597,944,28,28));
+  const voice=node('AXButton','Record voice memo',rect(1289,944,28,28));
+  const send=node('AXButton','Send message',rect(1323,944,28,28));
+  const runTarget=node('AXPopUpButton','Where the agent runs, current: This Computer',rect(595,836,140,28));
+  const composerCard=node('AXGroup','',null,[runTarget,editor,addCtx,voice,send]);
+  const root={...node('AXWindow','Antigravity',null,[node('AXWebArea','Antigravity',null,[sidebar,composerCard])]),
+    nativeSubrole:'AXStandardWindow'};
+  const layoutWithSidebar=await h.helper.inspectAntigravityLayout({Accessibility:{
+    snapshot:async()=>({complete:true,truncated:false,root})},window:win,readDraft:true});
+  assert.equal(layoutWithSidebar.contentArea.x,272);
+  assert.deepEqual(plain(layoutWithSidebar.avoid),{left:430,top:717,right:1220,bottom:885});
+  assert.equal(layoutWithSidebar.draft.value,'draft');
+  assert.ok(layoutWithSidebar.draft.key.includes('Antigravity'));
+
+  // Collapsing Sidebar expands usable content area left to 16pt.
+  root.children[0].children=[composerCard];
+  const layoutCollapsed=await h.helper.inspectAntigravityLayout({Accessibility:{
+    snapshot:async()=>({complete:true,truncated:false,root})},window:win});
+  assert.equal(layoutCollapsed.contentArea.x,16);
+  assert.ok(layoutCollapsed.draft);
+
+  // Ambiguous extra AXTextArea or open dialog disables draft binding while protecting bounds.
+  const extraText=node('AXTextArea','Notes',rect(595,500,200,40),[],{role:'textField',enabled:true});
+  root.children[0].children=[composerCard,extraText];
+  const layoutAmbiguous=await h.helper.inspectAntigravityLayout({Accessibility:{
+    snapshot:async()=>({complete:true,truncated:false,root})},window:win});
+  assert.equal(layoutAmbiguous.draft,null);
+  assert.ok(layoutAmbiguous.avoid);
+
+  // Non-chat pages like Plugins (/customizations) expose no AXTextArea -> copy fallback only.
+  root.children[0].children=[sidebar];
+  const layoutPlugins=await h.helper.inspectAntigravityLayout({Accessibility:{
+    snapshot:async()=>({complete:true,truncated:false,root})},window:win});
+  assert.equal(layoutPlugins.avoid,null);
+  assert.equal(layoutPlugins.draft,null);
+  assert.equal(layoutPlugins.contentArea.x,272);
+
+  // Truncated/incomplete conversation trees keep the toolbar anchored safely in copy mode.
+  const layoutPartial=await h.helper.inspectAntigravityLayout({Accessibility:{
+    snapshot:async options=>{assert.equal(options.maxNodes,5000);return {complete:false,truncated:true,root:{...root,children:[{...root.children[0],children:[composerCard]}]}};},
+    find:async()=>null},window:win});
+  assert.equal(layoutPartial.contentArea.x,272);
+  assert.equal(layoutPartial.draft,null);
+  assert.ok(layoutPartial.avoid);
+  await assert.rejects(h.helper.inspectAntigravityLayout({Accessibility:{
+    snapshot:async()=>({complete:false,truncated:true,root})},window:win,readDraft:true}),{code:'COMPOSER_UNAVAILABLE'});
 });

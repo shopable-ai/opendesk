@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type paths struct{ runtime, grants string }
@@ -117,15 +118,30 @@ type credential struct {
 	Secret   string `json:"secret"`
 }
 
+type credentialRecord struct {
+	ClientID    string `json:"clientId"`
+	Secret      string `json:"secret"`
+	PackageID   string `json:"packageId,omitempty"`
+	LibraryPath string `json:"libraryPath,omitempty"`
+}
+
 type storedGrant struct {
 	Grant
 	SecretDigest string `json:"secretDigest"`
 }
 
-type authority struct{ root, libraryKey string }
+type authority struct {
+	root, libraryKey       string
+	packageID, libraryPath string
+}
 
 func newAuthority(root string, id Identity) authority {
-	return authority{root, digest([]byte(id.PackageID + "`" + id.LibraryPath))}
+	return authority{
+		root:        root,
+		libraryKey:  digest([]byte(id.PackageID + "`" + id.LibraryPath)),
+		packageID:   id.PackageID,
+		libraryPath: id.LibraryPath,
+	}
 }
 
 func (a authority) withFence(ctx context.Context, run func() error) error {
@@ -191,7 +207,12 @@ func (a authority) issueWithGrantWriter(clientID, file string, scopes []Scope, w
 		return Grant{}, failure("GRANT_FAILED", "existing grant is unreadable")
 	}
 	secret := hex.EncodeToString(randBytes(32))
-	data, err := json.Marshal(credential{ClientID: clientID, Secret: secret})
+	data, err := json.Marshal(credentialRecord{
+		ClientID:    clientID,
+		Secret:      secret,
+		PackageID:   a.packageID,
+		LibraryPath: a.libraryPath,
+	})
 	if err != nil {
 		return Grant{}, err
 	}
@@ -225,4 +246,65 @@ func hasScope(scopes []Scope, scope Scope) bool {
 		}
 	}
 	return false
+}
+
+func readCredentialFileForTarget(credentialFile string, id Identity) (credential, error) {
+	denied := failure("PERMISSION_DENIED", "a current private credential file is required")
+	if strings.TrimSpace(credentialFile) == "" {
+		return credential{}, denied
+	}
+	credData, err := readPrivate(credentialFile, 4096)
+	var rec credentialRecord
+	if err != nil || decodeStrict(credData, &rec) != nil || !namePattern.MatchString(rec.ClientID) || len(rec.Secret) != 64 {
+		return credential{}, denied
+	}
+	if rec.PackageID != "" || rec.LibraryPath != "" {
+		if rec.PackageID != id.PackageID || rec.LibraryPath != id.LibraryPath {
+			return credential{}, failure("PERMISSION_DENIED", "the credential is bound to a different application or library")
+		}
+	}
+	return credential{ClientID: rec.ClientID, Secret: rec.Secret}, nil
+}
+
+func resolveCredentialDirForTarget(credentialDir string, id Identity) (credential, error) {
+	if strings.TrimSpace(credentialDir) == "" {
+		return credential{}, failure("PERMISSION_DENIED", "a private credential directory is required")
+	}
+	if err := privateDir(credentialDir, false); err != nil {
+		return credential{}, failure("PERMISSION_DENIED", "no matching private credential for this application")
+	}
+	entries, err := os.ReadDir(credentialDir)
+	if err != nil {
+		return credential{}, failure("PERMISSION_DENIED", "no matching private credential for this application")
+	}
+	var matches []credential
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		credData, err := readPrivate(filepath.Join(credentialDir, name), 4096)
+		if err != nil {
+			continue
+		}
+		var rec credentialRecord
+		if decodeStrict(credData, &rec) != nil || !namePattern.MatchString(rec.ClientID) || len(rec.Secret) != 64 {
+			continue
+		}
+		// Directory mode strictly requires explicit (packageId, libraryPath)
+		// binding so an unbound credential can never be broadcast across apps.
+		if rec.PackageID == "" || rec.LibraryPath == "" {
+			continue
+		}
+		if rec.PackageID == id.PackageID && rec.LibraryPath == id.LibraryPath {
+			matches = append(matches, credential{ClientID: rec.ClientID, Secret: rec.Secret})
+		}
+	}
+	if len(matches) == 0 {
+		return credential{}, failure("PERMISSION_DENIED", "no matching private credential for this application")
+	}
+	if len(matches) > 1 {
+		return credential{}, failure("PERMISSION_DENIED", "multiple credentials in directory match this application")
+	}
+	return matches[0], nil
 }

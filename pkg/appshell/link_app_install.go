@@ -36,6 +36,7 @@ type LinkAppManageRow struct {
 }
 
 type LinkAppInstallReview struct {
+	TrustDetails    string `json:"trustDetails,omitempty"`
 	Name            string `json:"name"`
 	Version         string `json:"version"`
 	Source          string `json:"source"`

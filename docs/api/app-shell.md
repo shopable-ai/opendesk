@@ -190,6 +190,20 @@ if (caps.enabled) {
 
 Manifest schema、版本、路径安全和兼容性见 [App Package Format](../architecture/app-package-format.md)。
 
+## macOS 小应用的私有 Native Extensions
+
+在 schema v1 Manifest 中设置 `runtime.minVersion` 为 `2.18.0` 或以上，并在 `nativeExtensions` 声明 1–16 个依赖。每项包含标准 V1 扩展的 `id`、精确 `version`、`target`（Apple Silicon 用 `darwin-arm64`，Intel 用 `darwin-amd64`）、`manifestSha256` 和 `executableSha256`。摘要用 64 位小写十六进制。每个 `native-extensions/<id>/` 放 `extension.json` 与该 manifest 声明的同目录可执行 Mach-O。使用自包含的单架构扩展并保留文件执行位。
+
+从包父目录直接运行开发包。先核对发布来源，再执行下列命令。
+
+```bash
+opendesk -app ./my-app -allow-app-native-extensions -console-mode script
+```
+
+OpenDesk 2.19.0 起，从 macOS「小应用」菜单安装或替换时，在核对页选择「信任并安装」或「信任并替换」。确认适用于本次安装的版本副本，持续到替换或移除。每次打开前，Runtime 核对这份受管包的内容并执行已核对的入口字节。原生扩展从已校验的可执行副本启动。运行期间按路径读取资源仍遵循 App Mode 的文件访问规则，应用可使用当前用户允许访问的资源。窗口恢复只会尝试已成功打开且曾保留窗口的同一份安装副本，也会重新校验。核对失败或旧版安装缺少信任记录时，请用可信 ZIP 替换。独立 `.app` 每次新启动仍需确认本次授权。
+
+入口使用 `NativeExtensions.get(id)` 取得扩展。以下 Windows 小节的绑定隔离及失败规则也适用。macOS 布局、打包及可复验示例见 [Script App Packaging](script-app-packaging.md#通过-zip-分发和安装) 和 [macOS Native Probe](../../examples/app-mode/macos-native-probe/README.md)。
+
 ## Windows 独立 App 的私有 Native Extensions
 
 在 `schemaVersion: 1` 中设置 `runtime.minVersion` 为 `2.17.0` 或以上，并通过可选 `nativeExtensions` 数组声明 1–16 个依赖。每项包含标准 V1 扩展的 `id`、完整 `version`、`target`（`windows-amd64`）、`manifestSha256` 和 `executableSha256`（各为 64 位小写十六进制）。每个 `native-extensions/<id>/` 仅放 `extension.json` 和由它声明的、自包含的 Windows x64 `.exe`。该 exe 与 manifest 位于同一目录。应用与扩展无需全局安装。
@@ -202,7 +216,7 @@ opendesk.exe -app .\my-app -allow-app-native-extensions -console-mode script
 
 声明的 bundle 缺失、版本或摘要不匹配，或启动缺少本次授权时，App 在入口 JavaScript 执行前停止。Runtime 不会用同名的 Runtime 级扩展替代该依赖。获准绑定只提供给该 App 的主 execution，来源为 `app_private`。
 
-同一 ID、规范化包路径、目录文件身份、入口和声明快照的再次启动可唤醒已有实例。路径、目录身份、入口或快照变化时独立启动和授权。未声明该字段的旧包保留现有行为，包内同名目录不会进入扩展发现。提供授权开关却缺少声明时返回 `APP_NATIVE_EXTENSIONS_UNDECLARED`。OpenDesk 菜单 ZIP 和 macOS 打包入口拒绝带该声明的包。OpenDesk 2.16 或更早版本会按严格 schema 拒绝未知字段，需要先升级 Runtime。参见 [随包扩展 Demo](../../examples/app-mode/windows-native-calculator/README.md) 和 [Native Extensions](native-extension.md)。
+同一 ID、规范化包路径、目录文件身份、入口和声明快照的再次启动可唤醒已有实例。路径、目录身份、入口或快照变化时独立启动和授权。未声明该字段的旧包保留现有行为，包内同名目录不会进入扩展发现。提供授权开关却缺少声明时返回 `APP_NATIVE_EXTENSIONS_UNDECLARED`。Windows 的 OpenDesk 菜单 ZIP 仍要求安装不带私有扩展的应用。OpenDesk 2.16 或更早版本会按严格 schema 拒绝未知字段，需要先升级 Runtime。参见 [随包扩展 Demo](../../examples/app-mode/windows-native-calculator/README.md) 和 [Native Extensions](native-extension.md)。
 
 ## 文档职责
 

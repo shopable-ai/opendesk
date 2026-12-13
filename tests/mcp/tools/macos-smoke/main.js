@@ -178,6 +178,7 @@ class MCPStdioClient {
     this.binary = options.binary;
     this.args = options.args || [];
     this.cwd = options.cwd;
+    this.env = options.env || process.env;
     this.timeoutMs = options.timeoutMs;
     this.runName = options.runName;
     this.recorder = options.recorder;
@@ -196,7 +197,7 @@ class MCPStdioClient {
     const detached = process.platform !== "win32";
     this.child = spawn(this.binary, this.args, {
       cwd: this.cwd,
-      env: process.env,
+      env: this.env,
       stdio: ["pipe", "pipe", "pipe"],
       detached,
     });

@@ -128,10 +128,14 @@ func TestLinkedAppInstallCanOpenWhenMenuRefreshFails(t *testing.T) {
 	controller := &productLinkAppController{ctx: ctx, store: store, shell: shell, executable: ownerPath}
 	wizard := linkAppInstall{controller: controller, state: appshell.LinkAppInstallState{Stage: "source"}}
 	defer wizard.discardCandidate()
-	if state := wizard.handle(ctx, appshell.LinkAppInstallAction{Type: "check", Source: archivePath}); state.Stage != "review" {
-		t.Fatalf("package review failed: %+v", state)
+	review := wizard.handle(ctx, appshell.LinkAppInstallAction{Type: "check", Source: archivePath})
+	if review.Stage != "review" || review.ReviewToken == "" {
+		t.Fatalf("package review failed: %+v", review)
 	}
-	if state := wizard.handle(ctx, appshell.LinkAppInstallAction{Type: "install"}); state.Stage != "result" || !state.MenuPending || len(state.MenuPath) != 0 || state.Review == nil || state.LaunchRequested {
+	if state := wizard.handle(ctx, appshell.LinkAppInstallAction{Type: "install", Source: review.ReviewToken}); state.Stage != "review" {
+		t.Fatalf("an ordinary install action bypassed review: %+v", state)
+	}
+	if state := wizard.handle(ctx, appshell.LinkAppInstallAction{Type: "trustInstall", Source: review.ReviewToken}); state.Stage != "result" || !state.MenuPending || len(state.MenuPath) != 0 || state.Review == nil || state.LaunchRequested {
 		t.Fatalf("unexpected result after menu refresh failure: %+v", state)
 	}
 	if state := wizard.handle(ctx, appshell.LinkAppInstallAction{Type: "launch"}); !state.LaunchRequested || !state.MenuPending {

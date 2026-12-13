@@ -58,31 +58,47 @@ await panel.show();
 const automationAPI = automation.app.automation;
 if (automationAPI?.available) {
   let count = 0;
-  const counterResult = {
-    type: 'object', properties: { count: { type: 'integer', minimum: 0 } },
-    required: ['count'], additionalProperties: false,
-  };
+  const counterResult = automationAPI.schema({
+    count: automationAPI.schema.integer({ minimum: 0 }),
+  });
   automationAPI.register({
     libraryPath: Execution.scriptDir,
     operations: [
-      {
-        name: 'sample.counter.read', version: 1, scopes: ['metadata.read'],
-        inputSchema: { type: 'object', additionalProperties: false }, outputSchema: counterResult,
-        handler: () => ({ count }),
-      },
-      {
-        name: 'sample.counter.add', version: 1, scopes: ['config.write'],
-        inputSchema: {
-          type: 'object', properties: { delta: { type: 'integer', minimum: 1, maximum: 10 } },
-          required: ['delta'], additionalProperties: false,
-        },
+      automationAPI.readOperation({
+        name: 'sample.counter.read',
+        description: 'Read the current counter value displayed in the panel without modifying state.',
         outputSchema: counterResult,
+        examples: [
+          {
+            name: 'read-counter',
+            description: 'Return the current non-negative integer count.',
+            input: {},
+            output: { count: 0 },
+          },
+        ],
+        handler: () => ({ count }),
+      }),
+      automationAPI.writeOperation({
+        name: 'sample.counter.add',
+        description: 'Increment the counter by a bounded integer delta (1..10) and update the status panel label.',
+        inputSchema: automationAPI.schema({
+          delta: automationAPI.schema.integer({ minimum: 1, maximum: 10 }),
+        }),
+        outputSchema: counterResult,
+        examples: [
+          {
+            name: 'increment-by-two',
+            description: 'Add 2 to the current counter value.',
+            input: { delta: 2 },
+            output: { count: 2 },
+          },
+        ],
         async handler({ delta }, invocation) {
           const updated = invocation.commit(() => { count += delta; return count; });
           await panel.control('status').update({ text: 'Counter: ' + updated });
           return { count: updated };
         },
-      },
+      }),
     ],
   });
 }

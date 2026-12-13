@@ -281,6 +281,179 @@ test('WorkBuddy leaves a potentially pending paste intact after an unknown dispa
   assert.equal(h.state.clipboard,body);
 });
 
+async function antigravityPasteHarness(){
+  const h=await transportHarness('paste'),{pid,exePath}=h.target;
+  h.field.name='Message input';
+  h.field.nativeRole='AXTextArea';
+  h.field.identifier=null;
+  h.options.editorSelector={role:'textField',name:'Message input'};
+  const editorRef=await h.runtime.Accessibility.find(h.options.editorSelector,{within:h.target});
+  const origSnap=h.runtime.Accessibility.snapshot.bind(h.runtime.Accessibility);
+  const childLinesOf=value=>String(value).split(/\r?\n/).filter(Boolean).map(v=>({
+    role:'staticText',nativeRole:'AXStaticText',name:'',value:v,children:[]}));
+  h.state.editorChildren=null;
+  h.runtime.Accessibility.snapshot=async options=>{
+    if(options.within===editorRef){
+      h.state.snapshots++;
+      const children=h.state.editorChildren!==null?clone(h.state.editorChildren):
+        [{role:'group',nativeRole:'AXGroup',name:'',value:'',children:childLinesOf(h.field.value)}];
+      return {complete:h.state.complete,truncated:h.state.truncated,
+        root:{role:'textField',nativeRole:'AXTextArea',name:'Message input',value:h.field.value,children}};
+    }
+    return origSnap(options);
+  };
+  h.setEditorChildren=lines=>{
+    h.state.editorChildren=lines?[{role:'group',nativeRole:'AXGroup',name:'',value:'',
+      children:lines.map(v=>({role:'staticText',nativeRole:'AXStaticText',name:'',value:v,children:[]}))}]:null;
+  };
+  h.calls.length=0;
+  h.runtime.window.getAppWindow=async()=>clone(h.state.active);
+  h.inserter=h.createRuntimeInserter({...h.options,layout:undefined,expectedWindow:h.target,
+    scope:{pid,exePath},editorRef,editorModel:'antigravity',nativeRole:'AXTextArea',
+    inputMode:'paste',inputMethod:'paste',pinEditor:true,recheckDraft:true,
+    verifyContext:async()=>{await h.hooks.context?.();}});
+  return h;
+}
+
+test('Antigravity requires an editor-bound transport before any automated input',async()=>{
+  const h=await transportHarness('paste');
+  const inserter=h.createRuntimeInserter({...h.options,editorModel:'antigravity',
+    inputMode:'paste',inputMethod:'type',pinEditor:true,recheckDraft:true});
+  assert.equal((await inserter.insert('你好',undefined,()=>assert.fail('No Antigravity input should dispatch'))).code,
+    'ANTIGRAVITY_DIRECT_UNAVAILABLE');
+});
+
+for(const blank of ['','\u200b','\n'])test('Antigravity pastes once into blank Message input ('+JSON.stringify(blank)+')',async()=>{
+  const h=await antigravityPasteHarness(),body='第一行 😀\n第二行';
+  h.field.value=blank;
+  h.field.textInputState.selection={location:blank.length,length:0};
+  h.hooks.consume=async consume=>{
+    h.field.value='';
+    h.field.textInputState.selection={location:0,length:0};
+    await consume();
+  };
+  assert.equal((await h.inserter.insert(body,undefined,undefined,()=>true)).code,'VERIFIED_TEXT');
+  assert.equal(h.field.value,body);
+  assert.deepEqual(h.field.textInputState.selection,{location:body.length,length:0});
+  assert.deepEqual(h.calls,['stage','paste','restore']);
+  assert.equal(h.state.clipboard,'original');
+});
+
+test('Antigravity pastes over multiline UTF-16 selection including emoji and stops on scene or focus change',async()=>{
+  const h=await antigravityPasteHarness(),body='替换\n宇宙';
+  h.field.value='hello 😀\nworld!';
+  h.field.textInputState.selection={location:9,length:5};
+  assert.equal((await h.inserter.insert(body,undefined,undefined,()=>true)).code,'VERIFIED_TEXT');
+  assert.equal(h.field.value,'hello 😀\n'+body+'!');
+  assert.deepEqual(h.field.textInputState.selection,{location:9+body.length,length:0});
+  assert.deepEqual(h.calls,['stage','paste','restore']);
+  h.field.focused=false;
+  const blurred=await h.inserter.insert('再试',undefined,undefined,()=>true);
+  assert.equal(blurred.code,'NO_INPUT_FOCUS');
+  assert.equal(blurred.actionState,'not_started');
+  assert.equal(h.calls.length,3);
+});
+
+test('Antigravity waits for unsettled Chromium AX selection during readback instead of stopping early',async()=>{
+  const h=await antigravityPasteHarness(),body='下一条提示词。';
+  h.field.value='第一条提示词。';
+  h.field.textInputState.selection={location:7,length:0};
+  let readbackReads=0;
+  const realRead=h.hooks.read;
+  h.hooks.consume=async consume=>{
+    const snapshot=h.field.value;
+    await consume();
+    const settled=h.field.value;
+    h.hooks.read=()=>{
+      readbackReads++;
+      if(readbackReads===1){
+        h.field.value=snapshot;
+        h.field.textInputState.selection={location:7+body.length,length:0};
+      }else if(readbackReads===2){
+        h.field.value=snapshot;
+        h.field.textInputState.selection=null;
+      }else{
+        h.field.value=settled;
+        h.field.textInputState.selection={location:7+body.length,length:0};
+      }
+      return realRead?.();
+    };
+  };
+  const ok=await h.inserter.insert(body,undefined,undefined,()=>true);
+  assert.equal(ok.code,'VERIFIED_TEXT');
+  assert.equal(ok.actionState,'acknowledged');
+  assert.equal(h.field.value,'第一条提示词。'+body);
+  assert.deepEqual(h.calls,['stage','paste','restore']);
+  assert.equal(h.state.clipboard,'original');
+
+  const broken=await antigravityPasteHarness();
+  broken.field.value='旧稿';
+  broken.field.textInputState.selection={location:2,length:0};
+  broken.hooks.consume=async ()=>{broken.field.textInputState.selection=null;};
+  const blocked=await broken.inserter.insert('新词',undefined,undefined,()=>true);
+  assert.equal(blocked.code,'SELECTION_UNREADABLE');
+  assert.equal(blocked.actionState,'unknown');
+  assert.deepEqual(broken.calls,['stage','paste']);
+  assert.equal(broken.state.clipboard,'新词');
+});
+
+test('Antigravity verifies consecutive pastes via AXStaticText children when AXValue freezes (single-line, shrink, and multiline)',async()=>{
+  // 1. Live single-line Chromium freeze (43389 pattern): AXValue freezes at Paste 1 across Paste 2 & Paste 3.
+  const h=await antigravityPasteHarness();
+  let logicalDraft='第一句。';
+  h.field.value='第一句。';
+  h.field.textInputState.selection={location:4,length:0};
+  h.setEditorChildren(['第一句。']);
+  h.hooks.consume=async ()=>{
+    const {location,length}=h.field.textInputState.selection;
+    logicalDraft=logicalDraft.slice(0,location)+h.state.clipboard+logicalDraft.slice(location+length);
+    h.field.textInputState.selection={location:location+h.state.clipboard.length,length:0};
+    // AXTextArea.value stays frozen at '第一句。' while child AXStaticText updates.
+    h.setEditorChildren([logicalDraft]);
+  };
+  const paste2=await h.inserter.insert('第二句。',undefined,undefined,()=>true);
+  assert.equal(paste2.code,'VERIFIED_TEXT');
+  assert.equal(paste2.actionState,'acknowledged');
+  assert.equal(logicalDraft,'第一句。第二句。');
+  const paste3=await h.inserter.insert('第三句。',undefined,undefined,()=>true);
+  assert.equal(paste3.code,'VERIFIED_TEXT');
+  assert.equal(paste3.actionState,'acknowledged');
+  assert.equal(logicalDraft,'第一句。第二句。第三句。');
+  assert.equal(h.state.clipboard,'original');
+
+  // 2. Selection-shrink stale AXValue caught cleanly before next click.
+  const s=await antigravityPasteHarness();
+  s.field.value='很长很长的旧草稿';
+  s.setEditorChildren(['短']);
+  s.field.textInputState.selection={location:1,length:0};
+  s.hooks.consume=async()=>{
+    s.setEditorChildren(['短追加']);
+    s.field.textInputState.selection={location:3,length:0};
+  };
+  const shrink=await s.inserter.insert('追加',undefined,undefined,()=>true);
+  assert.equal(shrink.code,'VERIFIED_TEXT');
+
+  // 3. Multiline blank-line draft (\n\n) where AXValue freezes (43554 pattern): collapsed caret passes, selection rejects.
+  const m=await antigravityPasteHarness();
+  m.field.value='第一行\n\n第三行 😀';
+  m.field.textInputState.selection={location:11,length:0};
+  m.setEditorChildren(['第一行','第三行 😀']);
+  m.hooks.consume=async()=>{
+    const {location,length}=m.field.textInputState.selection;
+    m.field.textInputState.selection={location:location+m.state.clipboard.length,length:0};
+    m.setEditorChildren(['第一行','第三行 😀','第四行']);
+  };
+  assert.equal((await m.inserter.insert('\n第四行',undefined,undefined,()=>true)).code,'VERIFIED_TEXT');
+  m.hooks.consume=async()=>{
+    const {location,length}=m.field.textInputState.selection;
+    m.field.textInputState.selection={location:location+m.state.clipboard.length,length:0};
+    m.setEditorChildren(['第一行','第三行 😀','第四行末']);
+  };
+  assert.equal((await m.inserter.insert('末',undefined,undefined,()=>true)).code,'VERIFIED_TEXT');
+  m.field.textInputState.selection={location:14,length:2};
+  assert.equal((await m.inserter.insert('改',undefined,undefined,()=>true)).code,'SELECTION_UNREADABLE');
+});
+
 for(const current of [true,false,null])test('legacy paste stages only with a confirmed clipboard version '+current,async()=>{
   const h=await transportHarness('paste'),body='  文字\n第二行 😀  ';
   h.state.clipboard='clipboard sentinel';

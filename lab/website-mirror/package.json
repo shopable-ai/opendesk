@@ -1,0 +1,29 @@
+{
+  "name": "opendesk-website-mirror-lab",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "start": "tsx src/cli.ts",
+    "test:e2e": "tsx tests/mirror.e2e.ts",
+    "test:real": "tsx tests/real-site.e2e.ts"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "css-tree": "^3.1.0",
+    "express": "^5.1.0",
+    "http-cookie-agent": "^8.0.0",
+    "http-proxy-middleware": "^4.2.2",
+    "tough-cookie": "^6.1.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.18.0",
+    "playwright": "^1.58.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0"
+  }
+}

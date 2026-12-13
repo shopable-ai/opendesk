@@ -11,7 +11,7 @@ const desktopCopyableRejections=new Set([
   ...copyableInputRejections,
   'EDITOR_BINDING_UNAVAILABLE','AMBIGUOUS_TARGET','NO_INPUT_FOCUS','FOCUS_UNVERIFIED','FOCUS_CHANGED',
   'IME_ACTIVE','IME_UNVERIFIABLE','SELECTION_UNREADABLE','VALUE_UNREADABLE','BACKEND_FAILED',
-  'WORKBUDDY_DIRECT_UNAVAILABLE',
+  'WORKBUDDY_DIRECT_UNAVAILABLE','SEARCH_INCOMPLETE','CARET_CHANGED','LAYOUT_CHANGED',
 ]);
 async function createSession({scriptDir,external=false,hostManaged=false,appMode=null,browserBridge=null,readPinnedSource=null,translate=(_key,fallback)=>fallback}={}){
 if(external){
@@ -501,8 +501,7 @@ if(!hostManaged&&!external){
 }
 async function notice(channel,options,current){
   if(stopping)return;
-  const slot=notices[channel];slot.pending=()=>current&&!current()?
-    {...options,message:'本次正文已不可手动粘贴',level:'warning'}:options;
+  const slot=notices[channel];slot.pending=()=>!current||current()?options:null;
   if(slot.running)return slot.running;
   let finish;
   const running=new Promise(resolve=>{finish=resolve;});slot.running=running;
@@ -511,12 +510,16 @@ async function notice(channel,options,current){
       const next=slot.pending;slot.pending=null;
       try{
         if(slot.handle){
-          const result=await slot.handle.update(next());
+          const update=next();
+          if(!update)continue;
+          const result=await slot.handle.update(update);
           if(result.applied)continue;
           slot.handle=null; // Only a confirmed terminal handle may be replaced.
         }
         if(stopping)break;
-        const handle=await ui.toast(next());
+        const display=next();
+        if(!display)continue;
+        const handle=await ui.toast(display);
         if(stopping)await handle.close();else slot.handle=handle;
       }catch(e){logError(e);}
     }
@@ -751,8 +754,20 @@ function saveOffset(settings,match,offsetX,offsetY){
   settings.positions={...settings.positions,[key]:{offsetX,offsetY}};
 }
 let workBuddyLayout=null;
+function draftSceneSpec(profile){
+  const model=editorModel(profile);
+  if(model==='workbuddy')return {model,label:'WorkBuddy',
+    inspect:OpenDeskPromptTargets.inspectWorkBuddyLayout,
+    read:OpenDeskPromptTargets.readWorkBuddyEditor,
+    retain:OpenDeskPromptTargets.retainWorkBuddyEditor};
+  if(model==='antigravity')return {model,label:'Antigravity',
+    inspect:OpenDeskPromptTargets.inspectAntigravityLayout,
+    read:OpenDeskPromptTargets.readAntigravityEditor,
+    retain:OpenDeskPromptTargets.retainAntigravityEditor};
+  return null;
+}
 function workBuddyToolbarEditor(){
-  if(following&&detachedPanel!==bar&&editorModel(originalTarget?.profile)==='workbuddy')
+  if(following&&detachedPanel!==bar&&draftSceneSpec(originalTarget?.profile))
     return workBuddyLayout?.editorRef??null;
 }
 function publishToolbarBinding(){
@@ -791,23 +806,23 @@ function forgetInputTarget(){
 }
 async function qualifyTarget(win,match,current=()=>true){
   if(!current())return null;
-  if(OpenDeskPromptTargets.editorPolicy(match?.profile).model==='workbuddy'){
-    const api=OpenDeskPromptTargets;
+  const draftSpec=draftSceneSpec(match?.profile);
+  if(draftSpec){
     const prior=workBuddyLayout;
     let retained=null;
     try{
-      const layout=await api.inspectWorkBuddyLayout({Accessibility,window:win});
+      const layout=await draftSpec.inspect({Accessibility,window:win});
       if(!current())return null;
       if(!layout)return forgetInputTarget();
       if(layout.draft){
         if(prior?.editorRef&&prior.draft.key===layout.draft.key&&sameScopedWindow(originalWin,win)){
           try{
-            await api.readWorkBuddyEditor(Accessibility,prior.editorRef,layout.draft);
+            await draftSpec.read(Accessibility,prior.editorRef,layout.draft);
             layout.editorRef=prior.editorRef;
           }catch(e){if(!['STALE_TARGET','SCENE_CHANGED'].includes(e.code))throw e;}
           if(!current())return null;
         }
-        if(!layout.editorRef)layout.editorRef=retained=await api.retainWorkBuddyEditor(Accessibility,win,layout.draft);
+        if(!layout.editorRef)layout.editorRef=retained=await draftSpec.retain(Accessibility,win,layout.draft);
       }
       if(!current())return null;
       const accepted=acceptTarget(win,match,null,layout);
@@ -982,6 +997,7 @@ function retryFollowing(){
 const sameWindow=(a,b)=>a&&b&&['id','pid','handle','x','y','width','height'].every(k=>a[k]===b[k]);
 const sameWindowIdentity=(a,b)=>a&&b&&['id','pid','handle','exePath'].every(k=>a[k]===b[k]);
 const sameScopedWindow=(a,b)=>!a&&!b||sameWindow(a,b)&&a.exePath===b.exePath;
+const sameFollowScene=(a,b)=>!desktopFollow||editorModel(originalTarget?.profile)!=='codex'||a?.title===b?.title;
 async function recheckTarget(win){
   if(desktopFollow&&appMode.readPermission()!==true)return null;
   // A settled candidate only needs its own exact PID/executable rechecked.
@@ -1040,7 +1056,8 @@ function observeDefaultWindow(win,cause='foreground-changed'){
   defaultObserved=win?{...win}:null;
   // The same window may need a new anchor after a resize. A pure move can
   // reuse the confirmed frame; a size change needs a fresh placement.
-  if(!previous||(supportsExactFollowFocus()?sameTargetIdentity(previous,win):sameWindowIdentity(previous,win)))return false;
+  if(!previous||sameFollowScene(previous,win)&&
+      (supportsExactFollowFocus()?sameTargetIdentity(previous,win):sameWindowIdentity(previous,win)))return false;
   invalidateFollowTarget(cause);
   return true;
 }
@@ -1117,7 +1134,7 @@ async function acknowledgeToolbar(panel,shown){
   toolbarProjection={state:'visible',appliedRevision:render.revision,generation:render.generation,
     windowId:shown.nativeWindowId,latencyMs:latencySince(render.started)};
 }
-async function showBar(panel){
+async function showBar(panel,alreadyVisible=false){
   const epoch=followEpoch,id=barId,view=viewVersion;
   let shownOnScreen=false;
   const request=(async()=>{
@@ -1137,7 +1154,7 @@ async function showBar(panel){
           unconfirmedCreation=barDeclaration===panel;
           if(unconfirmedCreation)barDeclaration=null;
           publishToolbarBinding();
-          const shown=await panel.show();
+          const shown=alreadyVisible?await panel.getState():await panel.show();
           unconfirmedCreation=false;
           if(!shown.visible||!shown.onScreen||!barReady||projectionGuard!==guard)
             throw failure('STALE_PROJECTION','竖栏未确认显示');
@@ -1180,7 +1197,7 @@ async function showBar(panel){
     }
   })();
   const show={panel,request};barShow=show;
-  try{await request;if(panel===bar&&shownOnScreen)mainWindowShown?.();}
+  try{await request;if(panel===bar&&shownOnScreen&&!alreadyVisible)mainWindowShown?.();}
   finally{if(barShow===show)barShow=null;}
 }
 async function hideForManager(){
@@ -1244,6 +1261,7 @@ function placement(win,h,offset=targetOffset(),clip=true,scene=codeScene){
     composer=composerSample.composer;
   }
   const profile=scene?{contentArea:()=>scene.contentArea}:
+    workBuddyLayout?.contentArea?{contentArea:()=>workBuddyLayout.contentArea}:
     originalTarget?.profile||targets().getProfile('codex');
   return frame(win,h,offset,Screen.getDisplays(),profile,composer,clip,workBuddyLayout?.avoid);
 }
@@ -1324,6 +1342,7 @@ async function synchronize(observation){
   }
   let positionKey=null;
   let win=null,targetReadFailed=false,recheckingSettledFrame=false;
+  const canRebindVisibleToolbar=desktopFollow&&coordinator&&typeof panel.replaceButtons==='function';
   const scoped=!!(targets().scope||targets().scopes?.length);
   const settledDefault=supportsExactFollowFocus()&&!scoped&&presentedTarget?.panel===panel&&
     originalTarget?.profile.scene!=='claude-code'?presentedTarget:null;
@@ -1361,14 +1380,22 @@ async function synchronize(observation){
         await readFollowScene(qualify):await qualify();
       targetReadFailed=qualified===sceneDeferred;
       win=qualified===sceneDeferred?null:qualified;
-      if(win&&editorModel(match.profile)==='workbuddy'&&presentedTarget?.panel===panel&&
+      if(win&&draftSceneSpec(match.profile)&&presentedTarget?.panel===panel&&
           (presentedTarget.workBuddyDraft!==workBuddyLayout?.draft?.key||
           presentedTarget.workBuddyEditor!==workBuddyLayout?.editorRef)){
-        invalidateFollowTarget('workbuddy-draft-changed');
-        targetEpoch=followEpoch;
-        await hideInvalidatedFollow(panel);
-        pendingSync=true;
-        return;
+        if(canRebindVisibleToolbar){
+          // Old callbacks lose their target before replacement starts. Keep
+          // the same native panel and publish fresh IDs for the new editor.
+          presentedTarget=null;
+          cancelDrag();
+          traceFollowing('workbuddy-draft-rebound',win);
+        }else{
+          invalidateFollowTarget('workbuddy-draft-changed');
+          targetEpoch=followEpoch;
+          await hideInvalidatedFollow(panel);
+          pendingSync=true;
+          return;
+        }
       }
     }
     qualifiedAt=Date.now();
@@ -1419,8 +1446,9 @@ async function synchronize(observation){
       if(!current())return;
     }
     let state=await panel.getState();
-    if(desktopFollow&&state.visible&&barBinding===publishedButtonBinding&&
-        barBinding?.workBuddyEditor!==workBuddyToolbarEditor()){
+    const rebindVisible=desktopFollow&&state.visible&&barBinding===publishedButtonBinding&&
+        barBinding?.workBuddyEditor!==workBuddyToolbarEditor();
+    if(rebindVisible&&!canRebindVisibleToolbar){
       await hideInvalidatedFollow(panel);
       if(!current())return;
       state=await panel.getState();
@@ -1467,7 +1495,7 @@ async function synchronize(observation){
     const fresh=await recheckTarget(win);
     recheckingSettledFrame=false;
     if(!current())return;
-    if(!sameScopedWindow(fresh,win)){
+    if(!sameScopedWindow(fresh,win)||!sameFollowScene(fresh,win)){
       invalidateFollowTarget('changed-before-show');
       await hideInvalidatedFollow(panel);
       if(fresh)pendingSync=true;
@@ -1528,6 +1556,9 @@ async function synchronize(observation){
         await panel.setPosition(pos.x,pos.y);
         if(!current())return;
       }else{settledState=settled;settledRequest=sampleRequest;}
+    }else if(rebindVisible){
+      await showBar(panel,true);
+      if(!current())return;
     }
     const observedRequest=settledState?settledRequest:syncRequest;
     const actual=settledState||await panel.getState();
@@ -1548,7 +1579,7 @@ async function synchronize(observation){
     const confirmed=await recheckTarget(win);
     recheckingSettledFrame=false;
     if(!current())return;
-    if(!sameScopedWindow(confirmed,win)){
+    if(!sameScopedWindow(confirmed,win)||!sameFollowScene(confirmed,win)){
       invalidateFollowTarget('changed-after-show');
       await hideInvalidatedFollow(panel);
       if(confirmed)pendingSync=true;
@@ -1704,17 +1735,34 @@ function copyVerified(item,reason='',expectedRevision){
 }
 const copiedForPaste=current=>toast(translate('promptShortcuts.copiedForPaste',
   desktopFollow?'已复制，可手动粘贴':'已复制，可直接粘贴'),'success','',current);
-const uncertainDesktopInput=()=>toast('填写结果未确认。请先检查草稿，可在管理器选取正文。','warning');
+const clipboardCopyUnavailable=()=>toast('未能复制到剪贴板。可在管理器查看词条全文。','warning');
 function clipboardRevision(){
   try{
     const revision=clipboard.read?.({formats:[]})?.changeCount;
     return Number.isSafeInteger(revision)&&revision>=0?revision:null;
   }catch(e){logError(e);return null;}
 }
+async function clipboardFeedbackWhileBlocked(item){
+  // A paste may still consume the staged text. Reuse the complete text
+  // already on the clipboard without writing or restoring it again.
+  const revision=clipboardRevision();
+  if(revision!==null){
+    try{
+      if(clipboard.paste()===item.body&&clipboardRevision()===revision){
+        await copiedForPaste(()=>clipboardRevision()===revision);
+        return true;
+      }
+    }catch(e){logError(e);}
+  }
+  return false;
+}
 async function copy(id,dispatch=fn=>fn(),fromToolbar=false){
   const item=data.prompts.find(p=>p.id===id&&p.enabled);
   if(!item||writing||copying)return;
-  if(desktopFollow&&insertionBlocked){await uncertainDesktopInput();return;}
+  if(desktopFollow&&insertionBlocked){
+    if(!await clipboardFeedbackWhileBlocked(item)&&!fromToolbar)await clipboardCopyUnavailable();
+    return;
+  }
   copying=true;
   try{
     dispatch(()=>copyVerified(item));
@@ -1782,7 +1830,7 @@ function pasteInserterFor(win,profile,onPhase,pinEditor=false,workBuddyInput){
 }
 function warmInsertion(win,profile){
   if(copying||stopping||insertionBlocked||profile?.inputMode!=='paste'||hostManaged&&editorModel(profile)==='opencode')return;
-  if(desktopFollow&&editorModel(profile)==='workbuddy')return;
+  if(desktopFollow&&draftSceneSpec(profile))return;
   const key=pasteBinding(win,profile);
   if(preparedInsertion?.key!==key){
     clearPreparedInsertion();preparedInsertion={key,inserter:pasteInserterFor(win,profile,undefined,desktopFollow)};
@@ -1805,8 +1853,9 @@ async function currentInserter(onPhase,workBuddyInput){
   const presented=presentedTarget;
   const expected=following?presented?.win:originalWin;
   const owner=following?presented?.match:originalTarget;
-  const matches=(win,match)=>sameWindow(expected,win)&&expected.exePath===win.exePath&&
+  const matchesIdentity=(win,match)=>sameWindowIdentity(expected,win)&&
     expected.title===win.title&&sameApplication(owner,match);
+  const matches=(win,match)=>matchesIdentity(win,match)&&sameWindow(expected,win);
   try{
     if(following&&(!presented||presented.panel!==bar||presented.inputEpoch!==epoch))
       throw failure('NO_CURRENT_TARGET','快捷栏尚未确认目标窗口');
@@ -1815,9 +1864,13 @@ async function currentInserter(onPhase,workBuddyInput){
     if(!current)throw failure('NO_CURRENT_TARGET','当前前台没有已确认的目标窗口');
     if(current.isForeground!==true)throw failure('NOT_FOREGROUND','目标窗口已失焦；未激活或输入');
     const match=matchTarget(current.pid,current.exePath);
-    if(!matches(current,match)||!matches(originalWin,originalTarget)){
+    if(!matchesIdentity(current,match)||!matchesIdentity(originalWin,originalTarget)){
       pendingSync=true;
       throw failure('TARGET_CHANGED','快捷栏绑定的窗口或会话已变化；未写入');
+    }
+    if(!matches(current,match)||!matches(originalWin,originalTarget)){
+      pendingSync=true;
+      throw failure('LAYOUT_CHANGED','目标窗口的位置或大小已变化；未写入');
     }
     if(desktopFollow&&inputMethod==='paste'&&!workBuddyInput&&editorModel(owner?.profile)!=='codex')
       throw failure('PASTE_UNAVAILABLE','无法确认粘贴的目标及剪贴板结算');
@@ -1830,8 +1883,11 @@ async function currentInserter(onPhase,workBuddyInput){
   // revalidates that exact window and finds its unique live editor once. Do
   // not repeat qualification, discovery snapshots and find on every click.
   const selectedProfile=originalTarget?.profile;
-  if(workBuddyInput&&selectedProfile?.inputMode==='paste')
+  if(workBuddyInput&&selectedProfile?.inputMode==='paste'){
+    if(!workBuddyInput.editorRef)
+      throw Object.assign(failure('EDITOR_BINDING_UNAVAILABLE','快捷栏未绑定可核验的输入区'),{actionState:'not_started'});
     return pasteInserterFor(expected,selectedProfile,onPhase,true,workBuddyInput);
+  }
   if(openCodeMenuBinding){
     const binding=openCodeMenuBinding;
     if(binding.error)throw Object.assign(binding.error,{actionState:'not_started'});
@@ -1888,13 +1944,14 @@ async function insertPrompt(id,dispatch=fn=>fn()){
   if(!item||writing||copying)return;
   if(desktopFollow&&insertionBlocked){
     console.log('CODEX_SHORTCUT_INSERT='+JSON.stringify({id,status:'blocked',code:'INPUT_BLOCKED',actionState:'unknown'}));
-    await uncertainDesktopInput();return;
+    await clipboardFeedbackWhileBlocked(item);return;
   }
   copying=true;
   const clickEpoch=followEpoch,clickView=viewVersion,clickPanel=bar,clickWindow=presentedTarget?.win||originalWin;
   const clickTarget=presentedTarget,clickFocus=focusRevision;
   const model=desktopFollow&&editorModel(clickTarget?.match?.profile);
-  const workBuddy=model==='workbuddy',codex=model==='codex';
+  const draftSpec=desktopFollow?draftSceneSpec(clickTarget?.match?.profile):null;
+  const workBuddy=Boolean(draftSpec),codex=model==='codex';
   sceneVersion++; // Fence any background scene read already in flight.
   if(syncing)pendingSync=true;
   const startedAt=Date.now();
@@ -1915,20 +1972,20 @@ async function insertPrompt(id,dispatch=fn=>fn()){
   };
   let result;
   let staleMenu=false,copied=false,copyError,copyAttempted=false,clipboardChanged=false,copyRevision,workBuddyDraft;
-  const matchesClickWindow=win=>sameWindow(clickWindow,win)&&win.exePath===clickWindow.exePath&&win.title===clickWindow.title;
+  const matchesClickWindow=win=>(desktopFollow?sameWindowIdentity(clickWindow,win):sameWindow(clickWindow,win))&&
+    win.exePath===clickWindow.exePath&&win.title===clickWindow.title;
   const desktopCopyCurrent=()=>clickTarget&&clickTarget===presentedTarget&&clickTarget.panel===bar&&
     clickEpoch===followEpoch&&clickFocus===focusRevision&&sameApplication(clickTarget.match,originalTarget)&&
     (!workBuddy||clickTarget.workBuddySceneRevision===workBuddySceneRevision&&
       clickTarget.workBuddyEditor===workBuddyLayout?.editorRef);
   const readOriginalWorkBuddyDraft=async()=>{
     const ref=clickTarget.workBuddyEditor;
-    if(!ref||!desktopCopyCurrent())throw failure('SCENE_CHANGED','WorkBuddy 草稿绑定已失效');
-    const api=OpenDeskPromptTargets;
-    const draft=(await api.inspectWorkBuddyLayout({Accessibility,window:clickWindow,readDraft:true}))?.draft;
+    if(!ref||!desktopCopyCurrent())throw failure('SCENE_CHANGED',`${draftSpec.label} 草稿绑定已失效`);
+    const draft=(await draftSpec.inspect({Accessibility,window:clickWindow,readDraft:true}))?.draft;
     if(!draft||draft.key!==clickTarget.workBuddyDraft)
-      throw failure('SCENE_CHANGED','WorkBuddy 草稿已变化');
-    await api.readWorkBuddyEditor(Accessibility,ref,draft,true);
-    if(!desktopCopyCurrent())throw failure('SCENE_CHANGED','WorkBuddy 草稿绑定已失效');
+      throw failure('SCENE_CHANGED',`${draftSpec.label} 草稿已变化`);
+    await draftSpec.read(Accessibility,ref,draft,true);
+    if(!desktopCopyCurrent())throw failure('SCENE_CHANGED',`${draftSpec.label} 草稿绑定已失效`);
     return draft;
   };
   const copyForPaste=reason=>{
@@ -1939,7 +1996,7 @@ async function insertPrompt(id,dispatch=fn=>fn()){
       if(desktopFollow&&!desktopCopyCurrent())return;
       const current=clipboardCurrent();
       if(current!==true){clipboardChanged=current===false;return;}
-      copyRevision=copyVerified(item,reason,workBuddy?initialClipboardRevision:undefined);copied=true;
+      copyRevision=copyVerified(item,reason,desktopFollow?initialClipboardRevision:undefined);copied=true;
     });}
     catch(e){copyError=failure(e?.code||'COPY_FAILED','全文复制未确认：'+String(e?.message||e));}
   };
@@ -1951,7 +2008,7 @@ async function insertPrompt(id,dispatch=fn=>fn()){
         editorRef:clickTarget.workBuddyEditor,
         verifyContext:async()=>{
           if((await readOriginalWorkBuddyDraft()).value!==workBuddyDraft.value)
-            throw failure('DRAFT_CHANGED','WorkBuddy 草稿正文已变化');
+            throw failure('DRAFT_CHANGED',`${draftSpec.label} 草稿正文已变化`);
         },
       }:undefined);
       if(workBuddy){
@@ -1975,8 +2032,14 @@ async function insertPrompt(id,dispatch=fn=>fn()){
     const directUnknown=desktopFollow&&uncertain&&result.clipboardIndependent===true;
     console.log('CODEX_SHORTCUT_INSERT='+JSON.stringify({id,status:result.status,code:result.code,verified:result.verified,
       actionState:result.actionState,phase:result.phase,clipboardRestore:result.clipboardRestore,
-      clipboardIndependent:result.clipboardIndependent}));
-    if(confirmed||observed){
+      clipboardIndependent:result.clipboardIndependent,nativePhase:result.nativePhase}));
+    if(codex&&untouched&&result.refreshEditor===true&&desktopCopyCurrent()){
+      // The old gesture has settled without dispatch. Withdraw its buttons
+      // before a fresh presentation discovers another editor.
+      invalidateFollowTarget('codex-editor-invalidated');
+      pendingSync=true;
+      await hideInvalidatedFollow(clickPanel).catch(logError);
+    }else if(confirmed||observed){
       // Feedback failure cannot change the acknowledged input fact.
     }else if(result.status!=='rejected'&&!directUnknown){
       // Unknown input cannot authorize copying or another dispatch. Preserve
@@ -1986,13 +2049,19 @@ async function insertPrompt(id,dispatch=fn=>fn()){
       staleMenu=true;
       revokeOpenCodeMenuEditor(openCodeMenuBinding);
       if(bar)await bar.hide();
-    }else if(!copyAttempted&&(result.phase===undefined||result.phase==='preflight')&&untouched&&
-        (desktopFollow?desktopCopyableRejections:copyableInputRejections).has(result.code)){
+    }else if(!copyAttempted&&(directUnknown||
+        (result.phase===undefined||result.phase==='preflight')&&untouched&&
+        (desktopFollow?desktopCopyableRejections:copyableInputRejections).has(result.code))){
       try{
         const fresh=desktopFollow&&clickTarget?await recheckTarget(clickWindow):await targetWindow(false);
         if(fresh?.isForeground===true&&matchesClickWindow(fresh)){
-          const latest=workBuddy?await readOriginalWorkBuddyDraft():null;
-          if(!workBuddy||latest.value===workBuddyDraft?.value)copyForPaste(result.code);
+          // An unqualified scene has no editor to re-read. The current
+          // window, button binding and clipboard revision still gate copying.
+          const latest=workBuddy&&clickTarget.workBuddyEditor?await readOriginalWorkBuddyDraft():null;
+          const rechecked=latest?await recheckTarget(clickWindow):fresh;
+          if(rechecked?.isForeground===true&&matchesClickWindow(rechecked)&&
+              (!latest||latest.value===workBuddyDraft?.value||!workBuddyDraft&&result.code==='LAYOUT_CHANGED'))
+            copyForPaste(result.code);
         }
       }catch(e){if(workBuddy)pendingSync=true;logError(e);}
     }
@@ -2001,7 +2070,10 @@ async function insertPrompt(id,dispatch=fn=>fn()){
     if(pendingSync)void sync().catch(logError);
     else if(!desktopFollow&&originalWin)warmInsertion(originalWin,originalTarget?.profile);
   }
-  if(copyError)throw copyError;
+  if(copyError){
+    if(!desktopFollow)throw copyError;
+    logError(copyError);return;
+  }
   if(result.status==='inserted'&&result.verified===true){
     if(result.clipboardRestore==='failed')await toast('正文已输入，但剪贴板恢复失败；请检查剪贴板。','warning');
     inputPhase('verified');return;
@@ -2010,18 +2082,18 @@ async function insertPrompt(id,dispatch=fn=>fn()){
     // The draft shows the change. The receipt still records that exact text was not verified.
     return;
   }
-  if(staleMenu){await toast('OpenCode 目标已失效；请从状态菜单重新打开快捷栏。','warning');return;}
   if(copied){
     await copiedForPaste(copyRevision===undefined?undefined:()=>clipboardRevision()===copyRevision);
     if(demoAd)await notice('ad',demoAd);
     return;
   }
+  if(desktopFollow){
+    if(insertionBlocked)await clipboardFeedbackWhileBlocked(item);
+    return;
+  }
+  if(staleMenu){await toast('OpenCode 目标已失效；请从状态菜单重新打开快捷栏。','warning');return;}
   if(clipboardChanged||result.code==='CLIPBOARD_CHANGED'&&result.actionState==='not_started'){
     await toast('剪贴板已有新内容，可在管理器中复制提示词。');return;
-  }
-  if(desktopFollow){
-    if(insertionBlocked||result.actionState==='unknown'){await uncertainDesktopInput();return;}
-    await toast('本次未自动填写，也未确认已复制。可在管理器中复制词条全文。','warning');return;
   }
   const caption=hostManaged&&result.status==='rejected'&&result.code==='PERMISSION_DENIED'?
     '请在 OpenDesk 菜单的「系统权限」中检查辅助功能，授权后回到原窗口再试。':'';
@@ -2054,14 +2126,15 @@ async function calibrateInsertion(){
     if(editorModel(originalTarget?.profile)==='codex'&&originalTarget?.profile.inputMode!=='paste')
       throw failure('CODEX_EDITOR_UNQUALIFIED','目标已切换至尚未资格化的 Codex；未校准输入区');
     const isClaude=originalTarget?.profile.scene==='claude-code',isCodex=editorModel(originalTarget?.profile)==='codex';
-    const measured=isClaude||isCodex?
+    const isDraftScene=Boolean(draftSceneSpec(originalTarget?.profile));
+    const measured=isClaude||isCodex||isDraftScene?
       await api.discoverRuntimeEditor({getTarget:targetWindow,...insertionScope(),
         ...(isClaude?{editorSelector:codeScene.editorSelector,maxDepth:64}:{editorDiscovery:originalTarget.profile.editorDiscovery})}):
       await api.calibrateRuntimeEditor({getTarget:targetWindow,...insertionScope()});
     if(stopping||version!==calibrationVersion)return;
     // Code qualification measures its composer on every observation; the
     // generic shallow tracker cannot reach this application's native editor.
-    targets();composerTracker=isClaude||isCodex?null:OpenDeskPromptTargets.createComposerTracker({Accessibility,...measured});
+    targets();composerTracker=isClaude||isCodex||isDraftScene?null:OpenDeskPromptTargets.createComposerTracker({Accessibility,...measured});
     inserter=api.createRuntimeInserter({...insertionContext(win,originalTarget?.profile),...insertionScope(),...measured,
       inputMode:originalTarget?.profile.inputMode||'strict',inputMethod,editorModel:editorModel(originalTarget?.profile)});copyOnly=false;
     await rebuild();
@@ -2083,7 +2156,7 @@ async function activateToolbarItem(item,current,binding){
   if(desktopFollow&&(openingManager||followHides.has(bar)||following&&!presentedTarget&&detachedPanel!==bar))return;
   const workBuddyEditor=workBuddyToolbarEditor();
   if(desktopFollow&&(binding.workBuddyEditor!==workBuddyEditor||
-      workBuddyEditor!==undefined&&(!workBuddyEditor||presentedTarget?.workBuddyEditor!==workBuddyEditor)))return;
+      workBuddyEditor!==undefined&&(presentedTarget?.workBuddyEditor??null)!==workBuddyEditor))return;
   const guard=projectionGuard;
   if(coordinator&&(!guard||!coordinator.allowsProjection()||toolbarProjection?.state!=='visible'))return;
   const dispatch=guard?fn=>guard.dispatch(()=>{
@@ -2184,22 +2257,18 @@ async function replaceToolbarButtons(panel,prompts,valid,current){
   if(voiceEnabled)await attachVoiceButton(panel,ids[ids.length-1]);
   return current()?ids.slice(1,1+prompts.length):null;
 }
-function desktopToolbarTooltip(item,copy,waitingForDraft=false){
+function desktopToolbarTooltip(item,copy){
   const name=Array.from(item.name||toolbarLabel(item)).slice(0,12).join('');
-  if(waitingForDraft)return name+' · 等待草稿就绪';
   return name+(copy?' · 复制全文':' · 填写草稿');
 }
 async function prepareDesktopToolbar(panel,current,rotate){
   const render=toolbarRender;
   if(!desktopFollow||render?.panel!==panel)return;
   const sameRender=()=>panel===bar&&render===toolbarRender;
-  const copy=copiesFromToolbar();
-  // WorkBuddy can expose a startup window before it exposes a New Task editor.
-  // Keep the native app window available while withholding the prompt actions.
   const workBuddyEditor=workBuddyToolbarEditor();
-  const waitingForDraft=workBuddyEditor===null;
+  const copy=copiesFromToolbar()||workBuddyEditor===null;
   let buttons=render.buttons.map((button,i)=>barItems[i]?
-    {...button,disabled:waitingForDraft,label:desktopToolbarTooltip(barItems[i],copy,waitingForDraft)}:button);
+    {...button,label:desktopToolbarTooltip(barItems[i],copy)}:button);
   if(rotate&&typeof panel.replaceButtons==='function'){
     // Native IDs change atomically, even if observation is superseded while
     // the host responds. Keep that mapping and fence the old target callback.
@@ -2453,7 +2522,8 @@ const sameTargetIdentity=(a,b)=>a&&b&&['id','pid','handle','exePath','width','he
 let translating=false,nextTranslation=null;
 function queueFollowTranslation(win,epoch,active){
   if(openCodeMenuBinding||syncing||copying||!bar||!barReady||barUpdating||openingManager||calibrating||composerTracker||
-      !originalTarget||!sameTargetIdentity(originalWin,win)||!translating&&sameWindow(originalWin,win))return false;
+      !originalTarget||!sameTargetIdentity(originalWin,win)||
+      draftSceneSpec(originalTarget?.profile)&&originalWin.title!==win.title||!translating&&sameWindow(originalWin,win))return false;
   nextTranslation={win,epoch,active};
   if(translating)return true;
   translating=true;
@@ -2480,7 +2550,8 @@ async function translateFollowing(win,valid){
   // during a pure translation. Activation, resize, missing/closed toolbar and
   // scene invalidation always take the full qualification path.
   if(openCodeMenuBinding||syncing||copying||!bar||!barReady||barUpdating||openingManager||calibrating||composerTracker||
-      !originalTarget||!sameTargetIdentity(originalWin,win))return false;
+      !originalTarget||!sameTargetIdentity(originalWin,win)||
+      draftSceneSpec(originalTarget?.profile)&&originalWin.title!==win.title)return false;
   const panel=bar,epoch=barId,version=barVersion,view=viewVersion,targetEpoch=followEpoch,sceneRevision=sceneVersion,match=originalTarget;
   const current=()=>valid()&&panel===bar&&epoch===barId&&version===barVersion&&view===viewVersion&&
     targetEpoch===followEpoch&&sceneRevision===sceneVersion&&!syncing&&!copying&&!stopping&&!openingManager&&!calibrating;
@@ -2585,7 +2656,7 @@ async function setFollowing(value){
         // Periodic scene review covers an in-window Code -> Cowork transition
         // even without a corresponding app notification.
         const profile=targets().matchPid(win.pid)?.profile;
-        const sceneDue=(profile?.scene==='claude-code'||editorModel(profile)==='workbuddy')&&Date.now()-sceneVerifiedAt>=1000;
+        const sceneDue=(profile?.scene==='claude-code'||Boolean(draftSceneSpec(profile)))&&Date.now()-sceneVerifiedAt>=1000;
         if(sceneDue||sceneDirty())void sync(false,{win,epoch:acceptedEpoch}).catch(logError);
         else if(bar&&!checkingHostState)void checkHostState(bar,win,acceptedEpoch);
       }catch(e){
@@ -2645,7 +2716,7 @@ async function setFollowing(value){
                 activation&&event.active===true&&owner!==scope.pid;
               if(lost||activation||reasons.some(r=>r==='focused-window-changed'||r==='main-window-changed'))
                 focusRevision++;
-              if(editorModel(originalTarget?.profile)==='workbuddy'&&reasons.includes('focused-ui-element-changed'))
+              if(draftSceneSpec(originalTarget?.profile)&&reasons.includes('focused-ui-element-changed'))
                 workBuddySceneRevision++;
               sceneVersion++;cancelFollowScene?.();cancelDrag();
               if(lost){
@@ -2694,7 +2765,7 @@ async function setFollowing(value){
       if(!active()||(watched?.pid===win.pid&&watched.exePath===win.exePath))return;
       watched?.subscription?.unsubscribe();
       const entry={pid:win.pid,exePath:win.exePath,claude:originalTarget?.profile.scene==='claude-code',
-        workBuddy:editorModel(originalTarget?.profile)==='workbuddy',subscription:null};
+        workBuddy:Boolean(draftSceneSpec(originalTarget?.profile)),subscription:null};
       watched=entry;
       try{
         entry.subscription=window.watchAppWindow({pid:entry.pid,exePath:entry.exePath},hint=>{
@@ -2784,7 +2855,7 @@ async function setFollowing(value){
           if(displayConfirmation!==exactDisplayConfirmation){
             // An observation started before a newer exact display check
             // cannot invalidate that frame. Re-observe a conflicting result.
-            if(!sameScopedWindow(win,defaultObserved||originalWin)){
+            if(!sameScopedWindow(win,defaultObserved||originalWin)||!sameFollowScene(win,defaultObserved||originalWin)){
               queued=true;
               translationOnly=translationOnly&&translate;
               guardOnly=guardOnly&&onlyGuard;
@@ -2798,17 +2869,18 @@ async function setFollowing(value){
           const acceptedEpoch=followEpoch;
           const current=()=>active()&&acceptedEpoch===followEpoch;
           if(!current())continue;
-          const dirty=(watched?.claude||watched?.workBuddy)&&watched.pid===win?.pid&&sceneVersion!==sceneVerifiedVersion;
+          const titleDirty=Boolean(draftSceneSpec(originalTarget?.profile))&&previous?.title!==win?.title;
+          const dirty=(watched?.claude||watched?.workBuddy)&&watched.pid===win?.pid&&(sceneVersion!==sceneVerifiedVersion||titleDirty);
           if(translate&&!dirty&&queueFollowTranslation(win,acceptedEpoch,active))continue;
-          if(onlyGuard&&!changed&&syncing)continue;
-          if(onlyGuard&&!changed&&(!win||presentedTarget?.inputEpoch===acceptedEpoch&&sameScopedWindow(win,previous))){
+          if(onlyGuard&&!changed&&!dirty&&syncing)continue;
+          if(onlyGuard&&!changed&&!dirty&&(!win||presentedTarget?.inputEpoch===acceptedEpoch&&sameScopedWindow(win,previous))){
             // Some in-window page changes produce no AX notification. Bound
             // the fallback even when the last scene read found no Code page.
             if(!win||!supportsExactFollowFocus()||syncing||copying)continue;
             const now=Date.now();
             if(now-Math.max(sceneVerifiedAt,lastScenePollAt)<1000)continue;
             const match=menuWindowMatch(win)||matchTarget(win.pid,win.exePath);
-            if(match?.profile.scene!=='claude-code'&&editorModel(match?.profile)!=='workbuddy')continue;
+            if(match?.profile.scene!=='claude-code'&&!draftSceneSpec(match?.profile))continue;
             lastScenePollAt=now;
           }
           if(current())void sync(false,{win,epoch:acceptedEpoch}).catch(logError);
@@ -3425,7 +3497,7 @@ function registerPromptAutomation(){
     ['savedRevision','manager','toolbar']);
   const receipt=schema({ok:bool,code:string(64),requestId:id,revision:int,savedRevision:int,ui,
     availability:{enum:['storage_blocked','projection_failed']}},['ok']);
-  const register=(name,scope,inputSchema,outputSchema)=>({name,version:1,scopes:[scope],inputSchema,outputSchema,
+  const register=(name,scope,inputSchema,outputSchema,meta={})=>({name,version:1,scopes:[scope],...meta,inputSchema,outputSchema,
     handler(input,host){
       const {identity,clientId,grantId,scopes}=host;
       const permissions=scopes.map(scope=>({'metadata.read':'metadata','content.read':'body','config.write':'write'})[scope]);
@@ -3435,11 +3507,41 @@ function registerPromptAutomation(){
     }});
   automationInstance=api.register({libraryPath:DIR,operations:[
     register('prompts.list','metadata.read',schema({includeBody:bool},[]),okOrError({appId:string(128),libraryId:string(128),
-      instanceId:id,revision:int,prompts:array(schema({id,...fields,order:int},['id','name','label','enabled','order']),80)})),
-    register('prompts.preview','config.write',schema({expectedRevision:int,operations:{...array(patches,80),minItems:1}}),preview),
-    register('prompts.apply','config.write',schema({previewId:id,requestId:id}),receipt),
-    register('prompts.status','config.write',schema({requestId:id}),receipt),
-    register('prompts.undo','config.write',schema({requestId:id}),preview),
+      instanceId:id,revision:int,prompts:array(schema({id,...fields,order:int},['id','name','label','enabled','order']),80)}),{
+      description:'List configured prompt shortcuts, current revision, and metadata (optionally including prompt bodies).',
+      annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true},
+      examples:[{name:'list-metadata',description:'List all prompt shortcuts without full bodies.',input:{includeBody:false},
+        output:{ok:true,appId:'com.opendesk.prompt-shortcuts.dev',libraryId:'prompts-library',instanceId:'inst_0001',revision:1,
+          prompts:[{id:'prompt_001',name:'Summarize PR',label:'Summarize',enabled:true,order:0}]}}],
+    }),
+    register('prompts.preview','config.write',schema({expectedRevision:int,operations:{...array(patches,80),minItems:1}}),preview,{
+      description:'Validate prompt mutations against expectedRevision and create an atomic previewId/requestId token.',
+      annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false},
+      examples:[{name:'preview-create-prompt',description:'Stage creating a new prompt shortcut at revision 1.',
+        input:{expectedRevision:1,operations:[{op:'create',name:'Code Review',label:'Review',body:'Review the changes concisely.',enabled:true}]},
+        output:{ok:true,previewId:'prev_0001',requestId:'req_00001',revision:1,changes:[{op:'create',id:'prompt_002'}],unchanged:false}}],
+    }),
+    register('prompts.apply','config.write',schema({previewId:id,requestId:id}),receipt,{
+      description:'Atomically commit a previously generated prompt preview to disk and refresh open Shortcut UI windows.',
+      annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true},
+      examples:[{name:'apply-preview',description:'Apply a staged preview using both previewId and requestId.',
+        input:{previewId:'prev_0001',requestId:'req_00001'},
+        output:{ok:true,requestId:'req_00001',revision:2,savedRevision:2}}],
+    }),
+    register('prompts.status','config.write',schema({requestId:id}),receipt,{
+      description:'Inspect the persisted outcome and UI projection status of a transaction requestId.',
+      annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true},
+      examples:[{name:'check-apply-receipt',description:'Inspect the committed status for requestId req_00001.',
+        input:{requestId:'req_00001'},
+        output:{ok:true,requestId:'req_00001',revision:2,savedRevision:2}}],
+    }),
+    register('prompts.undo','config.write',schema({requestId:id}),preview,{
+      description:'Generate a rollback preview for an applied transaction requestId when the saved revision is still current.',
+      annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false},
+      examples:[{name:'preview-undo',description:'Create an undo preview for a recently applied transaction.',
+        input:{requestId:'req_00001'},
+        output:{ok:true,previewId:'prev_undo1',requestId:'req_undo1',revision:2,changes:[{op:'undo',requestId:'req_00001'}],unchanged:false}}],
+    }),
   ]});
 }
 function applySavedGeometry(next){

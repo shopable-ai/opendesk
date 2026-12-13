@@ -34,13 +34,13 @@ func NewAppAutomationServer(backend AppAutomationBackend) *Server {
 		tools: map[string]Tool{
 			appAutomationList: {
 				Name:        appAutomationList,
-				Description: "Discover running local Script Apps and the versioned schemas of their registered operations.",
+				Description: "Discover running local Script Apps and the versioned schemas, descriptions, annotations, and examples of their registered operations.",
 				InputSchema: object(map[string]any{}),
 				Annotations: &ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
 			},
 			appAutomationCall: {
 				Name:        appAutomationCall,
-				Description: "Call an explicitly selected live Script App operation with the local client's grant. Use the operation schema returned by discovery. Supply the intended expectedPackagePath for any operation registered with config.write.",
+				Description: "Call an explicitly selected live Script App operation with the local client's grant. Use the operation schema and examples returned by discovery. Supply the intended expectedPackagePath for any operation registered with config.write.",
 				InputSchema: object(map[string]any{
 					"instanceRef": map[string]any{"type": "string", "pattern": "^[0-9a-f]{32}$"},
 					"operation":   map[string]any{"type": "string", "maxLength": 96},
@@ -95,7 +95,14 @@ func (s *Server) handleAppAutomationCall(req Request) Response {
 				return s.errorResponse(req.ID, ErrCodeInvalidParams, "discovery accepts an empty object", nil)
 			}
 		}
-		payload, err = s.appAutomation.List(context.Background())
+		var instances []appautomation.Instance
+		instances, err = s.appAutomation.List(context.Background())
+		if err == nil {
+			err = validateDiscoveredMetadata(instances)
+		}
+		if err == nil {
+			payload = instances
+		}
 	case appAutomationCall:
 		args, fieldsOK := appAutomationFields(params["arguments"], "instanceRef", "expectedPackagePath", "operation", "input")
 		var ref, operation string
@@ -165,4 +172,15 @@ func (s *Server) writeAppAutomationResponse(out io.Writer, response Response) er
 	}
 	_, err = bytes.NewReader(frame).WriteTo(out)
 	return err
+}
+
+func validateDiscoveredMetadata(instances []appautomation.Instance) error {
+	for _, instance := range instances {
+		for _, op := range instance.Operations {
+			if err := appautomation.ValidateOperationMetadata(op); err != nil {
+				return &appautomation.Error{Code: "INVALID_RESPONSE", Message: "Script App operation metadata is invalid"}
+			}
+		}
+	}
+	return nil
 }

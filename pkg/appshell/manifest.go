@@ -101,6 +101,7 @@ type MenuItem struct {
 type Package struct {
 	Root            string
 	ManifestPath    string
+	ManifestSHA256  [32]byte
 	EntryPath       string
 	WindowsIconPath string
 	MacOSIconPath   string
@@ -255,7 +256,7 @@ func (m *Manifest) Validate() error {
 	}
 	if m.NativeExtensions != nil {
 		if err := m.validateNativeExtensionDeclarations(); err != nil {
-			return newPackageError(ErrManifestInvalid, "nativeExtensions", "valid pinned Windows x64 dependencies", "invalid", "correct the dependency declarations and Runtime minimum", err)
+			return newPackageError(ErrManifestInvalid, "nativeExtensions", "valid pinned native dependencies", "invalid", "correct the dependency declarations and Runtime minimum", err)
 		}
 	}
 
@@ -478,7 +479,16 @@ func (m Manifest) validateNativeExtensionDeclarations() error {
 	if !ok || compareSemVersion(minimum, firstRelease) < 0 {
 		return fmt.Errorf("nativeExtensions requires runtime.minVersion >= %s", appNativeExtensionsMinRuntimeVersion)
 	}
-	return nativeextension.ValidateAppDependencies(m.NativeExtensions)
+	if err := nativeextension.ValidateAppDependencies(m.NativeExtensions); err != nil {
+		return err
+	}
+	macOSRelease, _ := parseSemVersion("2.18.0")
+	for _, dependency := range m.NativeExtensions {
+		if dependency.Target != nativeextension.AppTargetWindowsAMD64 && compareSemVersion(minimum, macOSRelease) < 0 {
+			return errors.New("macOS nativeExtensions requires runtime.minVersion >= 2.18.0")
+		}
+	}
+	return nil
 }
 
 func validPackageIDSegments(value string) bool {

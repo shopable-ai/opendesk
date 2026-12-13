@@ -21,11 +21,11 @@ func TestGrantRotationPreservesPreviousGrantWhenStagingFails(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var cred credential
-		if err := decodeStrict(data, &cred); err != nil {
+		var rec credentialRecord
+		if err := decodeStrict(data, &rec); err != nil {
 			t.Fatal(err)
 		}
-		return cred
+		return credential{ClientID: rec.ClientID, Secret: rec.Secret}
 	}
 
 	original, err := a.issue(clientID, originalPath, originalScopes)

@@ -191,6 +191,27 @@ if [[ -z "${GO_BIN}" ]]; then
   exit 1
 fi
 
+target_goarch="$("${GO_BIN}" env GOARCH)"
+case "${target_goarch}" in
+  arm64) ARCH=arm64 ;;
+  amd64) ARCH=x86_64 ;;
+  *) printf 'Unsupported macOS Runtime architecture: %s\n' "${target_goarch}" >&2; exit 1 ;;
+esac
+
+NATIVE_PROBE_STAGE=''
+if [[ -n "${LEGACY_APP_ROOT}" && "${MINI_APP_DEMO}" != 1 ]]; then
+  command -v node >/dev/null || { echo 'Node.js 20+ is required to stage the bundled Native Probe.' >&2; exit 1; }
+  probe_identity=''
+  if [[ "${MACOS_SIGNING_MODE}" == release ]]; then
+    probe_identity="${CODESIGN_IDENTITY}"
+  fi
+  NATIVE_PROBE_STAGE="${BUILD_STAGE}/native-probe"
+  GO="${GO_BIN}" NATIVE_PROBE_SIGN_IDENTITY="${probe_identity}" NATIVE_PROBE_SIGN_KEYCHAIN="${CODESIGN_KEYCHAIN:-}" \
+    node examples/app-mode/macos-native-probe/stage.mjs --target "darwin-${target_goarch}" --release-dir "${NATIVE_PROBE_STAGE}"
+  probe_digest="$(shasum -a 256 < "${NATIVE_PROBE_STAGE}/Native-Probe.zip" | awk '{print $1}')"
+  RUNTIME_VERSION_LDFLAGS+=" -X main.bundledNativeProbeSHA256=${probe_digest}"
+fi
+
 # Release payloads must not retain this checkout's absolute source paths.
 # Besides making the bundle easier to move, -trimpath keeps provenance audits
 # focused on the staged artifact instead of the build machine.
@@ -243,13 +264,66 @@ cat > "${APP_BUILDER_TEMPLATE_PATH}" <<'EOF'
 {
   "schemaVersion": 1,
   "kind": "opendesk-app-builder-template",
-  "target": "macos"
+  "target": "macos",
+  "appPrivateNativeExtensions": true
 }
 EOF
 # JavaScript is sealed resource data, not nested executable code. Keeping it
 # in MacOS makes non-ad-hoc signing demand per-file script signatures/xattrs.
 rsync -a --delete "${ROOT_DIR}/polyfills/" "${RESOURCES_DIR}/polyfills/"
 rsync -a --delete "${ROOT_DIR}/jslibs/" "${RESOURCES_DIR}/jslibs/"
+
+if [[ -n "${NATIVE_EXTENSIONS_SOURCE}" ]]; then
+  if [[ "${NATIVE_EXTENSIONS_SOURCE}" != /* ]]; then
+    printf 'NATIVE_EXTENSIONS_SOURCE must be an absolute path: %s\n' "${NATIVE_EXTENSIONS_SOURCE}" >&2
+    exit 1
+  fi
+  if [[ -L "${NATIVE_EXTENSIONS_SOURCE}" || ! -d "${NATIVE_EXTENSIONS_SOURCE}" ]]; then
+    printf 'NATIVE_EXTENSIONS_SOURCE must be a real directory, not a symlink: %s\n' "${NATIVE_EXTENSIONS_SOURCE}" >&2
+    exit 1
+  fi
+  if [[ -n "$(find "${NATIVE_EXTENSIONS_SOURCE}" -type l -print -quit)" ]]; then
+    printf 'Native Extension staging rejects symlinks: %s\n' "${NATIVE_EXTENSIONS_SOURCE}" >&2
+    exit 1
+  fi
+  bundle_count=0
+  while IFS= read -r -d '' bundle; do
+    if [[ ! -d "${bundle}" || ! -f "${bundle}/extension.json" ]]; then
+      printf 'Native Extension staging accepts only bundle directories containing extension.json: %s\n' "${bundle}" >&2
+      exit 1
+    fi
+    bundle_count=$((bundle_count + 1))
+  done < <(find "${NATIVE_EXTENSIONS_SOURCE}" -mindepth 1 -maxdepth 1 -print0)
+  if [[ "${bundle_count}" -eq 0 ]]; then
+    printf 'NATIVE_EXTENSIONS_SOURCE contains no extension bundles: %s\n' "${NATIVE_EXTENSIONS_SOURCE}" >&2
+    exit 1
+  fi
+  mkdir -p "${RESOURCES_DIR}/NativeExtensions"
+  rsync -a --delete "${NATIVE_EXTENSIONS_SOURCE}/" "${RESOURCES_DIR}/NativeExtensions/"
+  chmod -R go-w "${RESOURCES_DIR}/NativeExtensions"
+  printf 'Staged Native Extensions before codesign: %s\n' "${RESOURCES_DIR}/NativeExtensions"
+fi
+
+# Vision.runOCR uses this helper as the reliable local macOS default. Build it
+# from the current source into the app's program-relative discovery root, then
+# make the bundle immutable before signing.
+APPLE_VISION_BUNDLE="${RESOURCES_DIR}/NativeExtensions/com.example.macos-vision"
+APPLE_VISION_BIN="${APPLE_VISION_BUNDLE}/bin/native-ext-macos-vision"
+APPLE_VISION_STAGE="${APPLE_VISION_BIN}.stage.$$"
+if [[ -e "${APPLE_VISION_BUNDLE}" ]]; then
+  printf 'Reserved bundled Apple Vision OCR path already exists: %s\n' "${APPLE_VISION_BUNDLE}" >&2
+  exit 1
+fi
+SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
+install -d -m 700 "${APPLE_VISION_BUNDLE}/bin" "${APPLE_VISION_BUNDLE}/types"
+xcrun swiftc -O -target "${ARCH}-apple-macosx${MACOS_DEPLOYMENT_TARGET}" -sdk "${SDK_PATH}" \
+  "${APPLE_VISION_SOURCE}/main.swift" -framework Vision -framework ImageIO \
+  -o "${APPLE_VISION_STAGE}"
+mv "${APPLE_VISION_STAGE}" "${APPLE_VISION_BIN}"
+cp "${APPLE_VISION_SOURCE}/extension.json" "${APPLE_VISION_BUNDLE}/extension.json"
+cp "${APPLE_VISION_SOURCE}/types/index.d.ts" "${APPLE_VISION_BUNDLE}/types/index.d.ts"
+chmod -R go-w "${APPLE_VISION_BUNDLE}"
+test -x "${APPLE_VISION_BIN}"
 
 if [[ -n "${APP_MODE_PACKAGE}" ]]; then
   if [[ "${APP_MODE_PACKAGE}" != /* ]]; then
@@ -311,58 +385,6 @@ if [[ -n "${LEGACY_APP_ROOT}" ]]; then
   cp "${EXECUTABLE_STAGE}" "${HELPERS_DIR}/opendesk-linked-app"
 fi
 
-if [[ -n "${NATIVE_EXTENSIONS_SOURCE}" ]]; then
-  if [[ "${NATIVE_EXTENSIONS_SOURCE}" != /* ]]; then
-    printf 'NATIVE_EXTENSIONS_SOURCE must be an absolute path: %s\n' "${NATIVE_EXTENSIONS_SOURCE}" >&2
-    exit 1
-  fi
-  if [[ -L "${NATIVE_EXTENSIONS_SOURCE}" || ! -d "${NATIVE_EXTENSIONS_SOURCE}" ]]; then
-    printf 'NATIVE_EXTENSIONS_SOURCE must be a real directory, not a symlink: %s\n' "${NATIVE_EXTENSIONS_SOURCE}" >&2
-    exit 1
-  fi
-  if [[ -n "$(find "${NATIVE_EXTENSIONS_SOURCE}" -type l -print -quit)" ]]; then
-    printf 'Native Extension staging rejects symlinks: %s\n' "${NATIVE_EXTENSIONS_SOURCE}" >&2
-    exit 1
-  fi
-  bundle_count=0
-  while IFS= read -r -d '' bundle; do
-    if [[ ! -d "${bundle}" || ! -f "${bundle}/extension.json" ]]; then
-      printf 'Native Extension staging accepts only bundle directories containing extension.json: %s\n' "${bundle}" >&2
-      exit 1
-    fi
-    bundle_count=$((bundle_count + 1))
-  done < <(find "${NATIVE_EXTENSIONS_SOURCE}" -mindepth 1 -maxdepth 1 -print0)
-  if [[ "${bundle_count}" -eq 0 ]]; then
-    printf 'NATIVE_EXTENSIONS_SOURCE contains no extension bundles: %s\n' "${NATIVE_EXTENSIONS_SOURCE}" >&2
-    exit 1
-  fi
-  mkdir -p "${RESOURCES_DIR}/NativeExtensions"
-  rsync -a --delete "${NATIVE_EXTENSIONS_SOURCE}/" "${RESOURCES_DIR}/NativeExtensions/"
-  chmod -R go-w "${RESOURCES_DIR}/NativeExtensions"
-  printf 'Staged Native Extensions before codesign: %s\n' "${RESOURCES_DIR}/NativeExtensions"
-fi
-
-# Vision.runOCR uses this helper as the reliable local macOS default. Build it
-# from the current source into the app's program-relative discovery root, then
-# make the bundle immutable before signing.
-APPLE_VISION_BUNDLE="${RESOURCES_DIR}/NativeExtensions/com.example.macos-vision"
-APPLE_VISION_BIN="${APPLE_VISION_BUNDLE}/bin/native-ext-macos-vision"
-APPLE_VISION_STAGE="${APPLE_VISION_BIN}.stage.$$"
-if [[ -e "${APPLE_VISION_BUNDLE}" ]]; then
-  printf 'Reserved bundled Apple Vision OCR path already exists: %s\n' "${APPLE_VISION_BUNDLE}" >&2
-  exit 1
-fi
-ARCH="$(uname -m)"
-SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
-install -d -m 700 "${APPLE_VISION_BUNDLE}/bin" "${APPLE_VISION_BUNDLE}/types"
-xcrun swiftc -O -target "${ARCH}-apple-macosx${MACOS_DEPLOYMENT_TARGET}" -sdk "${SDK_PATH}" \
-  "${APPLE_VISION_SOURCE}/main.swift" -framework Vision -framework ImageIO \
-  -o "${APPLE_VISION_STAGE}"
-mv "${APPLE_VISION_STAGE}" "${APPLE_VISION_BIN}"
-cp "${APPLE_VISION_SOURCE}/extension.json" "${APPLE_VISION_BUNDLE}/extension.json"
-cp "${APPLE_VISION_SOURCE}/types/index.d.ts" "${APPLE_VISION_BUNDLE}/types/index.d.ts"
-chmod -R go-w "${APPLE_VISION_BUNDLE}"
-test -x "${APPLE_VISION_BIN}"
 
 cat > "${PLIST_PATH}" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -488,10 +510,23 @@ if [[ -e "${HELPERS_DIR}/clawdesk-ui-host" ]]; then
   exit 1
 fi
 
+if [[ -n "${NATIVE_PROBE_STAGE}" ]]; then
+  install -m 0644 "${NATIVE_PROBE_STAGE}/Native-Probe.zip" "${RESOURCES_DIR}/Native-Probe.zip"
+fi
+
 if [[ "${SCREEN_RECORDER}" == true ]]; then
   macos_signing_sign_app "${APP_ROOT}" "${BUNDLE_ID}" "${SCREEN_RECORDER_PACKAGE}/openscreen-bridge/CameraPiP.entitlements"
 else
   macos_signing_sign_app "${APP_ROOT}" "${BUNDLE_ID}"
+fi
+
+# Verify signing left the pinned bytes in AppMode unchanged.
+if [[ -d "${RESOURCES_DIR}/AppMode/native-extensions" ]]; then
+  "${EXECUTABLE_PATH}" app validate "${RESOURCES_DIR}/AppMode" --json
+fi
+if [[ -n "${NATIVE_PROBE_STAGE}" ]]; then
+  cmp "${NATIVE_PROBE_STAGE}/Native-Probe.zip" "${RESOURCES_DIR}/Native-Probe.zip"
+  "${EXECUTABLE_PATH}" app validate "${NATIVE_PROBE_STAGE}/Native-Probe" --json
 fi
 
 # Keep the previous verified app until the new app is fully signed. Never

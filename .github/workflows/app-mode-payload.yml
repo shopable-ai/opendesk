@@ -20,6 +20,7 @@ on:
       - 'internal/recorderbundle/**'
       - 'pkg/officialconfig/**'
       - 'scripts/build_macos_app.sh'
+      - 'examples/app-mode/macos-native-probe/**'
       - 'scripts/macos_app_name.sh'
       - 'scripts/build_windows_app.ps1'
       - 'scripts/build_windows_distribution.ps1'
@@ -56,6 +57,7 @@ on:
       - 'internal/recorderbundle/**'
       - 'pkg/officialconfig/**'
       - 'scripts/build_macos_app.sh'
+      - 'examples/app-mode/macos-native-probe/**'
       - 'scripts/macos_app_name.sh'
       - 'scripts/build_windows_app.ps1'
       - 'scripts/build_windows_distribution.ps1'
@@ -204,6 +206,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - name: Build product app without release signing
         shell: bash
         run: SKIP_CODESIGN=1 ./scripts/build_macos_app.sh
@@ -225,6 +230,14 @@ jobs:
           policy="apps/opendesk/.release/app-mode-runtime-files.txt"
           evidence=".runtime/tests/app-mode-payload/macos"
           mkdir -p "$evidence"
+          probe_zip="$distribution/Contents/Resources/Native-Probe.zip"
+          shasum -a 256 "$probe_zip" > "$evidence/native-probe-sha256.txt"
+          unzip -q "$probe_zip" -d "$evidence/native-probe"
+          ./dist/opendesk app validate "$evidence/native-probe" --json > "$evidence/native-probe-validation.json"
+          probe_binary="$evidence/native-probe/native-extensions/com.example.go-basic/native-ext-go-basic"
+          test -x "$probe_binary"
+          test "$(lipo -archs "$probe_binary")" = "$(lipo -archs "$distribution/Contents/MacOS/opendesk")"
+          codesign --verify --strict "$probe_binary"
           awk 'NF && $1 !~ /^#/' "$policy" | LC_ALL=C sort > "$evidence/expected.txt"
           (cd "$payload" && find . -type f -print | sed 's#^./##' | LC_ALL=C sort) > "$evidence/actual.txt"
           diff -u "$evidence/expected.txt" "$evidence/actual.txt"

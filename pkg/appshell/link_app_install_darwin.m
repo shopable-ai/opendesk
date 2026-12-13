@@ -231,11 +231,15 @@ static id ODLinkInstallDecode(const char *raw) {
 
 - (BOOL)windowShouldClose:(NSWindow *)sender {
     if (self.closing) return YES;
-    if (!self.pending || [self.pending isEqualToString:@"check"]) {
+    if (!self.pending || [self checkingSource]) {
         [self emit:@"close" source:nil];
         self.closing = YES;
     }
     return NO;
+}
+
+- (BOOL)checkingSource {
+    return [self.pending isEqualToString:@"check"] || [self.pending isEqualToString:@"checkProbe"];
 }
 
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
@@ -251,7 +255,7 @@ static id ODLinkInstallDecode(const char *raw) {
     } else if ([action isEqualToString:@"close"]) {
         [self windowShouldClose:self.window];
     } else if ([action isEqualToString:@"stop"]) {
-        if ([self.pending isEqualToString:@"check"] && !self.stopping) {
+        if ([self checkingSource] && !self.stopping) {
             self.stopping = YES;
             [self emit:action source:nil];
         }
@@ -265,12 +269,13 @@ static id ODLinkInstallDecode(const char *raw) {
         if (atSource && [action isEqualToString:@"check"]) {
             source = body[@"source"];
             if (![source isKindOfClass:NSString.class]) return;
-        } else if (atReview && [action isEqualToString:@"install"]) {
+        } else if (atReview && [action isEqualToString:@"trustInstall"]) {
             source = [body[@"source"] isKindOfClass:NSString.class] ? body[@"source"] : nil;
         } else if (atManager && [@[@"open", @"pin", @"unpin", @"remove"] containsObject:action]) {
             source = body[@"source"];
             if (![source isKindOfClass:NSString.class] || source.length == 0) return;
         } else if (!((atReview && [action isEqualToString:@"back"]) ||
+                (atSource && [self.labels[@"bundledNativeProbe"] length] && [action isEqualToString:@"checkProbe"]) ||
                 (atMarketplace && [action isEqualToString:@"check"]) ||
                 (atResult && [action isEqualToString:@"launch"]) ||
                 ((atResult || atManager) && [action isEqualToString:@"retryMenu"]) ||

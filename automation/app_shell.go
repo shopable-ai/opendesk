@@ -555,6 +555,7 @@ func disabledAutomationApp(runtime *goja.Runtime) map[string]any {
 		}
 	}
 	return map[string]any{
+		"automation": disabledAutomationAutomation(runtime, disabled),
 		"getCapabilities": func() any {
 			return map[string]any{"enabled": false, "available": false, "reason": "not an App Mode execution"}
 		},

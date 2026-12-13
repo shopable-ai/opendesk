@@ -1,5 +1,41 @@
 # 提示词快捷栏版本记录
 
+## 1.0.13 · 2026-12-10
+
+新增 macOS Antigravity 桌面应用（`com.google.antigravity`，`2.39.0`）自动跟窗与受控粘贴支持。浮栏仅附着 `AXStandardWindow`，动态避让展开/折叠的 `Sidebar` 与底部输入卡片（含新会话配置条、`Message input` 及语音/发送按钮），保持 `OpenDesk — 自动化` 关闭，并配置独立的每应用拖动偏移（`shareStandaloneDrag: false`）。
+
+- **布局与读写修复**：`targets.js` 修复 `inspectAntigravityLayout(..., { readDraft: true })` 对 `readElectronTree` 平铺节点数组的解构；`insert.js` 针对 Antigravity Chromium 首次粘贴后 `AXTextArea.Value` 冻结、早期 `SELECTION_UNREADABLE` 竞态及 Lexical 空段 `<p><br></p>`（`\n\n`）省略问题，补齐窗口范围 `Accessibility.snapshot` `AXStaticText` 投影读回（`_agExact` / `_agLines` / `_agJoined`、`allowCollapsedLines`、`expectedLines`）与受限重读。
+- **行为与回退**：在可唯一识别 `Message input` 与输入区控件的会话页面经 `Meta+V` 粘贴并读回验证全文与换行/UTF-16 选区替换、零提交、按版本恢复剪贴板；切换会话与进出 `Plugins`/`Automations` 时同窗无缝重绑并作废旧按钮回调；进入无输入区页面或编辑器失焦时安全转为复制回退（`已复制，可手动粘贴`）。
+- **验证边界**：离线单测及签名 `/Applications/OpenDesk.app -app`（D 入口）配合 `codex-cu` 已验证跟窗、侧栏收缩避让、缩放跟随、连续三击（`VERIFIED_TEXT`）、UTF-16 选区替换、管理器新增多行含 emoji 词条并填入、`Plugins`/`Automations` 安全复制及回切重绑、失焦复制与真实 `Cmd+V` 粘贴、双窗隔离、退出重开自动吸附及切至其他桌面应用后独立停靠回切。因 `codex-cu` 合成 `Target.drag` 在 macOS 上未推动 `Antigravity` 标题栏与 `OpenDesk` 浮栏位移，Antigravity 独立拖动偏移持久化与纯平移跟窗由离线回归覆盖；候选 ZIP `OpenDesk-Prompt-Shortcuts-1.0.13.zip`（SHA-256 `7f4986ec6d1a50526e3f88e19f370b83af9fe24f2552a3cb391991ce0b008eae`）菜单 M 入口真机验收待导入复核。 [Antigravity 实窗判据](docs/requirements.zh-CN.md#antigravity-跟窗与受控粘贴) · [D 入口记录](docs/continuous-write-tests.zh-CN.md#本阶段证据与待验项)
+
+## 1.0.12 · 2026-12-07
+
+macOS 跟随快捷栏在自动填写未完成时继续尝试安全复制。全文读回核验成功时显示「已复制，可手动粘贴」。目标失效、剪贴板被替换或复制未确认时，右上角保持安静，动作结果留在日志中。
+
+## 1.0.11 · 2026-12-07
+
+macOS Codex 在同一个原生窗口切换对话、窗口标题变化时，快捷栏撤销旧按钮绑定，重新确认当前对话和编辑器后发布新按钮。
+
+## 1.0.10 · 2026-12-07
+
+macOS Codex 的原生编辑器引用或坐标校准在填写前失效时，快捷栏撤下旧按钮并重新确认前台窗口和编辑器。新绑定就绪后，下一次点击可填写当前草稿。失效点击不写入、不复制，也不重派发。
+
+## 1.0.9 · 2026-12-07
+
+快捷栏无法确认草稿填写结果时，只要可以核验剪贴板中的完整词条，就提示「已复制，可手动粘贴」。直接键入结果未确认时复制全文。受控粘贴仍可能在途时，复用剪贴板上已暂存的完整正文，保留用户随后复制的内容。复制失败时显示剪贴板错误。
+
+## 1.0.8 · 2026-12-07
+
+WorkBuddy 草稿失焦、尚未就绪或无法唯一识别时，仍可点击词条。能确认当前编辑器安全填写时，快捷栏写入草稿。确认尚未派发且窗口、按钮和剪贴板版本仍有效时，快捷栏复制完整正文并提示「已复制，可手动粘贴」。同窗切换时浮栏留在屏幕上，已换绑的按钮回调失效。
+
+## 1.0.7 · 2026-12-07
+
+修复 macOS WorkBuddy 在同一窗口切换草稿时快捷栏闪烁的问题。快捷栏留在屏幕上并更新词条按钮，草稿变化时旧按钮立即失效，当前草稿就绪后才启用新按钮。
+
+## 1.0.6 · 2026-12-07
+
+识别 macOS WorkBuddy 5.12.3「助理 BETA」中的草稿输入框。识别到唯一编辑器和发送控件后启用词条，填写前核对当前窗口、选中的页面、编辑器焦点和选区。同窗切换页面后，旧词条按钮失效。
+
 ## 1.0.5 · 2026-12-06
 
 草稿填写成功后直接在原输入框查看结果，取消右上角的「已填写草稿」提示。复制回退和剪贴板恢复失败仍会提示。

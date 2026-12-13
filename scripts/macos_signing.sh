@@ -106,6 +106,17 @@ macos_signing_sign_app() {
     [[ "${target}" != "${app}/Contents/MacOS/opendesk" ]] || continue
     case "$(file -b "${target}")" in Mach-O*) ;; *) continue ;; esac
     relative="${target#"${app}/Contents/"}"
+    if [[ "${relative}" == Resources/AppMode/native-extensions/* ]]; then
+      # AppMode pins the publisher's final bytes. Seal these files as resources
+      # in the outer signature while preserving their own signatures.
+      codesign --verify --strict "${target}" || return 1
+      if [[ "${MACOS_SIGNING_MODE}" == release ]]; then
+        codesign -dv "${target}" 2>&1 | grep -q '^Authority=Developer ID Application:' || {
+          macos_signing_fail "sign the private extension with Developer ID before calculating its AppMode digest: ${relative}"; return 1;
+        }
+      fi
+      continue
+    fi
     identifier="${bundle_id}.$(printf '%s' "${relative}" | tr '/ ' '..')"
     entitlements=''
     case "${relative}" in

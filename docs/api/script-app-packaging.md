@@ -243,7 +243,9 @@ My App.app/
             └── ...
 ```
 
-用户双击这个 `.app` 后，Runtime 自动发现 bundled App Mode，不需要再传 `-app`。
+用户在 Finder 双击整个 `.app`，Runtime 自动加载内置 App Mode。私有扩展随应用放在 `Contents/Resources/AppMode/native-extensions/<id>/`。OpenDesk 2.18.0 起，Apple Silicon 和 Intel 应使用各自架构的完整 Runtime 模板。启动时用户确认本次原生代码授权。发布者先签扩展，再从签名后的原件生成摘要，最后封装、签名及公证整个 `.app`。 [App Builder](app-builder.md)
+
+将完整 `.app` 搬到源码树外后，双击验收内置 Runtime 和 `Contents/Resources/AppMode/` 中的应用。使用开发签名完成本机验证后，分别核对发行版的 Developer ID 签名、Apple 公证、下载后的 Gatekeeper 行为，以及同架构且未预装 OpenDesk 的 Mac 上的 Finder 首次运行。 [Native Probe 的独立包复跑步骤](../../examples/app-mode/macos-native-probe/README.md#finder-copy-outside-the-checkout)
 
 ### Windows
 
@@ -296,13 +298,15 @@ Builder 的详细前置条件、签名边界、provenance 和 CI 规则见 [Inst
 
 ### 通过 ZIP 分发和安装
 
-OpenDesk 菜单 ZIP 安装会拒绝声明应用私有 Native Extension 的包。此类 Windows x64 小应用使用独立便携目录交付。[私有扩展声明和授权](app-shell.md#windows-独立-app-的私有-native-extensions)
+macOS 2.18.0 起可从菜单安装带私有扩展的同架构 ZIP。打包时保留 `native-extensions/<id>/` 内可执行文件的执行位。已安装包根是 `<OpenDesk 数据目录>/linked-apps/app-<版本键>/`。OpenDesk 2.19.0 起，确认移到安装和替换的核对页。经过核对的副本可直接从菜单打开。Windows x64 私有扩展继续随独立便携目录交付。 [macOS 声明和授权](app-shell.md#macos-小应用的私有-native-extensions) · [Windows 声明和授权](app-shell.md#windows-独立-app-的私有-native-extensions)
 
 可以把 App Mode 目录压成普通 ZIP，通过本地文件分发，或发布到 HTTPS 地址。把 Manifest、入口脚本和资源放在 ZIP 根目录，或一起放在唯一的第一级目录中。ZIP 不接受符号链接、重复或冲突的路径；最多 4,096 个条目、32 MiB 压缩体积和 128 MiB 解压体积。
 
-在 OpenDesk 的「菜单配置 → 添加本地入口…」粘贴本地 ZIP 的完整路径或 ZIP 的 HTTPS 链接，点击「继续」。OpenDesk 读取或下载 ZIP 并校验，显示应用名称、版本和来源；核对后点击「安装应用」。安装只保存本地副本。要运行应用，请打开 OpenDesk 图标菜单，直接点击「录制自动化」下方的应用名称，无需再访问原文件或链接。
+在 macOS 上打开菜单栏的 **OpenDesk 图标 → 小应用 → 安装小应用**。选取本地 ZIP，或在来源框输入本地 ZIP 的绝对路径或 HTTPS 链接，再按「继续」。核对应用名称、版本和来源，按「信任并安装」，然后按「完成」。安装只保存本地副本。可从 OpenDesk 菜单的应用名称或「管理小应用」打开已安装的副本，源 ZIP 可以移走。
 
-手动检查更新会重新读取原路径的 ZIP，或从原 HTTPS 地址下载。请保留原应用的 Manifest `id`，并提高语义化版本号。确认更新后才切换本地副本，并可在「管理本地应用」中回退到上一版。读取、下载或校验失败时原版仍可打开；移除入口不删除应用的业务数据。
+本地 ZIP 更新沿用「小应用 → 安装小应用」。新包保留原应用的 Manifest `id` 并提升版本号。核对新版本后按「信任并替换」。从菜单打开新版本会校验这份副本。若安装包读取或校验失败，已安装记录保持原状。准备回退时保留旧 ZIP，使用同一安装入口替换。
+
+从 2.18.x 升级且已装带私有扩展的小应用时，请从可信 ZIP 重新核对并替换一次。如果已安装副本的完整内容与核对时不一致，也通过替换恢复。带私有扩展的 ZIP 请保持安装目录为固定内容，将运行时生成的文件放在应用数据路径或 `Execution.artifactDir`。 [Native Probe 普通 ZIP 与三条启动路径](../../examples/app-mode/macos-native-probe/README.md)
 
 ## 9. OpenDesk 源码维护者专用路径
 

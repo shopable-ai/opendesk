@@ -202,3 +202,7 @@ func linkAppDialogTemplate(prompt LinkAppPrompt) []uint16 {
 	}
 	return template
 }
+
+func PromptAppStartup(ctx context.Context, prompt LinkAppPrompt) (string, bool) {
+	return PromptLinkApp(ctx, prompt)
+}

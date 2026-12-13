@@ -23,6 +23,7 @@ func main() {
 	var webFileTestDir string
 	var filesBridgeCredentialFile string
 	var appAutomationCredentialFile string
+	var appAutomationCredentialDir string
 	var allowScripts bool
 	var scriptCapabilities, apiDocsRoot string
 	flag.BoolVar(&allowScripts, "allow-script-execution", false, "Enable trusted local Runtime scripts; not a sandbox and never suitable for a restricted remote tunnel")
@@ -30,6 +31,7 @@ func main() {
 	flag.StringVar(&apiDocsRoot, "api-docs-root", "", "Absolute trusted OpenDesk checkout for canonical API discovery; requires Node.js")
 	flag.StringVar(&filesBridgeCredentialFile, "files-bridge-credential-file", "", "Private local credential reference for the existing Native owner's approved file-only bridge; no desktop runtime")
 	flag.StringVar(&appAutomationCredentialFile, "app-automation-credential-file", "", "Only expose local Script App discovery and calls with this private grant file")
+	flag.StringVar(&appAutomationCredentialDir, "app-automation-credential-dir", "", "Only expose local Script App discovery and calls using isolated per-app grant files in this private directory")
 	flag.StringVar(&webFileTestDir, "web-file-test-dir", "", "Dedicated existing absolute repository .runtime/tests/mcp-chatgpt-web run directory; exposes only nonce proof tools")
 	flag.BoolVar(&readOnly, "read-only", false, "Expose only read-only tools; use this mode for official tunnel connections (no caller-selected screenshot output files)")
 	flag.StringVar(&browserPolicy.CoreRoot, "browser-core-root", "", "Absolute verified Browser Core workspace; enables the Browser adapter")
@@ -43,10 +45,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, "positional arguments are not supported")
 		os.Exit(1)
 	}
-	webMode, browserMode, readOnlyOption, filesMode, advancedOption, appAutomationMode := false, false, false, false, false, false
+	webMode, browserMode, readOnlyOption, filesMode, advancedOption, appAutomationMode, appAutomationDirMode := false, false, false, false, false, false, false
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "app-automation-credential-file" {
 			appAutomationMode = true
+		}
+		if f.Name == "app-automation-credential-dir" {
+			appAutomationDirMode = true
 		}
 		if f.Name == "allow-script-execution" || f.Name == "script-capabilities" || f.Name == "api-docs-root" {
 			advancedOption = true
@@ -64,12 +69,25 @@ func main() {
 			browserMode = true
 		}
 	})
-	if appAutomationMode {
-		if appAutomationCredentialFile == "" || webMode || readOnlyOption || filesMode || browserMode || advancedOption {
-			fmt.Fprintln(os.Stderr, "app-automation-credential-file requires a private grant file and cannot be combined with other modes")
-			os.Exit(1)
+	if appAutomationMode && appAutomationDirMode {
+		fmt.Fprintln(os.Stderr, "app-automation-credential-file cannot be combined with app-automation-credential-dir")
+		os.Exit(1)
+	}
+	if appAutomationMode || appAutomationDirMode {
+		var backend localAppAutomation
+		if appAutomationMode {
+			if appAutomationCredentialFile == "" || webMode || readOnlyOption || filesMode || browserMode || advancedOption {
+				fmt.Fprintln(os.Stderr, "app-automation-credential-file requires a private grant file and cannot be combined with other modes")
+				os.Exit(1)
+			}
+			backend = localAppAutomation{Client: appautomation.NewClient(), credentialFile: appAutomationCredentialFile}
+		} else {
+			if appAutomationCredentialDir == "" || webMode || readOnlyOption || filesMode || browserMode || advancedOption {
+				fmt.Fprintln(os.Stderr, "app-automation-credential-dir requires a private grant directory and cannot be combined with other modes")
+				os.Exit(1)
+			}
+			backend = localAppAutomation{Client: appautomation.NewClient(), credentialDir: appAutomationCredentialDir}
 		}
-		backend := localAppAutomation{Client: appautomation.NewClient(), credentialFile: appAutomationCredentialFile}
 		if err := mcpserver.NewAppAutomationServer(backend).ServeStream(os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "Script App MCP stream failed")
 			os.Exit(1)
@@ -153,9 +171,13 @@ func main() {
 type localAppAutomation struct {
 	*appautomation.Client
 	credentialFile string
+	credentialDir  string
 }
 
 func (b localAppAutomation) Call(ctx context.Context, ref, expectedPackagePath, operation string, input json.RawMessage) (json.RawMessage, error) {
+	if b.credentialDir != "" {
+		return b.Client.CallWithCredentialDir(ctx, ref, expectedPackagePath, operation, b.credentialDir, input)
+	}
 	return b.Client.Call(ctx, ref, expectedPackagePath, operation, b.credentialFile, input)
 }
 

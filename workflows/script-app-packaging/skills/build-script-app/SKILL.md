@@ -207,6 +207,8 @@ DIST_DIR="$PWD/.runtime/build/custom-script-app-dist" APP_MODE_PACKAGE=/absolute
 自定义：$DIST_DIR/OpenDesk.app/Contents/Resources/AppMode/
 ```
 
+OpenDesk 2.18.0 起，已声明的 macOS 私有扩展放在应用包根的 `native-extensions/<id>/`。独立构建会将它放到 `Contents/Resources/AppMode/native-extensions/<id>/`。正式签名按扩展、清单指纹、外层 `.app` 的顺序准备。重新签扩展会改变摘要。菜单 ZIP 安装会保留包内扩展的执行位。三条启动路径和回包检查见 [macOS Native Probe](../../../../examples/app-mode/macos-native-probe/README.md)。
+
 正式交付若要求签名、notarization 或发布渠道资格，分别报告实际状态；没有对应凭据或流程时写 `not qualified`，不要伪造通过。
 
 ### 7. Windows release staging

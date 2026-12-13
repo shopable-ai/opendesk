@@ -101,10 +101,10 @@ func downloadSource(ctx context.Context, client *http.Client, u *url.URL, dst io
 // stageArchive snapshots either kind of source before extracting it. Confirming
 // never reads from the source again, and no package files are executed here.
 func stageArchive(ctx context.Context, client *http.Client, source, staging string) (finalSource, packageRoot string, err error) {
-	return stageArchiveWithRelease(ctx, client, source, staging, nil)
+	return stageArchiveWithRelease(ctx, client, source, staging, nil, nil)
 }
 
-func stageArchiveWithRelease(ctx context.Context, client *http.Client, source, staging string, release *MarketplaceRelease) (finalSource, packageRoot string, err error) {
+func stageArchiveWithRelease(ctx context.Context, client *http.Client, source, staging string, release *MarketplaceRelease, bundledDigest *[sha256.Size]byte) (finalSource, packageRoot string, err error) {
 	final, u, err := parseAppSource(source)
 	if err != nil {
 		return "", "", err
@@ -119,7 +119,16 @@ func stageArchiveWithRelease(ctx context.Context, client *http.Client, source, s
 	defer spool.Close()
 
 	var size int64
-	if release != nil {
+	if bundledDigest != nil {
+		if u != nil {
+			return "", "", ErrInvalidSource
+		}
+		digest := sha256.New()
+		size, err = copyLocalArchive(ctx, final, io.MultiWriter(spool, digest))
+		if err == nil && [sha256.Size]byte(digest.Sum(nil)) != *bundledDigest {
+			return "", "", ErrNativePackageChanged
+		}
+	} else if release != nil {
 		if u == nil {
 			return "", "", ErrInvalidSource
 		}
@@ -167,7 +176,7 @@ func stageArchiveWithRelease(ctx context.Context, client *http.Client, source, s
 		if err := ctx.Err(); err != nil {
 			return "", "", err
 		}
-		if err := extractArchiveEntry(root, entry); err != nil {
+		if err := extractArchiveEntry(root, entry, manifestRoot); err != nil {
 			return "", "", fmt.Errorf("extract ZIP entry %q: %w", entry.name, err)
 		}
 	}
@@ -407,7 +416,7 @@ func findArchiveRoot(entries []archiveEntry) (string, error) {
 	return root, nil
 }
 
-func extractArchiveEntry(root *os.Root, entry archiveEntry) error {
+func extractArchiveEntry(root *os.Root, entry archiveEntry, manifestRoot string) error {
 	name := filepath.FromSlash(entry.name)
 	if entry.dir {
 		if entry.skip {
@@ -426,7 +435,19 @@ func extractArchiveEntry(root *os.Root, entry archiveEntry) error {
 	if err := root.MkdirAll(filepath.Dir(name), 0700); err != nil {
 		return err
 	}
-	out, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	mode := fs.FileMode(0600)
+	// Preserve owner execute only for macOS private extension payloads. The
+	// staged package must still match its declared artifact and digest to install.
+	if runtime.GOOS == "darwin" && entry.file.Mode().Perm()&0100 != 0 {
+		prefix := "native-extensions/"
+		if manifestRoot != "" {
+			prefix = manifestRoot + "/" + prefix
+		}
+		if strings.HasPrefix(entry.name, prefix) {
+			mode = 0700
+		}
+	}
+	out, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err
 	}

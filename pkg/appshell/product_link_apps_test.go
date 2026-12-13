@@ -192,8 +192,12 @@ func TestProductLinkAppTopLevelCaptions(t *testing.T) {
 				t.Fatalf("managed=%t: %s caption = %q, want %q", managed, entry.Key, item.Label, want[entry.Key])
 			}
 			if managed {
-				if path := ProductLinkAppMenuPath(entries, entry.Key); !slices.Equal(path, []string{item.Label}) {
-					t.Fatalf("installer path for %s = %v, want %q", entry.Key, path, item.Label)
+				wantPath := []string{item.Label}
+				if item.Label != entry.Label {
+					wantPath = []string{linkAppLabel("apps", "Apps"), linkAppLabel("manageApps", "Manage Apps"), entry.Label, linkAppLabel("wizard.manageOpen", "Open")}
+				}
+				if path := ProductLinkAppMenuPath(entries, entry.Key); !slices.Equal(path, wantPath) {
+					t.Fatalf("installer path for %s = %v, want %v", entry.Key, path, wantPath)
 				}
 			} else if name := management.Children[i].Label; name != entry.Label {
 				t.Fatalf("management name = %q, want %q", name, entry.Label)

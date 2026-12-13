@@ -1,5 +1,8 @@
 # Native Extension Plugin examples
 
+This example installs a Runtime-level extension for ordinary local scripts.
+The macOS Native Probe Script App carries a private extension and includes its own Go module for developers. Its ordinary-user entry is part of the OpenDesk 2.20.0 macOS release candidate. [Native Probe](../app-mode/macos-native-probe/README.md)
+
 Status: **Experimental**. The first supported user path is a plugin author on
 their own macOS machine: compile an executable, place a source-free bundle
 beside OpenDesk, then run normal local CLI JavaScript. The plugin is not a Stable
@@ -13,9 +16,11 @@ acceptance handoff evidence only, never a public Release Asset.
 
 ## Local plugin-author quickstart
 
-Prerequisites: an installed local `opendesk` CLI and a complete compiled
-`com.example.go-basic` bundle. The author compiles the executable; OpenDesk only
-strictly validates the finished manifest and executable. The complete bundle is:
+准备 Go 1.21+ 和与当前 Mac 架构匹配的 OpenDesk CLI。以下步骤从源码编译 Runtime 级 `go-basic`，
+由 OpenDesk 读取清单并启动扩展。Apple Silicon 的 Go 链接器会给扩展加 ad-hoc 签名，
+Intel 可用 macOS 自带的 `codesign --sign -` 补签。本地步骤无需 Apple Developer ID 证书。
+
+安装目录至少包含以下文件。可选的 `types/index.d.ts` 供编辑器使用。
 
 ```text
 com.example.go-basic/
@@ -32,20 +37,27 @@ the program-relative root of the executable that will run it:
 | CLI / portable | `<program-directory>/native-extensions/` |
 | macOS `.app` | `OpenDesk.app/Contents/Resources/NativeExtensions/` |
 
-Build/install a source-free macOS `go-basic` bundle. Run this from the OpenDesk
-repository root; `PROGRAM_DIR` must contain the local `opendesk` to run:
+以下命令从 OpenDesk 仓库根目录运行。把 `PROGRAM_DIR` 指向已有的独立 CLI 目录，或像本次验收一样把已安装 OpenDesk 的可执行文件复制到新目录，用于运行这个纯 CLI 示例。若实际可执行文件在 `OpenDesk.app/Contents/MacOS/`（包括从符号链接调用），Runtime 会查找上表的 `Contents/Resources/NativeExtensions/`。对已签名的日常 `.app`，使用下列隔离目录可避免改动签名封装。
 
 ```bash
 ROOT="$(pwd -P)"
 PLUGIN_SRC="$ROOT/examples/native-extensions/go-basic"
-PROGRAM_DIR="/absolute/path/to/program-directory"
+mkdir -p "$ROOT/.runtime/examples"
+PROGRAM_DIR="$(mktemp -d "$ROOT/.runtime/examples/native-extension-cli.XXXXXX")"
+ditto /Applications/OpenDesk.app/Contents/MacOS/opendesk "$PROGRAM_DIR/opendesk"
 BUNDLE="$PROGRAM_DIR/native-extensions/com.example.go-basic"
 test -x "$PROGRAM_DIR/opendesk"
 test ! -e "$BUNDLE"
 install -d -m 700 "$BUNDLE/bin" "$BUNDLE/types"
-go -C "$PLUGIN_SRC" build -trimpath -buildvcs=false -o "$BUNDLE/bin/native-ext-go-basic" .
+install -d -m 700 "$PROGRAM_DIR/home" "$PROGRAM_DIR/data"
+CGO_ENABLED=0 go -C "$PLUGIN_SRC" build -trimpath -buildvcs=false -o "$BUNDLE/bin/native-ext-go-basic" .
+if [ "$(uname -m)" = x86_64 ]; then
+  codesign --force --sign - --timestamp=none "$BUNDLE/bin/native-ext-go-basic"
+fi
+codesign --verify --strict "$BUNDLE/bin/native-ext-go-basic"
 cp "$PLUGIN_SRC/extension.json" "$BUNDLE/extension.json"
 cp "$PLUGIN_SRC/types/index.d.ts" "$BUNDLE/types/index.d.ts"
+cp "$ROOT/examples/native-extensions/quickstart.js" "$PROGRAM_DIR/quickstart.js"
 chmod -R go-w "$BUNDLE"
 test -x "$BUNDLE/bin/native-ext-go-basic"
 ```
@@ -56,8 +68,7 @@ is macOS-only. Linux and Windows are **Not Evaluated** for target-machine Runtim
 and have only matching-source cross-compile/package checks; they are not
 Unsupported.
 
-Save the complete [`quickstart.js`](quickstart.js) business script as
-`<program-directory>/quickstart.js`:
+上一步复制的 [`quickstart.js`](quickstart.js) 通过 Runtime 调用两个方法。
 
 ```js
 function main() {
@@ -69,19 +80,20 @@ function main() {
 main();
 ```
 
-The declared working directory for this public example is
-`<program-directory>`. From it, run the exact one-line command below. Local CLI
-JavaScript provides `NativeExtensions` by default; no experimental flag is used:
+在同一终端执行下面这一行。命令在刚准备好的 CLI 目录启动，并使用本次验证专用的 HOME 和 OpenDesk 数据目录。本地 Script Mode 默认提供 `NativeExtensions`。
 
 ```bash
-cd /absolute/path/to/program-directory && ./opendesk -script ./quickstart.js -console-mode script
+(cd "$PROGRAM_DIR" && HOME="$PROGRAM_DIR/home" OPENDESK_APP_DATA_DIR="$PROGRAM_DIR/data" ./opendesk -script ./quickstart.js -console-mode script)
 ```
 
-Expected business output:
+预期回包如下。
 
 ```json
 {"hello":{"message":"Hello OpenDesk"},"sum":{"value":42}}
 ```
+
+控制台摘要会显示本次运行的 `events.ndjson` 路径。检查其中两条 `native_extension_call`，
+应分别是成功的 `hello` 和 `add`，且 `fields.rootKind` 为 `portable`。
 
 ### Reproducible macOS Vision OCR input
 

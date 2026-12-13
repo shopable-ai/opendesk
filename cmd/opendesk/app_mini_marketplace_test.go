@@ -219,7 +219,11 @@ func TestMiniMarketplaceStagedVerification(t *testing.T) {
 		if second.Stage != "review" || second.ReviewToken == "" || second.ReviewToken == first.ReviewToken || wizard.candidate.Entry().ID != otherID {
 			t.Fatalf("unexpected second review: %+v", second)
 		}
-		if state := wizard.handle(ctx, appshell.LinkAppInstallAction{Type: "install", Source: first.ReviewToken}); state.ReviewToken != second.ReviewToken {
+		action := "install"
+		if wizard.controller.managed() {
+			action = "trustInstall"
+		}
+		if state := wizard.handle(ctx, appshell.LinkAppInstallAction{Type: action, Source: first.ReviewToken}); state.ReviewToken != second.ReviewToken {
 			t.Fatalf("stale click changed the current review: %+v", state)
 		}
 		if entries, err := store.List(ctx); err != nil || len(entries) != 0 {
@@ -284,6 +288,30 @@ func TestMiniMarketplaceStagedVerification(t *testing.T) {
 	}
 	if _, err := prepare("v1"); !errors.Is(err, linkapp.ErrAlreadyInstalled) {
 		t.Fatalf("same version from a different source: %v", err)
+	}
+	installed, err := store.ResolveLaunch(ctx, manual.Entry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(installed, "app-created-data.txt"), []byte("example"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepare("v1"); !errors.Is(err, linkapp.ErrAlreadyInstalled) {
+		t.Fatalf("ordinary package with an extra resource: %v", err)
+	}
+	if err := os.Remove(filepath.Join(installed, "main.js")); err != nil {
+		t.Fatal(err)
+	}
+	repair, err := prepare("v1")
+	if err != nil {
+		t.Fatalf("damaged same-version package should reach review: %v", err)
+	}
+	defer repair.Close()
+	if !repair.ReplacesApp() {
+		t.Fatal("repair should require replacement review")
+	}
+	if err := store.Confirm(ctx, repair); err != nil {
+		t.Fatalf("confirm repair: %v", err)
 	}
 	fresh, err := prepare("v2")
 	if err != nil {

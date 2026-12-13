@@ -1,4 +1,4 @@
-//go:build !windows || !amd64
+//go:build !(windows && amd64) && !(darwin && (arm64 || amd64))
 
 package nativeextension
 
@@ -8,6 +8,6 @@ func runAppExtension(_ context.Context, _ appExecutable, _ []byte, _, _ *limited
 	return appProcessResult{
 		code:    CodeInvalidExecutable,
 		status:  StatusFailed,
-		message: "App-private native extensions require Windows x64",
+		message: "App-private native extensions require Windows x64 or macOS arm64/amd64",
 	}
 }

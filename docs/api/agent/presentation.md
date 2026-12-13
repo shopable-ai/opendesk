@@ -124,6 +124,14 @@ docType: index
 
 | 精确方法；主要输入 → 输出（签名） | 解决的问题 | 副作用；适用限制 | 契约获取 |
 | --- | --- | --- | --- |
+| `automation.app.automation: OpenDeskAppAutomation;` | 当前 App Mode 应用的无界面受控自动化注册与 JS 组合 SDK 命名空间。 | 需核对正文；不能假定无副作用；继承本节限制 | [automation.app.automation](../automation-app.md#automationappautomation)；`read automation-app automation.app.automation` |
+| `automation.app.automation.available: boolean;` | 指示当前 execution 是否处于 App Mode 且支持 `register()`。 | 需核对正文；不能假定无副作用；继承本节限制 | [automation.app.automation.available](../automation-app.md#automationappautomationavailable)；`read automation-app automation.app.automation.available` |
+| `automation.app.automation.createTransactionOperations<TState = unknown>(config: OpenDeskAppAutomationTransactionConfig<TState>): OpenDeskAppAutomationOperation[];` | 生成标准化 `preview -> apply -> status -> undo` 原子事务操作组。 | 需核对正文；不能假定无副作用；继承本节限制 | [automation.app.automation.createTransactionOperations](../automation-app.md#automationappautomationcreatetransactionoperationsconfig)；`read automation-app automation.app.automation.createTransactionOperations` |
+| `automation.app.automation.monotonicMs(): number;` | 返回进程单调递增毫秒时间戳，用于预览过期与并发租约计算。 | 需核对正文；不能假定无副作用；继承本节限制 | [automation.app.automation.monotonicMs](../automation-app.md#automationappautomationmonotonicms)；`read automation-app automation.app.automation.monotonicMs` |
+| `automation.app.automation.readOperation<TInput = Record<string, unknown>, TOutput = Record<string, unknown>>(spec: OpenDeskAppAutomationReadOperationSpec<TInput, TOutput>): OpenDeskAppAutomationOperation<TInput, TOutput>;` | 构建带 `readOnlyHint`/`idempotentHint` 与 `host.fence()` 保护的只读操作描述。 | 观察/查询；可能读取敏感数据，不等于业务完成；继承本节限制 | [automation.app.automation.readOperation](../automation-app.md#automationappautomationreadoperationspec)；`read automation-app automation.app.automation.readOperation` |
+| `automation.app.automation.register(registration: OpenDeskAppAutomationRegistration): OpenDeskAppAutomationHandle;` | 在当前 App Mode 宿主注册受控操作目录与私有 IPC 端点。 | 等待/订阅；回调副作用由调用方决定，须清理；继承本节限制 | [automation.app.automation.register](../automation-app.md#automationappautomationregisterregistration)；`read automation-app automation.app.automation.register` |
+| `automation.app.automation.schema: OpenDeskAppAutomationSchemaBuilder;` | 构建严格 JSON Schema（默认 `additionalProperties: false`）与基础字段约束。 | 需核对正文；不能假定无副作用；继承本节限制 | [automation.app.automation.schema](../automation-app.md#automationappautomationschemaproperties-requiredoroptions)；`read automation-app automation.app.automation.schema` |
+| `automation.app.automation.writeOperation<TInput = Record<string, unknown>, TOutput = Record<string, unknown>>(spec: OpenDeskAppAutomationWriteOperationSpec<TInput, TOutput>): OpenDeskAppAutomationOperation<TInput, TOutput>;` | 构建带 `config.write` 默认作用域与副作用标注的写操作描述。 | 需核对正文；不能假定无副作用；继承本节限制 | [automation.app.automation.writeOperation](../automation-app.md#automationappautomationwriteoperationspec)；`read automation-app automation.app.automation.writeOperation` |
 | `automation.app.getCapabilities(): OpenDeskAppShellCapabilities;` | 可选的 execution-context / capability 探测；主要用于共享代码和兼容性判断。 | 观察/查询；可能读取敏感数据，不等于业务完成；继承本节限制 | [automation.app.getCapabilities](../automation-app.md#automationappgetcapabilities)；`read automation-app automation.app.getCapabilities` |
 | `automation.app.onAction(handler: (event: OpenDeskAppActionEvent) => void \| Promise<void>, options?: { guardQuit?: boolean }): () => void;` | 接收当前 App Shell action，可选接管用户退出请求。 | 需核对正文；不能假定无副作用；继承本节限制 | [automation.app.onAction](../automation-app.md#automationapponactionhandler)；`read automation-app automation.app.onAction` |
 | `automation.app.quit(): Promise<void>;` | 请求当前 App Mode 应用沿统一 Execution 生命周期退出。 | 需核对正文；不能假定无副作用；继承本节限制 | [automation.app.quit](../automation-app.md#automationappquit)；`read automation-app automation.app.quit` |
@@ -150,6 +158,6 @@ docType: index
 
 - `types/global.d.ts` SHA-256 `1cf9e19b27cd13fb50d7147713d1a2a67c2176a0be2de6791a2e325b5519da8c`
 
-- `docs/api/automation-app.md` SHA-256 `ecb63e36d17e980e4eb82a7d61976bb428debc679c78b5fe7a7f468c1d28eaff`
+- `docs/api/automation-app.md` SHA-256 `350b7be5670e938bb9d4044a80324a43e6e58f36e02c6fb0407535c55ed1d8c5`
 
-- `types/automation-app.d.ts` SHA-256 `42cba9cfc8828d478e999b257bff9eeaf2710ebdd6f6662adbd781c514076407`
+- `types/automation-app.d.ts` SHA-256 `93c3c14b029cd85cddf3e42d58d05abf384a411fde1212e0d5ce8a594fb0090f`

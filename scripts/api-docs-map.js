@@ -41,7 +41,7 @@ const surfaces = {
   execution: ['Execution'], 'global-apis': ['console', 'crypto', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'requestAnimationFrame', 'cancelAnimationFrame', 'queueMicrotask', 'delay', 'sleep', 'sleepSeconds', 'copyToClipboard', 'getClipboard', 'AbortController', 'AbortSignal', 'URL', 'URLSearchParams', 'TextEncoder', 'TextDecoder', 'ReadableStream', 'WritableStream', 'TransformStream', 'notify', 'alert', 'confirm', 'prompt'], system: ['System'], command: ['Command'],
   audio: ['Audio'], sound: ['Sound', 'playback'],
   ui: ['ui', 'ToastHandle', 'WindowHandle', 'ControlHandle', 'FloatingWindow'],
-  dialog: ['Dialog', 'alert', 'confirm', 'prompt'], notify: ['notify'], 'automation-app': ['automation.app'],
+  dialog: ['Dialog', 'alert', 'confirm', 'prompt'], notify: ['notify'], 'automation-app': ['automation.app', 'automation.app.automation'],
   http: ['http', 'axios'], webhook: ['Webhook', 'handle'], llm: ['LLM'], agent: ['Agent'],
   'recorder-runtime': ['Recorder', 'RecorderSession'], 'native-extension': ['NativeExtensions', 'NativeExtension'],
   'esp32-usb-hid': ['HardwareKeyboard', 'ESP32HID'], flow: ['Flow'],
@@ -65,6 +65,7 @@ const instances = {
   db: 'OpenDeskSQLiteDatabase', playback: 'OpenDeskSoundPlayback', handle: 'OpenDeskWebhookHandle',
   RecorderSession: 'OpenDeskRecorderSession', FloatingWindow: 'ClawdeskFloatingWindow',
   'automation.app': 'OpenDeskAutomationApp',
+  'automation.app.automation': 'OpenDeskAppAutomation',
 };
 // These returned handles enrich existing canonical entries with their exact
 // declarations. They do not introduce extra catalog rows for type-only fields.

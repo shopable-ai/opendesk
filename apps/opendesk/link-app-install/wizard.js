@@ -43,7 +43,7 @@
 
   function setDetails(open) {
     const toggle = element('toggle-details');
-    const action = open ? labels.hideDetails : labels.details;
+    const action = open ? labels.hideDetails : (state.review?.trustDetails ? labels.moreDetails : labels.details);
     toggle.closest('.review-card').toggleAttribute('data-details-open', open);
     toggle.setAttribute('aria-expanded', String(open));
     toggle.setAttribute('aria-label', action);
@@ -75,6 +75,9 @@
     write('review-full-source', review.fullSource);
     write('review-full-redirect', review.fullRedirect);
     write('review-app-id', review.appID);
+    write('install-advice', manageEnabled ? labels.trustAdvice : labels.advice);
+    write('review-trust-details', review.trustDetails);
+    element('trust-details-row').hidden = !review.trustDetails;
     element('redirect-row').hidden = !review.redirect;
     element('full-redirect-row').hidden = !review.fullRedirect;
     element('query-omitted').hidden = !review.queryOmitted;
@@ -134,14 +137,18 @@
     element('manage-hint').hidden = !state.hint;
   }
 
+  function isChecking() { return pending === 'check' || pending === 'checkProbe'; }
+
   function renderControls() {
     const busy = Boolean(pending);
-    const checking = pending === 'check' || pending === 'stop';
+    const checking = isChecking() || pending === 'stop';
     const result = state.stage === 'result';
     source.readOnly = busy;
     picker.disabled = busy;
     element('continue').disabled = busy;
-    element('cancel-source').disabled = busy && pending !== 'check';
+    element('cancel-source').disabled = busy && !isChecking();
+    element('bundled-probe').hidden = !labels.bundledNativeProbe;
+    element('bundled-probe').disabled = busy;
     element('source-manage').hidden = !(manageEnabled && state.canManage);
     element('source-manage').disabled = busy;
     element('back').disabled = busy;
@@ -166,8 +173,11 @@
     element('marketplace-cancel').disabled = busy && pending !== 'check';
     element('marketplace-retry').hidden = busy || !state.retryMarketplace;
     element('marketplace-manage').hidden = busy || !state.canManage;
-    write('install-status', pending === 'install' ? labels.installing : '');
-    write('install', state.stage === 'review' && state.message ? labels.retryInstall : (state.review?.replacesApp ? labels.replace : labels.install));
+    write('install-status', pending === 'install' || pending === 'trustInstall' ? labels.installing : '');
+    const replace = state.review?.replacesApp;
+    const installLabel = replace ? labels.replace : labels.install;
+    const trustLabel = replace ? labels.trustReplace : labels.trustInstall;
+    write('install', manageEnabled ? trustLabel : (state.stage === 'review' && state.message ? labels.retryInstall : installLabel));
     write('launch-label', result && state.message ? labels.retryLaunch : labels.launch);
     write('launch-status', pending === 'launch' ? labels.launching : (result && state.launchRequested ? labels.launchRequested : ''));
     write('menu-refresh-status', result && pending === 'retryMenu' ? labels.refreshingMenu : '');
@@ -175,16 +185,16 @@
   }
 
   function start(action, payload = {}, appID = '') {
-    if (!labels || (pending && !(pending === 'check' && action === 'stop'))) return;
+    if (!labels || (pending && !(isChecking() && action === 'stop'))) return;
     pending = action;
     pendingRow = appID;
     renderControls();
-    if (action === 'check') element(state.stage === 'marketplace' ? 'marketplace-cancel' : 'cancel-source').focus();
+    if (isChecking()) element(state.stage === 'marketplace' ? 'marketplace-cancel' : 'cancel-source').focus();
     post({ action, ...payload });
   }
 
   function closeOrStop() {
-    start(pending === 'check' ? 'stop' : 'close');
+    start(isChecking() ? 'stop' : 'close');
   }
 
   window.linkAppHeight = measureHeight;
@@ -285,6 +295,11 @@
   source.addEventListener('input', () => showSourceError('', false));
   picker.addEventListener('click', () => start('pick'));
   element('cancel-source').addEventListener('click', closeOrStop);
+  element('bundled-probe').addEventListener('click', () => {
+    setDetails(false);
+    showSourceError('', false);
+    start('checkProbe');
+  });
   element('marketplace-cancel').addEventListener('click', closeOrStop);
   element('marketplace-manage').addEventListener('click', () => start('manage'));
   element('marketplace-retry').addEventListener('click', () => {
@@ -299,7 +314,8 @@
     element(action).addEventListener('click', () => {
       if (action === 'install') write('save-error', '');
       if (action === 'launch') write('result-error', '');
-      start(action, action === 'install' && state.reviewToken ? { source: state.reviewToken } : {});
+      const authorize = action === 'install' && manageEnabled;
+      start(authorize ? 'trustInstall' : action, action === 'install' && state.reviewToken ? { source: state.reviewToken } : {});
     });
   }
   element('done').addEventListener('click', () => start('close'));

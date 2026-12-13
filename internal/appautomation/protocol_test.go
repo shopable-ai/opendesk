@@ -96,10 +96,11 @@ func TestNativeHostRejectsBadEnvelopeBeforeDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var cred credential
-	if err := decodeStrict(data, &cred); err != nil {
+	var rec credentialRecord
+	if err := decodeStrict(data, &rec); err != nil {
 		t.Fatal(err)
 	}
+	cred := credential{ClientID: rec.ClientID, Secret: rec.Secret}
 	valid := request{Protocol: protocolVersion, Target: instance.Identity, ExpectedPackagePath: root,
 		Operation: "echo.run", Version: 1, Credential: &cred, Input: echoInput}
 	data, err = json.Marshal(valid)
@@ -181,5 +182,71 @@ func TestNativeHostRejectsBadEnvelopeBeforeDispatch(t *testing.T) {
 	reply = send(t, string(data))
 	if reply.Error != nil || string(reply.Result) != string(echoInput) || dispatches.Load() != 2 {
 		t.Fatalf("unpinned read did not dispatch once: %v", reply.Error)
+	}
+}
+
+func TestOperationMetadataStrictDecodeAndValidation(t *testing.T) {
+	ctx, _, library := setupHost(t)
+	boolPtr := func(v bool) *bool { return &v }
+	validOp := Operation{
+		Name:         "echo.describe",
+		Version:      1,
+		Description:  "Echo input text safely.",
+		Annotations:  &OperationAnnotations{ReadOnlyHint: boolPtr(true), IdempotentHint: boolPtr(true)},
+		Examples:     []OperationExample{{Name: "basic", Description: "Simple echo", Input: echoInput, Output: echoInput}},
+		InputSchema:  objectSchema,
+		OutputSchema: objectSchema,
+		Scopes:       []Scope{ScopeMetadataRead},
+	}
+	host, err := Start(ctx, library, []Operation{validOp}, echo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { host.Close(); host.Wait() }()
+
+	instances, err := NewClient().List(ctx)
+	if err != nil || len(instances) != 1 || len(instances[0].Operations) != 1 {
+		t.Fatalf("list failed: %v %+v", err, instances)
+	}
+	got := instances[0].Operations[0]
+	if got.Description != validOp.Description || got.Annotations == nil || got.Annotations.ReadOnlyHint == nil || !*got.Annotations.ReadOnlyHint || len(got.Examples) != 1 || got.Examples[0].Name != "basic" {
+		t.Fatalf("unexpected operation metadata: %+v", got)
+	}
+
+	// Reject malformed wire metadata frames.
+	badFrames := []string{
+		`{"protocol":1,"instance":{"operations":[{"name":"echo.run","version":1,"description":null,"inputSchema":{},"outputSchema":{},"scopes":["metadata.read"]}]}}`,
+		`{"protocol":1,"instance":{"operations":[{"name":"echo.run","version":1,"annotations":{"readOnlyHint":null},"inputSchema":{},"outputSchema":{},"scopes":["metadata.read"]}]}}`,
+		`{"protocol":1,"instance":{"operations":[{"name":"echo.run","version":1,"annotations":{"unknown":true},"inputSchema":{},"outputSchema":{},"scopes":["metadata.read"]}]}}`,
+		`{"protocol":1,"instance":{"operations":[{"name":"echo.run","version":1,"annotations":{"readOnlyHint":true,"readOnlyHint":false},"inputSchema":{},"outputSchema":{},"scopes":["metadata.read"]}]}}`,
+		`{"protocol":1,"instance":{"operations":[{"name":"echo.run","version":1,"examples":[{"input":null}],"inputSchema":{},"outputSchema":{},"scopes":["metadata.read"]}]}}`,
+		`{"protocol":1,"instance":{"operations":[{"name":"echo.run","version":1,"examples":[{"name":"a","name":"b","input":{}}],"inputSchema":{},"outputSchema":{},"scopes":["metadata.read"]}]}}`,
+	}
+	for _, body := range badFrames {
+		if err := readFrame(bytes.NewReader(wireFrame(body)), new(response)); err == nil {
+			t.Errorf("accepted malformed metadata response: %s", body)
+		}
+	}
+
+	// Reject invalid compileOperations metadata cases.
+	badOps := []struct {
+		name string
+		op   Operation
+	}{
+		{"blank description", Operation{Name: "a.b", Version: 1, Description: "   ", InputSchema: objectSchema, OutputSchema: objectSchema, Scopes: []Scope{ScopeMetadataRead}}},
+		{"oversized description", Operation{Name: "a.b", Version: 1, Description: strings.Repeat("a", maxOperationDescriptionBytes+1), InputSchema: objectSchema, OutputSchema: objectSchema, Scopes: []Scope{ScopeMetadataRead}}},
+		{"control char description", Operation{Name: "a.b", Version: 1, Description: "bad\x00desc", InputSchema: objectSchema, OutputSchema: objectSchema, Scopes: []Scope{ScopeMetadataRead}}},
+		{"empty annotations", Operation{Name: "a.b", Version: 1, Annotations: &OperationAnnotations{}, InputSchema: objectSchema, OutputSchema: objectSchema, Scopes: []Scope{ScopeMetadataRead}}},
+		{"empty examples slice", Operation{Name: "a.b", Version: 1, Examples: []OperationExample{}, InputSchema: objectSchema, OutputSchema: objectSchema, Scopes: []Scope{ScopeMetadataRead}}},
+		{"too many examples", Operation{Name: "a.b", Version: 1, Examples: make([]OperationExample, maxOperationExamples+1), InputSchema: objectSchema, OutputSchema: objectSchema, Scopes: []Scope{ScopeMetadataRead}}},
+		{"input schema mismatch", Operation{Name: "a.b", Version: 1, Examples: []OperationExample{{Input: json.RawMessage(`{"wrong":1}`)}}, InputSchema: objectSchema, OutputSchema: objectSchema, Scopes: []Scope{ScopeMetadataRead}}},
+		{"output schema mismatch", Operation{Name: "a.b", Version: 1, Examples: []OperationExample{{Input: echoInput, Output: json.RawMessage(`{"wrong":1}`)}}, InputSchema: objectSchema, OutputSchema: objectSchema, Scopes: []Scope{ScopeMetadataRead}}},
+	}
+	for _, tc := range badOps {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := compileOperations([]Operation{tc.op}); err == nil {
+				t.Fatalf("compileOperations accepted %s", tc.name)
+			}
+		})
 	}
 }

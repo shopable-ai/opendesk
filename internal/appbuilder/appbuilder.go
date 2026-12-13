@@ -144,9 +144,6 @@ func Build(options Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if validation.Package.NativeExtensions != nil && target != TargetWindows {
-		return Result{}, buildError("APP_BUILD_TARGET_INVALID", "target", "windows", target, "Use a Windows x64 Runtime template for this package.", "private Native Extensions require a standalone Windows App Mode package")
-	}
 	output, err := normalizedOutput(options.Output, target, validation.Package.Root)
 	if err != nil {
 		return Result{}, err
@@ -156,7 +153,7 @@ func Build(options Options) (Result, error) {
 		return Result{}, err
 	}
 	if validation.Package.NativeExtensions != nil && !runtime.appPrivateNativeExtensions {
-		return Result{}, templateInvalid(target, errors.New("Builder Template lacks the Windows App-private Native Extension entry"))
+		return Result{}, templateInvalid(target, errors.New("Builder Template lacks support for App-private Native Extensions"))
 	}
 
 	parent := filepath.Dir(output)

@@ -20,6 +20,7 @@ import (
 	"opendesk/internal/browsercli"
 	"opendesk/internal/flowcli"
 	"opendesk/internal/licensecli"
+	"opendesk/internal/linkapp"
 	"opendesk/internal/packagecli"
 	pkgContainer "opendesk/pkg/container"
 	"opendesk/pkg/customui"
@@ -508,8 +509,19 @@ func main() {
 	// Note: initRuntime is now only called in legacy mode when needed
 	if config.AppPath != "" {
 		if err := executeAppMode(config); err != nil {
+			if macOSLinkedAppLaunch(config) {
+				if errors.Is(err, errPrivateAppNativeDeclined) {
+					os.Exit(linkedAppNativeDeclinedExitCode)
+				}
+				if errors.Is(err, linkapp.ErrNativePackageChanged) {
+					os.Exit(linkedAppNativeChangedExitCode)
+				}
+				if errors.Is(err, linkapp.ErrNativeReviewRequired) {
+					os.Exit(linkedAppNativeReviewExitCode)
+				}
+			}
 			terminalPrintf(os.Stderr, "[ERROR] App Mode failed: %v\n", err)
-			showPortableAppError(config, err)
+			showBundledAppError(config, err)
 			os.Exit(1)
 		}
 		return

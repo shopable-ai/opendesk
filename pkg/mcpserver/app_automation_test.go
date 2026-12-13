@@ -234,3 +234,58 @@ func TestAppAutomationStdioRejectsInvalidEnvelopes(t *testing.T) {
 		})
 	}
 }
+
+func TestAppAutomationStdioForwardsAndValidatesOperationMetadata(t *testing.T) {
+	readOnly := true
+	idempotent := true
+	validBackend := &appAutomationTestBackend{
+		instances: []appautomation.Instance{{
+			Ref: "0123456789abcdef0123456789abcdef",
+			Operations: []appautomation.Operation{{
+				Name:         "notes.list",
+				Version:      1,
+				Description:  "List note titles safely.",
+				Annotations:  &appautomation.OperationAnnotations{ReadOnlyHint: &readOnly, IdempotentHint: &idempotent},
+				Examples:     []appautomation.OperationExample{{Name: "default", Input: json.RawMessage(`{}`), Output: json.RawMessage(`{"items":[]}`)}},
+				InputSchema:  json.RawMessage(`{"type":"object","additionalProperties":false}`),
+				OutputSchema: json.RawMessage(`{"type":"object"}`),
+				Scopes:       []appautomation.Scope{appautomation.ScopeMetadataRead},
+			}},
+		}},
+	}
+	const listReq = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tm_app_automation_list","arguments":{}}}`
+	reply := appAutomationStdioResponse(t, validBackend, listReq)
+	var tool struct {
+		IsError bool
+		Content []struct{ Type, Text string }
+	}
+	if err := json.Unmarshal(reply.Result, &tool); err != nil || tool.IsError || len(tool.Content) != 1 {
+		t.Fatalf("unexpected list result: %+v %v", tool, err)
+	}
+	var parsed struct {
+		OK     bool                     `json:"ok"`
+		Result []appautomation.Instance `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(tool.Content[0].Text), &parsed); err != nil || !parsed.OK || len(parsed.Result) != 1 || len(parsed.Result[0].Operations) != 1 {
+		t.Fatalf("unexpected parsed list: %+v %v", parsed, err)
+	}
+	op := parsed.Result[0].Operations[0]
+	if op.Description != "List note titles safely." || op.Annotations == nil || op.Annotations.ReadOnlyHint == nil || !*op.Annotations.ReadOnlyHint || len(op.Examples) != 1 || op.Examples[0].Name != "default" {
+		t.Fatalf("metadata was not forwarded accurately: %+v", op)
+	}
+
+	invalidBackend := &appAutomationTestBackend{
+		instances: []appautomation.Instance{{
+			Ref: "0123456789abcdef0123456789abcdef",
+			Operations: []appautomation.Operation{{
+				Name:        "notes.bad",
+				Version:     1,
+				Annotations: &appautomation.OperationAnnotations{},
+			}},
+		}},
+	}
+	badReply := appAutomationStdioResponse(t, invalidBackend, listReq)
+	if !strings.Contains(string(badReply.Result), `"isError":true`) || !strings.Contains(string(badReply.Result), "INVALID_RESPONSE") {
+		t.Fatalf("expected INVALID_RESPONSE for malformed metadata, got %s", badReply.Result)
+	}
+}

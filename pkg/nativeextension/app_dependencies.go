@@ -13,6 +13,8 @@ import (
 
 const (
 	AppTargetWindowsAMD64 = "windows-amd64"
+	AppTargetDarwinARM64  = "darwin-arm64"
+	AppTargetDarwinAMD64  = "darwin-amd64"
 	AppBundleDirectory    = defaultExecutableDirectory
 	AppMaxDependencies    = 16
 	AppMaxExecutableBytes = 64 << 20
@@ -20,6 +22,18 @@ const (
 )
 
 var appExecutablePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,123}\.exe$`)
+
+var appDarwinExecutablePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+// AppDependencyTarget returns the App dependency target for a supported Runtime.
+func AppDependencyTarget(goos, goarch string) string {
+	switch target := goos + "-" + goarch; target {
+	case AppTargetWindowsAMD64, AppTargetDarwinARM64, AppTargetDarwinAMD64:
+		return target
+	default:
+		return ""
+	}
+}
 
 // AppDependency pins one extension in an App package's native-extensions directory.
 type AppDependency struct {
@@ -55,8 +69,10 @@ func ValidateAppDependencies(deps []AppDependency) error {
 		if len(dep.Version) > ManifestMaxBytes || !versionPattern.MatchString(dep.Version) {
 			return appRegistryError("invalid_app_dependency", "App dependency %q must pin a semantic version", dep.ID)
 		}
-		if dep.Target != AppTargetWindowsAMD64 {
-			return appRegistryError("unsupported_app_dependency_target", "App dependency %q must target %s", dep.ID, AppTargetWindowsAMD64)
+		switch dep.Target {
+		case AppTargetWindowsAMD64, AppTargetDarwinARM64, AppTargetDarwinAMD64:
+		default:
+			return appRegistryError("unsupported_app_dependency_target", "App dependency %q must target %s, %s or %s", dep.ID, AppTargetWindowsAMD64, AppTargetDarwinARM64, AppTargetDarwinAMD64)
 		}
 		if !digestPattern.MatchString(dep.ManifestSHA256) || !digestPattern.MatchString(dep.ExecutableSHA256) {
 			return appRegistryError("invalid_app_dependency", "App dependency %q must pin two lowercase SHA-256 digests", dep.ID)
@@ -65,7 +81,7 @@ func ValidateAppDependencies(deps []AppDependency) error {
 	return nil
 }
 
-// InspectAppDependencies inspects the declared Windows artifacts on the current
+// InspectAppDependencies inspects the declared native artifacts on the current
 // host. The returned registry is a static snapshot and confers no launch authority.
 func InspectAppDependencies(root string, deps []AppDependency) (*Registry, error) {
 	if err := ValidateAppDependencies(deps); err != nil {
@@ -157,7 +173,7 @@ func (r *Registry) OpenAppExecutable(pluginID string) (*os.File, error) {
 }
 
 // OpenAppExecutableContext keeps the calling execution responsive even if a
-// fixed local disk or filesystem filter stalls a synchronous Windows read.
+// local disk or filesystem filter stalls a synchronous read.
 // At most one validation worker can be outstanding for the App snapshot.
 func (r *Registry) OpenAppExecutableContext(ctx context.Context, pluginID string) (*os.File, error) {
 	if r == nil || r.appSnapshot == nil {
@@ -328,8 +344,14 @@ func inspectAppBundle(ctx context.Context, extensions *os.File, dep AppDependenc
 	if reservedAppExtensionNamespace(manifest.JavaScript.Namespace) {
 		return fail("reserved_namespace", "extension.json uses a reserved ESP32 namespace", nil)
 	}
-	if !appExecutablePattern.MatchString(manifest.Executable) || isAppDeviceName(manifest.Executable) {
-		return fail("invalid_app_dependency_layout", "executable must be a safe .exe basename beside extension.json", nil)
+	executableName := manifest.Executable
+	if dep.Target == AppTargetWindowsAMD64 {
+		if !appExecutablePattern.MatchString(executableName) || isAppDeviceName(executableName) {
+			return fail("invalid_app_dependency_layout", "executable must be a safe .exe basename beside extension.json", nil)
+		}
+	} else if !appDarwinExecutablePattern.MatchString(executableName) || strings.HasSuffix(executableName, ".") ||
+		strings.EqualFold(executableName, appManifestName) || isAppDeviceName(executableName) {
+		return fail("invalid_app_dependency_layout", "executable must be a safe basename beside extension.json", nil)
 	}
 	if manifest.ExecutableSHA256 != "" && manifest.ExecutableSHA256 != dep.ExecutableSHA256 {
 		return fail("digest_mismatch", "executable SHA-256 pins disagree", nil)
@@ -353,7 +375,7 @@ func inspectAppBundle(ctx context.Context, extensions *os.File, dep AppDependenc
 		executable.Close()
 		return fail("unsafe_executable", "inspect Windows executable data streams", err)
 	}
-	if err := validateAppExecutable(ctx, executable, dep.ExecutableSHA256); err != nil {
+	if err := validateAppExecutable(ctx, executable, dep); err != nil {
 		executable.Close()
 		return Plugin{}, nil, fmt.Errorf("App dependency %q: %w", dep.ID, err)
 	}

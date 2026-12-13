@@ -5,6 +5,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -20,7 +22,104 @@ import (
 	"time"
 
 	"opendesk/internal/processlock"
+	"opendesk/pkg/appshell"
+	"opendesk/pkg/nativeextension"
 )
+
+func TestCheckNativeLaunch(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	const id, version = "com.example.native", "1.0.0"
+	source := filepath.Join(root, "app.zip")
+	if err := os.WriteFile(source, storeTestArchive(t, id, version), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(ctx, root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate, err := s.Prepare(ctx, source, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer candidate.Close()
+	if err := s.Confirm(ctx, candidate); err != nil {
+		t.Fatal(err)
+	}
+	entry := listEntries(t, s)[0]
+	key := entry.Current.Key
+	path, err := s.ResolveLaunch(ctx, entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := appshell.LoadPackage(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := os.ReadFile(app.EntryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.CheckNativeLaunch(ctx, key, app, loaded); got != "" || err != nil {
+		t.Fatalf("ordinary package launch = %q, %v; want no approval and no error", got, err)
+	}
+
+	// Model the registry attached by package validation to exercise the store
+	// checks without building or loading a platform-specific native executable.
+	app.NativeExtensions = &nativeextension.Registry{}
+	if got, err := s.CheckNativeLaunch(ctx, key, app, loaded); got != "" || !errors.Is(err, ErrNativeReviewRequired) {
+		t.Fatalf("legacy native launch = %q, %v; want ErrNativeReviewRequired", got, err)
+	}
+
+	resource := filepath.Join(app.Root, "resource.txt")
+	if err := os.WriteFile(resource, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	review, err := reviewNativePackage(ctx, app, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("%x", sha256.Sum256(loaded)); review.EntrySHA256 != want {
+		t.Fatalf("entry fingerprint = %q, want %q", review.EntrySHA256, want)
+	}
+	entry.Current.NativePackageSHA256 = review.SHA256
+	if err := s.save([]Entry{entry}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.CheckNativeLaunch(ctx, key, app, loaded); got != review.SHA256 || err != nil {
+		t.Fatalf("approved native launch = %q, %v; want %q", got, err, review.SHA256)
+	}
+	if got, err := s.CheckNativeLaunch(ctx, rand.Text(), app, loaded); got != "" || !errors.Is(err, ErrChanged) {
+		t.Fatalf("launch with a different release key = %q, %v; want ErrChanged", got, err)
+	}
+	changed := []byte("modified")
+	if got, err := s.CheckNativeLaunch(ctx, key, app, changed); got != "" || !errors.Is(err, ErrNativePackageChanged) {
+		t.Fatalf("launch with different loaded entry bytes = %q, %v; want ErrNativePackageChanged", got, err)
+	}
+	for _, file := range []string{resource, app.EntryPath} {
+		t.Run(filepath.Base(file), func(t *testing.T) {
+			original, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := os.WriteFile(file, original, 0600); err != nil {
+					t.Error(err)
+				}
+			})
+			if err := os.WriteFile(file, changed, 0600); err != nil {
+				t.Fatal(err)
+			}
+			current, err := os.ReadFile(app.EntryPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := s.CheckNativeLaunch(ctx, key, app, current); got != "" || !errors.Is(err, ErrNativePackageChanged) {
+				t.Fatalf("launch after editing %s = %q, %v; want ErrNativePackageChanged", file, got, err)
+			}
+		})
+	}
+}
 
 func TestLinkedAppLifecycle(t *testing.T) {
 	ctx := context.Background()
@@ -262,6 +361,51 @@ func TestLocalArchiveInstallAndUpdate(t *testing.T) {
 	}
 	if got := listEntries(t, s)[0]; got.Current.Version != "1.1.0" || got.Previous != old.Current {
 		t.Fatalf("invalid local update: %+v", got)
+	}
+}
+
+func TestBundledArchiveInstallVerifiesSnapshotAndRepairsSameVersion(t *testing.T) {
+	ctx := context.Background()
+	source := filepath.Join(t.TempDir(), "Native-Probe.zip")
+	data := storeTestArchive(t, "com.example.bundled", "1.0.0")
+	if err := os.WriteFile(source, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(ctx, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if candidate, err := s.PrepareBundledInstall(ctx, source, sha256.Sum256([]byte("different archive"))); !errors.Is(err, ErrNativePackageChanged) {
+		if candidate != nil {
+			candidate.Close()
+		}
+		t.Fatalf("mismatched digest error = %v", err)
+	}
+	digest := sha256.Sum256(data)
+	candidate, err := s.PrepareBundledInstall(ctx, source, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer candidate.Close()
+	if err = s.Confirm(ctx, candidate); err != nil {
+		t.Fatal(err)
+	}
+	if duplicate, err := s.PrepareBundledInstall(ctx, source, digest); !errors.Is(err, ErrAlreadyInstalled) {
+		if duplicate != nil {
+			duplicate.Close()
+		}
+		t.Fatalf("healthy same version error = %v", err)
+	}
+	if err := os.Remove(filepath.Join(s.releasePath(candidate.Entry().Current), "opendesk.app.json")); err != nil {
+		t.Fatal(err)
+	}
+	repair, err := s.PrepareBundledInstall(ctx, source, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repair.Close()
+	if !repair.ReplacesApp() {
+		t.Fatal("same-version repair should require explicit replacement")
 	}
 }
 

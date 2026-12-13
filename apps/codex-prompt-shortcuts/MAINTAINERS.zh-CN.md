@@ -27,6 +27,7 @@ macOS 和 Windows 使用共同的产品判据，分别按平台和用例编号�
 4. `VERIFIED_TEXT` 表示完成精确读回。兼容路径的 `TEXT_OBSERVED` 表示观察到变化。若未知结果可能涉及在途粘贴，整个 Execution 暂停填写和快捷复制，保留剪贴板。常规输入经由键鼠和结果读回，严格的编辑器事务、可证明的 IME inactive 和跨重启未知结果日志仍待资格验证。 [输入接口](../../docs/api/accessibility.md)
 5. macOS Codex 的编辑器可能在完整搜索中缺失。快捷栏为已绑定的原窗口请求渲染器无障碍树，Runtime 按应用身份使用 AXEnhancedUserInterface，等待树异步发布。这条发现路径需要包含该修复的 Runtime（2.8.1）。Codex 26.1123.92249 的原生读回显示，ProseMirror 文本区的名称为「随心输入」或「和 Codex 一起工作」时，空稿都可投影为单个 LF、UTF-16 选区 [0,0]。快捷栏在同一个已绑定的输入区按完整词条和精确末尾光标识别该投影，同时保留真实 LF 参与拼接等正常验证路径。 [Accessibility.find](../../docs/api/accessibility.md#accessibilityfindselector-options)
 6. Codex 与 OpenCode 已绑定的直接键入若结果未知，下次手势先读同一个编辑器，以先前的完整期望正文和光标对账。达到原期望后才按当次手势填写新词条。未达到时继续限制键入，满足前台窗口和剪贴板版本检查时，该手势可安全复制。仍有在途粘贴时保留其剪贴板。 [填写与复制回归排查](docs/continuous-write-release.zh-CN.md#填写与复制回归排查)
+7. macOS Antigravity（`com.google.antigravity`）使用 `targets.js` 的 `inspectAntigravityLayout` 识别 `Sidebar` 与深度 64 以内的唯一 `Message input`、`Record voice memo`、`Send message`/`Start Voice mode` 锚点（传入 `{ readDraft: true }` 时须兼容 `readElectronTree` 返回数组节点）。由于 Antigravity Chromium 从第二次粘贴起会冻结 `AXTextArea.Value` 且 Lexical 空行 `<p><br></p>` 不产生 `AXStaticText` 节点，`insert.js` 在 `antigravity` 模型中通过同窗口 `Accessibility.snapshot` 的 `AXStaticText` 投影（`_agExact` / `_agLines` / `_agJoined`、`allowCollapsedLines`、`expectedLines`）与 `SELECTION_UNREADABLE` 聚焦重读完成连击、选区替换及多行空段读回校对；离线全套测试命令追加运行 `node --test tests/custom-ui/codex-prompt-*.test.cjs tests/custom-ui/prompt-*.test.cjs`。
 
 ### 目标配置
 
@@ -61,14 +62,14 @@ macOS WorkBuddy 的「新建任务」按钮复用跟窗保留的编辑器引用�
 OPENDESK_SHORTCUTS_TARGET_CONFIG=.runtime/apps/codex-prompt-shortcuts/targets.json ./opendesk -ui -script apps/codex-prompt-shortcuts/main.js -console-mode script -log-dir .runtime/apps/codex-prompt-shortcuts
 ~~~
 
-- `scope` 与 `scopes` 互斥，多范围最多 16 个。路径必须指向运行的可执行文件。同一进程的多个窗口只写一项。重启目标应用后更新 PID，重载跟随。显式范围只观察指定进程。内置 profile ID 为 `codex`、`claude-code`、`opencode`、`workbuddy`。WorkBuddy 的 Bundle ID 为 `com.tencent.workbuddy.mac`。 [WorkBuddy 输入预检](VERSIONS.zh-CN.md#039-dev--2026-12-04)
-- 配置文件使用 `schemaVersion: 1`，可提供 1–16 个 `profiles`。未限定进程范围时，显式 `profiles` 替换内置列表。限定进程范围时，引用但未覆盖的内置 profile 自动补齐。自定义 profile 需要唯一 ID、名称和稳定身份（Bundle ID 或绝对可执行路径）。仅复制配置可省略 `layout`，使用默认的 16 pt 内边距。显式布局须包含 `sidebarWidth`、`gap`、`top`、`bottom` 和 `right`。WorkBuddy 使用 `standardWindow: true`，仅跟随原生 AX 根为 `AXStandardWindow` 的窗。
+- `scope` 与 `scopes` 互斥，多范围最多 16 个。路径必须指向运行的可执行文件。同一进程的多个窗口只写一项。重启目标应用后更新 PID，重载跟随。显式范围只观察指定进程。内置 profile ID 为 `codex`、`claude-code`、`opencode`、`workbuddy`、`antigravity`。WorkBuddy 与 Antigravity 的 Bundle ID 分别为 `com.tencent.workbuddy.mac` 和 `com.google.antigravity`。 [WorkBuddy 输入预检](VERSIONS.zh-CN.md#039-dev--2026-12-04) · [Antigravity 支持](VERSIONS.zh-CN.md#1013--2026-12-10)
+- 配置文件使用 `schemaVersion: 1`，可提供 1–16 个 `profiles`。未限定进程范围时，显式 `profiles` 替换内置列表。限定进程范围时，引用但未覆盖的内置 profile 自动补齐。自定义 profile 需要唯一 ID、名称和稳定身份（Bundle ID 或绝对可执行路径）。仅复制配置可省略 `layout`，使用默认的 16 pt 内边距。显式布局须包含 `sidebarWidth`、`gap`、`top`、`bottom` 和 `right`。WorkBuddy 与 Antigravity 使用 `standardWindow: true`，仅跟随原生 AX 根为 `AXStandardWindow` 的窗。
 - `inputMode: 'copy'` 启用跟窗后复制，编辑器选择器、发现策略和场景字段须省略。填写目标的 `editorSelector` 使用 `textField` 角色，配合实测的 `identifier` 或 `name`。`inputMode: 'paste'` 是允许常规输入的历史配置名，实际传输方式由 `inputMethod` 选择。自定义 profile 默认 `strict`，严格事务不可用时拒绝写入。无效配置会被拒绝。 [目标规则](targets.js) · [配置文件解析](tool.js)
 
 ### 拖动后的相对位置需求
 
-- WorkBuddy 配置 `shareStandaloneDrag: false`，跟窗拖动仅保存应用偏移。未知的手动 Bundle ID 也使用独立偏移。自定义 profile 可设置该布尔值，省略时保留附着栏拖动同步更新独立栏位置的既有行为。
-- Codex 以内容区左端和垂直居中为基准，默认左边缘 +316 pt（300 pt 侧栏 + 16 pt 间距），上下各 16 pt。有效的 composer 测量可将区域下缘限制到编辑器上方 12 pt。WorkBuddy 使用上述实窗锚点，叠加该应用的拖动偏移后避开输入控件并限制在可见区域内。过期测量不得借给新窗口。原生几何统一使用屏幕逻辑点。
+- WorkBuddy 与 Antigravity 配置 `shareStandaloneDrag: false`，跟窗拖动仅保存应用偏移。未知的手动 Bundle ID 也使用独立偏移。自定义 profile 可设置该布尔值，省略时保留附着栏拖动同步更新独立栏位置的既有行为。
+- Codex 以内容区左端和垂直居中为基准，默认左边缘 +316 pt（300 pt 侧栏 + 16 pt 间距），上下各 16 pt。有效的 composer 测量可将区域下缘限制到编辑器上方 12 pt。WorkBuddy 与 Antigravity 使用各自实窗动态锚点（Antigravity 另随 `Sidebar` 展开或折叠收缩内容区左缘），叠加该应用的拖动偏移后避开输入控件并限制在可见区域内。过期测量不得借给新窗口。原生几何统一使用屏幕逻辑点。
 - 用户拖动结束后，以核实过的原生栏位置减去未裁切且偏移为零的基准，保存差值。目标平移、缩放和栏高变化后重新求基准并叠加旧偏移。同应用的不同窗口共用偏移，不同应用以 profile 与稳定身份隔离，重启后仍可恢复。既有单 Bundle ID 的兼容模式保留旧 `offsetX/offsetY`，其他场景可用 `settings.positions`。
 - 选择能容纳整栏且可用面积最大的单屏区域，保留负坐标，所有屏都放不下就隐藏。裁切、显隐及程序移动不会落盘成用户拖动。移动结束约 160 ms 后复核实际帧、目标及拖动版本。换窗、打开管理器、关闭跟随、退出或重置时清理迟到回调；重置只影响当前应用。回归覆盖两次真实拖动、拖回原点、换窗回切、裁切恢复、缩放及跨进程恢复。
 

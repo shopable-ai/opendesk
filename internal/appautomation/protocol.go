@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"reflect"
 	"regexp"
@@ -19,9 +20,14 @@ const (
 	protocolVersion = 1
 	maxFrame        = 4 << 20
 	// MaxOperationJSON bounds each operation input and output independently.
-	MaxOperationJSON = 512 << 10
-	maxOperations    = 64
-	requestTimeout   = 30 * time.Second
+	MaxOperationJSON             = 512 << 10
+	maxOperations                = 64
+	maxOperationDescriptionBytes = 1024
+	maxOperationExamples         = 8
+	maxOperationExampleNameBytes = 128
+	maxOperationExampleDescBytes = 512
+	maxOperationExamplesBytes    = 16 << 10
+	requestTimeout               = 30 * time.Second
 )
 
 type Scope string
@@ -46,12 +52,129 @@ type Identity struct {
 	LibraryPath        string `json:"libraryPath"`
 }
 
+type OperationAnnotations struct {
+	ReadOnlyHint    *bool `json:"readOnlyHint,omitempty"`
+	DestructiveHint *bool `json:"destructiveHint,omitempty"`
+	IdempotentHint  *bool `json:"idempotentHint,omitempty"`
+	OpenWorldHint   *bool `json:"openWorldHint,omitempty"`
+}
+
+func (a *OperationAnnotations) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return errors.New("annotations must be an object")
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
+		return err
+	}
+	for k, v := range raw {
+		if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+			return fmt.Errorf("annotation %s must be a boolean", k)
+		}
+	}
+	type alias struct {
+		ReadOnlyHint    *bool `json:"readOnlyHint,omitempty"`
+		DestructiveHint *bool `json:"destructiveHint,omitempty"`
+		IdempotentHint  *bool `json:"idempotentHint,omitempty"`
+		OpenWorldHint   *bool `json:"openWorldHint,omitempty"`
+	}
+	var decoded alias
+	if err := decodeStrict(trimmed, &decoded); err != nil {
+		return err
+	}
+	*a = OperationAnnotations(decoded)
+	return nil
+}
+
+type OperationExample struct {
+	Name        string          `json:"name,omitempty"`
+	Description string          `json:"description,omitempty"`
+	Input       json.RawMessage `json:"input"`
+	Output      json.RawMessage `json:"output,omitempty"`
+}
+
+func (e *OperationExample) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return errors.New("operation example must be an object")
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
+		return err
+	}
+	for _, k := range []string{"name", "description", "input", "output"} {
+		if v, ok := raw[k]; ok && bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+			return fmt.Errorf("example %s cannot be null", k)
+		}
+	}
+	if _, hasInput := raw["input"]; !hasInput {
+		return errors.New("example input is required")
+	}
+	type alias struct {
+		Name        string          `json:"name,omitempty"`
+		Description string          `json:"description,omitempty"`
+		Input       json.RawMessage `json:"input"`
+		Output      json.RawMessage `json:"output,omitempty"`
+	}
+	var decoded alias
+	if err := decodeStrict(trimmed, &decoded); err != nil {
+		return err
+	}
+	if n, ok := raw["name"]; ok && strings.TrimSpace(decoded.Name) == "" && len(n) > 0 {
+		return errors.New("example name cannot be empty")
+	}
+	if d, ok := raw["description"]; ok && strings.TrimSpace(decoded.Description) == "" && len(d) > 0 {
+		return errors.New("example description cannot be empty")
+	}
+	*e = OperationExample(decoded)
+	return nil
+}
+
 type Operation struct {
-	Name         string          `json:"name"`
-	Version      int             `json:"version"`
-	InputSchema  json.RawMessage `json:"inputSchema"`
-	OutputSchema json.RawMessage `json:"outputSchema"`
-	Scopes       []Scope         `json:"scopes"`
+	Name         string                `json:"name"`
+	Version      int                   `json:"version"`
+	Description  string                `json:"description,omitempty"`
+	Annotations  *OperationAnnotations `json:"annotations,omitempty"`
+	Examples     []OperationExample    `json:"examples,omitempty"`
+	InputSchema  json.RawMessage       `json:"inputSchema"`
+	OutputSchema json.RawMessage       `json:"outputSchema"`
+	Scopes       []Scope               `json:"scopes"`
+}
+
+func (o *Operation) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return errors.New("operation must be an object")
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
+		return err
+	}
+	for _, k := range []string{"description", "annotations", "examples"} {
+		if v, ok := raw[k]; ok && bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+			return fmt.Errorf("operation %s cannot be null", k)
+		}
+	}
+	type alias struct {
+		Name         string                `json:"name"`
+		Version      int                   `json:"version"`
+		Description  string                `json:"description,omitempty"`
+		Annotations  *OperationAnnotations `json:"annotations,omitempty"`
+		Examples     []OperationExample    `json:"examples,omitempty"`
+		InputSchema  json.RawMessage       `json:"inputSchema"`
+		OutputSchema json.RawMessage       `json:"outputSchema"`
+		Scopes       []Scope               `json:"scopes"`
+	}
+	var decoded alias
+	if err := decodeStrict(trimmed, &decoded); err != nil {
+		return err
+	}
+	if _, hasDesc := raw["description"]; hasDesc && strings.TrimSpace(decoded.Description) == "" {
+		return errors.New("operation description cannot be empty")
+	}
+	*o = Operation(decoded)
+	return nil
 }
 
 type Instance struct {

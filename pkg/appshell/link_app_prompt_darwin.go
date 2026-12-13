@@ -6,7 +6,7 @@ package appshell
 #include <stdint.h>
 #include <stdlib.h>
 
-void ODAppShellPresentLinkAppPrompt(const char *request, uintptr_t token);
+void ODAppShellPresentLinkAppPrompt(const char *request, uintptr_t token, int startup);
 void ODAppShellCancelLinkAppPrompt(uintptr_t token);
 */
 import "C"
@@ -31,12 +31,21 @@ type linkAppPromptRequest struct {
 // PromptLinkApp waits for a native alert from a worker goroutine. A dismissed
 // or canceled prompt returns an empty value and false.
 func PromptLinkApp(ctx context.Context, prompt LinkAppPrompt) (value string, accepted bool) {
+	return promptLinkApp(ctx, prompt, 0)
+}
+
+// PromptAppStartup runs a modal alert on the App Mode main thread before its event loop.
+func PromptAppStartup(ctx context.Context, prompt LinkAppPrompt) (string, bool) {
+	return promptLinkApp(ctx, prompt, 1)
+}
+
+func promptLinkApp(ctx context.Context, prompt LinkAppPrompt, startup C.int) (string, bool) {
 	if ctx.Err() != nil {
 		return "", false
 	}
-	data, err := json.Marshal(map[string]string{
+	data, err := json.Marshal(map[string]any{
 		"title": prompt.Title, "body": prompt.Body,
-		"accept": prompt.Accept, "cancel": prompt.Cancel, "inputLabel": prompt.InputLabel,
+		"accept": prompt.Accept, "cancel": prompt.Cancel, "inputLabel": prompt.InputLabel, "defaultCancel": prompt.DefaultCancel,
 	})
 	if err != nil {
 		return "", false
@@ -44,7 +53,9 @@ func PromptLinkApp(ctx context.Context, prompt LinkAppPrompt) (value string, acc
 	request := linkAppPromptRequest{ctx: ctx, result: make(chan linkAppPromptResult, 1)}
 	token := C.uintptr_t(cgo.NewHandle(request))
 	raw := C.CString(string(data))
-	C.ODAppShellPresentLinkAppPrompt(raw, token)
+	stop := context.AfterFunc(ctx, func() { C.ODAppShellCancelLinkAppPrompt(token) })
+	defer stop()
+	C.ODAppShellPresentLinkAppPrompt(raw, token, startup)
 	C.free(unsafe.Pointer(raw))
 
 	select {
@@ -53,7 +64,6 @@ func PromptLinkApp(ctx context.Context, prompt LinkAppPrompt) (value string, acc
 			return result.value, result.accepted
 		}
 	case <-ctx.Done():
-		C.ODAppShellCancelLinkAppPrompt(token)
 	}
 	return "", false
 }

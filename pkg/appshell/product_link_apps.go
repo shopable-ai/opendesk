@@ -133,14 +133,14 @@ func projectManagedProductLinkApps(items []nativeMenuItem, apps []ProductLinkApp
 	return slices.Insert(items, anchor+1, daily...)
 }
 
-// ProductLinkAppMenuPath describes a published entry relative to the menu bar icon.
+// ProductLinkAppMenuPath describes how to open a published app from the menu bar icon.
 func ProductLinkAppMenuPath(items []ProductLinkApp, key string) []string {
 	for _, row := range items {
 		if row.Key == key {
-			if row.PinPosition > 0 {
-				return []string{ProductLinkAppTopLevelLabels(items)[key]}
-			}
 			label := ProductLinkAppMenuLabels(items)[key]
+			if row.PinPosition > 0 && ProductLinkAppTopLevelLabels(items)[key] == label {
+				return []string{label}
+			}
 			return []string{linkAppLabel("apps", "Apps"), linkAppLabel("manageApps", "Manage Apps"), label, linkAppLabel("wizard.manageOpen", "Open")}
 		}
 	}

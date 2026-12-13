@@ -586,3 +586,5 @@ OPENDESK_LIVE_CLIPBOARD_TEST=1 go test ./automation -run '^TestDarwinRichClipboa
 | `pkg/nativeextension/app_dependencies_test.go` | `KEEP_PACKAGE` | 是：PE fixture 与 registry 内部来源 | 验证 ID、目标、摘要、链接、布局、冲突和调用前重验 | 合成文件，无设备 | 约束 App scope 与表结构 | macOS 本机测试。 |
 | `pkg/nativeextension/app_artifact_windows_test.go` | `KEEP_PACKAGE` | 是：Windows 目录重解析点和句柄 | 拒绝 junction | Windows 文件系统 | 防止越过 App 根目录 | macOS 上交叉编译，Windows 运行另记。 |
 | `pkg/nativeextension/app_launch_windows_test.go` | `KEEP_PACKAGE` | 是：Win32 进程句柄、Job、ACL、备用数据流 | 验证单一进程、超时、取消、崩溃和启动镜像锁 | Windows 文件系统和子进程 | 防止未校验镜像或残留进程 | macOS 上交叉编译，Windows 运行另记。 |
+| `pkg/nativeextension/app_macho_test.go` | `KEEP_PACKAGE` | 是：Mach-O 结构和目标验证 | 允许本机布局，拒绝越界、错误架构和无效入口 | 合成 Mach-O 字节 | 核对验证结果 | 真实 Go Mach-O 由 Demo 验收。 |
+| `pkg/nativeextension/app_launch_darwin_test.go` | `KEEP_PACKAGE` | 是：快照、quarantine 与进程组 | 校验快照、保留 quarantine、清理工作目录和子进程 | 临时文件、xattr 与测试子进程 | 核对生命周期清理 | macOS 白盒测试，公开入口由 Demo 验收。 |

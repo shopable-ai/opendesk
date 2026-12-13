@@ -15,20 +15,20 @@ func TestPrivateAppInstanceScopeIsBoundToLoadedPackage(t *testing.T) {
 	manifest := appshell.Manifest{ID: "com.example.app", Version: "1.0.0"}
 	app := &appshell.Package{Manifest: manifest, Root: filepath.Join("test-root", "A"), NativeExtensions: &nativeextension.Registry{}}
 	entry := []byte("approved entry")
-	key := privateAppInstanceManifest(app, entry).InstanceKey()
-	if key == manifest.InstanceKey() || key != privateAppInstanceManifest(app, entry).InstanceKey() {
+	key := privateAppInstanceManifest(app, entry, "").InstanceKey()
+	if key == manifest.InstanceKey() || key != privateAppInstanceManifest(app, entry, "").InstanceKey() {
 		t.Fatal("private launches must have a stable key distinct from legacy App Mode")
 	}
-	if privateAppInstanceManifest(app, []byte("changed entry")).InstanceKey() == key {
+	if privateAppInstanceManifest(app, []byte("changed entry"), "").InstanceKey() == key {
 		t.Fatal("a changed entry can activate the previous snapshot")
 	}
 	app.Manifest.Version = "1.0.1"
-	if privateAppInstanceManifest(app, entry).InstanceKey() == key {
+	if privateAppInstanceManifest(app, entry, "").InstanceKey() == key {
 		t.Fatal("another package version can activate the previous snapshot")
 	}
 	app.Manifest = manifest
 	app.Root = filepath.Join("test-root", "B")
-	if privateAppInstanceManifest(app, entry).InstanceKey() == key {
+	if privateAppInstanceManifest(app, entry, "").InstanceKey() == key {
 		t.Fatal("another package root can activate the previous snapshot")
 	}
 }

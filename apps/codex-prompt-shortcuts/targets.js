@@ -8,6 +8,8 @@
   // The user's 1440 × 900 pt WorkBuddy window had a 280 pt sidebar and
   // the toolbar at (291, 229), 60 × 289 pt. Anchor its center at ~42%.
   const workBuddyLayout=Object.freeze({...fallbackLayout,sidebarWidth:280,gap:12,top:56});
+  // Antigravity 2.39.0 uses a 256 pt collapsible Sidebar and a ~42 pt header.
+  const antigravityLayout=Object.freeze({...fallbackLayout,sidebarWidth:256,gap:16,top:56});
 
   function contentAreaFor(layout,source){
     // Logical pt, relative to the window. These are user-accepted placement
@@ -27,6 +29,11 @@
   const workBuddyArea=contentAreaFor(workBuddyLayout,'window-relative-default');
   function workBuddyContentArea(win){
     const area=workBuddyArea(win);
+    return area?{...area,anchorY:win.height*5/12}:null;
+  }
+  const antigravityArea=contentAreaFor(antigravityLayout,'window-relative-default');
+  function antigravityContentArea(win){
+    const area=antigravityArea(win);
     return area?{...area,anchorY:win.height*5/12}:null;
   }
   // Serializable descriptors; createRegistry compiles layout into a pure function.
@@ -50,6 +57,10 @@
     id:'workbuddy',name:'WorkBuddy',app:Object.freeze({bundleId:'com.tencent.workbuddy.mac'}),
     layout:workBuddyLayout,contentArea:workBuddyContentArea,standardWindow:true,shareStandaloneDrag:false,inputMode:'paste',
     editorDiscovery:Object.freeze({role:'textField',nativeRole:'AXTextArea',maxDepth:48}),
+  }),Object.freeze({
+    id:'antigravity',name:'Antigravity',app:Object.freeze({bundleId:'com.google.antigravity'}),
+    layout:antigravityLayout,contentArea:antigravityContentArea,standardWindow:true,shareStandaloneDrag:false,inputMode:'paste',
+    editorDiscovery:Object.freeze({role:'textField',nativeRole:'AXTextArea',maxDepth:64}),
   })]);
   const text=value=>typeof value==='string'&&value.length>0&&
     value===value.trim()&&!/[\u0000-\u001f\u007f]/.test(value);
@@ -99,14 +110,16 @@
         /\/ChatGPT\.app(?:\/Contents\/MacOS\/ChatGPT)?$/.test(path)?'codex':
       profile?.scene==='claude-code'?'claude-code':
       profile?.id==='workbuddy'||app.bundleId==='com.tencent.workbuddy.mac'?'workbuddy':
+      profile?.id==='antigravity'||app.bundleId==='com.google.antigravity'||
+        /\/Antigravity\.app(?:\/Contents\/MacOS\/Antigravity)?$/.test(path)?'antigravity':
       profile?.id==='opencode'||app.bundleId==='ai.opencode.desktop'||
         /\/OpenCode\.app(?:\/Contents\/MacOS\/OpenCode)?$/.test(path)?'opencode':'plain';
-    const claude=model==='claude-code',codex=model==='codex';
+    const claude=model==='claude-code',codex=model==='codex',antigravity=model==='antigravity';
     return {model,inputMode:profile?.inputMode||'strict',
       selector:claude?scene?.editorSelector:profile?.editorSelector,
       discovery:claude?undefined:profile?.editorDiscovery,
-      nativeRole:claude||codex?'AXTextArea':profile?.editorDiscovery?.nativeRole,
-      maxDepth:claude||codex?64:profile?.editorDiscovery?.maxDepth||24};
+      nativeRole:claude||codex||antigravity?'AXTextArea':profile?.editorDiscovery?.nativeRole,
+      maxDepth:claude||codex||antigravity?64:profile?.editorDiscovery?.maxDepth||24};
   }
 
   function createRegistry({App,profiles=defaultProfiles,scope,scopes}){
@@ -376,14 +389,18 @@
         source:'accessibility',composerMeasured:true}};
   }
 
-  async function inspectWorkBuddyLayout({Accessibility,window:win,readDraft=false}){
+  const electronRectWithin=(win,b)=>b?.coordinateSpace==='screen'&&[b.x,b.y,b.width,b.height].every(Number.isFinite)&&
+    b.width>0&&b.height>0&&b.x>=win.x&&b.y>=win.y&&b.x+b.width<=win.x+win.width&&b.y+b.height<=win.y+win.height;
+
+  async function readElectronTree({Accessibility,window:win,maxDepth,maxNodes=2000,readDraft=false,allowPartial=false,errorMessage}){
     const read=async()=>{
-      const tree=await Accessibility.snapshot({within:win,maxDepth:48,maxNodes:2000,timeout:1500,
+      const tree=await Accessibility.snapshot({within:win,maxDepth,maxNodes,timeout:1500,
         properties:['role','nativeRole','nativeSubrole','name','bounds','identifier','enabled','selected',
           ...(readDraft?['value']:[])]});
       if(tree.root?.nativeSubrole!=='AXStandardWindow')return null;
-      if(tree.complete!==true||tree.truncated!==false)
-        throw Object.assign(new Error('WorkBuddy 窗口布局未读完整'),{code:'COMPOSER_UNAVAILABLE'});
+      const partial=tree.complete!==true||tree.truncated!==false;
+      if(partial&&!allowPartial)
+        throw Object.assign(new Error(errorMessage),{code:'COMPOSER_UNAVAILABLE'});
       const entries=[],pending=[{node:tree.root,parent:null,document:null}];
       while(pending.length){
         const entry=pending.pop();
@@ -391,29 +408,35 @@
         entries.push(entry);
         for(const node of entry.node.children)pending.push({node,parent:entry,document:entry.document});
       }
-      return entries;
+      return allowPartial?{entries,partial}:entries;
     };
-    let entries=await read();
-    if(!entries)return null;
-    if(!readDraft&&!entries.some(e=>e.document)){
+    let result=await read();
+    if(!result)return null;
+    const entriesOf=v=>allowPartial?v.entries:v;
+    if(!readDraft&&!entriesOf(result).some(e=>e.document)){
       // Electron can take over two seconds to publish its accessibility tree.
       // The find deadline includes enabling the renderer and all its retries.
-      const ref=await Accessibility.find({role:'textField'},{within:win,maxDepth:48,maxNodes:2000,
+      const ref=await Accessibility.find({role:'textField'},{within:win,maxDepth,maxNodes,
         timeout:4000,enableRendererAccessibility:true});
       if(ref)await Accessibility.release(ref);
-      entries=await read();
-      if(!entries)return null;
+      result=await read();
+      if(!result)return null;
     }
+    return result;
+  }
+
+  async function inspectWorkBuddyLayout({Accessibility,window:win,readDraft=false}){
+    const entries=await readElectronTree({Accessibility,window:win,maxDepth:48,maxNodes:2000,readDraft,
+      errorMessage:'WorkBuddy 窗口布局未读完整'});
+    if(!entries)return null;
     const editors=entries.filter(e=>e.node.nativeRole==='AXTextArea');
     const sends=entries.filter(e=>e.node.nativeRole==='AXButton'&&e.node.name==='发送');
     const controls=[...editors,...sends];
-    const within=b=>b?.coordinateSpace==='screen'&&[b.x,b.y,b.width,b.height].every(Number.isFinite)&&
-      b.width>0&&b.height>0&&b.x>=win.x&&b.y>=win.y&&b.x+b.width<=win.x+win.width&&b.y+b.height<=win.y+win.height;
-    if(controls.some(e=>!within(e.node.bounds)))
+    if(controls.some(e=>!electronRectWithin(win,e.node.bounds)))
       throw Object.assign(new Error('WorkBuddy 输入区边界未确认'),{code:'COMPOSER_UNAVAILABLE'});
     if(!controls.length)return {avoid:null,draft:null};
     const bounds=controls.map(e=>e.node.bounds);
-    const draft=workBuddyNewTask(entries,editors,sends,readDraft);
+    const draft=workBuddyDraft(entries,editors,sends,readDraft);
     // The text area excludes composer padding and the send button's row.
     return {avoid:{left:Math.min(...bounds.map(b=>b.x))-win.x-20,
       top:Math.min(...bounds.map(b=>b.y))-win.y-16,
@@ -421,7 +444,7 @@
       bottom:Math.max(...bounds.map(b=>b.y+b.height))-win.y+16},draft};
   }
 
-  function workBuddyNewTask(entries,editors,sends,readDraft){
+  function workBuddyDraft(entries,editors,sends,readDraft){
     if(editors.length!==1||sends.length!==1)return null;
     const [editor]=editors,[send]=sends;
     if(!editor.document||send.document!==editor.document||editor.node.role!=='textField'||
@@ -430,10 +453,16 @@
       const matches=entries.filter(e=>e.document===editor.document&&e.node.nativeRole===role&&e.node.name===name);
       return matches.length===1?matches[0]:null;
     };
-    const tabs=unique('AXTabGroup','Agents tabs'),heading=unique('AXHeading','WorkBuddy, 我帮你');
-    if(!tabs||!heading)return null;
+    const tabs=unique('AXTabGroup','Agents tabs');
+    if(!tabs)return null;
     const selected=tabs.node.children.filter(node=>node.nativeRole==='AXRadioButton'&&node.selected===true);
-    if(selected.length!==1||selected[0].name!=='新建任务')return null;
+    if(selected.length!==1)return null;
+    const [tab]=selected;
+    const newTask=tab.name==='新建任务';
+    if(!newTask&&tab.name!=='助理 BETA')return null;
+    // WorkBuddy 5.12.3 Assistant has the same composer without the New Task heading.
+    const heading=newTask?unique('AXHeading','WorkBuddy, 我帮你'):null;
+    if(newTask&&!heading)return null;
     const contains=(ancestor,entry)=>{
       for(let current=entry;current;current=current.parent)if(current===ancestor)return true;
       return false;
@@ -444,13 +473,84 @@
         !contains(editor.document,composer))return null;
     if(readDraft&&typeof editor.node.value!=='string')return null;
     // The public scene signature can repeat after the editor is remounted.
-    return {key:JSON.stringify([tabs.node.identifier,selected[0].identifier,
-      heading.node.identifier,editor.node.identifier,send.node.identifier]),
+    return {key:JSON.stringify([tabs.node.identifier,tab.name,tab.identifier,
+      heading?.node.identifier,editor.node.identifier,send.node.identifier]),
       editor:{name:editor.node.name,identifier:editor.node.identifier,bounds:editor.node.bounds},
       ...(readDraft?{value:editor.node.value}:{})};
   }
 
-  async function readWorkBuddyEditor(Accessibility,ref,draft,readDraft=false){
+  async function inspectAntigravityLayout({Accessibility,window:win,readDraft=false}){
+    const result=await readElectronTree({Accessibility,window:win,maxDepth:64,maxNodes:5000,readDraft,
+      allowPartial:!readDraft,errorMessage:'Antigravity 窗口布局未读完整'});
+    if(!result)return null;
+    const entries=Array.isArray(result)?result:result.entries;
+    const partial=Array.isArray(result)?false:result.partial;
+    const within=b=>electronRectWithin(win,b);
+    const sidebars=entries.filter(e=>e.document&&e.node.nativeRole==='AXGroup'&&
+      e.node.nativeSubrole==='AXLandmarkNavigation'&&e.node.name==='Sidebar');
+    const expandedSidebar=sidebars.length===1&&within(sidebars[0].node.bounds)&&
+      sidebars[0].node.bounds.x<=win.x+8&&sidebars[0].node.bounds.width>40&&
+      sidebars[0].node.bounds.width<win.width-100?sidebars[0].node.bounds:null;
+    const contentX=expandedSidebar?(expandedSidebar.x-win.x)+expandedSidebar.width+antigravityLayout.gap:
+      partial?antigravityLayout.sidebarWidth+antigravityLayout.gap:16;
+    const width=win.width-contentX-antigravityLayout.right,height=win.height-antigravityLayout.top-antigravityLayout.bottom;
+    const contentArea=width>0&&height>0?{x:contentX,y:antigravityLayout.top,width,height,
+      anchorY:win.height*5/12,source:expandedSidebar||partial?'window-relative-default':'window-relative-collapsed-sidebar',
+      composerMeasured:false}:null;
+    const textAreas=entries.filter(e=>e.node.nativeRole==='AXTextArea');
+    const editors=textAreas.filter(e=>e.document&&e.node.role==='textField'&&e.node.name==='Message input');
+    const isComposerAction=(e,doc)=>e.document===doc&&(
+      e.node.nativeRole==='AXButton'&&['Record voice memo','Send message','Start Voice mode','Cancel (⌃C)'].includes(e.node.name)||
+      e.node.nativeRole==='AXPopUpButton'&&(e.node.name==='Add context'||
+        /^(?:Select model|Agent permissions|Where the agent runs|Select project|Branch)\b/.test(e.node.name||'')));
+    const composerControls=editors.length===1?entries.filter(e=>isComposerAction(e,editors[0].document)):[];
+    const controls=[...textAreas,...composerControls];
+    if(controls.some(e=>!within(e.node.bounds)))
+      throw Object.assign(new Error('Antigravity 输入区边界未确认'),{code:'COMPOSER_UNAVAILABLE'});
+    const draft=partial?null:antigravityDraft(entries,textAreas,editors,readDraft);
+    if(!controls.length)return {contentArea,avoid:null,draft:null};
+    const bounds=controls.map(e=>e.node.bounds);
+    return {contentArea,avoid:{left:Math.min(...bounds.map(b=>b.x))-win.x-16,
+      top:Math.min(...bounds.map(b=>b.y))-win.y-16,
+      right:Math.max(...bounds.map(b=>b.x+b.width))-win.x+16,
+      bottom:Math.max(...bounds.map(b=>b.y+b.height))-win.y+16},draft};
+  }
+
+  function antigravityDraft(entries,textAreas,editors,readDraft){
+    if(textAreas.length!==1||editors.length!==1)return null;
+    const [editor]=editors;
+    if(!editor.document||editor.node.role!=='textField'||editor.node.name!=='Message input'||
+        editor.node.enabled!==true)return null;
+    if(entries.some(e=>e.node.role==='dialog'||e.node.nativeRole==='AXSheet'||
+        e.node.nativeSubrole==='AXDialog'||e.node.nativeSubrole==='AXApplicationDialog'))return null;
+    const unique=(role,matcher)=>{
+      const fn=typeof matcher==='function'?matcher:name=>name===matcher;
+      const matches=entries.filter(e=>e.document===editor.document&&e.node.nativeRole===role&&fn(e.node.name));
+      return matches.length===1?matches[0]:null;
+    };
+    const voiceMemo=unique('AXButton','Record voice memo');
+    const send=unique('AXButton',name=>name==='Send message'||name==='Start Voice mode');
+    if(!voiceMemo||!send)return null;
+    const contains=(ancestor,entry)=>{
+      for(let current=entry;current;current=current.parent)if(current===ancestor)return true;
+      return false;
+    };
+    const sidebar=unique('AXGroup','Sidebar');
+    const logHeading=unique('AXHeading','Conversation Log');
+    let composer=editor.parent;
+    while(composer&&!(contains(composer,voiceMemo)&&contains(composer,send)))composer=composer.parent;
+    if(!composer||contains(composer,sidebar)||contains(composer,logHeading)||
+        !contains(editor.document,composer))return null;
+    if(readDraft&&typeof editor.node.value!=='string')return null;
+    const breadcrumb=unique('AXGroup','Breadcrumb');
+    const runTarget=unique('AXPopUpButton',name=>typeof name==='string'&&name.startsWith('Where the agent runs'));
+    return {key:JSON.stringify([editor.document.node.name||'',Boolean(breadcrumb),Boolean(runTarget),
+      editor.node.name,editor.node.identifier??null,voiceMemo.node.identifier??null,send.node.identifier??null]),
+      editor:{name:editor.node.name,identifier:editor.node.identifier??null,bounds:editor.node.bounds},
+      ...(readDraft?{value:editor.node.value}:{})};
+  }
+
+  async function readDraftEditor(Accessibility,ref,draft,readDraft=false,errorMessage='编辑器引用与当前草稿不一致'){
     const properties=['nativeRole','name','identifier','bounds','enabled'];
     if(readDraft)properties.push('value');
     const result=(await Accessibility.read(ref,{properties,timeout:500})).properties;
@@ -460,20 +560,30 @@
     if(result.nativeRole!=='AXTextArea'||result.enabled!==true||!sameBounds||
         (result.name??'')!==(editor.name??'')||(result.identifier??null)!==(editor.identifier??null)||
         readDraft&&result.value!==draft.value)
-      throw Object.assign(new Error('WorkBuddy 编辑器引用与当前草稿不一致'),{code:'SCENE_CHANGED'});
+      throw Object.assign(new Error(errorMessage),{code:'SCENE_CHANGED'});
     return result;
   }
 
-  async function retainWorkBuddyEditor(Accessibility,win,draft){
+  async function retainDraftEditor(Accessibility,win,draft,{maxDepth=48,maxNodes=2000,readEditor}){
     const {name,identifier}=draft.editor;
     const ref=await Accessibility.find({role:'textField',...(name?{name}:{}),...(identifier?{identifier}:{})},
-      {within:win,maxDepth:48,maxNodes:2000,timeout:1500});
+      {within:win,maxDepth,maxNodes,timeout:1500});
     if(!ref)return null;
-    try{await readWorkBuddyEditor(Accessibility,ref,draft);}
+    try{await readEditor(Accessibility,ref,draft);}
     catch(error){await Accessibility.release(ref);throw error;}
     return ref;
   }
 
+  const readWorkBuddyEditor=(Accessibility,ref,draft,readDraft=false)=>
+    readDraftEditor(Accessibility,ref,draft,readDraft,'WorkBuddy 编辑器引用与当前草稿不一致');
+  const retainWorkBuddyEditor=(Accessibility,win,draft)=>
+    retainDraftEditor(Accessibility,win,draft,{maxDepth:48,maxNodes:2000,readEditor:readWorkBuddyEditor});
+  const readAntigravityEditor=(Accessibility,ref,draft,readDraft=false)=>
+    readDraftEditor(Accessibility,ref,draft,readDraft,'Antigravity 编辑器引用与当前草稿不一致');
+  const retainAntigravityEditor=(Accessibility,win,draft)=>
+    retainDraftEditor(Accessibility,win,draft,{maxDepth:64,maxNodes:5000,readEditor:readAntigravityEditor});
+
   root.OpenDeskPromptTargets={createRegistry,defaultProfiles,editorPolicy,createComposerTracker,inspectClaudeCode,
-    inspectWorkBuddyLayout,readWorkBuddyEditor,retainWorkBuddyEditor};
+    inspectWorkBuddyLayout,readWorkBuddyEditor,retainWorkBuddyEditor,
+    inspectAntigravityLayout,readAntigravityEditor,retainAntigravityEditor};
 })(globalThis);

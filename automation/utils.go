@@ -1264,6 +1264,17 @@ func InitJSWithOptions(runtime *goja.Runtime, opts InitJSOptions) error {
 		}
 	}
 
+	appShellRuntime, err := registerAppShell(runtime, opts, uiRuntime)
+	if err != nil {
+		return fmt.Errorf("failed to register automation.app: %w", err)
+	}
+	defer func() {
+		if !recorderReady && appShellRuntime != nil {
+			appShellRuntime.CancelAsync()
+			appShellRuntime.Wait()
+		}
+	}()
+
 	if err := loadPolyfillsWithSink(runtime, opts.EventSink); err != nil {
 		return fmt.Errorf("failed to load polyfills: %v", err)
 	}
@@ -1309,10 +1320,6 @@ func InitJSWithOptions(runtime *goja.Runtime, opts InitJSOptions) error {
 		accessibilityRuntime.Close()
 		accessibilityRuntime.Wait()
 		return fmt.Errorf("failed to attach UI menu methods: %w", err)
-	}
-	appShellRuntime, err := registerAppShell(runtime, opts, uiRuntime)
-	if err != nil {
-		return fmt.Errorf("failed to register automation.app: %w", err)
 	}
 	appWindowWatch, err := RegisterAppWindowWatch(runtime, opts)
 	if err != nil {

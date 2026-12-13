@@ -86,6 +86,8 @@ bash scripts/install_macos_app.sh
 
 命令检查签名、应用身份和运行状态，将旧包和 CLI 的回退副本写入输出所指的 `.runtime/install/macos/upgrade.*/`，再将已验证的新包安装到 `/Applications/OpenDesk.app`。如果原先使用 `/Applications/OpenDesk Personal Menu.app`，核对它确属同一官方产品后会将它移出「应用程序」，并更新原有受管理的 CLI。对于活跃实例、签名不符的包或不受管理的同名 CLI，命令会停止。用户菜单配置、提示词、草稿和浏览器 Native Messaging 配对独立于应用包，安装命令不会修改它们。
 
+如果使用 `DIST_DIR` 在单独目录构建了完整产品，从仓库根目录运行 `bash scripts/install_macos_app.sh --source "$PWD/.runtime/tests/macos-native-probe-system/product/OpenDesk.app"`，将示例路径替换成实际构建位置。安装后运行 `open /Applications/OpenDesk.app`，从系统路径启动。OpenDesk 2.18.0 起，「小应用 → 安装小应用」支持与 Runtime 同架构、声明了私有扩展的 ZIP。OpenDesk 2.19.0 起，在安装或替换的核对页选择「信任并安装」或「信任并替换」即可。经过核对的小应用可从菜单直接打开。升级前已安装、还没有信任记录的私有扩展包，请用可信 ZIP 核对并替换一次。 [离线 Demo 与安装验收](../../examples/app-mode/macos-native-probe/README.md#system-opendesk-menu)
+
 没有源码仓库时，可在确认签名与身份后手动移动整个包。将同一身份的旧包移到「应用程序」之外作为备份，再把新包放到 `/Applications/OpenDesk.app`。双击新包，确认菜单和配置。已安装的本地应用登记独立保存在 `~/.opendesk/apps/com.opendesk.desktop/linked-apps/`，无需随产品更新重新添加。旧内置快捷栏的安装记录和数据不会自动移入新的脚本包。
 
 要回退，保存工作并退出 OpenDesk，移出当前包，再将选定的上一版恢复到它原来的安装路径。若备份里有两个版本，只恢复一个。需要让 CLI 一起回退时，将同一备份中的 `opendesk-launcher` 恢复至原 `bin` 目录。应用包和用户数据分开保存。换包不需要删除配置、提示词或草稿，也无需重置 macOS 权限。若还要回退数据，先退出 OpenDesk 并备份当前数据，再按需恢复升级前的备份，避免覆盖升级后新写入的内容。

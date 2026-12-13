@@ -15,21 +15,22 @@ import (
 )
 
 const automationUsage = "opendesk app automation list [--json]\n" +
-	"       opendesk app automation call <instance-ref> <operation> --credential-file <path> [--package <path>] [--input <path|->] [--json]\n" +
+	"       opendesk app automation call <instance-ref> <operation> (--credential-file <path> | --credential-dir <dir>) [--package <path>] [--input <path|->] [--json]\n" +
 	"       opendesk app automation grant <instance-ref> --package <path> --client <id> --scopes <csv> --credential-file <path> [--json]\n" +
 	"       opendesk app automation revoke <instance-ref> --package <path> --client <id> [--json]\n" +
 	"       Calls to operations that require config.write must specify --package."
 
 type automationArgs struct {
-	action      string
-	ref         string
-	operation   string
-	jsonOutput  bool
-	input       string
-	credential  string
-	packagePath string
-	clientID    string
-	scopes      string
+	action        string
+	ref           string
+	operation     string
+	jsonOutput    bool
+	input         string
+	credential    string
+	credentialDir string
+	packagePath   string
+	clientID      string
+	scopes        string
 }
 
 func executeAutomation(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -58,7 +59,11 @@ func executeAutomation(args []string, stdin io.Reader, stdout, stderr io.Writer)
 	case "list":
 		result, err = client.List(ctx)
 	case "call":
-		result, err = client.Call(ctx, parsed.ref, parsed.packagePath, parsed.operation, parsed.credential, input)
+		if parsed.credentialDir != "" {
+			result, err = client.CallWithCredentialDir(ctx, parsed.ref, parsed.packagePath, parsed.operation, parsed.credentialDir, input)
+		} else {
+			result, err = client.Call(ctx, parsed.ref, parsed.packagePath, parsed.operation, parsed.credential, input)
+		}
 	case "grant":
 		var scopes []appautomation.Scope
 		for _, scope := range strings.Split(parsed.scopes, ",") {
@@ -112,6 +117,7 @@ func parseAutomationArgs(args []string) (automationArgs, error) {
 		options["--package"] = &parsed.packagePath
 		options["--input"] = &parsed.input
 		options["--credential-file"] = &parsed.credential
+		options["--credential-dir"] = &parsed.credentialDir
 	case "grant", "revoke":
 		wantPositionals = 1
 		options["--package"] = &parsed.packagePath
@@ -163,7 +169,12 @@ func parseAutomationArgs(args []string) (automationArgs, error) {
 	if parsed.action == "call" {
 		parsed.operation = positionals[1]
 	}
-	if (parsed.action == "call" || parsed.action == "grant") && parsed.credential == "" {
+	if parsed.action == "call" {
+		if (parsed.credential == "" && parsed.credentialDir == "") || (parsed.credential != "" && parsed.credentialDir != "") {
+			return parsed, errors.New("exactly one of --credential-file or --credential-dir is required")
+		}
+	}
+	if parsed.action == "grant" && parsed.credential == "" {
 		return parsed, errors.New("--credential-file is required")
 	}
 	if (parsed.action == "grant" || parsed.action == "revoke") && (parsed.packagePath == "" || parsed.clientID == "") {

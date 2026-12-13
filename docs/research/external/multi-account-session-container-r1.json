@@ -1,0 +1,113 @@
+{
+  "task": "OD-MULTI-ACCOUNT-WORKSPACE-SESSION-CONTAINER-R1",
+  "checked": "2026-12-10",
+  "baseline": "4246c2baa7074293a1377e177891e579e4f5080c",
+  "scope": "Architectural provenance manifest for Class A reverse-proxy/session-gateway projects and Class B real-browser multi-session container projects. Public architectural documentation only; zero bypass/evasion logic, zero personal credentials or cookies, cachePopulated=false (no third-party source trees vendored).",
+  "evidenceLevels": {
+    "D": "Official vendor/project documentation, repository README, or architectural specification",
+    "E": "Ecosystem/community technical analysis cross-checked against project contracts",
+    "L": "Local OpenDesk repository or local installed tool CLI specification (sanitized)"
+  },
+  "sources": [
+    {
+      "name": "Pandora (pengzhile/pandora)",
+      "category": "Class-A-Session-Gateway",
+      "level": "D",
+      "url": "https://github.com/pengzhile/pandora",
+      "license": "GPL-2.0",
+      "cachePopulated": false,
+      "localCachePath": ".runtime/cache/external/pandora",
+      "notes": "Historical Generation-1 web session API proxy; archived upstream after origin-bound verification and upstream auth lifecycle changes."
+    },
+    {
+      "name": "PandoraNext / oaifree Share-Token Ecosystem",
+      "category": "Class-A-Session-Gateway",
+      "level": "E",
+      "url": "https://github.com/PandoraNext/deploy",
+      "license": "Upstream-Ecosystem-Specific",
+      "cachePopulated": false,
+      "localCachePath": ".runtime/cache/external/pandora-next",
+      "notes": "Two-tier token model (access_token -> share_token + unique_name), show_conversations=false namespace isolation, and OAuth redirect gateway; archived upstream."
+    },
+    {
+      "name": "Fuclaude & Community SessionKey Pool Wrappers (pengzhile fuclaude / wozulong/fuclaude)",
+      "category": "Class-A-Session-Gateway",
+      "level": "E",
+      "url": "https://github.com/wozulong/fuclaude",
+      "license": "MIT (wrapper) / Upstream gateway binary",
+      "cachePopulated": false,
+      "localCachePath": ".runtime/cache/external/fuclaude",
+      "notes": "BYO sessionKey hosting, /login_oauth + unique_name virtual namespace isolation, account pool rotation; relies on real-browser first-party login to acquire sessionKey."
+    },
+    {
+      "name": "ChatGPT / Claude Share Server Ecosystem (xyhelper)",
+      "category": "Class-A-Session-Gateway",
+      "level": "D",
+      "url": "https://github.com/xyhelper/chatgpt-share-server-deploy",
+      "license": "See upstream deployment repository",
+      "cachePopulated": false,
+      "localCachePath": ".runtime/cache/external/chatgpt-share-server",
+      "notes": "Account pool scheduling, gateway userToken portal, and local DB conversation_id-to-user namespace mapping."
+    },
+    {
+      "name": "Electron BaseWindow, WebContentsView & session.fromPartition",
+      "category": "Class-B-Browser-Container",
+      "level": "D",
+      "url": "https://www.electronjs.org/docs/latest/api/web-contents-view",
+      "license": "MIT",
+      "cachePopulated": false,
+      "localCachePath": ".runtime/cache/external/electron-docs",
+      "notes": "Electron 30+ replacement for deprecated BrowserView; persistent StoragePartition under userData/Partitions/<name> and per-partition session.setProxy."
+    },
+    {
+      "name": "Ferdium Multi-Service Desktop App (ferdium/ferdium-app)",
+      "category": "Class-B-Browser-Container",
+      "level": "D",
+      "url": "https://github.com/ferdium/ferdium-app",
+      "license": "Apache-2.0",
+      "cachePopulated": false,
+      "localCachePath": ".runtime/cache/external/ferdium-app",
+      "notes": "persist:service-<id> partition isolation, idle service hibernation lifecycle, per-service proxy configuration, and non-intrusive host sidebar."
+    },
+    {
+      "name": "Firefox Multi-Account Containers (mozilla/multi-account-containers)",
+      "category": "Class-B-Browser-Container",
+      "level": "D",
+      "url": "https://github.com/mozilla/multi-account-containers",
+      "license": "MPL-2.0",
+      "cachePopulated": false,
+      "localCachePath": ".runtime/cache/external/firefox-multi-account-containers",
+      "notes": "Gecko OriginAttributes (userContextId / cookieStoreId), containers.json metadata model, and per-container dynamic routing via browser.proxy.onRequest."
+    },
+    {
+      "name": "Wavebox Architectural Transition (Electron to Chromium)",
+      "category": "Class-B-Browser-Container",
+      "level": "D",
+      "url": "https://wavebox.io/blog/moving-from-electron-to-chromium/",
+      "license": "Proprietary (public architectural postmortem)",
+      "cachePopulated": false,
+      "localCachePath": ".runtime/cache/external/wavebox-notes",
+      "notes": "Documents why multi-account workspace browsers outgrow stock Electron on MV3 extension compatibility, native Passkeys/WebAuthn, PDF, and native Tab Discarding."
+    },
+    {
+      "name": "Chromium Network Service Proxy, chrome.tabs.discard & CDP Lifecycle",
+      "category": "Class-B-Browser-Container",
+      "level": "D",
+      "url": "https://developer.chrome.com/docs/extensions/reference/api/proxy",
+      "license": "BSD-3-Clause / CC-BY-4.0",
+      "cachePopulated": false,
+      "localCachePath": ".runtime/cache/external/chromium-docs",
+      "notes": "Per-Profile NetworkContext isolation via chrome.proxy.settings vs instance-global --proxy-server CLI flag; chrome.tabs.discard renderer termination vs CDP Page.setWebLifecycleState('frozen') vs ephemeral Target.createBrowserContext."
+    },
+    {
+      "name": "Ego Lite (ego-browser CLI v2.2.1 Specification)",
+      "category": "Class-B-Browser-Container",
+      "level": "L",
+      "url": "local://ego-browser/skill/v2.2.1",
+      "license": "Local installed runtime specification",
+      "cachePopulated": false,
+      "localCachePath": ".runtime/cache/external/ego-browser-spec",
+      "notes": "Real Chromium 158 human-agent browser; Profile-scoped cookie/cache persistence, TaskSpace tab grouping, and explicit ownership state machine (handOff / takeOverTaskSpace / claimTaskSpace)."
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 ---
 docType: reference
 title: automation.app API
-description: 当前 App Mode 应用的 Shell action、菜单状态、退出与 capability introspection API。
+description: 当前 App Mode 应用的 Shell action、菜单状态、退出、capability introspection 与无界面 App Automation 注册 SDK API。
 order: 210
 ---
 
@@ -21,6 +21,14 @@ order: 210
 | `automation.app.updateMenuItem(id, patch)` | 更新 Manifest 中一个已经存在的菜单项显示状态。 |
 | `automation.app.updateTray(patch)` | 更新 macOS 上现有菜单栏图标和提示文字。 |
 | `automation.app.quit()` | 请求当前 App Mode 应用沿统一 Execution 生命周期退出。 |
+| `automation.app.automation` | 当前 App Mode 应用的无界面受控自动化注册与 JS 组合 SDK 命名空间。 |
+| `automation.app.automation.register(registration)` | 在当前 App Mode 宿主注册受控操作目录与私有 IPC 端点。 |
+| `automation.app.automation.schema(properties?, requiredOrOptions?)` | 构建严格 JSON Schema（默认 `additionalProperties: false`）与基础字段约束。 |
+| `automation.app.automation.readOperation(spec)` | 构建带 `readOnlyHint`/`idempotentHint` 与 `host.fence()` 保护的只读操作描述。 |
+| `automation.app.automation.writeOperation(spec)` | 构建带 `config.write` 默认作用域与副作用标注的写操作描述。 |
+| `automation.app.automation.createTransactionOperations(config)` | 生成标准化 `preview -> apply -> status -> undo` 原子事务操作组。 |
+| `automation.app.automation.monotonicMs()` | 返回进程单调递增毫秒时间戳，用于预览过期与并发租约计算。 |
+| `automation.app.automation.available` | 指示当前 execution 是否处于 App Mode 且支持 `register()`。 |
 | `automation.app.getCapabilities()` | 可选的 execution-context / capability 探测；主要用于共享代码和兼容性判断。 |
 
 ## 公共约定
@@ -271,6 +279,309 @@ automation.app.onAction(event => {
 });
 ```
 
+## automation.app.automation
+
+当前 App Mode 应用向本地 CLI 与 MCP Server（`opendesk-mcp`）暴露受控操作目录的命名空间。
+
+该命名空间由原生宿主提供 `available`、`monotonicMs()` 与 `register(registration)`，并由 OpenDesk 运行时 SDK 提供 `schema`、`readOperation()`、`writeOperation()` 与 `createTransactionOperations()` 纯 JS 组合助手。
+
+- 在非 App Mode execution 中，`automation.app.automation.available` 为 `false`，调用 `register()` 会抛出 `APP_MODE_DISABLED`。
+- 原生权限隔离、凭据目录授权与 `preview -> apply -> status -> undo` 架构边界见 [Script App 通用 MCP 自动化框架](../architecture/script-app-mcp-framework.md)。
+
+**类型**
+
+```ts
+readonly automation.app.automation: OpenDeskAppAutomation;
+```
+
+## automation.app.automation.register(registration)
+
+在当前 App Mode 宿主中注册私有自动化服务与操作目录；同一 execution 只能成功注册一次活跃目录。
+
+**签名**
+
+```ts
+automation.app.automation.register(
+  registration: OpenDeskAppAutomationRegistration,
+): OpenDeskAppAutomationHandle;
+```
+
+**参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `registration.libraryPath` | `string` | 是 | 应用数据根目录的绝对路径，用于标识与隔离同一 `packageId` 下的独立数据目录。 |
+| `registration.operations` | `OpenDeskAppAutomationOperation[]` | 是 | 操作定义列表。每项包含 `name`、`version`、`scopes`、`inputSchema`、`outputSchema`、`handler`，以及可选的 `description`（<= 1024 UTF-8 bytes）、`annotations` 与 `examples`（<= 8 项，输入输出在注册时直接按对应 schema 校验）。 |
+
+**返回值**
+
+返回注册句柄：
+
+```ts
+interface OpenDeskAppAutomationHandle {
+  readonly ref: string;
+  readonly identity: OpenDeskAppAutomationIdentity;
+}
+```
+
+**行为与错误**
+
+- 仅当 `automation.app.automation.available === true` 时可调用；普通 Script Mode 调用抛出 `APP_MODE_DISABLED`。
+- 每个 operation 的 `handler(input, invocation)` 收到只读 `invocation` 上下文，其中 `invocation.fence(syncFn)` 与 `invocation.commit(syncFn)` 仅接受同步非 Promise 回调，否则抛出 `INVALID_CALLBACK`。
+- 所有写操作（`config.write`）在宿主侧由 `expectedPackagePath` 校验与独立授权 grant 保护；可选的 `annotations` 仅为 AI 提示，不替代 `scopes` 与权限门禁。
+
+**示例**
+
+```js
+const api = automation.app.automation;
+if (api.available) {
+  const handle = api.register({
+    libraryPath: Execution.scriptDir,
+    operations: [
+      api.readOperation({
+        name: 'counter.read',
+        description: 'Read the current counter value.',
+        outputSchema: api.schema({ count: api.schema.integer({ minimum: 0 }) }),
+        handler: () => ({ count: state.count }),
+      }),
+    ],
+  });
+  console.log('registered ref:', handle.ref);
+}
+```
+
+## automation.app.automation.schema(properties, requiredOrOptions)
+
+构建默认 `additionalProperties: false` 的严格 JSON Object Schema，并在函数属性上提供常用字段构造器。
+
+**签名**
+
+```ts
+automation.app.automation.schema(
+  properties?: Record<string, OpenDeskAppAutomationJSONSchema>,
+  requiredOrOptions?: string[] | OpenDeskAppAutomationSchemaOptions,
+): OpenDeskAppAutomationJSONSchema;
+```
+
+**参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `properties` | `Record<string, OpenDeskAppAutomationJSONSchema>` | 否 | 对象字段 schema 映射，默认空对象 `{}`。 |
+| `requiredOrOptions` | `string[] \| OpenDeskAppAutomationSchemaOptions` | 否 | 传入字符串数组时表示显式 `required` 列表；省略时默认全部字段必填。 |
+| `requiredOrOptions.required` | `string[]` | 否 | 显式必填字段列表。 |
+| `requiredOrOptions.optional` | `string[]` | 否 | 从默认全必填中排除的可选字段列表（未指定 `required` 时生效）。 |
+| `requiredOrOptions.additionalProperties` | `boolean \| Record<string, unknown>` | 否 | 是否允许额外属性，默认 `false`。 |
+| `requiredOrOptions.description` | `string` | 否 | schema 描述信息。 |
+
+**返回值**
+
+返回可直接作为 `inputSchema` / `outputSchema` 或嵌套属性使用的 JSON Schema 对象。该函数同时挂载 `.empty()`、`.string(maxLengthOrOptions?)`、`.id(options?)`、`.integer(options?)`、`.number(options?)`、`.boolean(options?)`、`.array(items, maxItemsOrOptions?)`、`.nullable(inner)`、`.enumOf(values, options?)` 与 `.okOrError(successProperties?, required?)` 构造器。
+
+**示例**
+
+```js
+const s = automation.app.automation.schema;
+const ItemInput = s(
+  {
+    id: s.id(),
+    title: s.string(120),
+    note: s.nullable(s.string(1000)),
+  },
+  { optional: ['note'] },
+);
+```
+
+## automation.app.automation.readOperation(spec)
+
+构建只读 / 查询操作的标准注册项，自动补齐只读注解与 `invocation.fence()` 保护。
+
+**签名**
+
+```ts
+automation.app.automation.readOperation<TInput = Record<string, unknown>, TOutput = Record<string, unknown>>(
+  spec: OpenDeskAppAutomationReadOperationSpec<TInput, TOutput>,
+): OpenDeskAppAutomationOperation<TInput, TOutput>;
+```
+
+**参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `spec.name` | `string` | 是 | 操作名（如 `notes.list`）。 |
+| `spec.version` | `number` | 否 | 版本号，默认 `1`。 |
+| `spec.scopes` | `("metadata.read" \| "content.read")[]` | 否 | 允许的作用域，默认 `['metadata.read']`；传入 `config.write` 会直接抛出 `TypeError`。 |
+| `spec.description` | `string` | 否 | 操作语义描述。 |
+| `spec.annotations` | `OpenDeskAppAutomationAnnotations` | 否 | 默认合并 `{ readOnlyHint: true, destructiveHint: false, idempotentHint: true }`。 |
+| `spec.examples` | `OpenDeskAppAutomationExample[]` | 否 | 可选调用示例列表。 |
+| `spec.inputSchema` | `OpenDeskAppAutomationJSONSchema` | 否 | 输入 schema，省略时自动设为空对象 strict schema（`schema.empty()`）。 |
+| `spec.outputSchema` | `OpenDeskAppAutomationJSONSchema` | 是 | 输出 schema。 |
+| `spec.fence` | `boolean` | 否 | 是否用 `invocation.fence()` 保护只读执行，默认 `true`（兼容同步和异步 `handler`）。 |
+| `spec.handler` | `(input: TInput, invocation: OpenDeskAppAutomationInvocation) => TOutput \| Promise<TOutput>` | 是 | 查询处理函数。 |
+
+**返回值**
+
+返回可直接传入 `automation.app.automation.register({ operations })` 的操作对象。
+
+**示例**
+
+```js
+const api = automation.app.automation;
+const readOp = api.readOperation({
+  name: 'counter.read',
+  description: 'Read current counter value.',
+  outputSchema: api.schema({ count: api.schema.integer({ minimum: 0 }) }),
+  handler: () => ({ count: state.count }),
+});
+```
+
+## automation.app.automation.writeOperation(spec)
+
+构建带默认 `config.write` 作用域与写操作注解的标准操作注册项。
+
+**签名**
+
+```ts
+automation.app.automation.writeOperation<TInput = Record<string, unknown>, TOutput = Record<string, unknown>>(
+  spec: OpenDeskAppAutomationWriteOperationSpec<TInput, TOutput>,
+): OpenDeskAppAutomationOperation<TInput, TOutput>;
+```
+
+**参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `spec.name` | `string` | 是 | 操作名。 |
+| `spec.version` | `number` | 否 | 版本号，默认 `1`。 |
+| `spec.scopes` | `OpenDeskAppAutomationScope[]` | 否 | 作用域列表，默认 `['config.write']`。 |
+| `spec.description` | `string` | 否 | 操作语义描述。 |
+| `spec.annotations` | `OpenDeskAppAutomationAnnotations` | 否 | 默认合并 `{ readOnlyHint: false, destructiveHint: false, idempotentHint: false }`。 |
+| `spec.examples` | `OpenDeskAppAutomationExample[]` | 否 | 可选调用示例列表。 |
+| `spec.inputSchema` | `OpenDeskAppAutomationJSONSchema` | 是 | 显式声明输入 schema。 |
+| `spec.outputSchema` | `OpenDeskAppAutomationJSONSchema` | 是 | 显式声明输出 schema。 |
+| `spec.handler` | `(input: TInput, invocation: OpenDeskAppAutomationInvocation) => TOutput \| Promise<TOutput>` | 是 | 写处理函数；建议在关键状态切换时使用 `invocation.commit(syncFn)`。 |
+
+**返回值**
+
+返回可直接传入 `automation.app.automation.register({ operations })` 的操作对象。
+
+**示例**
+
+```js
+const api = automation.app.automation;
+const addOp = api.writeOperation({
+  name: 'counter.add',
+  description: 'Add a delta to the counter atomically.',
+  annotations: { idempotentHint: false },
+  inputSchema: api.schema({ delta: api.schema.integer({ minimum: 1, maximum: 10 }) }),
+  outputSchema: api.schema({ count: api.schema.integer({ minimum: 0 }) }),
+  handler: ({ delta }, invocation) => ({
+    count: invocation.commit(() => (state.count += delta)),
+  }),
+});
+```
+
+## automation.app.automation.createTransactionOperations(config)
+
+为需要预览、确认与撤销的小应用生成一套完整的 `preview -> apply -> status -> undo` 事务操作组。
+
+**签名**
+
+```ts
+automation.app.automation.createTransactionOperations<TState = unknown>(
+  config: OpenDeskAppAutomationTransactionConfig<TState>,
+): OpenDeskAppAutomationOperation[];
+```
+
+**参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `config.prefix` | `string` | 是 | 操作前缀，生成 `<prefix>.preview`、`<prefix>.apply`、`<prefix>.status` 及可选 `<prefix>.undo`。 |
+| `config.version` | `number` | 否 | 操作版本号，默认 `1`。 |
+| `config.getRevision` | `() => number` | 是 | 返回当前状态递增版本号。 |
+| `config.getState` | `() => TState` | 是 | 返回当前状态快照供预览与回滚使用。 |
+| `config.planPreview` | `(operations, context) => OpenDeskAppAutomationTransactionPlan<TState>` | 是 | 基于当前状态计算 `changes`、`nextState` 与可选 `inversePlan`。 |
+| `config.commitState` | `(nextState, nextRevision, meta) => void` | 是 | 在 `invocation.commit()` 内同步落盘/替换内存状态。 |
+| `config.afterCommit` | `(receipt) => Promise<Record<string, unknown> \| void> \| Record<string, unknown> \| void` | 否 | 同步提交后的异步 UI 投影刷新钩子；返回对象写入回执 `ui` 字段。 |
+| `config.patchSchema` | `OpenDeskAppAutomationJSONSchema` | 是 | 单个修改操作项（`operations[]` 元素）的 JSON Schema。 |
+| `config.changeSchema` | `OpenDeskAppAutomationJSONSchema` | 否 | 预览/回滚 `changes[]` 元素 schema，默认通用 object schema。 |
+| `config.uiSchema` | `OpenDeskAppAutomationJSONSchema` | 否 | 回执中 `ui` 字段的 schema，默认通用 object schema。 |
+| `config.maxOperationsPerPreview` | `number` | 否 | 单次预览允许的最大操作数，默认 `50`。 |
+| `config.previewTtlMs` | `number` | 否 | 预览有效期（毫秒），默认 `300000`。 |
+| `config.maxPendingPreviews` | `number` | 否 | 待提交预览缓存上限（FIFO 淘汰），默认 `64`。 |
+| `config.maxReceipts` | `number` | 否 | 已提交回执缓存上限（FIFO 淘汰），默认 `64`。 |
+| `config.enableUndo` | `boolean` | 否 | 是否注册 `<prefix>.undo`，默认 `true`。 |
+| `config.descriptions` | `{ preview?: string; apply?: string; status?: string; undo?: string }` | 否 | 覆盖 4 个生成操作的默认描述。 |
+| `config.examples` | `{ preview?: OpenDeskAppAutomationExample[]; apply?: OpenDeskAppAutomationExample[]; status?: OpenDeskAppAutomationExample[]; undo?: OpenDeskAppAutomationExample[] }` | 否 | 覆盖各生成操作的调用示例。 |
+
+**返回值**
+
+返回 `OpenDeskAppAutomationOperation[]` 数组，可直接展开传入 `register({ operations: [...] })`。
+
+**行为与错误**
+
+- 内置 `(packageId, libraryPath, clientId, grantId)` principal 隔离；跨客户端访问返回 `FORBIDDEN`，未知标识返回 `UNKNOWN`，`previewId` 与 `requestId` 不匹配返回 `OPERATION_MISMATCH`，版本过期返回 `CONFLICT`。
+- `<prefix>.apply` 按 `(principal, requestId)` 幂等；若未提供 `inversePlan`，调用 `<prefix>.undo` 返回 `UNSUPPORTED`。
+
+**示例**
+
+```js
+const api = automation.app.automation;
+const txOps = api.createTransactionOperations({
+  prefix: 'items',
+  getRevision: () => store.revision,
+  getState: () => store.items,
+  patchSchema: api.schema({ op: api.schema.enumOf(['set']), value: api.schema.string(80) }),
+  planPreview: (ops, ctx) => ({
+    changes: ops,
+    nextState: { value: ops[0].value },
+    inversePlan: current => ({ changes: [{ op: 'undo' }], nextState: current }),
+  }),
+  commitState: (nextState, nextRevision) => {
+    store = { revision: nextRevision, items: nextState };
+  },
+});
+```
+
+## automation.app.automation.monotonicMs()
+
+返回宿主进程的单调递增毫秒时间戳，不受系统时钟回拨影响。
+
+**签名**
+
+```ts
+automation.app.automation.monotonicMs(): number;
+```
+
+**参数**
+
+无。
+
+**返回值**
+
+返回当前单调时钟毫秒数（`number`）。
+
+**示例**
+
+```js
+const startedAt = automation.app.automation.monotonicMs();
+```
+
+## automation.app.automation.available
+
+指示当前 execution 是否处于 App Mode 且允许注册无界面自动化目录。
+
+**类型**
+
+```ts
+readonly automation.app.automation.available: boolean;
+```
+
+**行为与错误**
+
+只读布尔值；在 `opendesk -app` 宿主中为 `true`，在普通 `-script` 等 execution 中为 `false`。与 `automation.app.automation.schema` 等纯 JS SDK 助手不同，调用 `register()` 必须在 `available === true` 时才被允许。
+
 ## automation.app.getCapabilities()
 
 返回当前 execution 的 App Shell capability 与 package identity。
@@ -348,6 +659,7 @@ if (caps.enabled) {
 ## 相关文档
 
 - [App Mode 与 App Shell](app-shell.md)：从 `-app` 入口理解完整运行关系。
+- [Script App 通用 MCP 自动化框架](../architecture/script-app-mcp-framework.md)：Operation 自描述、多应用凭据目录隔离与 P1/P2 演进规范。
 - [Script App Packaging](script-app-packaging.md)：普通 App 开发者从 package 到可运行/可发布应用的主线。
 - [App API](app.md)：操作 Calculator、Browser 等外部桌面应用；不要与 `automation.app` 混淆。
 - [App Package CLI](app-package-cli.md)：`validate`、`doctor`、`build` 等 package CLI。

@@ -46,6 +46,8 @@ type productLinkAppController struct {
 	ctx               context.Context
 	store             *linkapp.Store
 	productRoot       string
+	bundledProbePath  string
+	bundledProbeSHA   [32]byte
 	shell             *appshell.Shell
 	miniCatalog       *miniMarketplaceCatalog
 	miniRunRoot       string
@@ -271,17 +273,32 @@ func (c *productLinkAppController) launch(key string) {
 	if err == nil {
 		err = <-exit
 	}
-	if err != nil && c.dialog.TryLock() {
+	if err != nil && !linkedAppNativeDeclined(err) && c.dialog.TryLock() {
 		defer c.dialog.Unlock()
-		c.notice(c.linkedAppLaunchError())
+		c.notice(c.linkedAppLaunchError(err))
 	}
 }
 
-func (c *productLinkAppController) linkedAppLaunchError() string {
+func (c *productLinkAppController) linkedAppLaunchError(err error) string {
 	if c.managed() {
+		var exit *exec.ExitError
+		if linkedAppNativeDeclined(err) {
+			return linkText("nativePermissionDeclined", "Native code permission was canceled. Open the app again from the OpenDesk menu to retry.")
+		}
+		if errors.Is(err, linkapp.ErrNativePackageChanged) || (errors.As(err, &exit) && exit.ExitCode() == linkedAppNativeChangedExitCode) {
+			return linkText("nativePackageChanged", "The installed package has changed. Replace it with a ZIP from a source you trust.")
+		}
+		if exit != nil && exit.ExitCode() == linkedAppNativeReviewExitCode {
+			return linkText("nativeReviewRequired", "Reinstall and review this app from a source you trust. Then you can open it directly from the menu.")
+		}
 		return linkText("wizard.managedOpenFailed", "The app could not open or exited with an error. Check the app's requirements.")
 	}
 	return linkText("launchFailed", "The saved app could not open or exited with an error. Check the app's requirements, or restore the previous version if available.")
+}
+
+func linkedAppNativeDeclined(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == linkedAppNativeDeclinedExitCode
 }
 
 func (c *productLinkAppController) startLinkedApp(ctx context.Context, entry linkapp.Entry) (<-chan error, error) {
@@ -359,6 +376,7 @@ func (c *productLinkAppController) startLinkedAppWindow(ctx context.Context, ent
 	}
 	if lease != nil {
 		cmd.ExtraFiles = []*os.File{lease}
+		cmd.Env = append(cmd.Env, linkedReleaseEnv+"="+entry.Current.Key)
 	}
 	var owner *os.File
 	stopOwnerWatch := func() bool { return false }

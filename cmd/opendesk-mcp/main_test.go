@@ -152,3 +152,98 @@ func TestFilesBridgeNativeErrorsNeverLeakOrReplay(t *testing.T) {
 		})
 	}
 }
+
+func TestAppAutomationCLIFailsClosedAndRejectsMixedModes(t *testing.T) {
+	const privateCredential = "/private/appautomation/secret-grant.json"
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"empty-credential", []string{"--app-automation-credential-file="}, "requires a private grant file"},
+		{"desktop-read-only", []string{"--read-only"}, "cannot be combined"},
+		{"explicit-false-read-only", []string{"--read-only=false"}, "cannot be combined"},
+		{"files-bridge", []string{"--files-bridge-credential-file=/private/files/cred.json"}, "cannot be combined"},
+		{"nonce-proof", []string{"--web-file-test-dir=/private/proof"}, "cannot be combined"},
+		{"browser", []string{"--browser-core-root=/private/browser"}, "cannot be combined"},
+		{"scripts", []string{"--allow-script-execution"}, "cannot be combined"},
+		{"script-capabilities", []string{"--script-capabilities=sqlite"}, "cannot be combined"},
+		{"api-docs", []string{"--api-docs-root=/private/docs"}, "cannot be combined"},
+		{"credential-dir-conflict", []string{"--app-automation-credential-dir=/private/appautomation/creds"}, "cannot be combined"},
+		{"positional", []string{"--app-automation-credential-file", privateCredential, "unexpected"}, "positional arguments are not supported"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"-test.run=^TestFilesBridgeCLIProcess$", "--"}
+			if tc.want == "cannot be combined" {
+				args = append(args, "--app-automation-credential-file", privateCredential)
+			}
+			args = append(args, tc.args...)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], args...)
+			cmd.Env = append(os.Environ(), "OPENDESK_MCP_FILES_CLI_TEST=1")
+			cmd.Stdin = strings.NewReader("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n")
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			err := cmd.Run()
+			if ctx.Err() != nil {
+				t.Fatal("app automation mode did not fail closed promptly")
+			}
+			exit, ok := err.(*exec.ExitError)
+			if !ok || exit.ExitCode() != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), tc.want) {
+				t.Fatalf("exit=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+			}
+			for _, secret := range []string{privateCredential, "secret-grant", "/private/appautomation/creds", "/private/files", "/private/proof", "/private/browser", "/private/docs"} {
+				if strings.Contains(stderr.String(), secret) {
+					t.Fatal("private CLI input leaked into diagnostics")
+				}
+			}
+		})
+	}
+}
+
+func TestAppAutomationCredentialDirCLIFailsClosedAndRejectsMixedModes(t *testing.T) {
+	const privateDir = "/private/appautomation/secret-creds-dir"
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"empty-credential-dir", []string{"--app-automation-credential-dir="}, "requires a private grant directory"},
+		{"desktop-read-only", []string{"--read-only"}, "cannot be combined"},
+		{"files-bridge", []string{"--files-bridge-credential-file=/private/files/cred.json"}, "cannot be combined"},
+		{"nonce-proof", []string{"--web-file-test-dir=/private/proof"}, "cannot be combined"},
+		{"browser", []string{"--browser-core-root=/private/browser"}, "cannot be combined"},
+		{"scripts", []string{"--allow-script-execution"}, "cannot be combined"},
+		{"api-docs", []string{"--api-docs-root=/private/docs"}, "cannot be combined"},
+		{"positional", []string{"--app-automation-credential-dir", privateDir, "unexpected"}, "positional arguments are not supported"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"-test.run=^TestFilesBridgeCLIProcess$", "--"}
+			if tc.want == "cannot be combined" {
+				args = append(args, "--app-automation-credential-dir", privateDir)
+			}
+			args = append(args, tc.args...)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], args...)
+			cmd.Env = append(os.Environ(), "OPENDESK_MCP_FILES_CLI_TEST=1")
+			cmd.Stdin = strings.NewReader("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n")
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			err := cmd.Run()
+			if ctx.Err() != nil {
+				t.Fatal("app automation credential-dir mode did not fail closed promptly")
+			}
+			exit, ok := err.(*exec.ExitError)
+			if !ok || exit.ExitCode() != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), tc.want) {
+				t.Fatalf("exit=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+			}
+			for _, secret := range []string{privateDir, "secret-creds-dir", "/private/files", "/private/proof", "/private/browser", "/private/docs"} {
+				if strings.Contains(stderr.String(), secret) {
+					t.Fatal("private CLI input leaked into diagnostics")
+				}
+			}
+		})
+	}
+}

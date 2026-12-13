@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/dop251/goja"
@@ -25,28 +26,36 @@ type appAutomationBridge struct {
 	queued                              chan struct{}
 }
 
-func (a *AppShellRuntime) automationAPI() map[string]any {
-	return map[string]any{
-		"available":   appautomation.Available(a.context),
-		"monotonicMs": func() float64 { return float64(time.Since(appAutomationClockStart)) / float64(time.Millisecond) },
-		"register": func(call goja.FunctionCall) goja.Value {
-			if !appautomation.Available(a.context) || a.closing.Load() {
-				panic(appShellJSError(a.runtime, "UNAVAILABLE", appAutomationOperation, "app automation is unavailable"))
-			}
-			if a.automationHost != nil || a.automationRegistrationInProgress {
-				panic(appShellJSError(a.runtime, "ALREADY_REGISTERED", appAutomationOperation, "app automation is already registered"))
-			}
-			a.automationRegistrationInProgress = true
-			defer func() { a.automationRegistrationInProgress = false }()
-			bridge, err := a.startAppAutomation(call.Argument(0))
-			if err != nil {
-				panic(appShellJSError(a.runtime, "REGISTRATION_FAILED", appAutomationOperation, err.Error()))
-			}
-			a.automationHost = bridge.host
-			instance := bridge.host.Instance()
-			return a.runtime.ToValue(map[string]any{"ref": instance.Ref, "identity": bridge.identity(instance.Identity)})
-		},
-	}
+func disabledAutomationAutomation(runtime *goja.Runtime, disabled func(string) func(goja.FunctionCall) goja.Value) *goja.Object {
+	obj := runtime.NewObject()
+	_ = obj.Set("available", false)
+	_ = obj.Set("monotonicMs", func() float64 { return float64(time.Since(appAutomationClockStart)) / float64(time.Millisecond) })
+	_ = obj.Set("register", disabled("automation.register"))
+	return obj
+}
+
+func (a *AppShellRuntime) automationAPI() *goja.Object {
+	obj := a.runtime.NewObject()
+	_ = obj.Set("available", appautomation.Available(a.context))
+	_ = obj.Set("monotonicMs", func() float64 { return float64(time.Since(appAutomationClockStart)) / float64(time.Millisecond) })
+	_ = obj.Set("register", func(call goja.FunctionCall) goja.Value {
+		if !appautomation.Available(a.context) || a.closing.Load() {
+			panic(appShellJSError(a.runtime, "UNAVAILABLE", appAutomationOperation, "app automation is unavailable"))
+		}
+		if a.automationHost != nil || a.automationRegistrationInProgress {
+			panic(appShellJSError(a.runtime, "ALREADY_REGISTERED", appAutomationOperation, "app automation is already registered"))
+		}
+		a.automationRegistrationInProgress = true
+		defer func() { a.automationRegistrationInProgress = false }()
+		bridge, err := a.startAppAutomation(call.Argument(0))
+		if err != nil {
+			panic(appShellJSError(a.runtime, "REGISTRATION_FAILED", appAutomationOperation, err.Error()))
+		}
+		a.automationHost = bridge.host
+		instance := bridge.host.Instance()
+		return a.runtime.ToValue(map[string]any{"ref": instance.Ref, "identity": bridge.identity(instance.Identity)})
+	})
+	return obj
 }
 
 func (a *AppShellRuntime) startAppAutomation(value goja.Value) (*appAutomationBridge, error) {
@@ -105,6 +114,9 @@ func (a *AppShellRuntime) startAppAutomation(value goja.Value) (*appAutomationBr
 		for _, field := range []string{"name", "version", "inputSchema", "outputSchema", "scopes"} {
 			_ = meta.Set(field, item.Get(field))
 		}
+		if err := copyOptionalOperationMetadata(meta, item, n); err != nil {
+			return nil, err
+		}
 		raw, err := stringify(goja.Undefined(), meta)
 		if err != nil {
 			return nil, fmt.Errorf("operation %d does not have JSON metadata", n)
@@ -120,6 +132,84 @@ func (a *AppShellRuntime) startAppAutomation(value goja.Value) (*appAutomationBr
 	}
 	bridge.host, err = appautomation.Start(a.context, library, ops, bridge.dispatch)
 	return bridge, err
+}
+
+func copyOptionalOperationMetadata(meta, item *goja.Object, index int64) error {
+	if descVal := item.Get("description"); descVal != nil && !goja.IsUndefined(descVal) {
+		desc, ok := descVal.Export().(string)
+		if !ok || strings.TrimSpace(desc) == "" {
+			return fmt.Errorf("operation %d description must be a non-empty string", index)
+		}
+		_ = meta.Set("description", descVal)
+	}
+	if annVal := item.Get("annotations"); annVal != nil && !goja.IsUndefined(annVal) {
+		annObj, ok := annVal.(*goja.Object)
+		if !ok || annObj.ClassName() != "Object" {
+			return fmt.Errorf("operation %d annotations must be an object", index)
+		}
+		keys := annObj.Keys()
+		if len(keys) == 0 {
+			return fmt.Errorf("operation %d annotations must specify at least one hint", index)
+		}
+		for _, key := range keys {
+			switch key {
+			case "readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint":
+				if _, ok := annObj.Get(key).Export().(bool); !ok {
+					return fmt.Errorf("operation %d annotation %s must be a boolean", index, key)
+				}
+			default:
+				return fmt.Errorf("operation %d has unknown annotation %s", index, key)
+			}
+		}
+		_ = meta.Set("annotations", annVal)
+	}
+	if exVal := item.Get("examples"); exVal != nil && !goja.IsUndefined(exVal) {
+		exArr, ok := exVal.(*goja.Object)
+		if !ok || exArr.ClassName() != "Array" {
+			return fmt.Errorf("operation %d examples must be an array", index)
+		}
+		exLen := exArr.Get("length").ToInteger()
+		if exLen < 1 || exLen > 8 {
+			return fmt.Errorf("operation %d examples must contain 1 to 8 entries", index)
+		}
+		for j := int64(0); j < exLen; j++ {
+			exItem, ok := exArr.Get(strconv.FormatInt(j, 10)).(*goja.Object)
+			if !ok || exItem.ClassName() != "Object" {
+				return fmt.Errorf("operation %d example %d must be an object", index, j)
+			}
+			hasInput := false
+			for _, key := range exItem.Keys() {
+				switch key {
+				case "name", "description":
+					val := exItem.Get(key)
+					if val != nil && !goja.IsUndefined(val) {
+						s, ok := val.Export().(string)
+						if !ok || strings.TrimSpace(s) == "" {
+							return fmt.Errorf("operation %d example %d %s must be a non-empty string", index, j, key)
+						}
+					}
+				case "input":
+					hasInput = true
+					inObj, ok := exItem.Get(key).(*goja.Object)
+					if !ok || inObj.ClassName() != "Object" {
+						return fmt.Errorf("operation %d example %d input must be an object", index, j)
+					}
+				case "output":
+					outVal := exItem.Get(key)
+					if outVal != nil && !goja.IsUndefined(outVal) && goja.IsNull(outVal) {
+						return fmt.Errorf("operation %d example %d output cannot be null", index, j)
+					}
+				default:
+					return fmt.Errorf("operation %d example %d has unknown field %s", index, j, key)
+				}
+			}
+			if !hasInput {
+				return fmt.Errorf("operation %d example %d requires input", index, j)
+			}
+		}
+		_ = meta.Set("examples", exVal)
+	}
+	return nil
 }
 
 type appAutomationResult struct {

@@ -66,7 +66,7 @@ docType: index
 
 - `types/recorder.d.ts` SHA-256 `30a4958671a9baabd8c665ad3624e7d078e17c98394799e623d69a63d2575795`
 
-- `docs/api/native-extension.md` SHA-256 `d2b7c0d545350d626e19375023fd611e0c72efd29c4c43a5b9b39f9e673d434c`
+- `docs/api/native-extension.md` SHA-256 `10b8da537b91b3ed0c9c925042924e5a57915bb0d385d6e8a9336dd15fda4067`
 
 - `types/NativeExtension.d.ts` SHA-256 `43ac19d4870c129cfa8ca0ff71764e5a79c3dd6e4562d43dc5694765aef34935`
 

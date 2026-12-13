@@ -98,3 +98,78 @@ func TestAppAutomationOwnerLoopAndSynchronousFences(t *testing.T) {
 	call("demo.write", `{"writes":1}`)
 	call("demo.read", `{"writes":1}`)
 }
+
+func TestAppAutomationOperationSelfDescriptionRegistration(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root, err := filepath.EvalSymlinks(os.Getenv("HOME"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(root, "opendesk.app.json")
+	if err := os.WriteFile(manifest, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ctx = appautomation.WithPackage(ctx, root, "test.describe", "1.0.0", manifest, []byte("fixture"))
+	loop := eventloop.NewEventLoop(eventloop.EnableConsole(false))
+	loop.Start()
+	defer loop.Terminate()
+
+	done := make(chan error, 1)
+	if !loop.RunOnLoop(func(rt *goja.Runtime) {
+		bridge := &AppShellRuntime{context: ctx, loop: loop, runtime: rt}
+		_ = rt.Set("bridge", bridge.automationAPI())
+		_ = rt.Set("libraryPath", filepath.Join(root, "library.json"))
+		_, err := rt.RunString(`
+      const inputSchema = {type:'object', properties:{delta:{type:'integer',minimum:1}}, required:['delta'], additionalProperties:false};
+      const outputSchema = {type:'object', properties:{count:{type:'integer'}}, required:['count'], additionalProperties:false};
+      const expectFail = (name, op) => {
+        let failed = false;
+        try { bridge.register({libraryPath, operations:[op]}); }
+        catch (err) { failed = err && err.code === 'REGISTRATION_FAILED'; }
+        if (!failed) throw new Error('expected REGISTRATION_FAILED for ' + name);
+      };
+      expectFail('null description', {name:'bad.one',version:1,description:null,inputSchema,outputSchema,scopes:['metadata.read'],handler:()=>({count:0})});
+      expectFail('empty annotations', {name:'bad.two',version:1,annotations:{},inputSchema,outputSchema,scopes:['metadata.read'],handler:()=>({count:0})});
+      expectFail('unknown annotation', {name:'bad.three',version:1,annotations:{custom:true},inputSchema,outputSchema,scopes:['metadata.read'],handler:()=>({count:0})});
+      expectFail('bad example input', {name:'bad.four',version:1,examples:[{input:{delta:0}}],inputSchema,outputSchema,scopes:['metadata.read'],handler:()=>({count:0})});
+
+      bridge.register({libraryPath, operations:[{
+        name:'counter.add',
+        version:1,
+        description:'Add delta to the counter.',
+        annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false},
+        examples:[{name:'add-two',description:'Increment by 2',input:{delta:2},output:{count:2}}],
+        inputSchema,
+        outputSchema,
+        scopes:['config.write'],
+        handler:(input)=>({count:input.delta}),
+      }]});
+      if (!bridge) throw new Error('missing bridge');
+    `)
+		if err != nil {
+			done <- err
+			return
+		}
+		if bridge.automationHost == nil {
+			done <- errors.New("automationHost was not registered")
+			return
+		}
+		t.Cleanup(func() { bridge.automationHost.Close(); bridge.automationHost.Wait() })
+		done <- nil
+	}) {
+		t.Fatal("could not schedule test")
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	instances, err := appautomation.NewClient().List(ctx)
+	if err != nil || len(instances) != 1 || len(instances[0].Operations) != 1 {
+		t.Fatalf("list: %v %+v", err, instances)
+	}
+	op := instances[0].Operations[0]
+	if op.Description != "Add delta to the counter." || op.Annotations == nil || op.Annotations.ReadOnlyHint == nil || *op.Annotations.ReadOnlyHint || len(op.Examples) != 1 {
+		t.Fatalf("unexpected registered metadata: %+v", op)
+	}
+}

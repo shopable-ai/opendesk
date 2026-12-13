@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"unicode"
@@ -24,20 +25,23 @@ const MaxEntries = 32
 const indexLimit = 512 << 10
 
 var (
-	ErrNoUpdate            = errors.New("no newer version")
-	ErrInvalidSource       = errors.New("invalid linked app source")
-	ErrMarketplaceMismatch = errors.New("ZIP does not match the marketplace release")
-	ErrAlreadyInstalled    = errors.New("this app is already in the menu; use Check for Update")
-	ErrMenuFull            = errors.New("the local app menu is full")
-	ErrChanged             = errors.New("the menu entry changed; reopen the menu and try again")
-	releaseKey             = regexp.MustCompile("^[A-Z2-7]{26}$")
+	ErrNoUpdate             = errors.New("no newer version")
+	ErrInvalidSource        = errors.New("invalid linked app source")
+	ErrMarketplaceMismatch  = errors.New("ZIP does not match the marketplace release")
+	ErrAlreadyInstalled     = errors.New("this app is already in the menu; use Check for Update")
+	ErrMenuFull             = errors.New("the local app menu is full")
+	ErrChanged              = errors.New("the menu entry changed; reopen the menu and try again")
+	ErrNativeReviewRequired = errors.New("reinstall the app and review it before opening")
+	ErrNativePackageChanged = errors.New("the installed native app no longer matches the reviewed package")
+	releaseKey              = regexp.MustCompile("^[A-Z2-7]{26}$")
 )
 
 type Release struct {
-	Key         string `json:"key"`
-	Name        string `json:"name"`
-	Version     string `json:"version"`
-	FinalSource string `json:"finalSource"`
+	Key                 string `json:"key"`
+	Name                string `json:"name"`
+	Version             string `json:"version"`
+	FinalSource         string `json:"finalSource"`
+	NativePackageSHA256 string `json:"nativePackageSha256,omitempty"`
 }
 
 type Entry struct {
@@ -95,7 +99,8 @@ func (s *Store) readEntries() ([]Entry, error) {
 			if release == (Release{}) {
 				continue
 			}
-			if !releaseKey.MatchString(release.Key) || keys[release.Key] || !displayable(release.Name, 255) || !displayable(release.Version, 128) {
+			if !releaseKey.MatchString(release.Key) || keys[release.Key] || !displayable(release.Name, 255) || !displayable(release.Version, 128) ||
+				(release.NativePackageSHA256 != "" && !nativePackageSHA256.MatchString(release.NativePackageSHA256)) {
 				return nil, errors.New("invalid linked app release")
 			}
 			if _, _, err := parseAppSource(release.FinalSource); err != nil {
@@ -183,22 +188,29 @@ type Candidate struct {
 	expected        string
 	previousVersion string
 	replace         bool
+	nativeReview    *NativeReview
 }
 
-func (c *Candidate) Entry() Entry      { return c.entry }
-func (c *Candidate) Close()            { _ = os.RemoveAll(c.staging) }
-func (c *Candidate) ReplacesApp() bool { return c.replace && c.expected != "" }
+func (c *Candidate) Entry() Entry                { return c.entry }
+func (c *Candidate) Close()                      { _ = os.RemoveAll(c.staging) }
+func (c *Candidate) ReplacesApp() bool           { return c.replace && c.expected != "" }
+func (c *Candidate) NativeReview() *NativeReview { return c.nativeReview }
 
 // PreviousVersion is the installed version bound to this candidate's replacement check.
 func (c *Candidate) PreviousVersion() string { return c.previousVersion }
 
 func (s *Store) Prepare(ctx context.Context, source string, update *Entry) (*Candidate, error) {
-	return s.prepare(ctx, source, update, false, s.client, nil)
+	return s.prepare(ctx, source, update, false, s.client, nil, nil)
 }
 
 // PrepareInstall stages the selected ZIP for installation or explicit replacement.
 func (s *Store) PrepareInstall(ctx context.Context, source string) (*Candidate, error) {
-	return s.prepare(ctx, source, nil, true, s.client, nil)
+	return s.prepare(ctx, source, nil, true, s.client, nil, nil)
+}
+
+// PrepareBundledInstall verifies the exact ZIP snapshot against the product build before review.
+func (s *Store) PrepareBundledInstall(ctx context.Context, path string, digest [sha256.Size]byte) (*Candidate, error) {
+	return s.prepare(ctx, path, nil, true, s.client, nil, &digest)
 }
 
 // MarketplaceRelease describes a release from a trusted catalog.
@@ -216,10 +228,10 @@ func (s *Store) PrepareMarketplaceInstall(ctx context.Context, source string, cl
 	if release.Size <= 0 || release.Size > archiveMaxDownload {
 		return nil, ErrMarketplaceMismatch
 	}
-	return s.prepare(ctx, source, nil, true, client, &release)
+	return s.prepare(ctx, source, nil, true, client, &release, nil)
 }
 
-func (s *Store) prepare(ctx context.Context, source string, update *Entry, replace bool, client *http.Client, release *MarketplaceRelease) (*Candidate, error) {
+func (s *Store) prepare(ctx context.Context, source string, update *Entry, replace bool, client *http.Client, release *MarketplaceRelease, bundledDigest *[sha256.Size]byte) (*Candidate, error) {
 	var expected string
 	if update != nil {
 		source, expected = update.Source, update.Current.Key
@@ -239,13 +251,20 @@ func (s *Store) prepare(ctx context.Context, source string, update *Entry, repla
 			c.Close()
 		}
 	}()
-	finalSource, root, err := stageArchiveWithRelease(ctx, client, source, staging, release)
+	finalSource, root, err := stageArchiveWithRelease(ctx, client, source, staging, release, bundledDigest)
 	if err != nil {
 		return nil, err
 	}
-	m, err := validate(root)
+	app, err := validate(root)
 	if err != nil {
 		return nil, err
+	}
+	m := app.Manifest
+	if app.NativeExtensions != nil {
+		c.nativeReview, err = reviewNativePackage(ctx, app, nil)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if release != nil && (m.ID != release.AppID || m.Version != release.Version) {
 		return nil, ErrMarketplaceMismatch
@@ -263,7 +282,11 @@ func (s *Store) prepare(ctx context.Context, source string, update *Entry, repla
 			return nil, err
 		}
 		if i := find(entries, m.ID); i >= 0 {
-			if !replace || (release != nil && entries[i].Current.Version == m.Version) {
+			if bundledDigest != nil && !appshell.IsNewerPackageVersion(m.Version, entries[i].Current.Version) &&
+				(m.Version != entries[i].Current.Version || !s.installedPackageNeedsRepair(ctx, entries[i], c.nativeReview)) {
+				return nil, ErrAlreadyInstalled
+			}
+			if !replace || (release != nil && entries[i].Current.Version == m.Version && !s.installedPackageNeedsRepair(ctx, entries[i], c.nativeReview)) {
 				return nil, ErrAlreadyInstalled
 			}
 			c.expected = entries[i].Current.Key
@@ -282,25 +305,45 @@ func (s *Store) prepare(ctx context.Context, source string, update *Entry, repla
 	return c, nil
 }
 
-func validate(root string) (appshell.Manifest, error) {
+// A verified version can be re-reviewed if the local copy is invalid or
+// needs native package trust. Ordinary packages may write their own resources.
+func (s *Store) installedPackageNeedsRepair(ctx context.Context, entry Entry, candidate *NativeReview) bool {
+	dir := s.releasePath(entry.Current)
+	if err := realDirectory(dir); err != nil {
+		return true
+	}
+	app, err := validate(dir)
+	if err != nil {
+		return true
+	}
+	if app.Manifest.ID != entry.ID || app.Manifest.Version != entry.Current.Version || (candidate != nil && app.NativeExtensions == nil) {
+		return true
+	}
+	_, err = checkNativePackage(ctx, entry.Current, app, nil)
+	return err != nil
+}
+
+func validate(root string) (*appshell.Package, error) {
 	// Linked apps carry their code/resources, not launch environment overrides.
 	for _, name := range []string{".env", ".opendesk.env"} {
 		if _, err := os.Lstat(filepath.Join(root, name)); !errors.Is(err, os.ErrNotExist) {
-			return appshell.Manifest{}, errors.New("linked apps cannot contain a package-root environment file")
+			return nil, errors.New("linked apps cannot contain a package-root environment file")
 		}
 	}
 	v, err := appshell.ValidatePackage(root)
 	if err != nil {
-		return appshell.Manifest{}, err
+		return nil, err
 	}
 	m := v.Package.Manifest
-	if len(m.NativeExtensions) != 0 {
-		return appshell.Manifest{}, errors.New("private Native Extensions require a standalone Windows App Mode package and are unavailable to linked apps")
+	for _, dependency := range m.NativeExtensions {
+		if runtime.GOOS != "darwin" || dependency.Target != runtime.GOOS+"-"+runtime.GOARCH {
+			return nil, errors.New("private Native Extensions in menu ZIPs require a macOS package for this Runtime's architecture")
+		}
 	}
 	if m.SchemaVersion != appshell.CurrentManifestSchemaVersion || !appshell.IsThirdPartyPackageID(m.ID) || !displayable(m.Version, 128) || (m.Name != "" && !displayable(m.Name, 128)) {
-		return appshell.Manifest{}, errors.New("linked apps require a versioned manifest with a valid third-party identity and display name")
+		return nil, errors.New("linked apps require a versioned manifest with a valid third-party identity and display name")
 	}
-	return m, nil
+	return v.Package, nil
 }
 
 func find(entries []Entry, id string) int {
@@ -308,11 +351,34 @@ func find(entries []Entry, id string) int {
 }
 
 func (s *Store) Confirm(ctx context.Context, c *Candidate) error {
+	_, err := s.confirm(ctx, c, false)
+	return err
+}
+
+func (s *Store) ConfirmNative(ctx context.Context, c *Candidate) (Entry, error) {
+	return s.confirm(ctx, c, true)
+}
+
+func (s *Store) confirm(ctx context.Context, c *Candidate, authorizeNative bool) (Entry, error) {
 	if c == nil || c.store != s {
-		return errors.New("invalid linked app candidate")
+		return Entry{}, errors.New("invalid linked app candidate")
 	}
-	return s.withEntries(ctx, func(entries []Entry) error {
-		entry := c.entry
+	entry := c.entry
+	if authorizeNative != (c.nativeReview != nil) {
+		return Entry{}, errors.New("the install action does not match the app's native code review")
+	}
+	if authorizeNative {
+		app, err := validate(c.root)
+		if err != nil || app.NativeExtensions == nil {
+			return Entry{}, errors.Join(ErrNativePackageChanged, err)
+		}
+		review, err := reviewNativePackage(ctx, app, nil)
+		if err != nil || review.SHA256 != c.nativeReview.SHA256 {
+			return Entry{}, errors.Join(ErrNativePackageChanged, err)
+		}
+		entry.Current.NativePackageSHA256 = review.SHA256
+	}
+	err := s.withEntries(ctx, func(entries []Entry) error {
 		i := find(entries, entry.ID)
 		if c.expected == "" {
 			if i >= 0 {
@@ -349,6 +415,7 @@ func (s *Store) Confirm(ctx context.Context, c *Candidate) error {
 		}
 		return nil
 	})
+	return entry, err
 }
 
 func (s *Store) Rollback(ctx context.Context, entry Entry) error {
@@ -450,11 +517,14 @@ func (s *Store) resolve(id string, release Release) (string, error) {
 	if err := realDirectory(dir); err != nil {
 		return "", err
 	}
-	m, err := validate(dir)
+	app, err := validate(dir)
 	if err != nil {
+		if release.NativePackageSHA256 != "" {
+			return "", errors.Join(ErrNativePackageChanged, err)
+		}
 		return "", err
 	}
-	if m.ID != id || m.Version != release.Version {
+	if app.Manifest.ID != id || app.Manifest.Version != release.Version {
 		return "", errors.New("the local app no longer matches the saved version")
 	}
 	return dir, nil

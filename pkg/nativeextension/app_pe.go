@@ -2,54 +2,11 @@ package nativeextension
 
 import (
 	"bytes"
-	"context"
-	"crypto/sha256"
 	"debug/pe"
 	"encoding/binary"
 	"fmt"
 	"io"
-	"os"
 )
-
-type appContextReader struct {
-	ctx    context.Context
-	source io.Reader
-}
-
-func (r appContextReader) Read(buf []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.source.Read(buf)
-}
-
-func validateAppExecutable(ctx context.Context, executable *os.File, expectedDigest string) error {
-	info, err := executable.Stat()
-	if err != nil {
-		return appRegistryError("executable_unreadable", "inspect executable: %v", err)
-	}
-	if info.Size() > AppMaxExecutableBytes {
-		return appRegistryError("executable_too_large", "executable exceeds %d bytes", AppMaxExecutableBytes)
-	}
-	hash := sha256.New()
-	size, err := io.Copy(hash, io.LimitReader(appContextReader{ctx, executable}, AppMaxExecutableBytes+1))
-	if err != nil {
-		return appRegistryError("executable_unreadable", "hash executable: %v", err)
-	}
-	if size > AppMaxExecutableBytes {
-		return appRegistryError("executable_too_large", "executable exceeds %d bytes", AppMaxExecutableBytes)
-	}
-	if fmt.Sprintf("%x", hash.Sum(nil)) != expectedDigest {
-		return appRegistryError("digest_mismatch", "executable does not match its pinned SHA-256 digest")
-	}
-	if err := inspectWindowsAMD64PE(io.NewSectionReader(executable, 0, size), size); err != nil {
-		return appRegistryError("invalid_app_executable", "expected a Windows amd64 PE executable: %v", err)
-	}
-	if _, err := executable.Seek(0, io.SeekStart); err != nil {
-		return appRegistryError("executable_unreadable", "rewind executable: %v", err)
-	}
-	return nil
-}
 
 func inspectWindowsAMD64PE(reader io.ReaderAt, size int64) error {
 	// debug/pe also accepts raw COFF objects. Require an image signature and

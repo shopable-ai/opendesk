@@ -184,6 +184,13 @@ func executeAppMode(config *Config) error {
 	defer stopOwnerWatch()
 	appContext, cancelApp := context.WithCancel(ownerContext)
 	defer cancelApp()
+	managedDigest, releaseLease, err := readLinkedNativeLaunch(appContext, config, appPackage, content)
+	if releaseLease != nil {
+		defer releaseLease.Close()
+	}
+	if err != nil {
+		return err
+	}
 	linkedWindow, skipLinkedWindow, err := linkedWindowSession(appContext, appPackage)
 	if err != nil {
 		if skipLinkedWindow {
@@ -202,7 +209,7 @@ func executeAppMode(config *Config) error {
 		}()
 	}
 	instanceHandoff := &appModeInstanceHandoff{}
-	instanceManifest := privateAppInstanceManifest(appPackage, content)
+	instanceManifest := privateAppInstanceManifest(appPackage, content, managedDigest)
 	var miniCatalog *miniMarketplaceCatalog
 	var miniRunRoot string
 	if bundledMiniMarketplaceDemo == "1" && appshell.IsOpenDeskProduct(appPackage.Manifest) {
@@ -231,7 +238,7 @@ func executeAppMode(config *Config) error {
 			lease.Wait()
 		}
 	}()
-	appNativeExtensions, err := authorizeAppNativeExtensions(appContext, config, appPackage, content)
+	appNativeExtensions, err := authorizeAppNativeExtensions(appContext, config, appPackage, content, managedDigest)
 	if err != nil {
 		return err
 	}
@@ -295,6 +302,7 @@ func executeAppMode(config *Config) error {
 		links = newProductLinkAppController(appContext, environment.Values)
 		items := links.menu()
 		if links.managed() {
+			links.configureBundledNativeProbe(appPackage.Root)
 			menuPolicy = menuPolicy.WithProductLinkAppManager(items, links.dispatch)
 		} else {
 			menuPolicy = menuPolicy.WithProductLinkApps(items, links.dispatch)
@@ -330,8 +338,13 @@ func executeAppMode(config *Config) error {
 			log.Printf("Custom UI host cleanup failed: %v", closeErr)
 		}
 	}()
-	artifactsRoot, artifactsConfigured, err := appModeRuntimeArtifactsRoot(
+	bundledArtifactsRoot := bundledAppModePath()
+	if managedDigest != "" {
+		bundledArtifactsRoot = appPackage.Root // Preserve the reviewed package and put generated files in app data.
+	}
+	artifactsRoot, artifactsConfigured, err := appModeRuntimeArtifactsRootForPackage(
 		appPackage.Root,
+		bundledArtifactsRoot,
 		appPackage.Manifest.ID,
 		config.LogDir,
 		environment.Values,

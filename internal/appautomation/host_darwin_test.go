@@ -340,3 +340,118 @@ func TestDisconnectedClientCannotEnterPendingCommit(t *testing.T) {
 		t.Fatalf("host did not detect disconnect: %v", ctx.Err())
 	}
 }
+
+func TestCredentialDirMultiAppIsolationAndRevocation(t *testing.T) {
+	ctx, root, libraryA := setupHost(t)
+	pkgB := filepath.Join(root, "pkg-b")
+	if err := os.Mkdir(pkgB, 0700); err != nil {
+		t.Fatal(err)
+	}
+	manifestB := filepath.Join(pkgB, "opendesk.app.json")
+	if err := os.WriteFile(manifestB, []byte(`{"id":"test.second","version":"1.0.0"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctxB := WithPackage(ctx, pkgB, "test.second", "1.0.0", manifestB, []byte("entry b"))
+	libraryB := filepath.Join(pkgB, "library.json")
+
+	hostA := startTestHost(t, ctx, libraryA, ScopeConfigWrite, func(_ context.Context, i *Invocation) (json.RawMessage, error) {
+		var out json.RawMessage
+		err := i.Commit(func() error {
+			out = json.RawMessage(`{"text":"app-a"}`)
+			return nil
+		})
+		return out, err
+	})
+	hostB := startTestHost(t, ctxB, libraryB, ScopeMetadataRead, func(_ context.Context, i *Invocation) (json.RawMessage, error) {
+		var out json.RawMessage
+		err := i.Fence(func() error {
+			out = json.RawMessage(`{"text":"app-b"}`)
+			return nil
+		})
+		return out, err
+	})
+
+	c := NewClient()
+	instances, err := c.List(ctx)
+	if err != nil || len(instances) != 2 {
+		t.Fatalf("expected 2 instances, got %v %v", len(instances), err)
+	}
+
+	credDir := filepath.Join(root, "cred-dir")
+	// Missing dir fails closed with PERMISSION_DENIED.
+	_, err = c.CallWithCredentialDir(ctx, hostA.Instance().Ref, root, "echo.run", credDir, echoInput)
+	expectCode(t, err, "PERMISSION_DENIED")
+
+	if err := os.Mkdir(credDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	credA := filepath.Join(credDir, "app-a.cred")
+	if _, err := c.Grant(ctx, hostA.Instance().Ref, root, "multi-client", credA, []Scope{ScopeConfigWrite}); err != nil {
+		t.Fatal(err)
+	}
+
+	// App A succeeds; App B is still unauthorized.
+	outA, err := c.CallWithCredentialDir(ctx, hostA.Instance().Ref, root, "echo.run", credDir, echoInput)
+	if err != nil || string(outA) != `{"text":"app-a"}` {
+		t.Fatalf("app A call failed: %s %v", outA, err)
+	}
+	_, err = c.CallWithCredentialDir(ctx, hostB.Instance().Ref, pkgB, "echo.run", credDir, echoInput)
+	expectCode(t, err, "PERMISSION_DENIED")
+
+	// Single-file legacy unbound credential still works with Call, but is ignored in CallWithCredentialDir.
+	legacyCred := filepath.Join(credDir, "legacy.cred")
+	if err := os.WriteFile(legacyCred, []byte(`{"clientId":"legacy","secret":"`+strings.Repeat("a", 64)+`"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.CallWithCredentialDir(ctx, hostB.Instance().Ref, pkgB, "echo.run", credDir, echoInput)
+	expectCode(t, err, "PERMISSION_DENIED")
+	_ = os.Remove(legacyCred)
+
+	// Single-file Call rejects App A's bound credential when sent to App B.
+	_, err = c.Call(ctx, hostB.Instance().Ref, "", "echo.run", credA, echoInput)
+	expectCode(t, err, "PERMISSION_DENIED")
+
+	// Grant App B into the same credDir.
+	credB := filepath.Join(credDir, "app-b.cred")
+	if _, err := c.Grant(ctx, hostB.Instance().Ref, pkgB, "multi-client", credB, []Scope{ScopeMetadataRead}); err != nil {
+		t.Fatal(err)
+	}
+	outB, err := c.CallWithCredentialDir(ctx, hostB.Instance().Ref, pkgB, "echo.run", credDir, echoInput)
+	if err != nil || string(outB) != `{"text":"app-b"}` {
+		t.Fatalf("app B call failed: %s %v", outB, err)
+	}
+
+	// Wrong package pin still fails TARGET_MISMATCH.
+	_, err = c.CallWithCredentialDir(ctx, hostA.Instance().Ref, pkgB, "echo.run", credDir, echoInput)
+	expectCode(t, err, "TARGET_MISMATCH")
+
+	// Unsafe 0755 dir mode fails closed.
+	if err := os.Chmod(credDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.CallWithCredentialDir(ctx, hostA.Instance().Ref, root, "echo.run", credDir, echoInput)
+	expectCode(t, err, "PERMISSION_DENIED")
+	if err := os.Chmod(credDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Duplicate credentials for the same (packageId, libraryPath) fail closed.
+	dupCred := filepath.Join(credDir, "app-b-dup.cred")
+	if _, err := c.Grant(ctx, hostB.Instance().Ref, pkgB, "multi-client-2", dupCred, []Scope{ScopeMetadataRead}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.CallWithCredentialDir(ctx, hostB.Instance().Ref, pkgB, "echo.run", credDir, echoInput)
+	expectCode(t, err, "PERMISSION_DENIED")
+	_ = os.Remove(dupCred)
+
+	// Revoking App A only affects App A; App B keeps working.
+	if err := c.Revoke(ctx, hostA.Instance().Ref, root, "multi-client"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.CallWithCredentialDir(ctx, hostA.Instance().Ref, root, "echo.run", credDir, echoInput)
+	expectCode(t, err, "PERMISSION_DENIED")
+	outB, err = c.CallWithCredentialDir(ctx, hostB.Instance().Ref, pkgB, "echo.run", credDir, echoInput)
+	if err != nil || string(outB) != `{"text":"app-b"}` {
+		t.Fatalf("app B call after revoking A failed: %s %v", outB, err)
+	}
+}

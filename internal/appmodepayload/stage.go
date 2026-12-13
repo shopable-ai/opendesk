@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -41,8 +42,14 @@ func StageForTarget(sourceRoot, destinationRoot, target string) (Result, error) 
 	if err != nil {
 		return Result{}, err
 	}
-	if source.Package.NativeExtensions != nil && target != "windows" {
-		return Result{}, errors.New("private Native Extensions require a standalone Windows App Mode package")
+	nativeTarget := nativeextension.AppTargetWindowsAMD64
+	if target == "macos" {
+		nativeTarget = "darwin-" + runtime.GOARCH
+	}
+	for _, dependency := range source.Package.Manifest.NativeExtensions {
+		if dependency.Target != nativeTarget {
+			return Result{}, fmt.Errorf("private Native Extension %s targets %s, which does not match %s", dependency.ID, dependency.Target, nativeTarget)
+		}
 	}
 	result, err := Stage(sourceRoot, destinationRoot)
 	if err != nil {
@@ -52,14 +59,14 @@ func StageForTarget(sourceRoot, destinationRoot, target string) (Result, error) 
 	if err != nil {
 		return Result{}, fmt.Errorf("validate staged App Mode payload: %w", err)
 	}
-	if staged.Package.NativeExtensions != nil && target != "windows" {
-		return Result{}, errors.New("staged private Native Extensions require a standalone Windows App Mode package")
-	}
 	if !slices.Equal(source.Package.Manifest.NativeExtensions, staged.Package.Manifest.NativeExtensions) {
 		return Result{}, errors.New("private Native Extension declarations changed during staging")
 	}
 	if staged.Package.NativeExtensions != nil {
 		root := nativeextension.DiscoveryRoot{Kind: nativeextension.RootPortable, Path: filepath.Join(filepath.Dir(staged.Package.Root), nativeextension.AppBundleDirectory)}
+		if target == "macos" {
+			root = nativeextension.DiscoveryRoot{Kind: nativeextension.RootAppBundled, Path: filepath.Join(filepath.Dir(staged.Package.Root), "NativeExtensions")}
+		}
 		if _, err := nativeextension.DiscoverForApp(nativeextension.DiscoveryOptions{Roots: []nativeextension.DiscoveryRoot{root}}, staged.Package.NativeExtensions); err != nil {
 			return Result{}, fmt.Errorf("validate private and Runtime extensions in staged App Mode payload: %w", err)
 		}

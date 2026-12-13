@@ -34,12 +34,28 @@ requireText('docs/api/automation-app.md', '## automation.app.onAction(handler)')
 requireText('docs/api/automation-app.md', '## automation.app.updateMenuItem(id, patch)');
 requireText('docs/api/automation-app.md', '## automation.app.updateTray(patch)');
 requireText('docs/api/automation-app.md', '## automation.app.quit()');
+requireText('docs/api/automation-app.md', '## automation.app.automation');
+requireText('docs/api/automation-app.md', '## automation.app.automation.register(registration)');
+requireText('docs/api/automation-app.md', '## automation.app.automation.schema(properties, requiredOrOptions)');
+requireText('docs/api/automation-app.md', '## automation.app.automation.readOperation(spec)');
+requireText('docs/api/automation-app.md', '## automation.app.automation.writeOperation(spec)');
+requireText('docs/api/automation-app.md', '## automation.app.automation.createTransactionOperations(config)');
+requireText('docs/api/automation-app.md', '## automation.app.automation.monotonicMs()');
+requireText('docs/api/automation-app.md', '## automation.app.automation.available');
 requireText('docs/api/automation-app.md', '## automation.app.getCapabilities()');
+requireText('types/automation-app.d.ts', 'interface OpenDeskAppAutomation {');
+requireText('types/automation-app.d.ts', 'readonly automation: OpenDeskAppAutomation;');
 requireBefore(
   'docs/api/automation-app.md',
   '## automation.app.onAction(handler)',
   '## automation.app.getCapabilities()',
   'automation.app business methods before getCapabilities() diagnostic method',
+);
+requireBefore(
+  'docs/api/automation-app.md',
+  '## automation.app.automation.register(registration)',
+  '## automation.app.getCapabilities()',
+  'automation.app.automation business methods before getCapabilities() diagnostic method',
 );
 
 requireText('docs/api/recorder-runtime.md', '## Recorder.start(options)');

@@ -28,6 +28,7 @@
         </div>
         <p class="notice error" id="source-error" role="alert"></p>
         <div class="drop-zone"><i class="icon-file" aria-hidden="true"></i><span data-label="drop"></span></div>
+        <button class="button secondary bundled-probe" type="button" id="bundled-probe" data-label="bundledNativeProbe" hidden></button>
       </div>
       <footer class="window-footer">
         <p class="footer-feedback footer-status" id="source-status" role="status"></p>
@@ -75,9 +76,10 @@
             <div id="full-source-row" data-review-detail><dt id="review-full-label"></dt><dd id="review-full-source"></dd></div>
             <div id="full-redirect-row" data-review-detail hidden><dt data-label="fullRedirect"></dt><dd id="review-full-redirect"></dd></div>
             <div id="app-id-row" data-review-detail><dt data-label="appID"></dt><dd id="review-app-id"></dd></div>
+            <div id="trust-details-row" data-review-detail hidden><dt data-label="trustDetails"></dt><dd id="review-trust-details"></dd></div>
           </dl>
           <p id="query-omitted" data-review-detail data-label="omitted" hidden></p>
-          <button id="toggle-details" type="button" class="review-disclosure" aria-expanded="false" aria-controls="full-source-row full-redirect-row app-id-row query-omitted"></button>
+          <button id="toggle-details" type="button" class="review-disclosure" aria-expanded="false" aria-controls="full-source-row full-redirect-row app-id-row trust-details-row query-omitted"></button>
         </div>
         <p id="install-advice" class="field-help" data-label="advice"></p>
       </div>

@@ -50,6 +50,19 @@ func TestAutomationCallParsesOptionalPackagePin(t *testing.T) {
 	}
 }
 
+func TestAutomationCallParsesCredentialDirAndRejectsConflict(t *testing.T) {
+	parsed, err := parseAutomationArgs([]string{"call", "instance", "prompts.list", "--credential-dir", "/tmp/creds"})
+	if err != nil || parsed.credentialDir != "/tmp/creds" || parsed.credential != "" {
+		t.Fatalf("credential dir parse = %+v, err = %v", parsed, err)
+	}
+	if _, err := parseAutomationArgs([]string{"call", "instance", "prompts.list", "--credential-file", "a", "--credential-dir", "b"}); err == nil {
+		t.Fatal("accepted conflicting --credential-file and --credential-dir")
+	}
+	if _, err := parseAutomationArgs([]string{"call", "instance", "prompts.list"}); err == nil {
+		t.Fatal("accepted call without credential source")
+	}
+}
+
 type testEnvelope struct {
 	OK      bool            `json:"ok"`
 	Command string          `json:"command"`

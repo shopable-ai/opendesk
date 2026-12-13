@@ -1,6 +1,6 @@
 # 通过 CLI 和 MCP 批量编辑提示词
 
-先在 macOS 启动 Runtime 2.3.0 的「提示词快捷栏」。从仓库根目录打开源码入口的命令如下。菜单入口应在已安装的 OpenDesk 中打开快捷栏。
+先在 macOS 启动 Runtime 2.6.0 或更新版本的「提示词快捷栏」。从仓库根目录打开源码入口的命令如下。菜单入口应在已安装的 OpenDesk 中打开快捷栏。
 
 ```bash
 ./dist/development/opendesk -app ./apps/codex-prompt-shortcuts -console-mode script

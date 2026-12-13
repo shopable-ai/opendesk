@@ -26,19 +26,16 @@ Native Extension、external integration 或 Core 的 placement gate 见
 
 `quickstart.js` 不是自包含安装器。它只负责调用已经安装的插件；OpenDesk 不会编译
 `go-basic`，也不会因为脚本位于 `examples/native-extensions/` 就自动发现源码目录。运行前必须
-先把完整的 source-free bundle 放到**实际执行的 OpenDesk 可执行文件**旁边：
+先把完整的编译产物放到**实际执行的 OpenDesk 可执行文件**对应的扩展目录。
 
 | 命令部分 | 实际作用 |
 | --- | --- |
 | `-script examples/native-extensions/quickstart.js` | 只决定读取哪个 JavaScript 文件，不决定插件 discovery root |
-| `./dist/opendesk` | 决定 portable discovery root 为 `./dist/native-extensions/` |
-| `dist/native-extensions/com.example.go-basic/` | 必须包含 `extension.json` 和 `bin/native-ext-go-basic`，否则 `NativeExtensions.goBasic` 不存在 |
+| `./dist/opendesk` 是独立可执行文件 | 扩展目录为 `dist/native-extensions/` |
+| `./dist/opendesk` 指向 `OpenDesk.app/Contents/MacOS/opendesk` | 扩展目录为目标应用的 `Contents/Resources/NativeExtensions/` |
+| 扩展目录下的 `com.example.go-basic/` | 需要包含 `extension.json` 和 `bin/native-ext-go-basic` |
 
-因此，从仓库根目录执行下面这条命令的**运行形式是正确的**，但它要求前面的 bundle 已经存在：
-
-```bash
-./dist/opendesk -script examples/native-extensions/quickstart.js -console-mode script
-```
+本机开发可用独立 CLI 副本来安装和验证扩展。 [本地 quickstart](../../examples/native-extensions/README.md#local-plugin-author-quickstart)
 
 ## NativeExtensions：插件作者的本机开发闭环
 
@@ -71,46 +68,9 @@ machine-wide root、cwd、`PATH`、源码祖先或脚本所在目录。
 
 ### 本仓库 dist/opendesk 的直接验证
 
-以下准备命令从仓库根目录执行，且只把本地验证产物放到 `dist/`。`PROGRAM_DIR` 必须与实际执行
-的 CLI 目录一致；不要把 bundle 放到仓库根目录的 `native-extensions/`、`examples/` 或脚本所在
-目录。若 `dist/opendesk` 已存在，下面的构建步骤会使用它；若不存在则先从当前源码生成它：
-
-```bash
-ROOT="$(pwd -P)"
-PROGRAM_DIR="$ROOT/dist"
-PLUGIN_SRC="$ROOT/examples/native-extensions/go-basic"
-BUNDLE="$PROGRAM_DIR/native-extensions/com.example.go-basic"
-install -d -m 755 "$PROGRAM_DIR"
-test -x "$PROGRAM_DIR/opendesk" || go build -trimpath -buildvcs=false -o "$PROGRAM_DIR/opendesk" "$ROOT/cmd/opendesk"
-install -d -m 700 "$BUNDLE/bin" "$BUNDLE/types"
-go -C "$PLUGIN_SRC" build -trimpath -buildvcs=false -o "$BUNDLE/bin/native-ext-go-basic" .
-cp "$PLUGIN_SRC/extension.json" "$BUNDLE/extension.json"
-cp "$PLUGIN_SRC/types/index.d.ts" "$BUNDLE/types/index.d.ts"
-chmod -R go-w "$BUNDLE"
-test -x "$BUNDLE/bin/native-ext-go-basic"
-```
-
-准备完成后，从同一个仓库根目录执行上面的 quickstart 命令即可。`-script` 可以继续指向
-仓库中的脚本；它不会改变插件的程序相对 discovery root。
-
-将下面业务脚本保存为 `<program-directory>/quickstart.js`：
-
-```js
-function main() {
-  const hello = NativeExtensions.goBasic.hello({ name: "OpenDesk" });
-  const sum = NativeExtensions.goBasic.add({ a: 20, b: 22 });
-  console.log(JSON.stringify({ hello, sum }));
-}
-
-main();
-```
-
-文档声明的工作目录是 `<program-directory>`（其中有 `opendesk` 和 `native-extensions/`）。
-从该目录原样执行这条公开命令：
-
-```bash
-cd /absolute/path/to/program-directory && ./opendesk -script ./quickstart.js -console-mode script
-```
+如果 `dist/opendesk` 是独立可执行文件，可将它连同运行所需资源复制到本地验证目录，照 quickstart
+在副本旁安装扩展。如果它指向已签名的 `.app`，可单独复制实际可执行文件来运行这个纯 CLI 示例。
+本机编译和验证无需 Apple Developer ID 证书。 [本地编译、安装和调用命令](../../examples/native-extensions/README.md#local-plugin-author-quickstart)
 
 示例扩展的预期业务结果是：
 
@@ -272,11 +232,11 @@ macOS app 的 `OpenDesk.app/Contents/Resources/NativeExtensions/`。程序路径
 该 root 中的重复 plugin id 或重复 namespace 会把所有冲突项 quarantine；其他唯一且健康的
 plugin 仍可用。
 
-### Windows 独立 App 的随包扩展
+### 小应用的随包扩展
 
-OpenDesk 2.17.0 起，Windows x64 独立 App 可在 Manifest 中声明私有扩展。Runtime 只从包内对应的 `native-extensions/<id>/` 目录解析声明的 bundle，并在该 App 的主 execution 中以 `rootKind: "app_private"` 报告来源。普通脚本和辅助 execution 继续使用各自的 Runtime 级发现规则。同一 App 的依赖之间或与 Runtime 扩展存在大小写折叠后的 ID 或 namespace 冲突时，App 在运行入口前失败。不同 App 可以各自声明同一 ID 和 namespace。
+Windows x64 独立 App 从 OpenDesk 2.17.0 起可在 Manifest 中声明私有扩展。macOS 从 2.18.0 起支持开发包、OpenDesk 菜单安装的 ZIP 和独立 `.app`。Runtime 只从包内对应的 `native-extensions/<id>/` 目录解析声明的 bundle，并在该 App 的主 execution 中以 `rootKind: "app_private"` 报告来源。普通脚本和辅助 execution 继续使用各自的 Runtime 级发现规则。同一 App 的依赖之间或与 Runtime 扩展存在大小写折叠后的 ID 或 namespace 冲突时，App 在运行入口前失败。不同 App 可以各自声明同一 ID 和 namespace。
 
-启动经授权后，每次方法调用重新校验所声明的 manifest、目标和 PE 摘要，核对被调用文件，再在独立的 Windows Job 中启动单个进程。Windows 端拒绝带备用数据流（含 `Zone.Identifier`）的扩展可执行文件。one-shot 进程负责当前请求，其文件和网络权限来自 Windows 用户账户。声明、布局及启动方式见 [App Mode 私有 Native Extensions](app-shell.md#windows-独立-app-的私有-native-extensions)。
+启动经授权后，每次方法调用重新校验所声明的 manifest、目标和可执行文件摘要。Windows 在独立 Job 中启动单个进程，并拒绝带备用数据流（含 `Zone.Identifier`）的扩展可执行文件。macOS 将通过校验的单个 Mach-O 复制到独立的临时目录再启动。one-shot 进程负责当前请求，其文件和网络权限来自当前系统用户。声明及入口见 [macOS](app-shell.md#macos-小应用的私有-native-extensions) 和 [Windows](app-shell.md#windows-独立-app-的私有-native-extensions)。
 
 ### NativeExtensions：Experimental prototype 目录迁移
 

@@ -83,6 +83,8 @@ release/My App.app/
 
 Builder 把 Manifest `id`、`name` 和（如果声明）`version` 写入现有 `Info.plist` 的 app identity/display fields。它会移除复制 Runtime 的外层 `_CodeSignature`，因此 result 和 provenance 必定标为 `unsigned` 与 `not-notarized`。在 Finder 或 Launchpad 双击该 `.app` 即可启动；签名、公证和发布渠道资格需要在 Builder 之后按你的 Apple 发布流程另行完成。
 
+使用 OpenDesk 2.18.0 或更新的同架构 macOS 模板，可把私有扩展一并复制到 `Contents/Resources/AppMode/native-extensions/<id>/`。Builder 校验复制后的文件摘要和 Runtime 扩展冲突。发布者先签扩展，再写入两份摘要。为成品签名时保留该扩展原有签名和字节，由外层签名封存 AppMode 资源。使用 Developer ID 发行时，请为扩展和完整 `.app` 准备适用的签名并验证公证。Finder 在启动应用时请求本次执行授权。 [macOS 私有扩展](app-shell.md#macos-小应用的私有-native-extensions)
+
 ## Windows
 
 以下 PowerShell 命令的工作目录同样是包含 `my-app/` 的 `work/`。示例 Runtime 的 CLI 位于 `C:\OpenDesk\opendesk.exe`；这是解压后的官方 portable directory，不表示 Builder 已提供 MSI/MSIX 安装位置。

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -17,6 +18,24 @@ import (
 	"opendesk/pkg/appshell"
 	"opendesk/pkg/localization"
 )
+
+// Set by the official macOS builder, before signing seals the ZIP resource.
+var bundledNativeProbeSHA256 string
+
+func (c *productLinkAppController) configureBundledNativeProbe(productPackageRoot string) {
+	if len(bundledNativeProbeSHA256) != 2*len(c.bundledProbeSHA) {
+		return
+	}
+	if _, err := hex.Decode(c.bundledProbeSHA[:], []byte(bundledNativeProbeSHA256)); err != nil {
+		return
+	}
+	path := filepath.Join(filepath.Dir(productPackageRoot), "Native-Probe.zip")
+	if err := verifyFixedBundledEntry(path); err != nil {
+		log.Printf("[LINK_APPS] Bundled Native Probe unavailable: %v", err)
+		return
+	}
+	c.bundledProbePath = path
+}
 
 func linkInstallLabels() map[string]string {
 	labels := map[string]string{
@@ -99,6 +118,11 @@ func configureLinkAppManagerLabels(labels map[string]string) {
 		"marketBack":    "Review paused. Check again or return to the Marketplace.",
 		"marketCurrent": "Installed version",
 		"marketNew":     "Selected version",
+		"trustAdvice":   "When opened, this app runs with your macOS account permissions.",
+		"trustInstall":  "Trust and Install",
+		"trustReplace":  "Trust and Replace",
+		"trustDetails":  "Package fingerprints",
+		"moreDetails":   "Show package details",
 	} {
 		labels[key] = linkText("wizard."+key, fallback)
 	}
@@ -181,7 +205,7 @@ func (c *productLinkAppController) handleManagerAction(ctx context.Context, acti
 	if action.Type == "open" {
 		message := linkText("wizard.launchRequested", "Open request sent.")
 		if _, err := c.requestFirstOpen(ctx, entry); err != nil {
-			message = c.linkedAppLaunchError()
+			message = c.linkedAppLaunchError(err)
 		}
 		return c.managerState(ctx, message)
 	}
@@ -253,6 +277,9 @@ func (c *productLinkAppController) install(manage bool, intent miniAppIntent, re
 	labels := linkInstallLabels()
 	if c.managed() {
 		configureLinkAppManagerLabels(labels)
+		if c.bundledProbePath != "" {
+			labels["bundledNativeProbe"] = linkText("wizard.bundledNativeProbe", "Install Bundled Native Probe")
+		}
 		if manage {
 			wizard.state.Stage = "manage"
 		}
@@ -323,11 +350,17 @@ func (w *linkAppInstall) handle(ctx context.Context, action appshell.LinkAppInst
 		w.state = c.sourceState(ctx)
 	case c.managed() && w.state.Stage == "manage":
 		w.state = c.handleManagerAction(ctx, action)
-	case action.Type == "check" && w.state.Stage == "source":
+	case (action.Type == "check" || action.Type == "checkProbe") && w.state.Stage == "source":
 		w.state.Message, w.state.InvalidSource, w.state.CanManage = "", false, false
 		var candidate *linkapp.Candidate
 		var err error
-		if c.managed() {
+		bundled := action.Type == "checkProbe"
+		if bundled {
+			if c.bundledProbePath == "" {
+				break
+			}
+			candidate, err = c.store.PrepareBundledInstall(ctx, c.bundledProbePath, c.bundledProbeSHA)
+		} else if c.managed() {
 			candidate, err = c.store.PrepareInstall(ctx, action.Source)
 		} else {
 			candidate, err = c.store.Prepare(ctx, action.Source, nil)
@@ -339,12 +372,22 @@ func (w *linkAppInstall) handle(ctx context.Context, action appshell.LinkAppInst
 			break
 		}
 		if err != nil {
-			w.sourceError(action.Source, err)
+			switch {
+			case bundled && errors.Is(err, linkapp.ErrAlreadyInstalled):
+				w.state.CanManage = true
+				w.state.Message = linkText("wizard.bundledProbeInstalled", "Native Probe is already installed. Open it from Manage Apps.")
+			case bundled && !errors.Is(err, linkapp.ErrMenuFull):
+				log.Printf("[LINK_APPS] Bundled Native Probe review failed: %v", err)
+				w.state.Message = linkText("wizard.bundledProbeUnavailable", "The bundled Native Probe could not be verified. Reinstall OpenDesk and try again.")
+			default:
+				w.sourceError(action.Source, err)
+			}
 			break
 		}
-		w.candidate = candidate
-		w.state = appshell.LinkAppInstallState{Stage: "review", Review: linkInstallReview(candidate.Entry())}
-		w.state.Review.ReplacesApp = candidate.ReplacesApp()
+		w.setReview(candidate)
+		if bundled {
+			w.state.Review.Source = linkText("wizard.bundledWithOpenDesk", "Bundled with OpenDesk")
+		}
 	case action.Type == "back" && w.state.Stage == "review":
 		w.discardCandidate()
 		if w.intent.AppID != "" {
@@ -356,13 +399,21 @@ func (w *linkAppInstall) handle(ctx context.Context, action appshell.LinkAppInst
 		if c.managed() {
 			w.state = c.sourceState(ctx)
 		}
-	case action.Type == "install" && w.state.Stage == "review":
-		if w.intent.AppID != "" && action.Source != w.candidate.Entry().Current.Key {
+	case (action.Type == "install" || action.Type == "trustInstall") && w.state.Stage == "review":
+		native := w.candidate.NativeReview() != nil
+		if c.managed() != (action.Type == "trustInstall") || ((c.managed() || w.intent.AppID != "") && action.Source != w.candidate.Entry().Current.Key) {
 			break // An install click for a superseded review must not commit a different ZIP.
 		}
-		if err := c.store.Confirm(ctx, w.candidate); err != nil {
+		entry := w.candidate.Entry()
+		var err error
+		if native {
+			entry, err = c.store.ConfirmNative(ctx, w.candidate)
+		} else {
+			err = c.store.Confirm(ctx, w.candidate)
+		}
+		if err != nil {
 			w.state.Message = linkText("wizard.retrySave", "Could not save the installation. Check the available disk space and retry.")
-			if c.managed() && errors.Is(err, linkapp.ErrChanged) {
+			if c.managed() && (errors.Is(err, linkapp.ErrChanged) || errors.Is(err, linkapp.ErrNativePackageChanged)) {
 				w.discardCandidate()
 				if w.intent.AppID != "" {
 					w.state = appshell.LinkAppInstallState{Stage: "marketplace", RetryMarketplace: true}
@@ -370,12 +421,15 @@ func (w *linkAppInstall) handle(ctx context.Context, action appshell.LinkAppInst
 					w.state = c.sourceState(ctx)
 				}
 				w.state.Message = linkText("wizard.reviewChanged", "The app registrations changed. Review the package again.")
+				if errors.Is(err, linkapp.ErrNativePackageChanged) {
+					w.state.Message = linkText("wizard.packageChanged", "The package changed. Select the ZIP and review it again.")
+				}
 			} else if errors.Is(err, linkapp.ErrAlreadyInstalled) || errors.Is(err, linkapp.ErrMenuFull) {
 				w.sourceError("", err)
 			}
 			break
 		}
-		w.installed = w.candidate.Entry()
+		w.installed = entry
 		w.discardCandidate()
 		c.pruneReleases(ctx)
 		w.state = appshell.LinkAppInstallState{Stage: "result", Review: w.state.Review, MenuPending: true}
@@ -433,13 +487,23 @@ func (w *linkAppInstall) prepareMarketplace(ctx context.Context) {
 		log.Printf("[MINI_APP_MARKETPLACE] %s appId=%s releaseId=%s", code, w.intent.AppID, w.intent.ReleaseID)
 		return
 	}
+	w.setReview(candidate)
+	entry := candidate.Entry()
+	log.Printf("[MINI_APP_MARKETPLACE] review appId=%s releaseId=%s version=%s replaces=%t", w.intent.AppID, w.intent.ReleaseID, entry.Current.Version, w.state.Review.ReplacesApp)
+}
+
+func (w *linkAppInstall) setReview(candidate *linkapp.Candidate) {
 	w.candidate = candidate
 	entry := candidate.Entry()
 	review := linkInstallReview(entry)
 	review.ReplacesApp = candidate.ReplacesApp()
-	review.PreviousVersion = candidate.PreviousVersion()
+	if w.intent.AppID != "" {
+		review.PreviousVersion = candidate.PreviousVersion()
+	}
+	if native := candidate.NativeReview(); native != nil {
+		review.TrustDetails = linkedNativeFingerprints(native)
+	}
 	w.state = appshell.LinkAppInstallState{Stage: "review", Review: review, ReviewToken: entry.Current.Key}
-	log.Printf("[MINI_APP_MARKETPLACE] review appId=%s releaseId=%s version=%s replaces=%t", w.intent.AppID, w.intent.ReleaseID, entry.Current.Version, review.ReplacesApp)
 }
 
 func (w *linkAppInstall) sourceError(source string, err error) {

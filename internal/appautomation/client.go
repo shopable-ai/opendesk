@@ -48,7 +48,9 @@ func (c *Client) List(ctx context.Context) ([]Instance, error) {
 		reply, err := p.exchange(probe, ref, request{Target: id})
 		cancel()
 		if err == nil && reply.Instance != nil && reply.Instance.Identity == id && reply.Instance.Ref == ref {
-			instances = append(instances, *reply.Instance)
+			if validInstanceOperations(reply.Instance.Operations) {
+				instances = append(instances, *reply.Instance)
+			}
 		}
 	}
 	sort.Slice(instances, func(i, j int) bool {
@@ -60,9 +62,32 @@ func (c *Client) List(ctx context.Context) ([]Instance, error) {
 	return instances, ctx.Err()
 }
 
+func validInstanceOperations(ops []Operation) bool {
+	for _, op := range ops {
+		if ValidateOperationMetadata(op) != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // Call requires an expected package path for operations registered with
 // config.write. Read operations also check the path when one is supplied.
 func (c *Client) Call(ctx context.Context, ref, expectedPackagePath, operation, credentialFile string, input json.RawMessage) (json.RawMessage, error) {
+	return c.call(ctx, ref, expectedPackagePath, operation, input, func(id Identity) (credential, error) {
+		return readCredentialFileForTarget(credentialFile, id)
+	})
+}
+
+// CallWithCredentialDir resolves an isolated per-app credential file bound to
+// the target instance's (packageId, libraryPath) inside credentialDir.
+func (c *Client) CallWithCredentialDir(ctx context.Context, ref, expectedPackagePath, operation, credentialDir string, input json.RawMessage) (json.RawMessage, error) {
+	return c.call(ctx, ref, expectedPackagePath, operation, input, func(id Identity) (credential, error) {
+		return resolveCredentialDirForTarget(credentialDir, id)
+	})
+}
+
+func (c *Client) call(ctx context.Context, ref, expectedPackagePath, operation string, input json.RawMessage, loadCred func(Identity) (credential, error)) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	if err := ValidateOperationJSON(input); err != nil {
@@ -92,13 +117,15 @@ func (c *Client) Call(ctx context.Context, ref, expectedPackagePath, operation, 
 	}
 	for _, op := range reply.Instance.Operations {
 		if op.Name == operation {
+			if err := ValidateOperationMetadata(op); err != nil {
+				return nil, failure("INVALID_RESPONSE", "instance returned invalid operation metadata")
+			}
 			if expectedPackagePath == "" && hasScope(op.Scopes, ScopeConfigWrite) {
 				return nil, ConfirmPackagePath(*reply.Instance, expectedPackagePath)
 			}
-			credData, err := readPrivate(credentialFile, 4096)
-			var cred credential
-			if err != nil || decodeStrict(credData, &cred) != nil {
-				return nil, failure("PERMISSION_DENIED", "a current private credential file is required")
+			cred, err := loadCred(id)
+			if err != nil {
+				return nil, err
 			}
 			reply, err := p.exchange(ctx, ref, request{
 				Target: id, ExpectedPackagePath: expectedPackagePath, Operation: operation, Version: op.Version, Input: input, Credential: &cred,

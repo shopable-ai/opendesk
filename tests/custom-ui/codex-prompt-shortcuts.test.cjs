@@ -163,7 +163,6 @@ async function harness(initial = library(), follow = true, mode, shared, executi
       let nextButton=0;
       panel.replaceButtons=async entries=>{
         assert.equal(shown,true);
-        assert.equal(panel.state.visible,false);
         await hooks.replaceButtons?.(panel,entries);
         const ids=[];
         buttons.clear();
@@ -333,7 +332,7 @@ async function harness(initial = library(), follow = true, mode, shared, executi
       }};}
     },
     Accessibility:{find:async(selector,options)=>{
-      assert.equal(options.within.exePath,'/fixture/WorkBuddy');
+      assert.equal(['/fixture/WorkBuddy','/fixture/Antigravity'].includes(options.within.exePath),true);
       assert.equal(selector.role,'textField');
       const ref={window:clone(options.within),generation:env.workBuddyDraftGeneration};
       (calls.workBuddyRefs??=new Set()).add(ref);
@@ -343,13 +342,16 @@ async function harness(initial = library(), follow = true, mode, shared, executi
       if(!calls.workBuddyRefs.has(ref)||ref.generation!==env.workBuddyDraftGeneration)
         throw Object.assign(new Error('stale WorkBuddy editor'),{code:'STALE_TARGET'});
       const within=env.active?.id===ref.window.id?env.active:ref.window;
-      const editor=hooks.composer({within,properties:[...options.properties,'selected']}).root.children[0]?.children[2]?.children[0];
-      return {properties:clone(editor)};
+      const root=hooks.composer({within,properties:[...options.properties,'selected']}).root;
+      const findTextArea=node=>!node?null:node.nativeRole==='AXTextArea'?node:
+        (node.children||[]).map(findTextArea).find(Boolean)||null;
+      return {properties:clone(findTextArea(root))};
     },release:async ref=>{
       assert.equal(calls.workBuddyRefs.delete(ref),true);
       return true;
     },snapshot:async options=>{
-      if(options.properties.includes('value'))assert.equal(options.within.exePath,'/fixture/WorkBuddy');
+      if(options.properties.includes('value'))
+        assert.equal(['/fixture/WorkBuddy','/fixture/Antigravity'].includes(options.within.exePath),true);
       if(hooks.composer)return hooks.composer(options);
       return {complete:true,truncated:false,root:{role:'window',children:[{
         role:'textField',identifier:'fixture-composer',enabled:true,children:[],
@@ -1629,7 +1631,7 @@ test('active Codex target resolution revalidates identity and foreground', async
   assert.deepEqual(h.calls.current, [codex()]);
   assert.deepEqual(h.calls.appGets, [
     {bundleId:'com.openai.codex'},{bundleId:'com.anthropic.claudefordesktop'},{bundleId:'ai.opencode.desktop'},
-    {bundleId:'com.tencent.workbuddy.mac'}]);
+    {bundleId:'com.tencent.workbuddy.mac'},{bundleId:'com.google.antigravity'}]);
 });
 test('positive app sample expires and never spans an executable path or PID change',async()=>{
   const h=await harness();h.env.now=1000;
@@ -1720,7 +1722,7 @@ test('missing bundle cannot resolve a target; clipboard still works and disabled
   const h = await harness(); h.env.applications = [];
   assert.equal(await h.api.codexWindow(),null);
   await h.api.copy(prompt.id);assert.deepEqual(h.calls.copies,[prompt.body]);
-  assert.equal(h.calls.appGets.length, 4);
+  assert.equal(h.calls.appGets.length, 5);
   const disabled = library(); disabled.prompts[0].enabled = false;
   const d = await harness(disabled); await d.api.copy(prompt.id); await d.api.copy('unknown');
   assert.deepEqual(d.calls.copies, []); assert.equal(d.calls.current.length, 0);
@@ -1920,6 +1922,7 @@ for(const [scenario,code,canResume] of [
   ['non-text focus','NO_INPUT_FOCUS',true],
   ['unverified focus','FOCUS_UNVERIFIED',true],
   ['focus changes during preflight','FOCUS_CHANGED',true],
+  ['clipboard write fails','NO_INPUT_FOCUS',false],
   ['newer clipboard revision','FOCUS_UNVERIFIED',false],
   ['window changes during preflight','TARGET_CHANGED',false],
 ])test('desktop App Mode settles an unfocused Codex first click: '+scenario, async t => {
@@ -1936,11 +1939,12 @@ for(const [scenario,code,canResume] of [
   await h.api.main(false);
   const bar=h.api.bar();
   let snapshots=0;
+  if(scenario==='clipboard write fails')h.hooks.copy=()=>{throw error('CLIPBOARD_FAILED');};
   h.hooks.composer=()=>{
     snapshots++;
     if(scenario==='newer clipboard revision')h.env.clipboardRevision=1;
     if(scenario==='window changes during preflight')h.env.active={...codex(),id:'other',handle:302};
-    const nonText=scenario==='non-text focus'||scenario==='focus changes during preflight'&&snapshots===1||
+    const nonText=scenario==='non-text focus'||scenario==='clipboard write fails'||scenario==='focus changes during preflight'&&snapshots===1||
       scenario==='window changes during preflight';
     return {complete:true,truncated:false,root:{role:'window',children:nonText?
       [{role:'button',nativeRole:'AXButton',focused:true,children:[]}]:[]}};
@@ -1953,7 +1957,7 @@ for(const [scenario,code,canResume] of [
   assert.deepEqual(h.calls.editorFocus??[],[]);
   assert.deepEqual(h.calls.copies,canResume?[first]:[]);
   assert.ok(h.calls.logs.some(log=>log.startsWith('CODEX_SHORTCUT_INSERT=')&&log.includes(code)&&log.includes('not_started')));
-  assert.equal(h.calls.toasts.some(toast=>toast.message==='已复制，可手动粘贴'),canResume);
+  assert.deepEqual(h.calls.toasts.map(toast=>toast.message),canResume?['已复制，可手动粘贴']:[]);
   if(canResume){
     const toastCount=h.calls.toasts.length;
     field.focused=true;
@@ -1968,29 +1972,37 @@ for(const [scenario,code,canResume] of [
     assert.deepEqual(h.calls.copies,[first]);
   }
 });
-test('desktop App Mode preserves the clipboard when a later click follows an unknown input result',async()=>{
+test('desktop App Mode preserves a newer clipboard after an unconfirmed paste',async()=>{
   const doc=library();
+  doc.prompts[0].body='第一行\n第二行';
   const second={...prompt,id:'ps_second',name:'Second',label:'二',body:'  全文 🚀\n第二行  ',order:1};
   doc.prompts.push(second);
   const h=await harness(doc,null,undefined,undefined,{},{external:true,
     appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  h.hooks.windowPlatform='darwin';
   h.installCodexEditor('draft ','inactive');
   await h.api.main(false);
   const bar=h.api.bar();
   h.hooks.editorPaste=()=>{throw error('NATIVE_TIMEOUT');};
   await bar.click('p0');
   assert.ok(h.calls.logs.some(log=>log.includes('NATIVE_TIMEOUT')&&log.includes('unknown')));
+  assert.equal(h.calls.toasts.at(-1)?.message,'已复制，可手动粘贴');
   h.env.clipboard='user copied after the unknown input';
+  h.env.clipboardRevision++;
+  const toastCount=h.calls.toasts.length;
   await bar.click('p1');
+  assert.equal(h.calls.toasts.length,toastCount);
   await h.api.copy(second.id);
   assert.deepEqual(h.calls.copies,[]);
   assert.equal(h.env.clipboard,'user copied after the unknown input');
-  assert.deepEqual(h.calls.editorTypes,[prompt.body]);
+  assert.deepEqual(h.calls.editorMenus,[['编辑','粘贴']]);
+  assert.deepEqual(h.calls.editorTypes??[],[]);
   assert.ok(h.calls.logs.some(log=>log.includes('INPUT_BLOCKED')));
-  assert.ok(h.calls.toasts.some(t=>t.message.includes('填写结果未确认')));
+  assert.equal(h.calls.toasts.at(-1)?.message,'未能复制到剪贴板。可在管理器查看词条全文。');
+  assert.equal(h.calls.toasts.some(t=>t.message.includes('填写结果未确认')),false);
   await h.api.closeRecovery();
 });
-test('desktop App Mode preserves the clipboard while direct input awaits readback, then resumes filling',async()=>{
+test('desktop App Mode copies while direct input awaits readback, then resumes filling after reconciliation',async()=>{
   const doc=library(),second={...prompt,id:'ps_second',body:'第二个词条',order:1};
   doc.prompts.push(second);
   const h=await harness(doc,null,undefined,undefined,{},{external:true,
@@ -2000,16 +2012,46 @@ test('desktop App Mode preserves the clipboard while direct input awaits readbac
   const block=code=>({status:'blocked',code,actionState:'unknown',clipboardIndependent:true});
   h.hooks.insert=()=>block('READBACK_MISMATCH');
   await h.api.bar().click('p0');
-  assert.deepEqual(h.calls.copies,[]);
+  assert.deepEqual(h.calls.copies,[prompt.body]);
+  assert.equal(h.calls.toasts.at(-1)?.message,'已复制，可手动粘贴');
   h.hooks.insert=()=>block('INPUT_BLOCKED');
   await h.api.bar().click('p1');
-  assert.deepEqual(h.calls.copies,[]);
-  assert.equal(h.env.clipboard,'user clipboard');
+  assert.deepEqual(h.calls.copies,[prompt.body,second.body]);
+  assert.equal(h.env.clipboard,second.body);
+  const toasts=h.calls.toasts.length;
   h.hooks.insert=()=>({status:'inserted',code:'VERIFIED_TEXT',verified:true,actionState:'acknowledged'});
   await h.api.bar().click('p0');
   assert.deepEqual(h.calls.inserts,[prompt.body,second.body,prompt.body]);
-  assert.deepEqual(h.calls.copies,[]);
+  assert.deepEqual(h.calls.copies,[prompt.body,second.body]);
+  assert.equal(h.calls.toasts.length,toasts);
   await h.api.closeRecovery();
+});
+for(const scenario of ['copied','write failed','readback failed','newer clipboard'])
+test('unconfirmed literal input reports the actual clipboard outcome: '+scenario,async t=>{
+  const doc=library(),body='  原文 🚀  ',draft='原稿',original='之前复制的文字';
+  doc.prompts[0].body=body;
+  const h=await harness(doc,null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+  t.after(()=>h.api.closeRecovery());
+  h.hooks.windowPlatform='darwin';
+  const field=h.installCodexEditor(draft,'inactive');
+  h.env.clipboard=original;
+  h.hooks.editorPaste=()=>{
+    if(scenario==='newer clipboard'){
+      h.env.clipboard='用户新复制的文字';h.env.clipboardRevision=1;
+    }
+  };
+  if(scenario==='write failed')h.hooks.copy=()=>{throw error('CLIPBOARD_FAILED');};
+  if(scenario==='readback failed')h.hooks.clipboardRead=()=>original;
+  await h.api.main(false);
+  await h.api.bar().click('p0');
+  assert.equal(field.value,draft);
+  assert.deepEqual(h.calls.editorTypes,[body]);
+  assert.deepEqual(h.calls.editorMenus??[],[]);
+  assert.deepEqual(h.calls.editorKeys??[],[]);
+  assert.equal(h.env.clipboard,scenario==='write failed'?original:
+    scenario==='newer clipboard'?'用户新复制的文字':body);
+  assert.deepEqual(h.calls.toasts.map(toast=>toast.message),scenario==='copied'?['已复制，可手动粘贴']:[]);
 });
 for(const newerClipboard of [false,true]){
   test('desktop App Mode copies a rejected literal tab only if the clipboard is unchanged, newer='+newerClipboard,async()=>{
@@ -2146,6 +2188,8 @@ test('desktop Codex leaves an unconfirmed paste in flight and dispatches no furt
   assert.equal(h.env.clipboard,body);
   assert.ok(h.calls.logs.some(log=>log.includes('READBACK_MISMATCH')&&log.includes('unknown')));
   assert.equal(h.calls.toasts.some(t=>t.message==='已填写草稿'),false);
+  assert.equal(h.calls.toasts.at(-1)?.message,'已复制，可手动粘贴');
+  assert.equal(h.calls.toasts.some(t=>t.message.includes('填写结果未确认')),false);
 });
 
 for(const scenario of ['menu unavailable','clipboard changed','not_started','unknown'])
@@ -2178,7 +2222,7 @@ test('desktop Codex settles a native menu failure: '+scenario,async t=>{
   assert.deepEqual(h.calls.copies,copied?[body]:[]);
   assert.equal(h.env.clipboard,copied||scenario==='unknown'?body:scenario==='clipboard changed'?'并发复制':original);
   assert.equal(h.calls.toasts.some(toast=>toast.message==='已填写草稿'),false);
-  assert.equal(h.calls.toasts.some(toast=>toast.message==='已复制，可手动粘贴'),copied);
+  assert.equal(h.calls.toasts.some(toast=>toast.message==='已复制，可手动粘贴'),copied||scenario==='unknown');
   if(invoked)assert.ok(h.calls.logs.some(log=>log.includes('paste-menu-error')&&log.includes(scenario)));
   if(scenario==='unknown'){
     delete h.hooks.editorPaste;
@@ -2314,6 +2358,40 @@ test('desktop App Mode does not rediscover a recycled process after its presenta
   assert.deepEqual(h.calls.copies,[]);
   assert.ok(h.calls.logs.some(log=>log.includes('STALE_TARGET')&&log.includes('not_started')));
   await h.api.closeRecovery();
+});
+test('desktop Codex renews the toolbar after a stale native editor read',async t=>{
+  const h=await harness(library(),null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}},{});
+  t.after(()=>h.api.closeRecovery());
+  const field=h.installCodexEditor('draft ','inactive');
+  h.hooks.windowPlatform='darwin';h.hooks.scoped=()=>clone(h.env.active);
+  h.env.clipboard='sentinel';
+  await h.api.main(false);
+  const bar=h.api.bar();
+  const original=bar.buttons.get('p0');
+  await original.callback();
+  const before=field.value;
+  h.hooks.editorRead=(_field,ref)=>{
+    if(ref.id==='codex-composer-1')throw Object.assign(error('STALE_TARGET'),{
+      operation:'Accessibility.read',phase:'geometry',actionState:'not_started',
+    });
+  };
+  await original.callback();
+  await h.api.sync(false,null,true);
+  assert.equal(field.value,before);
+  assert.deepEqual(h.calls.toasts,[]);
+  const renewed=Array.from(bar.buttons.values()).find(button=>button.label.endsWith(' · 填写草稿'));
+  assert.ok(renewed);
+  assert.notEqual(renewed,original);
+  await original.callback();
+  assert.equal(field.value,before,'a callback from the revoked presentation cannot write');
+  await renewed.callback();
+  assert.equal(field.value,before+prompt.body);
+  assert.equal(field.focused,true);
+  assert.deepEqual(field.textInputState.selection,{location:field.value.length,length:0});
+  assert.deepEqual(h.calls.editorTypes,[prompt.body,prompt.body]);
+  assert.deepEqual(h.calls.copies,[]);
+  assert.equal(h.env.clipboard,'sentinel');
 });
 test('desktop App Mode starts detached, copies, then follows eligible windows with the same toolbar', async () => {
   const h=await harness(library(),null,undefined,undefined,{},{external:true,
@@ -3862,6 +3940,32 @@ test('the macOS status-menu toolbar stays visible when the same target window is
   assert.deepEqual(bar.state,before);
   assert.equal(h.calls.hides.length,hides);
   assert.equal(shows,0);
+});
+
+test('the macOS Codex toolbar refreshes for a new conversation in the same window',async t=>{
+  let editor;
+  const h=await followTransitionFixture(false,library(),codex(),fixture=>{
+    fixture.hooks.windowPlatform='darwin';fixture.hooks.scoped=()=>clone(fixture.env.active);
+    editor=fixture.installCodexEditor('first ','inactive');
+  });
+  t.after(()=>h.api.closeRecovery());
+  const bar=h.api.bar(),oldButton=Array.from(bar.buttons.values())[1],hides=h.calls.hides.length;
+  h.env.active={...h.env.active,title:'Other conversation'};
+  h.env.editorText=editor.value='second ';
+  editor.textInputState.selection={location:editor.value.length,length:0};
+  const [id,tick]=Array.from(h.timers).find(([key])=>h.timerDelays.get(key)===250);
+  h.timers.delete(id);await tick();
+  assert.ok(h.calls.hides.length>hides);
+  await new Promise(resolve=>setImmediate(resolve));
+  const newButton=Array.from(bar.buttons.values()).find(button=>button.label.endsWith(' · 填写草稿'));
+  assert.ok(newButton);
+  assert.notEqual(newButton,oldButton);
+  await oldButton.callback();
+  assert.equal(editor.value,'second ');
+  assert.deepEqual(h.calls.copies,[]);
+  await newButton.callback();
+  assert.equal(editor.value,'second '+prompt.body);
+  assert.deepEqual(h.calls.editorTypes,[prompt.body]);
 });
 
 test('macOS external follow also selects AX focus over a layer in the target app',async()=>{
@@ -6415,37 +6519,47 @@ test('menu follow: only current buttons act after switching windows, detaching a
   assert.match(button().label, /填写草稿/);
 });
 
-function workBuddyLayoutTree(nativeSubrole='AXStandardWindow',{newTask=true,value='原稿',duplicate=false,loading=false,x=100,y=100}={}){
+function workBuddyLayoutTree(nativeSubrole='AXStandardWindow',{newTask=true,assistant=false,value='原稿',duplicate=false,loading=false,x=100,y=100}={}){
   const node=(nativeRole,name='',properties={},children=[])=>({nativeRole,name,children,...properties});
   const bounds=(x,y,width,height)=>({x,y,width,height,coordinateSpace:'screen'});
   const editor=node('AXTextArea','',{role:'textField',enabled:true,value,bounds:bounds(x+500,y+340,340,45)});
   const send=node('AXButton','发送',{bounds:bounds(x+802,y+400,25,25)});
   const tabs=node('AXTabGroup','Agents tabs',{},[
-    node('AXRadioButton','新建任务',{selected:newTask}),node('AXRadioButton','隔离任务',{selected:!newTask}),
+    node('AXRadioButton','新建任务',{selected:newTask&&!assistant}),
+    node('AXRadioButton','助理 BETA',{selected:assistant}),
+    node('AXRadioButton','隔离任务',{selected:!newTask&&!assistant}),
   ]);
-  const doc=node('AXWebArea','',{},loading?[]:[tabs,node('AXHeading','WorkBuddy, 我帮你'),
+  const doc=node('AXWebArea','',{},loading?[]:[tabs,...(assistant?[]:[node('AXHeading','WorkBuddy, 我帮你')]),
     node('AXGroup','',{},[editor,send,...(duplicate?[clone(editor)]:[])])]);
   return {complete:true,truncated:false,root:{role:'window',nativeSubrole,children:[doc]}};
 }
 
-test('WorkBuddy enables prompt buttons only while a New Task editor is bound',async t=>{
+test('WorkBuddy binds prompt buttons to the selected New Task or Assistant draft',async t=>{
   const win={...codex(),pid:202,handle:601,id:'mac:202:601',exePath:'/fixture/WorkBuddy',title:'WorkBuddy'};
-  let loading=true;
-  const h=await followTransitionFixture(false,library(),win,h=>{
+  const doc=library();
+  const prompt=doc.prompts[0];
+  prompt.body=['  原文 🚀','第二行  '].join(String.fromCharCode(10));
+  let loading=true,assistant=false,duplicate=false;
+  const h=await followTransitionFixture(false,doc,win,h=>{
     h.hooks.appGet=app=>app.bundleId==='com.tencent.workbuddy.mac'?
       {identity:{kind:'bundleId',value:app.bundleId},pids:[win.pid]}:null;
-    h.hooks.composer=options=>workBuddyLayoutTree('AXStandardWindow',{...options.within,loading});
+    h.hooks.composer=options=>workBuddyLayoutTree('AXStandardWindow',{...options.within,loading,assistant,duplicate});
   });
   t.after(async()=>{await h.api.setFollowing(false);await h.api.closeRecovery();});
   const bar=h.api.bar();
   const button=()=>Array.from(bar.buttons.values())[1];
   assert.equal(bar.state.visible,true);
+  const hides=h.calls.hides.length;
+  let shows=0;
+  h.hooks.show=panel=>{if(panel===bar)shows++;};
   const startupButton=button();
-  assert.equal(startupButton.disabled,true);
-  assert.match(startupButton.label,/等待草稿就绪/);
+  assert.equal(startupButton.disabled,false);
+  assert.match(startupButton.label,/复制全文/);
   await startupButton.callback();
   assert.deepEqual(h.calls.inserts,[]);
-  assert.deepEqual(h.calls.copies,[]);
+  assert.deepEqual(h.calls.copies,[prompt.body]);
+  assert.equal(h.env.clipboard,prompt.body);
+  assert.ok(h.calls.toasts.some(toast=>toast.message==='已复制，可手动粘贴'));
 
   loading=false;
   await h.api.sync(false,null,true);
@@ -6461,12 +6575,39 @@ test('WorkBuddy enables prompt buttons only while a New Task editor is bound',as
   assert.deepEqual(h.calls.inserts,[prompt.body],'a newly published button can dispatch against its bound editor');
   assert.ok(h.calls.logs.some(log=>log.includes('"status":"inserted"')));
 
-  loading=true;
+  assistant=true;
+  h.hooks.replaceButtons=async panel=>{
+    assert.equal(panel,bar);
+    assert.equal(panel.state.visible,true);
+    await readyButton.callback();
+    assert.deepEqual(h.calls.inserts,[prompt.body]);
+  };
   await h.api.sync(false,null,true);
-  assert.equal(button().disabled,true);
+  delete h.hooks.replaceButtons;
+  const assistantButton=button();
+  assert.notEqual(assistantButton,readyButton);
+  assert.equal(assistantButton.disabled,false);
   await readyButton.callback();
   assert.deepEqual(h.calls.inserts,[prompt.body]);
-  assert.deepEqual(h.calls.copies,[]);
+  await assistantButton.callback();
+  assert.deepEqual(h.calls.inserts,[prompt.body,prompt.body]);
+
+  duplicate=true;
+  await h.api.sync(false,null,true);
+  const ambiguousButton=button();
+  assert.equal(ambiguousButton.disabled,false);
+  assert.match(ambiguousButton.label,/复制全文/);
+  await assistantButton.callback();
+  assert.deepEqual(h.calls.inserts,[prompt.body,prompt.body]);
+  assert.deepEqual(h.calls.copies,[prompt.body]);
+  await ambiguousButton.callback();
+  assert.deepEqual(h.calls.inserts,[prompt.body,prompt.body]);
+  assert.deepEqual(h.calls.copies,[prompt.body,prompt.body]);
+  assert.equal(h.calls.hides.length,hides);
+  assert.equal(shows,0);
+  h.env.active={...win,id:'mac:202:602',handle:602};
+  await ambiguousButton.callback();
+  assert.deepEqual(h.calls.copies,[prompt.body,prompt.body],'the visible old button cannot copy into a new window context');
 });
 
 test('WorkBuddy follows, remembers its own drag and copies after a preflight rejection', async t => {
@@ -6585,7 +6726,7 @@ test('WorkBuddy copies only while the original New Task draft and clipboard revi
   };
   await button().callback();
   assert.deepEqual(h.calls.copies,[body,body]);
-  assert.deepEqual(h.calls.toasts.map(toast=>toast.message),['本次正文已不可手动粘贴']);
+  assert.deepEqual(h.calls.toasts,[]);
 
   h.env.active={...workBuddy,handle:602,id:'mac:202:602'};
   h.hooks.composer=()=>workBuddyLayoutTree('AXDialog');
@@ -6897,4 +7038,79 @@ test('R2 full enabled prompt library preserves all eighty actions plus the two u
   await bar.click(replacement.promptIds[79]);
   assert.deepEqual(h.calls.copies,['正文79']);
   await h.api.allowAppQuit();
+});
+
+function antigravityLayoutTree(nativeSubrole='AXStandardWindow',{title='Antigravity',sidebar=true,composer=true,value='',duplicate=false,x=149,y=103}={}){
+  const node=(nativeRole,name='',properties={},children=[])=>({nativeRole,name,children,...properties});
+  const bounds=(x,y,width,height)=>({x,y,width,height,coordinateSpace:'screen'});
+  const sidebarNode=node('AXGroup','Sidebar',{nativeSubrole:'AXLandmarkNavigation',bounds:bounds(x,y,256,900)});
+  const editor=node('AXTextArea','Message input',{role:'textField',enabled:true,value,bounds:bounds(x+446,y+775,758,64)});
+  const voice=node('AXButton','Record voice memo',{bounds:bounds(x+1140,y+841,28,28)});
+  const send=node('AXButton',value?'Send message':'Start Voice mode',{bounds:bounds(x+1174,y+841,28,28)});
+  const composerCard=composer?[node('AXGroup','',{},[editor,voice,send,...(duplicate?[clone(editor)]:[])])]:[];
+  const doc=node('AXWebArea',title,{},[...(sidebar?[sidebarNode]:[]),...composerCard]);
+  return {complete:true,truncated:false,root:{role:'window',nativeSubrole,children:[doc]}};
+}
+
+test('Antigravity binds composer draft, rebinds across conversation/Plugins transitions, isolates drag position, and falls back to copy',async t=>{
+  const win={...codex(),pid:303,handle:701,id:'mac:303:701',exePath:'/fixture/Antigravity',title:'Antigravity',x:149,y:103,width:1400,height:900};
+  const bundleId='com.google.antigravity';
+  const doc=library();
+  const item=doc.prompts[0];
+  let title='Antigravity',sidebar=true,composer=true,value='';
+  const h=await followTransitionFixture(false,doc,win,h=>{
+    h.env.workBuddyDraftGeneration=1;
+    h.hooks.appGet=app=>app.bundleId===bundleId?{identity:{kind:'bundleId',value:bundleId},pids:[win.pid]}:null;
+    h.hooks.composer=()=>antigravityLayoutTree('AXStandardWindow',{...h.env.active,title,sidebar,composer,value});
+    h.hooks.insert=(_cb,dispatch)=>dispatch(()=>({status:'inserted',verified:true,actionState:'acknowledged'}));
+  });
+  t.after(async()=>{await h.api.setFollowing(false);await h.api.closeRecovery();});
+  const bar=h.api.bar();
+  const buttonEntry=()=>Array.from(bar.buttons.entries())[1];
+  const button=()=>buttonEntry()[1];
+  assert.equal(bar.state.visible,true);
+  assert.equal(bar.state.bounds.x,149+272);
+  assert.ok(button().label.includes('填写草稿'));
+
+  // Clicking inserts via Antigravity paste path without disturbing clipboard fallback.
+  await button().callback();
+  assert.deepEqual(h.calls.inserts,[item.body]);
+  assert.equal(h.calls.inserterOptions.at(-1).editorModel,'antigravity');
+  assert.equal(h.calls.inserterOptions.at(-1).inputMethod,'paste');
+
+  // Drag position saves under Antigravity canonical key and collapses sidebar cleanly.
+  const prior=clone(bar.state.bounds);
+  await settlePositionDrag(h,prior.x+15,prior.y+20);
+  const canonical=JSON.stringify(['antigravity','bundleId',bundleId]);
+  assert.deepEqual(h.disk().settings.positions[canonical],{offsetX:15,offsetY:20});
+
+  sidebar=false;
+  await h.api.sync(false,null,true);
+  assert.equal(bar.state.bounds.x,149+16+15);
+
+  // Conversation title change rebinds without hiding the bar; old button callback is retired.
+  const [oldButtonId,oldButton]=buttonEntry();
+  const hidesBeforeSwitch=h.calls.hides.length;
+  title='Chat B - opendesk - Antigravity';
+  h.env.active.title=title;
+  h.env.workBuddyDraftGeneration++;
+  await h.api.sync(false,null,true);
+  assert.equal(h.calls.hides.length,hidesBeforeSwitch);
+  assert.notEqual(buttonEntry()[0],oldButtonId);
+  await oldButton.callback();
+  assert.equal(h.calls.inserts.length,1);
+
+  // Navigating to Plugins drops Message input -> button enters safe copy mode.
+  composer=false;
+  await h.api.sync(false,null,true);
+  assert.ok(button().label.includes('复制全文'));
+  await button().callback();
+  assert.deepEqual(h.calls.copies,[item.body]);
+
+  // Returning from Plugins to a chat view seamlessly rebinds back to draft mode and inserts.
+  composer=true;
+  await h.api.sync(false,null,true);
+  assert.ok(button().label.includes('填写草稿'));
+  await button().callback();
+  assert.deepEqual(h.calls.inserts,[item.body,item.body]);
 });

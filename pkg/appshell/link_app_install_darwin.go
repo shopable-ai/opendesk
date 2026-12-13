@@ -55,6 +55,7 @@ func RunLinkAppInstaller(ctx context.Context, labels map[string]string, html str
 	manageEnabled := labels["manageTitle"] != ""
 	var incoming <-chan LinkAppInstallAction
 	var queued LinkAppInstallAction
+	checking := func() bool { return active == "check" || active == "checkProbe" }
 	start := func(action LinkAppInstallAction) {
 		if active != "" {
 			return
@@ -89,7 +90,7 @@ func RunLinkAppInstaller(ctx context.Context, labels map[string]string, html str
 				start(request)
 			} else {
 				queued = request
-				if active == "check" {
+				if checking() {
 					stop()
 				}
 			}
@@ -98,22 +99,22 @@ func RunLinkAppInstaller(ctx context.Context, labels map[string]string, html str
 			case "failed":
 				return errors.New("installer content could not be displayed")
 			case "close":
-				if active == "" || active == "check" || active == "marketplace" {
+				if active == "" || checking() || active == "marketplace" {
 					return nil
 				}
 			case "stop":
-				if active == "check" {
+				if checking() {
 					stop()
 				}
-			case "check", "back", "install", "launch", "retryMenu":
+			case "check", "back", "trustInstall", "launch", "retryMenu":
 				start(action)
-			case "ready", "manage", "source", "open", "pin", "unpin", "remove":
+			case "ready", "manage", "source", "open", "pin", "unpin", "remove", "checkProbe":
 				if manageEnabled {
 					start(action)
 				}
 			}
 		case state := <-result:
-			if active == "check" && workCtx.Err() != nil && state.Stage == "review" && ctx.Err() == nil {
+			if checking() && workCtx.Err() != nil && state.Stage == "review" && ctx.Err() == nil {
 				state = handle(ctx, LinkAppInstallAction{Type: "back"})
 			}
 			stop()

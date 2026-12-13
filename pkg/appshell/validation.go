@@ -1,6 +1,7 @@
 package appshell
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -117,13 +118,13 @@ func validatePackageForRuntime(packageDir, currentRuntimeVersion string) (*Packa
 	}
 	result.pass(CheckEntry, fmt.Sprintf("Entry %s is a package-local regular file.", manifest.Entry))
 
-	appPackage := &Package{Root: root, ManifestPath: manifestPath, EntryPath: entryPath, Manifest: manifest}
+	appPackage := &Package{Root: root, ManifestPath: manifestPath, ManifestSHA256: sha256.Sum256(data), EntryPath: entryPath, Manifest: manifest}
 	if len(manifest.NativeExtensions) == 0 {
 		result.skip(CheckNativeExtensions, "The package declares no private Native Extensions.")
 	} else {
 		appPackage.NativeExtensions, err = nativeextension.InspectAppDependencies(root, manifest.NativeExtensions)
 		if err != nil {
-			err = newPackageError(ErrPackageResourceInvalid, "nativeExtensions", "declared Windows x64 extension bundles with matching digests", "invalid", "replace the bundle or update its declaration from the verified release bytes", err)
+			err = newPackageError(ErrPackageResourceInvalid, "nativeExtensions", "declared extension bundles with matching targets and digests", "invalid", "replace the bundle or update its declaration from the verified release bytes", err)
 			result.fail(CheckNativeExtensions, err)
 			return result, err
 		}
