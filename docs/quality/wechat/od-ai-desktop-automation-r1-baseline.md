@@ -119,3 +119,42 @@ OD-AI-DESKTOP-AUTOMATION-M0-API-CONTRACT-AUDIT
 能力 → canonical API → owner 源码 → 平台支持 → 公开测试 → 历史现场证据 → 当前缺口 → 是否需要实现。
 
 先读取各方法完整 canonical contract，不通读全部 API。禁止新增微信业务代码、禁止触碰真实微信输入/发送、禁止重跑截图/HID 成功测试。输出后再决定 M1 的最小只读验证方案。
+
+---
+
+## 9. M0 API Contract Audit R1（2026-12-14）
+
+本节记录 M0 专项审计的增量状态；第 1–8 节保留原始历史基线，不回写成当前现场证据。
+
+- 指定审计锚点：`47d5cd9e06b5cc16eb542d51ab5fdef113330ed4`
+- 本次审计远端 HEAD：`4b633b8c2a1013b7c921a41bfa6ed30d7f73761d`
+- 两者比较：ahead 3 / behind 0；变更仅为树形任务格式指南及其索引/规范链接，不影响本轮 Runtime 能力结论。
+- 专项报告：[`od-ai-desktop-automation-m0-api-contract-audit-r1.md`](od-ai-desktop-automation-m0-api-contract-audit-r1.md)
+
+### M0 当前结论
+
+1. 已有 Window、Accessibility、Page/Screen Screenshot、Vision/OCR、UI Perception Resolver、Keyboard/Mouse、HardwareKeyboard/ESP32HID、Execution、LLM、Agent 能力。没有证据支持新增第二套通用桌面自动化 Runtime。
+2. 首选方案为现有 API + JS Automation Function；只有跨应用、跨平台、原生资源/生命周期层的真实缺口，才考虑扩展 Go/Native。
+3. 当前微信业务阻塞集中在登录状态、会话/联系人稳定身份、消息身份/发送方归属、中文 IME 与发送后独立读回；不是缺少截图或基本输入接口。
+4. ScreenCaptureKit 实时帧流尚无实现证据；当前 `Screen.getCaptureCapabilities().frameStream` 为 `supported:false / notImplemented`。仅在 M1 证明现有截图不足后再立项。
+5. 历史 AX/OCR 失败、中文 IME 失败和已成功的截图/HID 证据均按原范围继承；本轮未重复成功实机测试。
+
+### M0 树状态增量
+
+- [x] M0-A：恢复远端仓库、当前 master 与指定锚点关系。
+- [x] M0-B：继承历史微信、HID、截图、IME 成功/失败记录。
+- [x] M0-C：关键 Runtime Go/Native Source Owner 初步映射。
+- [x] M0-D：相关公开 API Reference、平台限制与测试资产核对。
+- [ ] M0-E：最终合同/环境闭环仍待本地执行器补齐。
+  - 需要按 `AGENTS.md` 运行 `node scripts/api-docs.js plan/read/verify`，生成并核对选中方法的完整 API reading packet。
+  - 需要检查本地工作区 `git status`；GitHub 远端接口无法证明本地无未提交修改。
+  - 本轮没有运行 Runtime tests、构建或真实微信现场验证。
+- [ ] M1：微信只读页面/状态识别；不输入、不搜索、不点击、不读取未授权聊天。
+- [ ] M2：联系人身份验证；依赖 M1。
+- [ ] M3：单次受控发送与独立读回；依赖 M2 和明确授权。
+- [ ] M4：未读私聊读取；依赖可信会话/消息身份。
+- [ ] M5：AI 客服；依赖 M4、知识源与人工审批。
+- [-] M6：群聊/@；暂缓到私聊链路稳定后。
+
+**M0-E 不得标记完成。** 本轮完成了远端源码/API/测试资产的主体审计与文档沉淀；本地 API 阅读账本、工作区状态及 Runtime 执行记录尚未闭环。评审分项均为 NOT_SCORED，不计算虚构的综合分。
+
