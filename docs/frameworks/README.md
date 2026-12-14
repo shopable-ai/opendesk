@@ -19,6 +19,8 @@ OpenDesk 按“框架分类 → 任务求解方法 → 解题模式 → 案例 �
 | 3. 认识软件 | [应用自动化开发框架](app-development-framework.md) | 任务所需的窗口、状态、区域和应用专属知识 |
 | 4. 从示范到复用 | [示范到自动化执行方法](demonstration-to-automation-pipeline.md) | 从真实执行、复盘、泛化到验证的阶段与成果交接；第 10 节为千牛案例 |
 
+复杂任务的跨对话进度、TODO 状态和证据继承采用[树形证据驱动推理规范](tree-evidence-driven-reasoning.md)；它只是呈现与治理补充，不替代本目录的任务求解方法或既有 Workflow。
+
 这是学习顺序，不是要求每个任务开始前都重新读完四份文件。已有任务合同和应用认识可以在有效条件满足时复用。Coding Agent 的日常能力发现直接从 [Agent API 短入口](../api/agent/README.md) 按业务意图展开，不把本页的学习顺序或用户 API 总导航作为每次调用前的必读流程。
 
 ### 路线 A 的执行资产：独立 Skill 与交接
