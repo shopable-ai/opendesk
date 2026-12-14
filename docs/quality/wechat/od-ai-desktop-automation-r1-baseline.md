@@ -1,0 +1,121 @@
+# OD-AI-DESKTOP-AUTOMATION-REASONING-R1｜基线审计与阶段状态
+
+日期：2026-12-14
+仓库：shopable-ai/opendesk
+分支：master
+审计 HEAD：68b978d4eba28c13f39c0cd466c35590bd7c90b4
+性质：历史成果继承、源码/文档基线审计和阶段规划；不包含微信业务代码改动或真实微信写操作。
+
+## 1. 结论
+
+- OpenDesk 已有 Go/native 桌面自动化 Runtime、JavaScript Runtime、窗口、输入、截图、Vision/OCR、Accessibility、Recorder、Agent/Recipe 方法与 App Adapter 架构。
+- 不应新建第二套通用桌面自动化 Runtime，也不应把 AI Agent 变成每一步都重新猜测并点击的执行器。
+- 本轮核心缺口不是“能否截图/能否发送键盘事件”，而是微信能否提供足够可靠的会话身份、消息身份、发送方归属和业务后置条件。
+- 推荐顺序：只读页面识别 → 联系人候选和身份验证 → 单次受控发送 → 未读消息读取 → AI 客服 → 群聊/@。
+
+## 2. 仓库基线与关键文件
+
+HEAD 如上。仓库为 public，当前连接具备读取与写入权限。
+
+关键架构文件：
+- docs/frameworks/automation-framework.md
+- docs/frameworks/automation-problem-solving-framework.md
+- docs/frameworks/demonstration-to-automation-pipeline.md
+- docs/architecture/desktop-automation/README.md
+- docs/architecture/desktop-automation/app-adapter-contract.md
+- docs/architecture/desktop-automation/native-accessibility.md
+- docs/architecture/desktop-automation/action-target-model.md
+- docs/architecture/desktop-automation/structured-ui-collection-reading.md
+- docs/architecture/runtime-capability-contract.md
+- docs/architecture/llm-agent-runtime.md
+- docs/api/agent/README.md
+
+关键源码：
+- automation/accessibility.go、automation/accessibility_backend_darwin.m
+- automation/esp32_hid.go、internal/esp32usbhid/、extensions/esp32-usb-hid/
+- automation/keyboard.go、automation/mouse.go
+- automation/screen_capture.go、automation/screen_capture_darwin.go
+- automation/vision.go、automation/vision_apple_provider.go、automation/ocr.go
+- automation/window_manager.go、automation/window_content.go、automation/desktop_vision.go
+
+## 3. 历史证据继承表
+
+| 能力/事件 | 证据状态 | 结论和边界 |
+|---|---|---|
+| ESP32 USB 发现、C2 ACK/CRC、ASCII 键盘、基础鼠标 | HISTORICALLY_VERIFIED | 继承历史 Mac96 实机记录；不重新从零验证 |
+| TextEdit Accessibility 读回 | HISTORICALLY_VERIFIED | 只证明 TextEdit 场景，不外推微信 |
+| 中文 IME | FAILED | 历史失败保留；不隐藏、不重置为待测 |
+| 微信截图读取 | HISTORICALLY_VERIFIED | 用户历史确认曾成功；当前任务不重复做截图 POC |
+| 系统屏幕共享 | HISTORICALLY_VERIFIED | 用户历史确认曾成功；不作为本轮待办 |
+| 微信 4.1.10 AX/Apple Vision 只读探针（2026-10-29） | HISTORICALLY_VERIFIED / BLOCKED | 窗口可定位；AX 未取得可信会话/消息字段；OCR 仅候选；R2.4 闭环 NO |
+| 微信 4.1.10 双机接入预检（2026-10-30） | BLOCKED | 重新登录提示、远端运行器 AX 权限 denied；消息发送 0、草稿写入 0 |
+| 微信 4.2.0 只读能力核对（2026-11-06） | HISTORICALLY_VERIFIED / BLOCKED | AX 仅窗口外壳 5 节点；OCR 14 行候选；实时可靠消息读取未通过；发送 0 |
+| 微信 4.2.1（2026-12-02 历史环境记录） | HISTORICAL_CONTEXT | 作为后续环境版本线索；本轮未连接该现场核验，不能声称当前版本仍相同 |
+| 2026-12-14 ESP32 HID 记录 | HISTORICALLY_VERIFIED | 设备发现、C2 ACK 与 IOHID 命令协调、ASCII 键盘、基础鼠标、TextEdit AX 读回通过；中文 IME 失败；Wi-Fi/Windows 未验证 |
+
+重要限制：
+- 2026-10-29 的 AX 完整遍历只表示当时可见 AX 树已读完，不表示微信业务数据完整。
+- Apple Vision 的 8 行/14 行结果均是候选文字，不等于消息列表或真实消息事件。
+- OCR bbox、显示名、头像、消息正文、行号和坐标不能伪造稳定联系人/消息 ID。
+- 2026-10-30 头像导航后出现重新登录提示，但历史报告明确原因未确定；不得断言动作导致登出。
+- 2026-11-06 微信版本为 4.2.0；不能把该版本的失败范围直接外推所有版本。
+- 历史用户报告 2026-12-02 的微信版本为 4.2.1；尚无本轮同现场证据。
+
+## 4. 安全约束
+
+- 不以 Codex/通用 Computer Use 直接搜索真实微信联系人作为默认测试路径。历史出现过账号被踢出登录的风险事件。
+- 不重测历史已成功的截图、屏幕共享、HID 基础能力；除非源码/环境变化或某阶段存在明确证据缺口。
+- 不自动读取未授权侧栏或其他会话；先确认窗口和读取范围。
+- 不发送真实客户消息；测试写操作必须限定测试账号、会话、消息、次数和授权。
+- 发送结果未知时先只读对账，不重发、不切换 backend 进行第二次点击。
+- 用户账号登录状态、系统 TCC 权限和远端权限不可通过代码假设已授予。
+
+## 5. 本轮尚未验证
+
+- 最新 master 的完整公开 API 行为与微信现场能力没有在本轮真机重测。
+- 微信当前安装版本、PID、窗口 ID、登录状态、AX 树、实时 OCR 和会话身份未在本轮核验。
+- M1 页面识别、M2 联系人可信身份、M3 发送和读回、M4 未读读取、M5 AI 客服、M6 群聊/@均未完成本轮验收。
+- 未验证任何新建的微信 JS Adapter 或 Automation Function；设计名称不是已发布 API。
+
+## 6. M0-M6 当前状态树
+
+- [x] M0-A：恢复正式仓库 HEAD 与主要架构入口
+  - 证据：master HEAD 68b978d4eba28c13f39c0cd466c35590bd7c90b4；读取 AGENTS.md 与核心架构文档。
+- [x] M0-B：确认历史微信探针结论和失败分类
+  - 证据：docs/quality/ai-customer-support-r24-wechat-readonly.md、docs/quality/ai-customer-support-wechat-20261030.md、docs/quality/ai-customer-support-wechat-20261106-readonly.md、docs/quality/wechat/failure-taxonomy.md。
+- [x] M0-C：确认 ESP32 HID 现有源码与验收文档
+  - 证据：automation/esp32_hid.go、docs/quality/esp32-usb-hid-acceptance.md、docs/api/esp32-usb-hid.md。
+- [x] M0-D：确认树形推理方法不应复制既有 S1-S12 / Agent-to-Recipe 工作流
+  - 证据：docs/frameworks/automation-problem-solving-framework.md、workflows/agent-to-recipe/WORKFLOW.md。
+- [ ] M0-E：对关键 Runtime API 与当前源码逐方法完成差距核对
+  - 范围：Window、Accessibility、Screen、Vision/OCR、Keyboard/Mouse、HardwareKeyboard、Agent/LLM。
+  - 不执行桌面写操作；只核对 canonical contract、owner、实现、测试与平台支持。
+- [ ] M1：微信只读页面/状态识别
+  - 先建立应用/窗口身份与状态分类，不读取未授权聊天、不执行输入/搜索。
+- [ ] M2：联系人搜索与身份验证
+  - 仅在 M1 的目标窗口和页面状态稳定后执行；无法唯一确认则停止。
+- [ ] M3：受控单次消息发送与独立读回
+  - 仅使用明确授权的测试会话；必须先通过 M2。
+- [ ] M4：未读私聊只读读取
+  - 依赖可靠会话身份与消息结构。
+- [ ] M5：AI 客服建议/草稿/发送分层
+  - 依赖 M4 和可信知识来源；先人工批准。
+- [-] M6：群聊与 @ 提醒
+  - 暂缓到私聊身份、读取和发送链稳定后。
+
+## 7. 评分规则与当前结论
+
+评分必须基于独立评审和证据，不可用“目标 95 分”替代验收。
+
+设计审查维度：产品/需求、OpenDesk 架构、HID/设备、macOS 原生、Vision、JS Runtime、Workflow、QA/可靠性。每项分别给出证据覆盖、未决风险和评分；算术平均才是综合分。没有独立审查证据时标记 NOT_SCORED，不以自评填充。
+
+当前状态：架构方向可进入下一轮定向深化；真实微信功能整体不得评分为通过，端到端验收为 NOT_TESTED/BLOCKED。
+
+## 8. 下一阶段唯一优先工作包
+
+OD-AI-DESKTOP-AUTOMATION-M0-API-CONTRACT-AUDIT
+
+对 M0-E 做只读源码/API 合同核对，交付矩阵：
+能力 → canonical API → owner 源码 → 平台支持 → 公开测试 → 历史现场证据 → 当前缺口 → 是否需要实现。
+
+先读取各方法完整 canonical contract，不通读全部 API。禁止新增微信业务代码、禁止触碰真实微信输入/发送、禁止重跑截图/HID 成功测试。输出后再决定 M1 的最小只读验证方案。
