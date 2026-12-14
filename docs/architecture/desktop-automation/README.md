@@ -17,6 +17,7 @@
 | [Native Accessibility](native-accessibility.md) | macOS AX / Windows UIA 的元素读取、原生动作、引用生命周期、取消和清理怎样闭环？ | 维护 Accessibility 后端、UI 菜单组合或 execution lifecycle 时；脚本调用先看公开 API |
 | [结构化界面集合读取](structured-ui-collection-reading.md) | 当前界面里有很多会话、消息、订单、表格行或卡片时，怎样可靠地读成一条条通用数据？ | 设计 list／table／timeline／grid／cards／tree 等重复 UI 的读取、字段归属、多源证据和 VLM 辅助时 |
 | [App Adapter Contract](app-adapter-contract.md) | 通用界面事实怎样解释成某个应用的会话、消息、订单等业务对象？ | 封装应用 helper／adapter 或划分通用与业务职责时 |
+| [WeChat Adapter & Workflows R1](wechat-adapter-and-workflows-r1.md) | macOS 微信如何复用通用 Runtime，并组织联系人、消息、客服与群聊工作流？ | 研究或实施微信专属 Adapter、业务函数和阶段验收时；本文是架构基线，不代表功能已实现 |
 | [App Classification Policy](app-classification-policy.md) | 应用类型怎样影响架构划分与适配范围？ | 选择或设计应用适配方案时 |
 | [Agent-first Recorder](agent-first-recorder.md) | 示范采集、Trace、蒸馏、IR、Compiler 与 Replay 怎样组织？ | 明确研究或实施 Recorder／编译路线时；普通 Recipe 不以此为前置条件 |
 | [Recorder Semantic Evidence → Recipe Lowering](recorder-semantic-evidence-lowering.md) | `actions.json` 中的 UI Tree target evidence 怎样决定 `UI.tapTexts`、`UI.tapTargets`、低层 API 或 `GENERATION_BLOCKED`，而不把 evidence source 与公开 API 机械绑定？ | 维护 Recorder semantic generator、设计 actions evidence、排查“为什么生成 tapTexts/tapTargets”或扩展 OCR evidence 时 |
