@@ -442,9 +442,12 @@ static int exchange(c2_host_t *host, uint8_t command, const uint8_t *payload, ui
     size_t tx_length = todo_hid_encode_frame(command, TODO_HID_FLAG_ACK_REQUIRED,
         sequence, payload, length, tx, sizeof(tx));
     if (!tx_length) { c2_trace("ERROR request encoding failed\n"); return PROTOCOL; }
-    if (command == TODO_HID_MSG_KEY_TAP) {
+    bool guarded_input = command == TODO_HID_MSG_KEY_TAP ||
+        command == TODO_HID_MSG_POINTER_MOVE_RELATIVE || command == TODO_HID_MSG_POINTER_CLICK ||
+        command == TODO_HID_MSG_SCROLL;
+    if (guarded_input) {
         if (!host->key_guard || !host->key_guard(host->guard_context, host->key_index)) {
-            c2_trace("ERROR native input guard denied; no key TX\n");
+            c2_trace("ERROR native input guard denied; no input TX\n");
             return GUARD_DENIED;
         }
         if (should_stop(host)) return INTERRUPTED;
@@ -468,6 +471,9 @@ static int exchange(c2_host_t *host, uint8_t command, const uint8_t *payload, ui
     if (command == TODO_HID_MSG_KEY_TAP) {
         c2_trace("REQUEST type=0x%02x seq=%" PRIu32 " write_attempts=1\n", command, sequence);
         c2_trace("KEY_TX seq=%" PRIu32 " usage=%u monotonic_ns=%" PRIu64 "\n", sequence, payload[1], issued);
+        hex_log("TX", tx, tx_length);
+    } else if (guarded_input) {
+        c2_trace("INPUT_TX type=0x%02x seq=%" PRIu32 " monotonic_ns=%" PRIu64 "\n", command, sequence, issued);
         hex_log("TX", tx, tx_length);
     }
     c2_trace("TX_RESULT seq=%" PRIu32 " IOReturn=0x%08x\n", sequence, (unsigned)rc);

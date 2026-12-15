@@ -592,6 +592,7 @@ const off=panel.on('message',event=>{
   let message=event.value;
   if(typeof message==='string'){try{message=JSON.parse(message);}catch{return;}}
   if(!message||typeof message.type!=='string')return;
+  if(message.type==='support.wechat.connect')return;
   if(message.type==='support.businessFile'){
     if(!closed)void Promise.resolve(businessFiles.handle(message)).then(result=>panel.postMessage(result)).catch(()=>log('business-file-failure',{code:'FILE_UNAVAILABLE'}));
     return;

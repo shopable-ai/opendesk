@@ -2,6 +2,43 @@
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$ROOT_DIR"
+case "${1:-}" in
+  --wechat-demo|--verify-wechat-demo|--wechat)
+    WECHAT_CONFIG=''
+    WECHAT_VERIFY=0
+    WECHAT_ENTRY=examples/ai-customer-support/wechat-demo.mjs
+    WECHAT_SOURCES=(tests/wechat/fixtures/customer-service-conversation.json tests/wechat/customer-service-native-verify.mjs)
+    if [[ "$1" == --wechat ]]; then
+      [[ "$#" == 2 && -f "$2" ]] || { echo 'Usage: run-desktop.sh --wechat CONFIG.json' >&2; exit 2; }
+      WECHAT_CONFIG="$2"
+      WECHAT_ENTRY=examples/ai-customer-support/wechat-live.mjs
+      [[ -f examples/esp32-usb-hid/wechat/messages.mjs ]] || { echo 'The WeChat HID reader is missing from this checkout.' >&2; exit 1; }
+      WECHAT_SOURCES=(examples/esp32-usb-hid/wechat/{window,conversation,messages,viewport-motion}.mjs)
+    else
+      [[ "$#" == 1 ]] || { echo 'Usage: run-desktop.sh [--wechat-demo|--verify-wechat-demo]' >&2; exit 2; }
+      if [[ "$1" == --verify-wechat-demo ]]; then WECHAT_VERIFY=1; fi
+    fi
+    umask 077
+    WECHAT_RUNS="$ROOT_DIR/.runtime/tests/wechat/customer-service-mvp"
+    mkdir -p "$WECHAT_RUNS"
+    WECHAT_EVIDENCE="$(mktemp -d "$WECHAT_RUNS/ui.XXXXXXXX")"
+    PREVIEW=examples/ai-customer-support/preview/index.html
+    WECHAT_SHA="$(shasum -a 256 "$PREVIEW" | cut -d ' ' -f 1)"
+    WECHAT_APP="${OPENDESK_APP:-$ROOT_DIR/dist/OpenDesk.app}"
+    git rev-parse HEAD > "$WECHAT_EVIDENCE/head.txt"
+    shasum -a 256 "$WECHAT_APP/Contents/MacOS/opendesk" \
+      "$WECHAT_APP/Contents/Helpers/OpenDesk UI.app/Contents/MacOS/opendesk-ui-host" "$PREVIEW" "$WECHAT_ENTRY" \
+      examples/ai-customer-support/desktop/wechat-window.mjs apps/ai-wechat/opendesk-customer-service/*.mjs \
+      "${WECHAT_SOURCES[@]}" \
+      > "$WECHAT_EVIDENCE/artifact-sha256.txt"
+    /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$WECHAT_APP/Contents/Info.plist" > "$WECHAT_EVIDENCE/runtime-bundle-version.txt"
+    printf 'WeChat customer service evidence: %s\n' "$WECHAT_EVIDENCE"
+    export OPENDESK_SUPPORT_WECHAT_CONFIG="$WECHAT_CONFIG" OPENDESK_SUPPORT_WECHAT_EVIDENCE="$WECHAT_EVIDENCE"
+    export OPENDESK_SUPPORT_WECHAT_PREVIEW_SHA256="$WECHAT_SHA"
+    export OPENDESK_SUPPORT_WECHAT_VERIFY="$WECHAT_VERIFY"
+    exec ./scripts/run_macos_stable.sh -ui -script "$WECHAT_ENTRY" -console-mode script -log-dir "$WECHAT_EVIDENCE/runtime"
+    ;;
+esac
 VERIFY=0
 VERIFY_AI=0
 VERIFY_CONTROLLED=0

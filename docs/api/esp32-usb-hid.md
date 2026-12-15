@@ -9,6 +9,8 @@ docType: reference
 `HardwareKeyboard` 从 OpenDesk 2.12.0 起为受信本机 JavaScript 提供外接实体键盘的内建 Runtime API。macOS 和 Windows x64 使用同一组调用。当前后端使用匹配的 ESP32-S3、USB 和 C2，需要独占的 USB vendor 接口、`0.2.0-usb-dev` 固件及原位持久化的协议账本。
 宿主安装、权限、Windows 驱动和一行复跑命令见[快速开始](../../examples/esp32-usb-hid/README.md)。
 
+C2 固件可声明 ASCII 连续输入、相对鼠标和滚动能力。当前公开 Runtime 接口提供状态查询和无修饰键单键输入。Wi-Fi 控制及备用路由尚未实现。跨应用硬件验证见 [HTML 夹具](../../examples/esp32-usb-hid/cross-app/README.md)。
+
 ## API 一览
 
 | 方法 | 用途 |
@@ -67,7 +69,8 @@ HardwareKeyboard.tap(params: {
   游标与设备及当前账本序列绑定。设备不同或其他调用（包括兼容入口）推进账本后，返回 `stale_cursor`。每条协议命令最多尝试写入一次。
 - 写入按键前，Runtime 检查前台 PID、窗口和修饰键，并在提供可选字段时核对焦点控件及输入源。
   调用方在每次按键前独立核对应用实例、会话、可写的唯一焦点控件、选区、预期文本和输入法状态，
-  并在每次按键后独立读回。原生检查是写入前的观察，窗口、焦点和输入状态仍可能随后改变。
+  并在每次按键后独立读回。macOS 的 `targetInputSource` 校验 TIS 输入源 ID。拼音场景还需观察目标应用的
+  实际中英模式与组合态，并在发送候选确认键前核对候选。原生检查是写入前的观察，窗口、焦点和输入状态仍可能随后改变。
 - Runtime 仅在取得匹配且有效的按键 ACK、随后状态指向同一按键序列、设备已连接且队列为空，
   并且状态仍报告非零滞留标志时，才尝试一次原生安全释放。若后续状态确认空闲，返回
   `release: "verified"`，`state` 仍为 `unknown`。正常退出时关闭 vendor 接口并释放账本锁。

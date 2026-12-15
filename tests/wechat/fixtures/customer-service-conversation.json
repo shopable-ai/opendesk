@@ -1,0 +1,28 @@
+{
+  "target": {
+    "accountId": "fixture-account",
+    "windowId": "fixture-window",
+    "conversationId": "fixture-private-chat",
+    "conversationName": "客服测试私聊"
+  },
+  "pages": [
+    [
+      { "id": "msg-03", "direction": "incoming", "kind": "text", "text": "你好" },
+      { "id": "msg-04", "direction": "outgoing", "kind": "text", "text": "您好，请问需要什么帮助？" },
+      { "id": "msg-05", "direction": "incoming", "kind": "text", "text": "请问营业时间？【客服验收 A01】" }
+    ],
+    [
+      { "id": "msg-01", "direction": "outgoing", "kind": "text", "text": "欢迎咨询。" },
+      { "id": "msg-02", "direction": "incoming", "kind": "text", "text": "你好" },
+      { "id": "msg-03", "direction": "incoming", "kind": "text", "text": "你好" },
+      { "id": "msg-04", "direction": "outgoing", "kind": "text", "text": "您好，请问需要什么帮助？" }
+    ]
+  ],
+  "knowledge": [
+    {
+      "id": "faq-hours-demo",
+      "phrases": ["营业时间", "请问营业时间？【客服验收 A01】"],
+      "reply": "营业时间为周一至周五 09:00–18:00。"
+    }
+  ]
+}

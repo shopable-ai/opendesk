@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenDesk USB HID Test Fixture</title>
+<style>
+  body { margin: 20px auto; max-width: 44rem; padding: 0 1rem; font: 16px system-ui, sans-serif; }
+  h1 { font-size: 1.35rem; }
+  label { display: block; margin-top: 0.65rem; }
+  input, textarea { display: block; box-sizing: border-box; width: 100%; font: inherit; }
+  #pointer-target { box-sizing: border-box; border: 1px solid; margin-block: 0.8rem; height: 120px;
+    overflow: auto; overscroll-behavior: contain; }
+  #pointer-target div { min-height: 530px; padding: 0.7rem; }
+  pre { height: 7rem; overflow: auto; font-size: 0.8rem; }
+</style>
+<main>
+  <h1>OpenDesk USB HID Test Fixture</h1>
+  <label>Keyboard input <input id="keyboard" type="text" autofocus autocomplete="off" spellcheck="false"></label>
+  <label>Multiline input <textarea id="multiline" rows="2" autocomplete="off" spellcheck="false"></textarea></label>
+  <div id="pointer-target" tabindex="0" role="region" aria-label="Click and scroll target"><div>Click and scroll here</div></div>
+  <output id="result">Waiting for input</output>
+  <pre id="events" aria-label="Recent events"></pre>
+</main>
+<script>
+  'use strict';
+  const keyboard = document.querySelector('#keyboard');
+  const multiline = document.querySelector('#multiline');
+  const pointerTarget = document.querySelector('#pointer-target');
+  const result = document.querySelector('#result');
+  const eventLog = document.querySelector('#events');
+  const events = [];
+  const heldKeys = new Set();
+  let droppedEvents = 0;
+  let clicks = 0;
+  let composition = null;
+  let pointer = null;
+  const label = element => element?.id || element?.tagName || null;
+
+  function state() {
+    return {
+      keyboard: keyboard.value, multiline: multiline.value, activeElement: label(document.activeElement),
+      focused: document.hasFocus(), visible: document.visibilityState === 'visible', pointer,
+      scrollTop: pointerTarget.scrollTop, clicks, composition, heldKeys: [...heldKeys], droppedEvents,
+    };
+  }
+
+  function observe(event) {
+    if (event.isTrusted) {
+      if (event.type === 'keydown') heldKeys.add(event.code);
+      if (event.type === 'keyup') heldKeys.delete(event.code);
+      if (event.type === 'compositionstart' || event.type === 'compositionupdate') composition = event.data;
+      if (event.type === 'compositionend') composition = null;
+      if (event.type === 'click' && pointerTarget.contains(event.target)) clicks += 1;
+      if (event instanceof PointerEvent || event instanceof WheelEvent) {
+        pointer = { clientX: event.clientX, clientY: event.clientY, screenX: event.screenX, screenY: event.screenY };
+      }
+    }
+    const entry = {
+      type: event.type, trusted: event.isTrusted, timeMs: event.timeStamp,
+      epochMs: performance.timeOrigin + event.timeStamp,
+      target: label(event.target.closest?.('#pointer-target') || event.target), ...state(),
+    };
+    for (const key of ['key', 'code', 'repeat', 'isComposing', 'data', 'inputType', 'altKey', 'ctrlKey',
+      'metaKey', 'shiftKey', 'button', 'buttons', 'deltaX', 'deltaY', 'deltaMode']) {
+      if (key in event) entry[key] = event[key];
+    }
+    events.push(entry);
+    if (events.length > 2048) {
+      events.shift();
+      droppedEvents += 1;
+    }
+    result.textContent = 'Keyboard: ' + JSON.stringify(keyboard.value) + ' · Multiline: ' +
+      JSON.stringify(multiline.value) + ' · Clicks: ' + clicks + ' · Scroll: ' + pointerTarget.scrollTop + 'px';
+    eventLog.textContent = events.slice(-8).map(item =>
+      [item.timeMs.toFixed(1), item.type, item.key ?? item.data ?? '', item.trusted ? 'trusted' : 'untrusted'].join(' ')).join('\n');
+  }
+
+  for (const type of ['keydown', 'keyup', 'beforeinput', 'input', 'compositionstart', 'compositionupdate',
+    'compositionend', 'pointermove', 'pointerdown', 'pointerup', 'click', 'wheel', 'scroll']) {
+    document.addEventListener(type, observe, { capture: true, passive: true });
+  }
+  Object.defineProperty(window, 'readHIDFixture', {
+    value: () => ({ ...state(), events: events.map(event => ({ ...event })) }),
+  });
+</script>
+</html>

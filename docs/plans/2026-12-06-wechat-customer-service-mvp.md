@@ -1,6 +1,8 @@
 # OpenDesk 微信 AI 客服 MVP
 
-状态为待实现。需求基线是[微信自动客服实现方案](../../examples/app/wechat-customer-service.playbook.md)的 R0/R1。Pooon-X v3.7.1 的静态分析提供关键词优先、模型回答与人工接管的业务参考。
+合成草稿流程已通过原生客服窗口验收，真实微信已通过前台列表读取及错会话停止验收。真实草稿闭环等待 HID 提供可核验的账号、私聊、来信实例和输入框契约。[本轮验收](../quality/wechat/customer-service-mvp.md)
+
+需求采用 R0/R1。Pooon-X v3.7.1 的静态分析提供关键词优先、模型回答与人工接管的业务参考。[微信自动客服实现方案](../../examples/app/wechat-customer-service.playbook.md)
 
 ## 交付目标
 
@@ -9,7 +11,7 @@
 ## 计划代码位置
 
 - 应用入口及业务决策放在 `apps/ai-wechat/opendesk-customer-service/`。通过自动化脚本工作流交付可从仓库根目录运行的一行命令。
-- 现有微信窗口、会话标识和输入步骤从 `examples/mac/wechat_steps/` 按当前文档和实测能力复用。
+- 客服窗口沿用 `examples/ai-customer-support/` 的原生宿主和 React 预览。微信观察复用 `examples/esp32-usb-hid/wechat/` 的窗口和消息读取模块。
 - 回归资产放在 `tests/wechat/`，运行证据放在 `.runtime/tests/wechat/`。
 
 ## 完成条件

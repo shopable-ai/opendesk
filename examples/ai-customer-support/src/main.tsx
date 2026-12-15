@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Moon, RotateCcw, Send, Settings, Pause, Play, Sun } from 'lucide-react';
 import { IconButton, PanelView } from './components/Common';
@@ -10,6 +10,8 @@ import { ProductsView } from './views/Products';
 import { ImagesView } from './views/Images';
 import { OrdersView } from './views/Orders';
 import { NativeAutomationStatus, SettingsView } from './views/Settings';
+import { desktopBridge } from './desktop';
+import { parseWechatDraftState, WechatDraft, type WechatDraftAction, type WechatDraftState } from './views/WechatDraft';
 import './styles.css';
 
 const questions:Record<string,string>={
@@ -180,6 +182,64 @@ function Workbench(){
     </main>
   </div>;
 }
+function SupportRoot() {
+  const [bridge] = useState(desktopBridge);
+  const [wechat, setWechat] = useState<WechatDraftState | null>(null);
+  const latest = useRef<WechatDraftState | null>(null);
+  const [pending, setPending] = useState<{ expired: boolean } | null>(null);
+  const inFlight = useRef<typeof pending>(null);
+
+  useLayoutEffect(() => {
+    if (!bridge) return;
+    let unsubscribe: (() => void) | undefined;
+    try {
+      unsubscribe = bridge.onMessage(input => {
+        const update = parseWechatDraftState(input);
+        if (!update || (latest.current && update.revision <= latest.current.revision)) return;
+        latest.current = update;
+        inFlight.current = null;
+        setPending(null);
+        setWechat(update);
+      });
+      bridge.postMessage(JSON.stringify({ type: 'support.wechat.connect' }));
+    } catch {
+      // Keep the regular workbench usable if this host cannot connect to WeChat.
+    }
+    return () => unsubscribe?.();
+  }, [bridge]);
+
+  useEffect(() => {
+    if (!pending || pending.expired) return;
+    const timeout = setTimeout(() => {
+      if (inFlight.current !== pending) return;
+      inFlight.current = { expired: true };
+      setPending(inFlight.current);
+    }, 15000);
+    return () => clearTimeout(timeout);
+  }, [pending]);
+
+  function postWechat(action: WechatDraftAction) {
+    // A newer host state may arrive before React replaces the old controls.
+    if (!bridge || !wechat || wechat !== latest.current) return;
+    const request = inFlight.current;
+    if (request && (!request.expired || action.type !== 'support.wechat.refresh')) return;
+    const next = { expired: false };
+    inFlight.current = next;
+    setPending(next);
+    try {
+      bridge.postMessage(JSON.stringify(action));
+    } catch {
+      if (inFlight.current !== next) return;
+      inFlight.current = { expired: true };
+      setPending(inFlight.current);
+    }
+  }
+
+  if (wechat) return <WechatDraft state={wechat} pending={pending ? (pending.expired ? 'unconfirmed' : 'busy') : null}
+    onAction={postWechat} />;
+  return <WorkbenchProvider><Workbench /></WorkbenchProvider>;
+}
+
 const root=document.getElementById('app');
 if(!root)throw Error('Missing #app React root');
-createRoot(root).render(<WorkbenchProvider><Workbench/></WorkbenchProvider>);
+createRoot(root).render(<SupportRoot />);

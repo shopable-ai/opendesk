@@ -34,3 +34,64 @@
 - Windows 实体环境需获授权并提供发行签名驱动。验证签名 CAT、实际 MI_02 PnP/WinUSB 绑定，MI_00 同板 make/break 与 MI_02 ACK/CRC 用 QPC 对齐。UIA/HKL 证明控件和布局，应用独立记录选择区和 IMM 实际组合态。保留 Windows 未决账本的受审人工结案及 Mac↔Windows 双向独占、序列上界和账本身份连续证据。
 - macOS 分别保存 Developer ID 发行签名、公证和独立主机首装。保留真实无板、系统权限拒绝、物理拔插与 USB 丢 ACK 恢复的各自结果。
 - 固件分别列出现板复用、宿主安装及空白板路径。固定源码、可信发行制品、现板精确活动映像及另获授权空白板的实际烧录与读回应各有原始证据。
+
+## Universal Input R2 实板验收
+
+输入首验可以直接使用已有的 C2 USB 传输与原账本。每轮在 `.runtime/tests/esp32-usb-hid-universal-r2/` 下使用独立目录。HTML 夹具使用操作系统实际授予前台焦点的有窗口浏览器。浏览器调试接口负责准备测试页和读取 DOM，USB 板产生实机动作。每次动作关联 Vendor ACK、同板系统 HID 报告和目标读回。[HTML 夹具](../../examples/esp32-usb-hid/cross-app/README.md)
+
+| 验收层 | 通过条件 |
+| --- | --- |
+| USB 发现与 READY | 匹配唯一板卡身份，系统枚举键盘和相对鼠标，可独占打开 vendor 接口并读到 C2 版本、固件能力和空闲态。端口身份来自主机枚举。 |
+| Wi-Fi 备用 | 当前未实现。纳入验收须先验证已授权设备的身份、经认证的网络控制通道和真实 HID 输出。 |
+| macOS 浏览器键盘 | 单键、ASCII、修饰键和简体拼音的独立回执，各有同板系统输入报告和 DOM 读回。记录键释放、标点、数字及实际组合结果。 |
+| macOS 浏览器鼠标 | C2 相对 counts、实际 DOM 位移、点击边沿和计数、滚轮事件及 scrollTop。另行验收实际断连和恢复。 |
+| 原生 TextEdit | 独立空白文档前台，C2 ACK、系统输入报告及 Accessibility 实际文档值一致。 |
+| Windows 与其他平台 | 按平台保存构建和实机的独立结果。只有实机证据可记实机通过。 |
+| 微信 | 首先做只读审计；分级记录草稿、联系人确认、滚动与未读识别。发送须由用户确认，登录挑战或识别不确定时停止。 |
+
+### 2026-12-14 macOS 实板基线
+
+Mac96 使用前台 Chrome for Testing `155.0.8059.39`、USB C2 `1.0` 和报告版本 `0.2.0-usb-dev` 的实验板。匹配 `CAFE:4020`、序列 `dev-only-single-unit` 和 USB 位置 `0x00100000`。系统枚举出键盘和相对鼠标，Vendor Bulk `03/83` 可用。15 条输入命令的 ACK 与同板 78 份键盘报告（39 对按下及释放）、9 份鼠标报告逐笔匹配。最终状态已连接，队列为零，滞留标志为零。
+
+| 场景 | 本轮结果 |
+| --- | --- |
+| HTML 键盘 | 通过。单键、连续 ASCII、数字、标点及 Shift，DOM 读回 `aBc 42, .!?Z`。 |
+| HTML 鼠标 | 通过。`(12, 8)` 硬件 counts 对应本轮实测 `(7.91796875, 5.27734375)` CSS 像素。主键点击计数增加 1。滚轮在顶部向上产生 `wheel`，反向滚动后 `scrollTop` 从 0 到 4。 |
+| TextEdit | 通过。独立空文档经 Accessibility 读回 `OpenDesk HID 42!`。 |
+| HTML 中文 IME | 未通过。Apple 简体拼音及讯飞拼音各自收到真实 HID 边沿，DOM 均读到普通文本 `nihao`，未出现组合态。两轮均停在候选确认前。 |
+| 后续阶段 | 物理拔插与恢复、Windows 实机和微信尚未运行。Wi-Fi HID 控制通道尚未实现，统一 JS 接口待完善，发行评分待完整实机证据。 |
+
+本机原件在 `.runtime/tests/esp32-usb-hid-universal-r2/20261214T141052-cft.AAl2MGWn/`。先看 `verdict.json` 和 `physical-correlation.json`，再按场景读取 `*-before.json`、`*-after.json` 和 `*-c2.log`。IOHID 原始报告在 `iohid-keyboard.jsonl` 和 `iohid-mouse.jsonl`。原件为本地运行产物，本节保留跨会话可引用的结论。
+
+### 2026-12-14 IME 定位与拔插预检
+
+原始快照离线复核。Apple 简体拼音在多行输入框、讯飞拼音在单行输入框各得到一个有效 C2 输入 ACK、5 对同板键盘边沿及 5 次可信 `insertText`。目标在应用内有焦点，DOM 与 AX 均读到 `nihao`，组合事件为零。TIS 两次均报告预期输入源。12 月 4 日已有同板 AppKit 对照，经 6 对键盘边沿输入拼音和空格，实际记录 6 次 `setMarkedText`、1 次 `insertText`，读回「你好」。Chrome 的应用内中文模式和输入上下文待确认。前台复测从 Apple 简体拼音的单键 `n` 开始，先证明浏览器收到 `compositionstart` 和 `compositionupdate`，再续拼音并核对候选。
+
+无输入预检确认原板 `CAFE:4020`、序列 `dev-only-single-unit`、位置 `0x00100000` 和 USB registry ID `0x1001c8cb9`。键盘和相对鼠标均已枚举。C2 在原账本 inode `31703401` 上加锁，取得能力及连接空闲回执。物理恢复观察在同一原账本锁下等待 USB 设备消失和新实例枚举，并用两路同板 IOHID removal 回执确认失联。重新枚举后，C2 只查询能力和空闲，核对序号连续和两路 IOHID 绑定。这个场景使用空闲板卡，另行验收写入期间的断连和丢 ACK。
+
+14:32 至 14:37 的观察窗口内，两路监听均成功绑定同一块板，记录零输入报告，USB 未发生可观察的断开。结束时仍是原 USB registry ID，原账本 inode 与观察开始时的序号 `1797229930` 一致。实际拔插和 READY 恢复待现场操作。新一轮先启动观察，再拔下实验板 USB 线约 5 秒并插回同一端口。Chrome IME 复测待确认前台及键鼠可独占。
+
+本轮本机原件在 `.runtime/tests/esp32-usb-hid-universal-r2/20261214T143031-ime-reconnect.JeR2Tjmr/`。结论见 `verdict.json`，离线对照见 `ime-offline-comparison.json`，预检和拔插观察见 `c2-before-unplug.txt` 与 `reconnect-timeline.jsonl`。
+
+### 微信分级验收
+
+先经 Accessibility 或 Vision/OCR 只读核对微信窗口与会话状态。此前使用 Codex Computer Use 操作左上角账号搜索后，用户报告账号被踢出登录。可经系统激活已核验的微信窗口。出现验证、异常登出或识别置信度不足时停止。
+
+微信内由 Codex 观察、识别和核对。聚焦、按键、点击和滚动都通过同一块实体 USB HID 板执行。每次动作前核对唯一前台窗口、测试会话、目标范围及初始值，动作后把有效 C2 ACK、同板 IOHID 报告和应用实际变化关联到同一步。若 AX 只暴露窗口外壳，在已绑定的实窗中用 Vision/OCR 复核目标区域。可用右下编辑区的窗口相对坐标定位，点击前读回指针实际位置并确认命中编辑区，避开工具栏和发送按钮。身份或动作结果未知时暂停输入并只读对账。
+
+| 阶段 | 通过条件 |
+| --- | --- |
+| L1 当前会话 | 唯一绑定已确认的测试会话及空白输入框。HID 聚焦并输入固定草稿，从输入框精确读回全文，同一会话内的消息区无新增。用户核对收件人和草稿并明确确认发送后，HID 发一次，再从消息区读回新增内容。 |
+| L2 左上角搜索 | 单列用户已报告的登录风险。核对搜索框与初值，用 HID 输入测试昵称。先读回查询和结果，再核对唯一联系人及进入后的会话标题。登录挑战或联系人歧义时停止。 |
+| L3 滚动 | 分别绑定消息列表与会话列表，确认指针在对应区域并避开滚动边界。两次独立记录同板滚轮报告及各自滚动前后的可见内容变化。 |
+| L4 未读识别 | 在窗口与对应会话行仍可绑定时，只读识别未读红点或数字角标，并以同帧视觉证据复核。 |
+
+2026-12-14 微信 4.2.1 预检确认一扇可见主窗口。AX 暴露窗口外壳与三枚系统按钮，未提供输入框。USB 预检在原账本上返回能力与空闲状态，两条查询 ACK 均显示零 HID 报告。已使用 macOS 激活微信并独立读回前台 PID 和窗口 ID。Vision 在同一窗口识别到搜索和发送控件，当前会话标题和可见侧栏未识别到「文件传输助手」，AX 菜单也未找到该入口。L1 在绑定测试会话前暂停，应用内 HID 动作为零。前台、OCR 和 AX 菜单证据见本机 `.runtime/tests/esp32-usb-hid-universal-r2/20261214T150719-wechat-live.kr09728U/` 下的 `window-front.json`、`ocr-front.json` 和 `menu-readonly.json`。
+
+同日复查在窗口移动后重新绑定同一前台窗口。窗口画面确认右下编辑区位于分隔线下方，局部 Vision 未识别到文字，两次只读快照的消息区摘要一致。会话标题仍未匹配「文件传输助手」，L1 未执行点击或输入。本机原件见 `.runtime/tests/esp32-usb-hid-universal-r2/20261214T151135-wechat-l1.JcnfbIa8/` 下的 `02-pane-geometry.json`、`03-readback-preflight.json`、`04-readback-repeat.json` 和 `verdict.json`。
+
+用户随后指定直接使用当前会话。已绑定「爱学习」，用同板相对鼠标移动五次并点击右下编辑区一次。五条移动 ACK 分别匹配一份 IOHID 鼠标报告。C2 点击序号 `1797232774` 的 ACK 通过 CRC 校验，与同板按下和释放两份报告匹配，随后只读看见空白编辑区内的闪烁光标。发键前复查发现窗口移动且编辑区出现已有草稿，会话标题和可见消息区仍一致。本轮停止在发键前，零 HID 键盘命令和零发送。现场结论在本机 `.runtime/tests/esp32-usb-hid-universal-r2/20261214T152114-wechat-draft.FVzOAbQk/verdict.json`，原始点击、IOHID 和空白编辑区证据在 `.runtime/tests/esp32-usb-hid-universal-r2/20261214T151801-wechat-current.wAYbQ3hZ/`。
+
+用户已确认向「爱学习」发送固定测试草稿 `opendesk hid l1 42`。续测复核会话标题，五条同板移动命令均通过 ACK 和 IOHID 对账。移动后复查时编辑区再次出现另一段草稿，消息区摘要一致，测试在发键前停止。本轮记录见本机 `.runtime/tests/esp32-usb-hid-universal-r2/20261214T152334-wechat-l1-resume.jLxpK2Gm/attempt-verdict.json`。发送前要求微信输入框先独立读回固定草稿，发送后核对消息区新增一条完全匹配的消息。
+
+L1 实板通过。复核确认浅灰色「长按鼠标 语音输入」是空输入框悬停提示，前两次将它误记为另一段草稿。会话「爱学习」的空编辑区和光标已复核。C2 序号 1797233324 的 ASCII 命令匹配 36 份同板键盘报告。用户授权后，C2 序号 1797233526 对应一次发送点击及两份同板鼠标报告。消息区独立读回一条新发的测试消息，编辑区恢复为空。OCR 对小写 l 有混淆，使用草稿和新消息的独立裁片及准确的小写键报告交叉核对。原件见本机 `.runtime/tests/esp32-usb-hid-universal-r2/20261214T152750-wechat-l1-verified.WDxe17gs/l1-send-verdict.json`。

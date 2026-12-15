@@ -148,7 +148,7 @@ docType: index
 
 - `types/Notifications.d.ts` SHA-256 `76f24f532177796125f00f8690ae2f22245a7141266bf6cb5a8ed70ca798deac`
 
-- `docs/api/esp32-usb-hid.md` SHA-256 `8c9c78cd65397ec4d563eccbdb1c6a707cdea3096ca7c4f0a9b8936693b633fc`
+- `docs/api/esp32-usb-hid.md` SHA-256 `afc25b48cb84900f5fbb6184f1f83edcefec7060ea9b35a6b5261cc36e6a698b`
 
 - `types/HardwareKeyboard.d.ts` SHA-256 `59d558a6d221b54d3470abd7e926f93123724b14df10df4fa348a65801abbee0`
 
