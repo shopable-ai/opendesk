@@ -27,13 +27,15 @@ case "${1:-}" in
   *) echo "Usage: $0 [--linked-app]" >&2; exit 2 ;;
 esac
 for file in "${files[@]}"; do
-  if [[ ! -f "$source_dir/$file" || -L "$source_dir/$file" ]]; then
+  input="$source_dir/$file"
+  [[ "$file" != INSTALL.zh-CN.md ]] || input="$source_dir/docs/LEGACY-TRIAL.zh-CN.md"
+  if [[ ! -f "$input" || -L "$input" ]]; then
     echo "Missing or invalid Prompt Shortcuts file: $file" >&2
     exit 1
   fi
   mode=644
   [[ "$file" != launch.sh ]] || mode=755
-  /usr/bin/install -m "$mode" "$source_dir/$file" "$payload/$file"
+  /usr/bin/install -m "$mode" "$input" "$payload/$file"
   TZ=UTC /usr/bin/touch -t 200001010000 "$payload/$file"
 done
 

@@ -406,7 +406,9 @@
         const entry=pending.pop();
         if(entry.node.nativeRole==='AXWebArea')entry.document=entry;
         entries.push(entry);
-        for(const node of entry.node.children)pending.push({node,parent:entry,document:entry.document});
+        const children=entry.node.children;
+        for(let i=0;i<children.length;i++)
+          pending.push({node:children[i],parent:entry,document:entry.document,previousSibling:children[i-1]});
       }
       return allowPartial?{entries,partial}:entries;
     };
@@ -501,8 +503,7 @@
     const editors=textAreas.filter(e=>e.document&&e.node.role==='textField'&&e.node.name==='Message input');
     const isComposerAction=(e,doc)=>e.document===doc&&(
       e.node.nativeRole==='AXButton'&&['Record voice memo','Send message','Start Voice mode','Cancel (⌃C)'].includes(e.node.name)||
-      e.node.nativeRole==='AXPopUpButton'&&(e.node.name==='Add context'||
-        /^(?:Select model|Agent permissions|Where the agent runs|Select project|Branch)\b/.test(e.node.name||'')));
+      e.node.nativeRole==='AXPopUpButton'&&/^(?:Add context|Select model|Agent permissions|Where the agent runs|Select project|Select Environment|Branch)\b/i.test(e.node.name||''));
     const composerControls=editors.length===1?entries.filter(e=>isComposerAction(e,editors[0].document)):[];
     const controls=[...textAreas,...composerControls];
     if(controls.some(e=>!within(e.node.bounds)))
@@ -510,6 +511,15 @@
     const draft=partial?null:antigravityDraft(entries,textAreas,editors,readDraft);
     if(!controls.length)return {contentArea,avoid:null,draft:null};
     const bounds=controls.map(e=>e.node.bounds);
+    // Suggested action titles can change. Each action precedes its dismiss
+    // button in the new-conversation view, in the same web area as the composer.
+    // Native snapshot wrappers do not preserve object identity across reads.
+    for(const {node,previousSibling:action,document} of entries){
+      if(!document||document!==editors[0]?.document||node.nativeRole!=='AXButton'||node.name!=='Dismiss suggestion')continue;
+      if(action?.nativeRole!=='AXButton'||action.name===node.name||!within(action.bounds))continue;
+      bounds.push(action.bounds);
+      if(within(node.bounds))bounds.push(node.bounds);
+    }
     return {contentArea,avoid:{left:Math.min(...bounds.map(b=>b.x))-win.x-16,
       top:Math.min(...bounds.map(b=>b.y))-win.y-16,
       right:Math.max(...bounds.map(b=>b.x+b.width))-win.x+16,

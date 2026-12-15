@@ -1019,11 +1019,31 @@ test('Antigravity uses the same position identity, avoids expanded or collapsed 
   assert.equal(layoutWithSidebar.draft.value,'draft');
   assert.ok(layoutWithSidebar.draft.key.includes('Antigravity'));
 
+  // Changing suggestion copy does not change the action/dismiss structure.
+  const suggestion=node('AXButton','Any new suggestion',rect(595,660,410,30));
+  const dismiss=node('AXButton','Dismiss suggestion',rect(1007,660,25,30));
+  const popup=node('AXPopUpButton','Select Environment',rect(750,810,180,24));
+  composerCard.children.push(popup);
+  root.children[0].children=[sidebar,suggestion,dismiss,composerCard];
+  const suggestions=await h.helper.inspectAntigravityLayout({Accessibility:{
+    snapshot:async()=>({complete:true,truncated:false,root})},window:win});
+  assert.deepEqual(plain(suggestions.avoid),{left:430,top:541,right:1220,bottom:885});
+  assert.equal(suggestions.draft.key,layoutWithSidebar.draft.key);
+
+  // Native snapshot nodes are wrapped again when the parent is read.
+  const suggestionRow=node('AXGroup','',null);
+  Object.defineProperty(suggestionRow,'children',{get:()=>[{...suggestion},{...dismiss}]});
+  root.children[0].children=[sidebar,suggestionRow,composerCard];
+  const nativeSuggestions=await h.helper.inspectAntigravityLayout({Accessibility:{
+    snapshot:async()=>({complete:true,truncated:false,root})},window:win});
+  assert.deepEqual(plain(nativeSuggestions.avoid),plain(suggestions.avoid));
+
   // Collapsing Sidebar expands usable content area left to 16pt.
   root.children[0].children=[composerCard];
   const layoutCollapsed=await h.helper.inspectAntigravityLayout({Accessibility:{
     snapshot:async()=>({complete:true,truncated:false,root})},window:win});
   assert.equal(layoutCollapsed.contentArea.x,16);
+  assert.equal(layoutCollapsed.avoid.top,691);
   assert.ok(layoutCollapsed.draft);
 
   // Ambiguous extra AXTextArea or open dialog disables draft binding while protecting bounds.

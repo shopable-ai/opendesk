@@ -9,8 +9,8 @@ macOS 和 Windows 使用共同的产品判据，分别按平台和用例编号�
 | 入口 | 实际调用与维护边界 |
 | --- | --- |
 | 已安装 App Mode | 「小应用 → 安装小应用…」安装版本化 ZIP，一级菜单由配套 helper 执行 `-app <安装目录>`。1.0.4 清单声明 `singleInstance`、主窗口 `promptToolbar`、关闭行为 `quit` 和独立托盘默认关闭。App Mode 要求支持 `guardQuit` 的 Runtime。 [菜单启动](../../cmd/opendesk/app_link_apps.go) · [清单](opendesk.app.json) · [运行入口](app-mode.js) |
-| 仓库 App Mode | 用[固定开发命令](INSTALL.zh-CN.md#在仓库中开发)加载源码目录。[app-mode.js](app-mode.js)与[app-settings.js](app-settings.js)管理退出保护、权限和唤回。macOS 获授权时启动跟随，未授权时显示复制栏并提示检查权限。两种 App Mode 都使用开发标识的数据目录，隔离测试各用自己的 HOME。可配置独立托盘，参照通用 [Script App 清单](../../docs/api/script-app-packaging.md)里的 `tray` 字段及本包图标 `assets/prompt-shortcuts-template.png`、`assets/tray.ico`。 |
-| 兼容 CLI / 解压 ZIP | [main.js](main.js)直接创建会话。从仓库根可执行下方命令。[launch.sh](launch.sh)先取得同库启动器锁，再用兼容 Runtime 执行 [external.js](external.js)，ZIP 先开管理器。环境变量和数据目录见[安装与数据说明](INSTALL.zh-CN.md)。 |
+| 仓库 App Mode | 用[固定开发命令](#在仓库中开发)加载源码目录。[app-mode.js](app-mode.js)与[app-settings.js](app-settings.js)管理退出保护、权限和唤回。macOS 获授权时启动跟随，未授权时可在管理器复制并查看授权步骤。两种 App Mode 都使用开发标识的数据目录，隔离测试各用自己的 HOME。可配置独立托盘，参照通用 [Script App 清单](../../docs/api/script-app-packaging.md)里的 `tray` 字段及本包图标 `assets/prompt-shortcuts-template.png`、`assets/tray.ico`。 |
+| 兼容 CLI / 解压 ZIP | [main.js](main.js)直接创建会话。从仓库根可执行下方命令。[launch.sh](launch.sh)先取得同库启动器锁，再用兼容 Runtime 执行 [external.js](external.js)，ZIP 先开管理器。[旧试用 ZIP](docs/LEGACY-TRIAL.zh-CN.md) · [数据目录](#数据目录迁移和恢复) |
 | 历史内置菜单、Browser 管理器 | 旧状态菜单曾在主产品 Execution 中使用 `createSession({hostManaged:true})` 与 `MENU_FOLLOW`。旧菜单 ID 仅读兼容，产品现在可通过主动安装登记入口。Browser 管理器使用[独立签名宿主入口](../../cmd/opendesk/app_prompt_manager_darwin.go)、受信桥接与固定数据目录。栏顶图标可请求在默认浏览器打开回环页面，读写配对须经原生界面确认，可在原生控制面撤销或返回原生管理器。两条历史线见[候选记录](docs/HISTORY.zh-CN.md)。 |
 
 兼容 CLI 从仓库根目录运行。根启动器转到 `dist/opendesk`，复现时要核对该构建及配套 UI host。`OPENDESK_CODEX_SHORTCUTS_MODE=copy` 启用只管理与复制的对照模式。
@@ -18,6 +18,37 @@ macOS 和 Windows 使用共同的产品判据，分别按平台和用例编号�
 ~~~sh
 ./opendesk -ui -script apps/codex-prompt-shortcuts/main.js -console-mode script -log-dir .runtime/apps/codex-prompt-shortcuts
 ~~~
+
+### 在仓库中开发
+
+使用 2.6.0 或更新版本的 macOS Runtime 及配套 UI host。更早的 Runtime 可继续使用已核验兼容的历史快捷栏 ZIP。以下命令从仓库根目录执行，应用直接加载工作区目录。
+
+~~~sh
+./dist/development/opendesk -app ./apps/codex-prompt-shortcuts -console-mode script
+~~~
+
+从同一入口和桌面会话检查权限时，可运行 `./dist/development/opendesk permissions status --json --feature ui-automation`。只测管理和复制可使用界面状态。跟随、输入和截图按发布验收步骤预检。修改脚本或资源后，从管理器正常退出本次实例，再重跑启动命令。菜单安装、更新与 Finder 的正式验收各用对应入口，并核对加载路径、版本和 PID。独立 Finder 开发验证包与源码入口共用开发身份和库，切换前先退出已运行副本。 [无输入预检](docs/continuous-write-release.zh-CN.md#平台入口与无输入预检)
+
+在 macOS 上从源码仓库之外开发时，在脚本包的上一级目录运行 `opendesk -app ./codex-prompt-shortcuts -console-mode script`。
+
+Windows 仍按共同判据在兼容候选与实际桌面上单独验收。 [Windows 验收](docs/continuous-write-release.zh-CN.md#windows-验收)
+
+### WorkBuddy 使用方法
+
+在 macOS WorkBuddy 的「助理 BETA」或「新建任务」中，单击草稿输入框，将光标放在要插入的位置或选中文字，再点浮栏词条。满足填写条件时，快捷栏粘贴一次并核对草稿。草稿失焦或暂时无法识别时，仍可点词条。看到「已复制，可手动粘贴」后，可在所需输入框按 ⌘V。拖动浮栏顶部可为 WorkBuddy 单独保存相对位置。 [版本记录](VERSIONS.zh-CN.md#108--2026-12-07)
+
+### 数据目录、迁移和恢复
+
+| 运行入口 | macOS 默认数据目录 |
+| --- | --- |
+| 开发版菜单安装、仓库 App Mode、同开发身份的 Finder 副本 | `~/Library/Application Support/com.opendesk.prompt-shortcuts.dev/` |
+| 旧 `main.js` CLI 与解压试用 ZIP | `~/Library/Application Support/OpenDesk/codex-prompt-shortcuts/` |
+
+备份整个目录，包含 `library.json`、`draft-recovery/` 和已有恢复记录。回退到兼容性未经确认的旧版时，先用升级前备份的副本验证。保全新版新增的记录和草稿。移除副本可在退出之后删除已复制的程序或脚本目录，并保留数据目录。
+
+App Mode 有独立库，切换时可在旧管理器导出正式 v2 备份，再到新管理器预览并导入。导入追加已保存的词条，尚未保存的草稿留在原目录或备份中。应用不会自动将旧库并入开发版。
+
+若库只留在旧仓库的 `.runtime/examples/custom-ui/codex-prompt-shortcuts/`，先完整备份数据并退出占用该库的进程。由该仓库的旧 CLI 发现并处理单一来源；持久库已有资料、草稿或多个来源时会停止。两边都要保留。若只取已存词条，可复制旧 `library.json` 到空的隔离目录，在旧 CLI 启动前以绝对路径设置 `OPENDESK_SHORTCUTS_LIBRARY_DIR`，导出备份后用目标库预览并导入。库核对提示出现时，先核对磁盘版本。
 
 ### 当前 macOS 的选窗、显示与输入
 
@@ -82,7 +113,7 @@ OPENDESK_SHORTCUTS_TARGET_CONFIG=.runtime/apps/codex-prompt-shortcuts/targets.js
 ### 管理器、数据与本地预览
 
 - [manager-window.js](manager-window.js)与[本地 HTML](assets/manager.html)提供管理器和事件桥接。[storage.js](storage.js)、[lock.js](lock.js)、[recovery.js](recovery.js)管理库、会话锁、恢复记录及核对流程。`library.json` 使用 `schemaVersion:1`、revision、prompts 与 settings，最多 80 条。持久内核锁不可用时应明确失败；保存检查原版本、原子替换后读回，冲突先核对磁盘。未知旧锁保留并核对其 owner，稳定锁文件禁止删除或替换。
-- 异常退出恢复最近读回确认的 checkpoint。核对提交意图后保留历史备份；确认磁盘仍为原版或预期版才解锁下一次保存。其他写者已更新时，以恢复条目保留草稿。未确认的最后一次编辑可能丢失。用户数据目录和迁移操作见[安装说明](INSTALL.zh-CN.md#已有提示词和草稿)。
+- 异常退出恢复最近读回确认的 checkpoint。核对提交意图后保留历史备份；确认磁盘仍为原版或预期版才解锁下一次保存。其他写者已更新时，以恢复条目保留草稿。未确认的最后一次编辑可能丢失。用户数据目录和迁移操作见[数据目录、迁移和恢复](#数据目录迁移和恢复)。
 - [正式备份格式](../../tests/custom-ui/codex-prompt-browser-compat.test.cjs)接受 v1/v2，导入上限 256 KiB，预览后追加，采用 NFC、CRLF 归一及 trim 构造去重键，保留存储正文原文。图片项降级为文字须确认。导出 v2，Browser 导入仍受其 8 KiB 库限额。用 `OPENDESK_BROWSER_MODEL` 指向 Browser 仓库 `projects/prompt-shortcuts/trusted/model.js` 可启用独立格式对照。
 - 从仓库根运行 `node tests/custom-ui/tools/prompt-manager/serve.mjs 57869`，用[合成预览](http://127.0.0.1:57869/manager.html)检查界面（`?preview=empty` 为无数据）。非 App Mode 的 [presentation.js](presentation.js)可通过 `OPENDESK_PROMPT_MANAGER_CONFIG_URL=http://127.0.0.1:57869/presentation.json` 联调展示配置，使用隔离库运行 CLI。fixture 状态文件 `.runtime/tests/prompt-manager/fixture-mode` 可写入 `v2`、`invalid`、`timeout`、`untrusted` 或 `v1`，打开「预览选项 → 展示配置 → 检查更新」观察成功、缓存与拒绝回退。配置仅限允许的回环路径、带版本的展示数据；`notice:null` 可撤下公告。HTML 固定随包，更新需重打并核查资源摘要。测试工具与历史验收入口见[工具手册](../../tests/custom-ui/tools/prompt-manager/README.md)。
 - [preview.js](preview.js)保留空操作组件演示。旧 CLI 的本地广告演示在 [message-demo.json](message-demo.json) 中默认关闭，手动开启时使用右下角和同包图片。普通操作提示使用右上角，退出时清理通知。
@@ -127,6 +158,14 @@ OPENDESK_SHORTCUTS_TARGET_CONFIG=.runtime/apps/codex-prompt-shortcuts/targets.js
 
 默认 macOS 跟随的原生失活或窗口销毁通知只要求重新读取焦点。窗口销毁通知没有原生窗口 ID，因此立即作废在途输入授权，保留当前帧直到精确读回判断它是否仍属于前台。进程失效、已确认失焦或换窗时撤下旧帧。对已经确认且未移动的帧，展示复核暂时超时交由前台守卫继续确认。只有实际发出的守卫查询可以计入超时，等待查询槽位释放不计入。
 
+#### macOS 实窗取证步骤
+
+1. **冻结候选并登记身份。** 从仓库根用 `shasum -a 256 "$zip"` 和 `unzip -tq "$zip"` 记录整包摘要与 CRC。逐个比较 ZIP 成员、展开载荷及实际 `-app` 目录的 SHA-256。从实际 OpenDesk 数据根解析 `linked-apps/entries.json` 里的当前安装记录。用 `ps -ww -axo pid,ppid,lstart,command` 核对主进程、helper 的 `-app` 参数和 UI host。用 `codesign --verify --strict "$bundleOrBinary"` 验证实际二进制，另记签名身份、Runtime 版本、Execution ID 和应用版本。隔离试用与正式菜单分别登记。 [安装、加载与资源核对](docs/continuous-write-release.zh-CN.md#先证明实际加载了哪个版本)
+2. **核对原生窗口身份。** 在获准的独占桌面和空白测试窗中，由独立观察端记录 NSWorkspace 前台 Bundle ID、PID、启动时间和实际可执行路径。在读取 WindowServer 屏幕列表前后重读前台与 AX focused window。以 AX 窗口的 PID、原生 ID 或唯一匹配的坐标和大小绑定 WindowServer 记录。一对多、焦点变化或枚举失败记为不确定。为同应用两窗分别登记原生 ID。快捷栏以实际 UI host PID、启动时间及浮栏 CGWindowID 识别，记录层级、alpha、屏上状态、完整边界和同宿主其他可见栏。栏被重建时保留旧 ID 并记录新 ID，才可判断重复与残留。 [AX、WindowServer 核对示例](../../tests/app-lifecycle/tools/configurable-tool-menu/open-code-follow-samples.swift)
+3. **截取同框实际画面。** 在 Antigravity 空白新会话打开侧栏，将窗口调到约 865 × 665 pt。在截图前后各读一条稳定窗口快照。获准屏幕录制后，从仓库根运行 `screencapture -x -R "$rect" "$run/antigravity-compact.png"`，其中 `rect` 是覆盖目标窗和整栏的屏幕矩形 `x,y,width,height`，`run` 是本轮在 `.runtime/tests/prompt-shortcuts-foreground/` 下的目录。使用屏幕区域截图，把实际层叠画面、首条建议、空输入区和常用按钮一起保留。先目视确认区域只包含无私人信息的目标测试窗和候选栏。其他应用、通知或私人内容进入区域时停止截图，记录阻塞。仅保留通过复核的图像作为可交付证据。另存窗口及浮栏的点坐标、屏幕缩放、截图区域和动作前后快照。先预检点击坐标归属，再物理点击「关闭建议」或另一安全控件。保留实际投递、焦点和空草稿的独立读回。 [桌面预检](docs/continuous-write-release.zh-CN.md#平台入口与无输入预检)
+4. **连续记录切换和恢复。** 用单调主机 uptime 为动作发出和独立采样区间 `[t0,t1]` 打戳。采样覆盖动作前、动作期间和稳定之后，使用低于 50 ms 的名义间隔，并实际检查最长区间及相邻 `t0` 间隔。间隔超限、身份未定、采样器丢行或外部输入打断的试次保留原始记录并注明原因。首次正确帧是动作后第一次完整、稳定且坐标符合预期的观察区间。从该正确帧 `t1` 到最后一条连续正确样本 `t0` 计算稳定时长。验证每次返回至少 2 秒，另有连续至少 10 秒覆盖同窗点击的记录。换窗首个可见帧须与新 AX 窗口一致。失焦若仍采到旧栏则逐条登记，计时精度以采样区间为限。现有探针限定 OpenCode。测 Antigravity 与 Codex 前准备遵循同一证据格式、限定目标身份的采集入口。 [同域时间和离线归因](../../tests/prompt-shortcuts-release/tools/window-follow/README.md)
+5. **分别验交互。** Finder、计算器、编辑器各自稳定前台时，先确认旧栏消失，再物理点击原坐标处的安全控件并查验当前应用确实收到事件。实测同应用双窗、移动、缩放、手动拖栏，保存拖动前后及正常退出重开后的坐标和隔离库偏移。真实 Codex 要覆盖冷启动或空白首窗和至少十次回切。合成草稿里实点一次词条，独立验证完整草稿只写一次、光标正确、零提交。另对显式复制保存剪贴板内容摘要和版本、草稿未变化及反馈的独立证据。无法使用授权入口或观察到外部输入时停在当前动作，记录受影响试次与未验项。 [实点、复制与写入读回](docs/continuous-write-release.zh-CN.md#填写与复制回归排查)
+
 ### 管理器浏览器预览验收
 
 从仓库根运行 `node tests/custom-ui/tools/prompt-manager/serve.mjs 57869`，打开[有样例预览](http://127.0.0.1:57869/manager.html)或[空库预览](http://127.0.0.1:57869/manager.html?preview=empty)。展示配置位于「预览选项 → 展示配置」。用 `.runtime/tests/prompt-manager/fixture-mode` 的 `v1`、`v2`、`invalid`、`timeout` 和 `untrusted` 状态检验更新与失败回退。预览只使用合成数据。原生窗口单独验收。
@@ -151,7 +190,7 @@ OPENDESK_SHORTCUTS_TARGET_CONFIG=.runtime/apps/codex-prompt-shortcuts/targets.js
 | 用途 | 命令和包内容 |
 | --- | --- |
 | App Mode 菜单安装 | `/bin/bash scripts/package_prompt_shortcuts_macos.sh --linked-app`，得到版本化 ZIP，清单、脚本和资源按打包脚本白名单纳入并逐项核对。说明在仓库或交付消息提供。 |
-| 共享 Runtime 的旧试用 | `/bin/bash scripts/package_prompt_shortcuts_macos.sh`，得到无版本后缀 ZIP，含 `launch.sh`。其唯一文档 `INSTALL.zh-CN.md` 须能随旧 ZIP 自行阅读。 |
+| 共享 Runtime 的旧试用 | `/bin/bash scripts/package_prompt_shortcuts_macos.sh`，得到无版本后缀 ZIP，含 `launch.sh`。将[旧试用说明](docs/LEGACY-TRIAL.zh-CN.md)放在 ZIP 根目录的 `INSTALL.zh-CN.md`。 |
 
 升级或发包前，记录源码与实际安装载荷的 SHA-256、Runtime/helper/UI host 路径和签名，核对匹配的安装入口。签名并公证的独立 Finder 方案另有冻结双候选、离线准入及前版回退要求，见[历史发行方案与状态](docs/HISTORY.zh-CN.md#外置试用与独立发行方案)。
 

@@ -18,7 +18,7 @@
 /Applications/OpenDesk.app/Contents/MacOS/opendesk -app "$HOME/Documents/OpenDesk 脚本/示例应用" -console-mode script
 ```
 
-**macOS 提示词快捷栏（开发候选，未完成实窗验收）。** 快捷栏还要求可信窗口与 `guardQuit`，当前日用安装未确认具备这些能力，不按上面的普通示例用它开快捷栏。维护者可按[快捷栏试用说明](../../apps/codex-prompt-shortcuts/INSTALL.zh-CN.md)使用仓库现有 arm64 开发 Runtime 和配套 UI host，不需要替换日用安装。把快捷栏的完整目录放到 `~/Documents/OpenDesk 脚本/提示词快捷栏/`；在已有候选的仓库根目录运行下面的命令。候选只完成了构建和包校验，未确认当前外置目录能在隔离桌面启动：
+**macOS 提示词快捷栏（开发候选，未完成实窗验收）。** 快捷栏还要求可信窗口与 `guardQuit`，当前日用安装未确认具备这些能力，不按上面的普通示例用它开快捷栏。维护者可按[快捷栏试用说明](../../apps/codex-prompt-shortcuts/MAINTAINERS.zh-CN.md#在仓库中开发)使用仓库现有 arm64 开发 Runtime 和配套 UI host，不需要替换日用安装。把快捷栏的完整目录放到 `~/Documents/OpenDesk 脚本/提示词快捷栏/`；在已有候选的仓库根目录运行下面的命令。候选只完成了构建和包校验，未确认当前外置目录能在隔离桌面启动：
 
 ```bash
 ./.runtime/tests/prompt-shortcuts-release/20261128-dev-candidate/dist/opendesk -app "$HOME/Documents/OpenDesk 脚本/提示词快捷栏" -console-mode script

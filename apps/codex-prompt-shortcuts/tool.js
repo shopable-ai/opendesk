@@ -298,6 +298,7 @@ const managerHTML='<!doctype html><html><head><meta charset="utf-8"></head><body
   '<div class="footer"><span id="status" class="muted">准备就绪</span><button id="reconcile">核对词库版本</button>'+
   '<div class="actions"><button id="close">关闭管理</button><button id="quit">退出</button></div></div></main></body></html>';
 const desktopFollow=appMode?.desktopFollow===true;
+const foregroundOnly=desktopFollow&&appMode.foregroundOnly===true;
 const startupMode=appMode?(desktopFollow?'follow':'copy'):Execution.env?.OPENDESK_CODEX_SHORTCUTS_MODE||'follow';
 if(!['follow','copy'].includes(startupMode))throw failure('INVALID_MODE','模式必须为 follow 或 copy');
 const inputMethod=Execution.env?.OPENDESK_SHORTCUTS_INPUT_METHOD??'auto';
@@ -1332,6 +1333,10 @@ async function synchronize(observation){
   if(!current())return;
   if((!appMode||desktopFollow)&&managerState?.visible){cancelDrag();invalidateComposer();await hideInvalidatedFollow(panel);return;}
   if(!current())return;
+  if(foregroundOnly&&!following){
+    await hideInvalidatedFollow(panel);
+    return;
+  }
   if(!following){
     cancelDrag();
     const state=await panel.getState();
@@ -1403,8 +1408,7 @@ async function synchronize(observation){
   }catch(e){
     logError(e);
     if(e.code==='TIMEOUT'&&settledDefault&&current())return;
-    // A target-read error may allow the detached copy view. A failed
-    // revocation leaves the old frame unconfirmed and cannot allow it.
+    // A failed revocation leaves the old frame unconfirmed.
     if(followHides.get(panel)?.failed)return;
     win=null;targetReadFailed=true;
   }
@@ -1426,7 +1430,7 @@ async function synchronize(observation){
       presentedTarget=null;
       cancelDrag();invalidateComposer();originalWin=null;originalTarget=null;
       const state=await panel.getState();if(!current())return;
-      if(menuReveal||desktopFollow&&!targetReadFailed){
+      if(!foregroundOnly&&(menuReveal||desktopFollow&&!targetReadFailed)){
         await showDetached(panel,state,current);failedPositionKey=null;return;
       }
       if(state.visible)await hideInvalidatedFollow(panel);
@@ -2326,9 +2330,9 @@ async function refreshBar(staging=false,started=null){
       // Same native toolbar as examples/custom-ui/quick-replies; its host owns
       // geometry, drag handling and rendering. Height grows with the prompt list.
       bar=new FloatingWindow({title:'OpenDesk · 提示词快捷栏',orientation:'vertical',theme:'dark',
-        ...(appMode?{id:appMode.mainId}:{}),alwaysOnTop:true,draggable:true,
+        ...(appMode?{id:foregroundOnly?'promptShortcutBar':appMode.mainId}:{}),alwaysOnTop:true,draggable:true,
         ...(desktopFollow?{tooltipPosition:'left'}:{}),
-        position:appMode&&!following?{mode:'anchor',...detachedPlacement}:{mode:'absolute',x:520,y:240}});
+        position:appMode&&!foregroundOnly&&!following?{mode:'anchor',...detachedPlacement}:{mode:'absolute',x:520,y:240}});
       const ownedBar=bar;
       barDeclaration=ownedBar;
       if(hostManaged)ownedWindows.add(ownedBar);
@@ -3138,12 +3142,19 @@ async function showManager(panel){
   if(manager===panel&&state.visible&&state.onScreen&&managerProjection?.state==='hidden_ready')
     managerProjection={...managerProjection,state:'visible',nativeWindowId:state.nativeWindowId||null};
 }
-async function createManager(){
-  const panel=await makeManagerWindow({id:managerPrefix+(++managerId),kind:'normal',
+async function hideManager(panel){
+  await panel.hide();
+  if(manager===panel&&managerProjection?.state==='visible')
+    managerProjection={...managerProjection,state:'hidden_ready',latencyMs:null};
+  if(desktopFollow)await resumeAfterManager();
+}
+async function createManager(show=true){
+  const panel=await makeManagerWindow({id:foregroundOnly?appMode.mainId:managerPrefix+(++managerId),kind:'normal',
     title:'OpenDesk · 提示词管理',
     position:{mode:'anchor',size:{width:820,height:660},horizontal:'center',vertical:'center',display:'active'}});
   if(hostManaged)ownedWindows.add(panel);
   manager=panel;page=0;
+  if(foregroundOnly)mainWindowShown();
   // A new window needs the current draft even when later list refreshes are field-free.
   if(draft){
     for(const [key,value] of Object.entries(draft))
@@ -3155,12 +3166,7 @@ async function createManager(){
     if(editDirty){await message('编辑尚未保存，请先保存或放弃修改后复制');return;}
     if(editId){requireRowBasis(data,editId,editBasis);await copy(editId);}
   }));
-  if(appMode)appMode.attach(panel,{requestQuit,hide:async()=>{
-    await panel.hide();
-    if(manager===panel&&managerProjection?.state==='visible')
-      managerProjection={...managerProjection,state:'hidden_ready',latencyMs:null};
-    if(desktopFollow)await resumeAfterManager();
-  },
+  if(appMode)appMode.attach(panel,{requestQuit,hide:()=>hideManager(panel),
     ...(desktopFollow?{following:()=>following,setFollowing:setDesktopFollowing,insertionBlocked:()=>insertionBlocked}:{}),
     checkpoint:async (discard,quit)=>{
       if(writing||closing)throw failure('BUSY','正在保存，请稍候再退出');
@@ -3362,7 +3368,8 @@ async function createManager(){
     panel.control('checkUpdates').on('click',safe(()=>refreshPresentation(panel,'button')));
     showPresentation(panel,managerPresentation.current());
   }
-  await render(editDirty&&!!draft);await showManager(panel);
+  await render(editDirty&&!!draft);
+  if(show)await showManager(panel);
   if(!appMode&&panel.setPresentation)void safe(()=>refreshPresentation(panel,'open'))();
   if(resolution?.kind==='RECOVERED')await message('已恢复退出前的草稿或待核对提交。请打开「设置 → 高级」，核对词库版本。');
   else if(editDirty)await message('未保存的编辑已保留');
@@ -3389,9 +3396,15 @@ async function prepareDisplay(){
     }
     if(!appMode)await setFollowing(following);
     if(!bar||!coordinator?.allowsProjection())await rebuild();
+    // Mount a normal main window off screen so App Shell can handle menu
+    // activation without ever showing an unqualified floating toolbar.
+    if(foregroundOnly){
+      if(following)await createManager(false);
+      else await openManager();
+    }
     if(bar&&!browserBridge)console.log('CODEX_SHORTCUT_READY='+JSON.stringify(await bar.getState()));
     startVoicePolling();
-    if(desktopFollow&&!following)
+    if(desktopFollow&&!following&&!foregroundOnly)
       await toast('窗口跟随需要辅助功能授权。','warning',
         '点快捷栏顶部图标打开管理器，在「设置」中查看授权步骤。');
     if(appMode||!bar&&!external)return;
@@ -3627,6 +3640,7 @@ async function reveal(){
   if(stopping||closing)return;
   if(!browserDisabled&&!editorSwitch&&!editorExit&&browserHost?.reopen())return;
   if(appMode){
+    if(foregroundOnly){await openManager();return;}
     if(manager&&(await manager.getState()).visible){await showManager(manager);return;}
     if(desktopFollow&&following&&appMode.readPermission()!==true){await openManager();return;}
     if(coordinator&&toolbarProjection?.state==='failed'){await coordinator.recover();return;}
@@ -3644,10 +3658,11 @@ async function reveal(){
   failedPositionKey=null;
   await sync();
 }
-async function requestQuit(){
+async function requestQuit(source){
   if(!appMode||stopping)return;
   await startup;
   await openingManager;
+  if(foregroundOnly&&source==='window-close'&&manager){await hideManager(manager);return;}
   if(manager)await appMode.requestQuit(manager);
   else if(browserHost){
     if(editorExit||editorSwitch||closing)return;

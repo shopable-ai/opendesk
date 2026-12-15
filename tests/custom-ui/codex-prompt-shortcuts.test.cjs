@@ -2411,6 +2411,57 @@ test('desktop App Mode starts detached, copies, then follows eligible windows wi
   assert.equal(bar.state.bounds.x,416);
   await h.api.closeRecovery();
 });
+test('linked macOS App Mode keeps other apps clear and restores the original anchor on every return', async t => {
+  let permitted=true;
+  const h=await harness(library(),null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,foregroundOnly:true,readPermission:()=>permitted,
+      libraryDirectory:'/isolated-app-data',mainId:'promptToolbar',attach(){}}});
+  t.after(()=>h.api.closeRecovery());
+  h.env.active={id:'finder',pid:998,handle:890};
+  await h.api.run(false);
+  await h.api.mainWindowReady;
+  const bar=h.api.bar(),manager=h.panels.find(panel=>panel.spec.id==='promptToolbar');
+  assert.equal(bar.spec.id,'promptShortcutBar');
+  assert.equal(manager.spec.kind,'normal');
+  assert.equal(manager.state.visible,false);
+  assert.equal(bar.state.nativeWindowId,null,'cold start must avoid even a brief toolbar show');
+
+  const focusChanged=h.events.get('window.focused')[0];
+  h.env.active=codex();
+  await focusChanged();
+  await h.api.sync(false,null,true);
+  const frame=clone(bar.state.bounds),nativeId=bar.state.nativeWindowId;
+  assert.equal(bar.state.onScreen,true);
+  assert.equal(frame.x,416);
+  for(let i=0;i<10;i++){
+    const previous=Array.from(bar.buttons.values())[1];
+    h.env.active={id:['finder','calculator','editor'][i%3],pid:998+i,handle:890+i};
+    await focusChanged();
+    await h.api.sync(false,null,true);
+    assert.equal(bar.state.visible,false);
+    assert.equal(bar.state.onScreen,false);
+    assert.equal(manager.state.visible,false);
+    assert.equal(bar.placement,undefined,'unrelated apps never get a detached toolbar');
+    await previous.callback();
+    h.env.active=codex();
+    await focusChanged();
+    await h.api.sync(false,null,true);
+    assert.equal(bar.state.onScreen,true);
+    assert.equal(bar.state.nativeWindowId,nativeId);
+    assert.deepEqual(bar.state.bounds,frame);
+  }
+  h.hooks.active=()=>{throw error('BACKEND_FAILED');};
+  await h.api.sync(false,null,true);
+  assert.equal(bar.state.onScreen,false);
+  delete h.hooks.active;
+  await h.api.sync(false,null,true);
+  permitted=false;
+  await h.api.sync(false,null,true);
+  assert.equal(bar.state.onScreen,false);
+  assert.deepEqual(h.calls.inserts,[]);
+  assert.deepEqual(h.calls.copies,[]);
+});
+
 test('closing the desktop manager reactivates its original native window or follows the new front window if it closed', async () => {
   let managerActions;
   const h=await harness(library(),null,undefined,undefined,{},{external:true,
@@ -7051,6 +7102,57 @@ function antigravityLayoutTree(nativeSubrole='AXStandardWindow',{title='Antigrav
   const doc=node('AXWebArea',title,{},[...(sidebar?[sidebarNode]:[]),...composerCard]);
   return {complete:true,truncated:false,root:{role:'window',nativeSubrole,children:[doc]}};
 }
+
+test('Antigravity compact placement clears new-conversation suggestions and restores the saved position on resize',async t=>{
+  const bundleId='com.google.antigravity';
+  const win={...codex(),pid:303,handle:701,id:'mac:303:701',exePath:'/fixture/Antigravity',title:'Antigravity',
+    x:0,y:33,width:865,height:665};
+  const doc=library();
+  doc.prompts=Array.from({length:3},(_,i)=>({...prompt,id:prompt.id+i,order:i}));
+  const h=await followTransitionFixture(true,doc,win,h=>{
+    h.hooks.appGet=app=>app.bundleId===bundleId?{identity:{kind:'bundleId',value:bundleId},pids:[win.pid]}:null;
+    h.hooks.composer=()=>{
+      const {x,y,width,height}=h.env.active;
+      const node=(nativeRole,name,left,top,w,h,properties={})=>({nativeRole,name,children:[],
+        bounds:{x:x+left,y:y+top,width:w,height:h,coordinateSpace:'screen'},...properties});
+      const sidebar=node('AXGroup','Sidebar',0,0,256,height,{nativeSubrole:'AXLandmarkNavigation'});
+      const editor=node('AXTextArea','Message input',280,height-110,width-310,50,{role:'textField',enabled:true});
+      const voice=node('AXButton','Record voice memo',width-90,height-55,25,25);
+      const send=node('AXButton','Start Voice mode',width-62,height-55,25,25);
+      const suggestion=node('AXButton','Build me a web app',280,height-276,360,32);
+      const dismiss=node('AXButton','Dismiss suggestion',641,height-276,26,32);
+      return {complete:true,truncated:false,root:{nativeSubrole:'AXStandardWindow',children:[
+        {nativeRole:'AXWebArea',children:[sidebar,suggestion,dismiss,{nativeRole:'AXGroup',children:[editor,voice,send]}]},
+      ]}};
+    };
+  });
+  t.after(async()=>{await h.api.setFollowing(false);await h.api.closeRecovery();});
+  const bar=h.api.bar();
+  assert.equal(bar.state.visible,true);
+  assert.equal(bar.state.bounds.height,288);
+  assert.equal(bar.state.bounds.x,272);
+  assert.equal(bar.state.bounds.y+bar.state.bounds.height,win.y+665-276-16);
+
+  h.env.active={...win,height:900};
+  await h.api.sync(false,null,true);
+  const anchor={...bar.state.bounds};
+  await settlePositionDrag(h,anchor.x+8,anchor.y+20);
+  const key=JSON.stringify(['antigravity','bundleId',bundleId]);
+  const relative={offsetX:8,offsetY:20};
+  assert.deepEqual(h.disk().settings.positions[key],relative);
+
+  h.env.active={...win,x:65,id:'mac:303:702',handle:702};
+  await h.api.sync(false,null,true);
+  assert.equal(bar.state.bounds.x,65+272+relative.offsetX);
+  assert.equal(bar.state.bounds.y+bar.state.bounds.height,win.y+665-276-16);
+
+  h.env.active={...win,height:900};
+  await h.api.sync(false,null,true);
+  assert.equal(bar.state.bounds.x,anchor.x+8);
+  assert.equal(bar.state.bounds.y,anchor.y+20);
+  assert.deepEqual(h.disk().settings.positions[key],relative);
+  assert.deepEqual(h.calls.inserts,[]);
+});
 
 test('Antigravity binds composer draft, rebinds across conversation/Plugins transitions, isolates drag position, and falls back to copy',async t=>{
   const win={...codex(),pid:303,handle:701,id:'mac:303:701',exePath:'/fixture/Antigravity',title:'Antigravity',x:149,y:103,width:1400,height:900};

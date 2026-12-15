@@ -1,5 +1,9 @@
 # 提示词快捷栏版本记录
 
+## 1.0.15-foreground.1 · 待验候选
+
+macOS OpenDesk「小应用」仅在确认可容纳整栏的受支持前台窗口内显示竖栏。离开时整栏收起，回到目标时按对应应用偏移恢复。Antigravity 的紧凑新会话按建议操作、输入卡片和常用按钮的实际边界避让。菜单可唤回原管理器并主动复制。发布前仍须用同一候选完成真实窗口验收。 [取证步骤](MAINTAINERS.zh-CN.md#macos-实窗取证步骤)
+
 ## 1.0.13 · 2026-12-10
 
 新增 macOS Antigravity 桌面应用（`com.google.antigravity`，`2.39.0`）自动跟窗与受控粘贴支持。浮栏仅附着 `AXStandardWindow`，动态避让展开/折叠的 `Sidebar` 与底部输入卡片（含新会话配置条、`Message input` 及语音/发送按钮），保持 `OpenDesk — 自动化` 关闭，并配置独立的每应用拖动偏移（`shareStandaloneDrag: false`）。

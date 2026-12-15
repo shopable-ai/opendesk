@@ -64,7 +64,7 @@ Windows 的词库锁与原子保存也需解决。快捷栏词库固定锁文件
 
 **另两款的公开接口。** Codex app-server 的 `turn/start` 和 `turn/steer` 分别启动轮次和向活动轮次送入内容，不属于草稿编辑。Claude Code CLI、hooks 和独立会话资料可作为取证候选。当前未查到能定向写入同一桌面未发送编辑器的公开合同。 [Codex app-server 协议](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md) · [Claude 桌面文档](https://code.claude.com/docs/en/desktop)
 
-`keyboard.type(text)` 公开契约是向当前输入目标投递，没有窗、会话或选区参数。Darwin 内部按 PID 投递、MCP 的按 PID 键入和 AI CLI 的按标题聚焦后键入同样不足以约束同一草稿的消费和选区。无任一路合格时，原目标仍有效才按 PS-09 只复制。无可吸附目标时按 PS-05、PS-16 独立停靠并主动复制。 [键入合同](../../../docs/api/input.md#keyboardtypetext) · [Darwin 投递](../../../automation/keyboard_type_darwin.go) · [MCP Recorder 动作](../../../docs/api/recorder.md#recorder最小-mcp-调用顺序) · [CLI 键入](../../../docs/api/ai-cli.md#deterministic-actions) · [目标配置](../targets.js) · [OpenCode API](https://opencode.ai/docs/api) · [Codex app-server](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md) · [Claude Code hooks](https://code.claude.com/docs/en/hooks)
+`keyboard.type(text)` 公开契约是向当前输入目标投递，没有窗、会话或选区参数。Darwin 内部按 PID 投递、MCP 的按 PID 键入和 AI CLI 的按标题聚焦后键入同样不足以约束同一草稿的消费和选区。无任一路合格时，原目标仍有效才按 PS-09 只复制。无可吸附目标时按 PS-05、PS-16 进入显式复制入口。 [键入合同](../../../docs/api/input.md#keyboardtypetext) · [Darwin 投递](../../../automation/keyboard_type_darwin.go) · [MCP Recorder 动作](../../../docs/api/recorder.md#recorder最小-mcp-调用顺序) · [CLI 键入](../../../docs/api/ai-cli.md#deterministic-actions) · [目标配置](../targets.js) · [OpenCode API](https://opencode.ai/docs/api) · [Codex app-server](https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md) · [Claude Code hooks](https://code.claude.com/docs/en/hooks)
 
 ### UI 树的定位、控件写入及开发取证
 
@@ -81,10 +81,11 @@ Windows 的词库锁与原子保存也需解决。快捷栏词库固定锁文件
 
 ### 独立停靠、只复制入口与连点反馈
 
+- macOS 小应用候选 1.0.15-foreground.1 将正常层级的管理器作为 App Shell 主窗口，竖栏作为跟随窗口。确认目标后才发布竖栏，切出撤销旧按钮并收起。这样系统收到菜单唤回请求时会打开管理器，窗口切换本身只更新竖栏。下文的独立停靠描述适用于保留复制浮栏的兼容入口。 [App Mode](../app-mode.js) · [PS-05](requirements.zh-CN.md#窗口跟随与摆放)
 - macOS 管理器设置显示辅助功能权限及跟随状态，重新检查会复读授权并切换跟随。产品设置中的提示应与实际填写和复制方式一致。悬停提示是原生独立窗口，跟随识别时以拥有它的快捷栏为准，观察时仍须核对唯一可交互栏。旧版 OpenCode 有悬停提示与输入控件同屏证据，当前候选按 V01 复验。 [权限状态](../app-settings.js) · [浮栏](../tool.js) · [历史实窗](HISTORY.zh-CN.md#连续写入基线沿革)
 - PS-05 的独立栏优先使用经原生位置读回的最近一次拖动。`settings.standalonePosition` 保存全局逻辑坐标，整栏能放在同一当前显示器逻辑边界内时重用。目标失效后仍保存已验证的全局拖动位置，目标相对偏移继续要求原窗身份和几何有效。没有可用记录时用原生布局在启动屏的系统可用区右侧停靠，右距 24 逻辑单位、垂直居中。重开按当前显示器枚举重新核对。目标仍有效但放不下整栏时按 PS-06 暂时隐藏。目标读取失败时按既有守卫处理。 [独立定位](../tool.js) · [macOS 显示器与可用区域](../../../pkg/customui/machost/native_darwin.m)
 - macOS OpenCode 跟窗填写在当前确认的原窗启用 Electron 渲染器 AX，保留固定编辑器及写入前后的草稿读回。首次准备未取得编辑器时，仍有效的点击绑定可在派发前再准备一次。原窗或草稿护栏失效时取消操作，派发后未知结果继续阻止重放。 [输入发现](../insert.js) · [点击分派](../tool.js) · [验收状态](continuous-write-release.zh-CN.md#本轮工作状态)
-- 独立栏点词条是用户主动复制，直接走 PS-16。展示方式切换时撤销旧手势和旧目标，再发布新栏。旧跟窗手势不能落到独立栏并复制，旧独立栏的手势也不能在重新吸附后触发填写。打开管理器时暂时收起快捷栏，关闭后按当前前台状态恢复。PS-16 要求在目标仍有效且栏因空间不足隐藏时，用户点产品菜单同名项，由现有实例显示唯一管理器。当前 `reveal()` 同步后检查当前浮栏及跟窗代次的 `spaceLimitedTarget` 并打开管理器。用尚未创建管理器的起始状态按 M04 验证。 [App Mode 入口](../app-mode.js) · [菜单唤回](../tool.js#L3272) · [测试矩阵](continuous-write-tests.zh-CN.md)
+- 独立栏点词条是用户主动复制，直接走 PS-16。展示方式切换时撤销旧手势和旧目标，再发布新栏。旧跟窗手势不能落到独立栏并复制，旧独立栏的手势也不能在重新吸附后触发填写。打开管理器时暂时收起快捷栏，关闭后按当前前台状态恢复。PS-16 要求在目标仍有效且栏因空间不足隐藏时，用户点产品菜单同名项，由现有实例显示唯一管理器。兼容入口同步后检查当前浮栏及跟窗代次的空间限制并打开管理器。macOS 小应用从原菜单直接打开管理器。按 M04 验证。 [App Mode 入口](../app-mode.js) · [菜单唤回](../tool.js#L3272) · [测试矩阵](continuous-write-tests.zh-CN.md)
 - W04、W05 先建立唯一编辑器和原目标绑定。有效手势受理后、派发前，如果仅写入权限或编辑器选择失效，但原窗口和会话仍可独立确认，按 PS-09 回退。若目标或会话也已失去确认，则按 PS-10 取消未派发的填写及自动复制。macOS 撤销辅助功能权限可能直接使目标查询停止，须分别验证实际系统权限撤销和保留绑定的受控写入拒绝。两个编辑器的歧义在绑定成立后引入。 [目标权限守卫](../tool.js) · [W04、W05](continuous-write-tests.zh-CN.md#自动填写回退与公共负例)
 - PS-08 要求点击处理中显示暂不可用，并忽略期间的额外点击。当前源码已有忙时拒绝，缺该状态的可见反馈。界面状态应与点击结算及绑定失效对齐，输入仍通过同一个目标守卫。 [按钮与点击处理](../tool.js) · [测试矩阵](continuous-write-tests.zh-CN.md)
 

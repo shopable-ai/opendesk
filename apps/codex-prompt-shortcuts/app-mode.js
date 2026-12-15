@@ -42,9 +42,10 @@ const settings=OpenDeskPromptAppSettings.create({
   quit,
 });
 const session=OpenDeskPromptShortcuts.createSession({scriptDir:Execution.scriptDir,external:true,browserBridge,readPinnedSource:browserBridge?loadPinnedSource:null,
-  appMode:{...settings,desktopFollow,voiceBuffer:desktopFollow&&!browserBridge,mainId:caps.mainWindowId,libraryDirectory,quit}});
+  appMode:{...settings,desktopFollow,foregroundOnly:desktopFollow&&!browserBridge,
+    voiceBuffer:desktopFollow&&!browserBridge,mainId:caps.mainWindowId,libraryDirectory,quit}});
 app.onAction(async event=>{
-  if(event.id==='app.quit-requested')await (await session).requestQuit();
+  if(event.id==='app.quit-requested')await (await session).requestQuit(event.source);
   else if(event.id==='opendesk.open'){
     await settings.cancelPending();
     await (await session).reveal();
@@ -52,6 +53,5 @@ app.onAction(async event=>{
 },{guardQuit:true});
 const running=await session;
 await running.run(false);
-// FloatingWindow mounts lazily. App Mode requires a real main window when
-// the entry completes, even when no eligible foreground window is open yet.
+// App Mode requires a mounted main window when the entry completes.
 await running.mainWindowReady;
