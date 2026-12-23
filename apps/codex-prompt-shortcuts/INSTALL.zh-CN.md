@@ -4,7 +4,7 @@
 
 ### macOS
 
-兼容包 `1.0.15-foreground.7` 沿用原 Runtime 要求。OpenDesk 2.19.0 从下方菜单入口更新。
+提示词快捷栏 1.0.17 适用于 OpenDesk 2.19.0。安装文件名为 `OpenDesk-Prompt-Shortcuts-1.0.17.zip`。
 
 1. 打开「应用程序」里的 OpenDesk。初次安装可直接继续。更新前先在「提示词管理」处理草稿，备份现有词库和恢复记录，再从管理器正常退出旧版。 [备份位置](#已有提示词和草稿)
 2. 在菜单栏打开 OpenDesk，选择「小应用 → 安装小应用…」，输入版本化的 `OpenDesk-Prompt-Shortcuts-<版本>.zip` 的本地绝对路径或 HTTPS 链接。核对预览中的名称、版本和来源，选择「安装应用」或「替换小应用」。
@@ -18,4 +18,4 @@
 
 ## 已有提示词和草稿
 
-更新前备份整个 `~/Library/Application Support/com.opendesk.prompt-shortcuts.dev/`，包含词库、草稿及已有恢复记录。需要回退时，保存并退出当前实例，再通过同一菜单导入留存的兼容 ZIP。 [历史词库、迁移与恢复](MAINTAINERS.zh-CN.md#数据目录迁移和恢复)
+更新前备份整个 `~/Library/Application Support/com.opendesk.prompt-shortcuts.dev/`，包含词库、草稿及已有恢复记录。需要回退时，保存并退出当前实例，再通过同一菜单导入留存的旧版 ZIP。 [历史词库、迁移与恢复](MAINTAINERS.zh-CN.md#数据目录迁移和恢复)

@@ -1,5 +1,9 @@
 # 提示词快捷栏版本记录
 
+## 1.0.17 · OpenCode 多行填写
+
+macOS 上的 OpenCode 多行提示词会整段粘贴，单行继续直接键入。安装包为 `OpenDesk-Prompt-Shortcuts-1.0.17.zip`，可从 OpenDesk 2.19.0 的「小应用」菜单导入。 [安装说明](INSTALL.zh-CN.md)
+
 ## 1.0.15-foreground.7 · OpenCode 一次粘贴多行提示词
 
 此前逐行键入会让用户看到不完整的草稿。macOS OpenCode 跟窗填写按正文选择输入方式。普通单行用 `keyboard.type`，含内部 LF 的普通多行用 `clipboard.stageText` 暂存全文，只发一次 `keyboard.combination('Shift', 'Insert')`，并在 `finally` 中释放 Shift。派发前复核前台原窗、编辑器、正文、选区和暂存版本。读回全文和 UTF-16 光标后才恢复仍属本次的剪贴板。若另一进程的 Codex 菜单粘贴仍待核对，剪贴板受保护，此时只允许原有的直接键入。快捷栏不操作「编辑」菜单，结果不明时禁止重放。 [实窗判据](docs/continuous-write-tests.zh-CN.md#macos-实窗回归)
