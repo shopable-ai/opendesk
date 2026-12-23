@@ -1,5 +1,13 @@
 # 提示词快捷栏版本记录
 
+## 1.0.15-foreground.7 · OpenCode 一次粘贴多行提示词
+
+此前逐行键入会让用户看到不完整的草稿。macOS OpenCode 跟窗填写按正文选择输入方式。普通单行用 `keyboard.type`，含内部 LF 的普通多行用 `clipboard.stageText` 暂存全文，只发一次 `keyboard.combination('Shift', 'Insert')`，并在 `finally` 中释放 Shift。派发前复核前台原窗、编辑器、正文、选区和暂存版本。读回全文和 UTF-16 光标后才恢复仍属本次的剪贴板。若另一进程的 Codex 菜单粘贴仍待核对，剪贴板受保护，此时只允许原有的直接键入。快捷栏不操作「编辑」菜单，结果不明时禁止重放。 [实窗判据](docs/continuous-write-tests.zh-CN.md#macos-实窗回归)
+
+## 1.0.15-foreground.6 · 避免 OpenCode 多行输入时「编辑」标题闪亮
+
+旧版发送 ⌘V 时，即使菜单没有展开，「编辑」标题仍会短暂高亮。macOS OpenCode 跟窗填写使用 `keyboard.type` 逐段键入，每个内部 LF 只派发一次 `keyboard.combination('Shift', 'Enter')`，并在 `finally` 中用 `keyboard.up('Shift')` 释放 Shift。每段输入前检查原编辑器、草稿、选区及前台原窗，读回匹配后再继续。普通填写不访问系统菜单、不暂存正文。结果未知时停止，保留现有草稿和剪贴板。Codex 的原窗口回执及跨应用保护保持原样。 [实窗判据](docs/continuous-write-tests.zh-CN.md#macos-实窗回归)
+
 ## 1.0.15-foreground.1 · 待验候选
 
 macOS OpenDesk「小应用」仅在确认可容纳整栏的受支持前台窗口内显示竖栏。离开时整栏收起，回到目标时按对应应用偏移恢复。Antigravity 的紧凑新会话按建议操作、输入卡片和常用按钮的实际边界避让。菜单可唤回原管理器并主动复制。发布前仍须用同一候选完成真实窗口验收。 [取证步骤](MAINTAINERS.zh-CN.md#macos-实窗取证步骤)

@@ -109,7 +109,7 @@ async function snapshotNodes(Accessibility, target, maxDepth=24, requested=prope
 }
 const matchesSelector = (node, selector) => Object.keys(selector).every(k => node[k] === selector[k]);
 const nonTextFocus = new Set(['AXButton','AXCheckBox','AXRadioButton','AXPopUpButton','AXLink','AXMenuItem']);
-const codexPasteMenu = new Map([['编辑','粘贴'],['Edit','Paste']]);
+const editPasteMenu = new Map([['编辑','粘贴'],['Edit','Paste']]);
 const codexShowPastedText = new Set(['在文本框中显示','Show in text field']);
 const codexRemovePastedText = new Set(['移除粘贴的文本附件','Remove pasted text attachment']);
 async function codexPastedTextControls(Accessibility, target, depth) {
@@ -250,7 +250,7 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
     disposed=true;
     if(preparing)try{await preparing;}catch(_){}
     if(prepared){const {ref}=prepared;prepared=null;await Accessibility.release(ref);}
-  },async insert(body,onNoInputFocus,dispatch=fn=>fn(),clipboardCurrent){
+  },async insert(body,onNoInputFocus,dispatch=fn=>fn(),clipboardCurrent,directOnly=false){
     const result=(status,code,actionState='not_started')=>({status,code,actionState});
     const unconfirmed=code=>({...result('blocked',code,'unknown'),
       ...(blockedAfterTyping?{clipboardIndependent:true}:{})});
@@ -275,6 +275,7 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
         !Number.isInteger(searchDepth)||searchDepth<1||searchDepth>64)return result('rejected','EDITOR_EVIDENCE_REQUIRED');
     busy=true;
     let ref,preparedTarget,attempted=false,typeDispatched=false,pasteDispatched=false,phase='preflight',outcome,staged;
+    let menuPasteAcknowledged=false;
     try{
       emit('target-start');
       const target={...await getTarget()};validateTarget(target);
@@ -355,15 +356,20 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
         return p;
       };
       const web=['claude-code','opencode'].includes(editorModel);
-      const nativeCodexPaste=codexEmptyLine===true;
+      // Only the pinned macOS composer has qualified Shift+Insert and exact readback.
+      const desktopOpenCode=Boolean(openCodeSoftBreak&&reconcileDirect);
+      const codexMenuPaste=codexEmptyLine===true;
       const canPaste=typeof clipboard?.stageText==='function'&&
-        (nativeCodexPaste?typeof UI?.getMenuItems==='function'&&typeof UI?.tapMenuItem==='function':Boolean(pasteModifier));
+        (codexMenuPaste?typeof UI?.getMenuItems==='function'&&typeof UI?.tapMenuItem==='function':Boolean(pasteModifier));
       const canType=typeof keyboard?.type==='function';
-      // macOS Unicode typing sends at most 20 UTF-16 units per event. Use
-      // one paste for longer Codex drafts and for paragraph or tab input.
-      const paste=inputMethod==='paste'||inputMethod==='auto'&&
-        (!canType||editorModel==='opencode'||/[\r\n]/.test(body)||codexEmptyLine&&(body.length>20||body.includes('\t')));
-      const exactReadback=!web||Boolean(recheckDraft)&&!paste;
+      // A pending Codex menu paste reserves the clipboard (directOnly).
+      // Otherwise require one paste for multiline OpenCode entries, even
+      // when staging is unavailable: reject before typing a partial draft.
+      const autoPaste=desktopOpenCode?
+        !directOnly&&!requiresPaste&&!containsTab&&body.includes('\n'):
+        !canType||editorModel==='opencode'||/[\r\n]/.test(body)||codexEmptyLine&&(body.length>20||body.includes('\t'));
+      const paste=inputMethod==='paste'||inputMethod==='auto'&&autoPaste;
+      const exactReadback=!web||Boolean(recheckDraft)&&(!paste||desktopOpenCode);
       const checkComposition=s=>{
         if(s?.composition==='active'||s?.markedRange?.length>0)stop('IME_ACTIVE');
       };
@@ -380,11 +386,12 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
       const requireCurrentClipboard=()=>{
         const current=clipboardCurrent?.();
         if(current===false)stop('CLIPBOARD_CHANGED');
-        if(current===null||(draftBound||codexEmptyLine)&&current!==true)stop('CLIPBOARD_UNVERIFIABLE');
+        if(current===null||(draftBound||desktopOpenCode||codexMenuPaste)&&current!==true)stop('CLIPBOARD_UNVERIFIABLE');
       };
       const requireTransport=()=>{
-        if(typeof delay!=='function'||(paste?!canPaste:!canType)||
-            !(paste&&nativeCodexPaste)&&typeof keyboard?.combination!=='function')
+        if(typeof delay!=='function'||(paste?directOnly||!canPaste:!canType)||
+            desktopOpenCode&&(paste||body.includes('\n'))&&typeof keyboard?.up!=='function'||
+            !(paste&&codexMenuPaste)&&typeof keyboard?.combination!=='function')
           stop('INPUT_UNAVAILABLE');
         if(requiresPaste&&!paste)stop('OPENCODE_LINE_ENDING_REQUIRES_PASTE');
         if(containsTab&&!paste)stop('OPENCODE_TAB_REQUIRES_PASTE');
@@ -484,7 +491,7 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
         if(!same(r,selection,['location','length']))stop('CARET_CHANGED');
       };
       let pasteMenuPath;
-      if(paste&&nativeCodexPaste){
+      if(paste&&codexMenuPaste){
         let observation;
         try{observation=await UI.getMenuItems({within:target,maxDepth:1,timeout:1500});}
         catch(error){
@@ -494,9 +501,9 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
         // Only the top-level titles are needed. The children can be
         // unmaterialized until tapMenuItem opens the selected menu.
         const edit=observation?.items?.filter(item=>
-          item.nativeRole==='AXMenuBarItem'&&codexPasteMenu.has(item.name));
+          item.nativeRole==='AXMenuBarItem'&&editPasteMenu.has(item.name));
         if(edit?.length!==1||edit[0].enabled!==true)stop('INPUT_UNAVAILABLE');
-        pasteMenuPath=[edit[0].name,codexPasteMenu.get(edit[0].name)];
+        pasteMenuPath=[edit[0].name,editPasteMenu.get(edit[0].name)];
       }
       // Codex can consume a large paste as an attachment while leaving the
       // draft and selection untouched. Establish that no such card predates
@@ -557,8 +564,10 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
         await guard();
         await confirmCaret(previous,previousRange,previousExact?null:previousLines);
         if(!draftBound){
+          // Each OpenCode chunk already has an exact AX check above. Keep
+          // the last foreground check after that asynchronous caret read.
           await guard();
-          if(recheckDraft)await confirmCaret(previous,previousRange,previousExact?null:previousLines);
+          if(recheckDraft&&(!desktopOpenCode||paste))await confirmCaret(previous,previousRange,previousExact?null:previousLines);
         }
         const lineBreak=segmented&&/^[\r\n]+$/.test(chunk);
         // Keep the raw AX value for guards, but exclude an empty line we
@@ -570,7 +579,7 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
         const workBuddyEndCaret=workBuddy&&expectedCaret===expected.length?workBuddyAXLength(expected):null;
         // Chromium can project an empty OpenCode composer as a newline or
         // zero-width character. Keep the regular splice for a literal marker.
-        const openCodeEmptyMarker=openCodeSoftBreak&&!paste&&previousRange.length===0&&
+        const openCodeEmptyMarker=openCodeSoftBreak&&(!paste||desktopOpenCode)&&previousRange.length===0&&
           (previous==='\n'&&previousRange.location===0||previous==='\u200b'&&previousRange.location<=1);
         // Both supported names of the pinned macOS Codex ProseMirror editor
         // can project an empty draft as one LF with a collapsed caret at zero.
@@ -591,7 +600,8 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
           return {complete,matchingText:matchingText||markerReplaced,trailingEmptyLine};
         };
         const send=()=>{
-          if(staged&&!staged.isCurrent())stop('CLIPBOARD_CHANGED');
+          if(staged&&(!staged.isCurrent()||desktopOpenCode&&(clipboard.paste()!==body||!staged.isCurrent())))
+            stop('CLIPBOARD_CHANGED');
           pendingReadback=reconcileDirect&&!paste?readback:null;
           attempted=true;phase=paste?'paste':'type';emit(phase+'-start');
           if(paste){
@@ -599,12 +609,27 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
             // The native menu delivers one paste without altering Command
             // key state. Reuse the exact foreground window as the menu scope.
             if(pasteMenuPath)return UI.tapMenuItem(pasteMenuPath,{within:target,timeout:2500});
+            if(desktopOpenCode){
+              // Chromium handles Shift+Insert without macOS flashing the Edit menu.
+              try{return keyboard.combination('Shift','Insert');}
+              finally{keyboard.up('Shift');}
+            }
             return keyboard.combination(pasteModifier,'V');
           }
           typeDispatched=true;
-          if(openCodeSoftBreak&&lineBreak)return keyboard.combination('Shift','Enter');
+          if(openCodeSoftBreak&&lineBreak){
+            try{return keyboard.combination('Shift','Enter');}
+            finally{
+              if(desktopOpenCode){
+                // A matching draft cannot prove that the modifier was released.
+                try{keyboard.up('Shift');}catch(error){pendingReadback=null;throw error;}
+              }
+            }
+          }
           return keyboard.type(chunk);
         };
+        // Keyboard paste follows the foreground. Recheck after the last async AX read.
+        if(paste&&desktopOpenCode)await guard();
         let receipt;
         try{receipt=await dispatch(send);}
         catch(error){
@@ -619,6 +644,7 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
           throw error;
         }
         if(pasteMenuPath&&receipt?.actionState!=='acknowledged')stop('PASTE_ACTION_UNVERIFIED');
+        if(pasteMenuPath)menuPasteAcknowledged=true;
         emit(phase+'-dispatched',pasteMenuPath?{path:pasteMenuPath,actionState:receipt.actionState,
           requestId:receipt.requestId,completedLevels:receipt.completedLevels}:undefined);
         phase='readback';
@@ -669,7 +695,9 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
       else{
         blocked=attempted||error?.actionState==='unknown';
         outcome={...(blocked?unconfirmed(code):result('rejected',code)),phase};
-        if(!blocked&&phase==='preflight'&&codex&&pinEditor&&ref&&code==='STALE_TARGET'&&
+        if(!blocked&&phase==='preflight'&&openCodeSoftBreak&&pinEditor&&code==='SCENE_CHANGED')
+          outcome.refreshEditor=true;
+        if(!blocked&&phase==='preflight'&&(codex||openCodeSoftBreak)&&pinEditor&&ref&&code==='STALE_TARGET'&&
             error.operation==='Accessibility.read'&&error.actionState==='not_started'){
           outcome.nativePhase=error.phase;
           // Reject a process identity change. A stale native element or its
@@ -714,6 +742,11 @@ function createPasteInserter({getTarget, editorSelector, nativeRole, searchDepth
       }
       busy=false;
     }
+    // Only a window-scoped menu action identifies an independent recipient.
+    // Acknowledgement is not proof of consumption. Keep the stage protected.
+    if(staged&&pasteDispatched&&outcome?.actionState==='unknown'&&pinEditor&&(openCodeSoftBreak||codexEmptyLine))
+      outcome.pendingStageCurrent=()=>staged.isCurrent();
+    if(outcome?.actionState==='unknown'&&menuPasteAcknowledged)outcome.menuPasteAcknowledged=true;
     if(outcome?.actionState==='unknown'&&typeDispatched){
       // Literal typing cannot consume the system clipboard, even if we
       // cannot reconcile the draft or release its accessibility reference.

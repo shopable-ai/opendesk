@@ -401,6 +401,14 @@ const feedbackPosition={mode:'anchor',horizontal:'right',vertical:'top',margin:2
 const adDemoPosition={...feedbackPosition,vertical:'bottom'};
 let demoAd=null;
 let inserter=null,calibrating=false,insertionBlocked=false,calibrationVersion=0,viewVersion=0;
+let pendingMenuPaste=null,pendingStage=null;
+const pendingPasteWarning='粘贴结果未确认，请先检查草稿。剪贴板仍由本次粘贴占用时会暂停退出。';
+// Closing the runtime implicitly restores a current stage, even when its
+// recipient may still read it. A newer external copy ends that ownership.
+function pasteMayConsume(){
+  if(!pendingStage)return false;
+  try{return pendingStage.isCurrent()!==false;}catch(_){return true;}
+}
 let preparedInsertion=null;
 let composerTracker=null,composerSample=null,composerPending=null,composerTimer=null,composerVersion=0;
 let composerError=null;
@@ -1747,6 +1755,9 @@ function clipboardRevision(){
   }catch(e){logError(e);return null;}
 }
 async function clipboardFeedbackWhileBlocked(item){
+  if(pendingStage?.model==='opencode'){
+    await toast(pendingPasteWarning,'warning');return true;
+  }
   // A paste may still consume the staged text. Reuse the complete text
   // already on the clipboard without writing or restoring it again.
   const revision=clipboardRevision();
@@ -1829,11 +1840,19 @@ function pasteInserterFor(win,profile,onPhase,pinEditor=false,workBuddyInput){
     getTarget:()=>window.getAppWindow(scope),scope,expectedWindow:{...win},pinEditor,
     editorSelector:policy.selector||{role:'textField'},nativeRole:policy.nativeRole,
     searchDepth:policy.maxDepth,inputMode:'paste',
-    inputMethod:workBuddyInput?'paste':desktopFollow?(policy.model==='codex'?'auto':'type'):inputMethod,
+    inputMethod:workBuddyInput?'paste':desktopFollow?(['codex','opencode'].includes(policy.model)?'auto':'type'):inputMethod,
     editorModel:policy.model,onPhase,...workBuddyInput});
 }
+function inputBlockedFor(win,profile){
+  if(!insertionBlocked)return false;
+  // The pending menu paste belongs to another process. A new gesture in
+  // another editor may only type. Do not stage, restore or copy text.
+  return !(pendingMenuPaste&&win?.pid&&win.exePath&&win.pid!==pendingMenuPaste.pid&&
+    win.exePath!==pendingMenuPaste.exePath&&profile?.inputMode==='paste'&&
+    ['opencode','claude-code'].includes(editorModel(profile)));
+}
 function warmInsertion(win,profile){
-  if(copying||stopping||insertionBlocked||profile?.inputMode!=='paste'||hostManaged&&editorModel(profile)==='opencode')return;
+  if(copying||stopping||inputBlockedFor(win,profile)||profile?.inputMode!=='paste'||hostManaged&&editorModel(profile)==='opencode')return;
   if(desktopFollow&&draftSceneSpec(profile))return;
   const key=pasteBinding(win,profile);
   if(preparedInsertion?.key!==key){
@@ -1946,7 +1965,7 @@ async function currentInserter(onPhase,workBuddyInput){
 async function insertPrompt(id,dispatch=fn=>fn()){
   const item=data.prompts.find(p=>p.id===id&&p.enabled);
   if(!item||writing||copying)return;
-  if(desktopFollow&&insertionBlocked){
+  if(desktopFollow&&inputBlockedFor(presentedTarget?.win,presentedTarget?.match?.profile)){
     console.log('CODEX_SHORTCUT_INSERT='+JSON.stringify({id,status:'blocked',code:'INPUT_BLOCKED',actionState:'unknown'}));
     await clipboardFeedbackWhileBlocked(item);return;
   }
@@ -1963,7 +1982,7 @@ async function insertPrompt(id,dispatch=fn=>fn()){
     startedAt,at:Date.now(),elapsedMs:Date.now()-startedAt}));
   const dispatchCurrent=fn=>dispatch(()=>{
     if(clickEpoch!==followEpoch||clickView!==viewVersion||clickPanel!==bar||stopping||openingManager||
-        desktopFollow&&appMode.readPermission()!==true||workBuddy&&!desktopCopyCurrent())
+        desktopFollow&&appMode.readPermission()!==true||(workBuddy||model==='opencode')&&!desktopCopyCurrent())
       throw failure('TARGET_CHANGED','快捷栏绑定或授权已变化');
     return fn();
   });
@@ -2006,7 +2025,7 @@ async function insertPrompt(id,dispatch=fn=>fn()){
   };
   try{
     // A thrown helper result has no reliable action receipt. Never retry input.
-    if(insertionBlocked)result={status:'blocked',code:'INPUT_BLOCKED',actionState:'unknown'};
+    if(!desktopFollow&&insertionBlocked)result={status:'blocked',code:'INPUT_BLOCKED',actionState:'unknown'};
     else try{
       const input=await currentInserter(inputPhase,workBuddy?{
         editorRef:clickTarget.workBuddyEditor,
@@ -2020,7 +2039,8 @@ async function insertPrompt(id,dispatch=fn=>fn()){
         catch(error){pendingSync=true;throw Object.assign(error,{actionState:'not_started'});}
       }
       result=await input.insert(item.body,desktopFollow?undefined:()=>copyForPaste('NO_INPUT_FOCUS'),
-        dispatchCurrent,!desktopFollow||workBuddy||codex?clipboardCurrent:undefined);
+        dispatchCurrent,!desktopFollow||workBuddy||codex||model==='opencode'?clipboardCurrent:undefined,
+        insertionBlocked);
     }
     catch(e){result={status:e?.actionState==='not_started'?'rejected':'blocked',
       code:e?.code||'INSERT_FAILED',actionState:e?.actionState||'unknown'};}
@@ -2037,23 +2057,27 @@ async function insertPrompt(id,dispatch=fn=>fn()){
     console.log('CODEX_SHORTCUT_INSERT='+JSON.stringify({id,status:result.status,code:result.code,verified:result.verified,
       actionState:result.actionState,phase:result.phase,clipboardRestore:result.clipboardRestore,
       clipboardIndependent:result.clipboardIndependent,nativePhase:result.nativePhase}));
-    if(codex&&untouched&&result.refreshEditor===true&&desktopCopyCurrent()){
+    if((codex||model==='opencode'&&!openCodeMenuBinding)&&untouched&&result.refreshEditor===true&&desktopCopyCurrent()){
       // The old gesture has settled without dispatch. Withdraw its buttons
       // before a fresh presentation discovers another editor.
-      invalidateFollowTarget('codex-editor-invalidated');
+      invalidateFollowTarget(model+'-editor-invalidated');
       pendingSync=true;
       await hideInvalidatedFollow(clickPanel).catch(logError);
     }else if(confirmed||observed){
       // Feedback failure cannot change the acknowledged input fact.
     }else if(result.status!=='rejected'&&!directUnknown){
-      // Unknown input cannot authorize copying or another dispatch. Preserve
-      // the clipboard even if a future helper uses asynchronous paste input.
+      // An ambiguous dispatch without a known recipient still stops all input.
       insertionBlocked=true;
+      if(result.pendingStageCurrent)pendingStage={model,isCurrent:result.pendingStageCurrent};
+      pendingMenuPaste=codex&&uncertain&&result.menuPasteAcknowledged===true&&clickWindow?.pid&&clickWindow.exePath?
+        {pid:clickWindow.pid,exePath:clickWindow.exePath}:null;
     }else if(openCodeMenuBinding&&['SCENE_CHANGED','STALE_TARGET','TARGET_CHANGED','NO_CURRENT_TARGET','NOT_FOREGROUND'].includes(result.code)){
       staleMenu=true;
       revokeOpenCodeMenuEditor(openCodeMenuBinding);
       if(bar)await bar.hide();
-    }else if(!copyAttempted&&(directUnknown||
+    // A partially typed OpenCode prompt can already contain several lines.
+    // Keep the clipboard intact and reconcile only on a fresh gesture.
+    }else if(!insertionBlocked&&!copyAttempted&&(directUnknown&&model!=='opencode'||
         (result.phase===undefined||result.phase==='preflight')&&untouched&&
         (desktopFollow?desktopCopyableRejections:copyableInputRejections).has(result.code))){
       try{
@@ -3169,6 +3193,7 @@ async function createManager(show=true){
   if(appMode)appMode.attach(panel,{requestQuit,hide:()=>hideManager(panel),
     ...(desktopFollow?{following:()=>following,setFollowing:setDesktopFollowing,insertionBlocked:()=>insertionBlocked}:{}),
     checkpoint:async (discard,quit)=>{
+      if(copying||pasteMayConsume())throw failure('PASTE_PENDING',pendingPasteWarning);
       if(writing||closing)throw failure('BUSY','正在保存，请稍候再退出');
       closing=true;
       let cleared=false;
@@ -3356,7 +3381,7 @@ async function createManager(show=true){
     await message('已导出备份至 '+path);
   }));
   if(appMode)panel.control('copyExportPath').on('click',safe(async()=>{
-    if(!lastExportPath)return;
+    if(!lastExportPath||copying||insertionBlocked)return;
     clipboard.copy(lastExportPath);
     if(clipboard.paste()!==lastExportPath)throw failure('COPY_FAILED','未能复制备份路径，请重试');
     await message('已复制备份文件路径');
@@ -3454,6 +3479,7 @@ async function allowAppQuit(){
   // A quit queued immediately after Open must wait for startup and recovery.
   try{await startup;}catch(_){return true;}
   await openingManager;
+  if(pasteMayConsume()){await toast(pendingPasteWarning,'warning');return false;}
   if(saveDrag)await saveDrag().catch(logError);
   if(stopping){await closeToolWindows();return true;}
   if(manager)return (await closeEditor(manager,true))===true;
@@ -3663,6 +3689,8 @@ async function requestQuit(source){
   await startup;
   await openingManager;
   if(foregroundOnly&&source==='window-close'&&manager){await hideManager(manager);return;}
+  if(copying){await toast('正在填写，请稍后退出。','warning');return;}
+  if(pasteMayConsume()){await toast(pendingPasteWarning,'warning');return;}
   if(manager)await appMode.requestQuit(manager);
   else if(browserHost){
     if(editorExit||editorSwitch||closing)return;

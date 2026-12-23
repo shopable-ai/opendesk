@@ -448,11 +448,14 @@ async function harness(initial = library(), follow = true, mode, shared, executi
       context.Accessibility.release=async r=>{assert.equal(refs.delete(r),true);calls.editorReleases=(calls.editorReleases||0)+1;return true;};
       const edit=async text=>{
         if(hooks.editorPaste)return hooks.editorPaste(field);
-        const {location,length}=field.textInputState.selection;
+        const {location,length}=field.value==='\u200b'&&!env.editorText?
+          {location:0,length:0}:field.textInputState.selection;
         env.editorText=env.editorText.slice(0,location)+text+env.editorText.slice(location+length);
         field.value=env.editorText;field.textInputState.selection={location:location+text.length,length:0};
       };
       context.clipboard.stageText=text=>{
+        if(hooks.noSnapshot)throw error('CLIPBOARD_SNAPSHOT_FAILED');
+        (calls.editorStages??=[]).push(text);
         const previous=env.clipboard;
         env.clipboard=text;env.clipboardRevision=(env.clipboardRevision??0)+1;
         const stageRevision=env.clipboardRevision;
@@ -463,6 +466,7 @@ async function harness(initial = library(), follow = true, mode, shared, executi
         }};
       };
       context.UI={getMenuItems:async options=>{
+        calls.editorMenuReads=(calls.editorMenuReads??0)+1;
         assert.deepEqual(clone(options),{within:env.active,maxDepth:1,timeout:1500});
         return hooks.editorMenu?.()??{items:[{name:'编辑',nativeRole:'AXMenuBarItem',enabled:true}]};
       },tapMenuItem:async(path,options)=>{
@@ -471,13 +475,23 @@ async function harness(initial = library(), follow = true, mode, shared, executi
         await edit(env.clipboard);
         return {actionState:'acknowledged',completedLevels:2};
       }};
-      context.keyboard={combination:async(...keys)=>{
+      context.keyboard={up:key=>{
+        (calls.editorKeyUps??=[]).push(key);
+        if(hooks.upError)throw error('KEY_UP_FAILED');
+      },combination:(...keys)=>{
         (calls.editorKeys??=[]).push(keys);
+        if(env.active.model==='opencode'){
+          assert.deepEqual(keys,['Shift','Insert']);
+          if(hooks.keyError)throw error('KEY_DISPATCH_FAILED');
+          return edit(env.clipboard);
+        }
         assert.fail('Unexpected Codex keyboard shortcut');
       },type:async text=>{
         (calls.editorTypes??=[]).push(text);
         await edit(text);
       }};
+      if(hooks.noMenuAPI)delete context.UI;
+      if(hooks.noKeyUp)delete context.keyboard.up;
       context.mouse={clickPoint:async point=>{(calls.editorFocus??=[]).push(clone(point));field.focused=true;}};
       return field;
     },
@@ -508,7 +522,10 @@ async function harness(initial = library(), follow = true, mode, shared, executi
       context.Accessibility.release=async ref=>{
         const saved=refs.get(ref);assert.ok(saved&&!saved.released);saved.released=true;return true;
       };
-      context.keyboard={combination:async()=>assert.fail('unexpected shortcut'),type:async text=>{
+      context.keyboard={up:key=>assert.equal(key,'Shift'),combination:async(...keys)=>{
+        assert.equal(hooks.allowSoftBreak,true);assert.deepEqual(keys,['Shift','Enter']);
+        await context.keyboard.type('\n');
+      },type:async text=>{
         const editor=editors.get(env.active.id),range=editor.field.textInputState.selection;
         assert.equal(range.length,0);
         (calls.multiPastes??=[]).push(env.active.id);
@@ -2273,18 +2290,12 @@ test('desktop App Mode recovers from a transient Codex window miss on a new clic
   assert.equal(h.env.clipboard,'synthetic sentinel');
   await h.api.closeRecovery();
 });
-test('desktop App Mode retires the retained Codex editor when switching to OpenCode and back',async()=>{
-  const doc=library();
-  const first=doc.prompts[0].body,second=' 下一步 😀';
-  doc.prompts.push({...prompt,id:'ps_12345679',name:'第二条',body:second,order:1});
+async function desktopCodexAndOpenCode(doc,automationHost){
   const h=await harness(doc,null,undefined,undefined,{},{external:true,
-    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}});
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}},automationHost);
   const cx={...codex(),model:'codex',exePath:'/Applications/ChatGPT.app/Contents/MacOS/ChatGPT'};
   const oc={...codex(),id:'mac:102:502',pid:102,handle:502,x:225,model:'opencode',
     exePath:'/Applications/OpenCode.app/Contents/MacOS/OpenCode'};
-  const {editors,refs}=h.installEditors([cx,oc]);
-  const cxEditor=editors.get(cx.id),ocEditor=editors.get(oc.id);
-  const cxBase=cxEditor.body,ocBase=ocEditor.body;
   h.env.active=cx;
   h.env.clipboard='synthetic sentinel';
   h.hooks.windowPlatform='darwin';
@@ -2297,11 +2308,256 @@ test('desktop App Mode retires the retained Codex editor when switching to OpenC
     if(missNextWindowRead){missNextWindowRead=false;return null;}
     return pid===h.env.active.pid?clone(h.env.active):null;
   };
+  return {h,cx,oc,missNextRead:()=>{missNextWindowRead=true;}};
+}
+
+async function desktopOpenCode(body,draft,{second,noMenuAPI,noKeyUp}={}){
+  const doc=library();doc.prompts[0].body=body;
+  if(second)doc.prompts.push({...prompt,id:'ps_12345679',body:second,order:1});
+  const {h,oc}=await desktopCodexAndOpenCode(doc,{});
+  h.env.active=oc;
+  Object.assign(h.hooks,{noMenuAPI,noKeyUp});
+  const field=h.installCodexEditor(draft);
+  field.name='提示词';
+  if(!draft){field.value='\u200b';field.textInputState.selection={location:1,length:0};}
+  await h.api.main(false);
+  return {h,field,bar:h.api.bar()};
+}
+
+for(const [draft,location,length] of [['',0,0],['前😀尾',3,0],['前😀尾',1,2]])
+test('desktop OpenCode inserts a whole multiline entry with one dispatch '+JSON.stringify({draft,location,length}),async t=>{
+  const body='第一行 😀\n\n三\n\n五\n\n七\n\n九\n十\n最后一行';
+  const {h,field,bar}=await desktopOpenCode(body,draft);
+  t.after(()=>h.api.closeRecovery());
+  if(draft)field.textInputState.selection={location,length};
+  const expected=draft.slice(0,location)+body+draft.slice(location+length);
+  await bar.click('p0');
+  assert.equal(field.value,expected);
+  assert.deepEqual(field.textInputState.selection,{location:location+body.length,length:0});
+  assert.equal(field.focused,true);
+  assert.deepEqual(h.calls.editorStages,[body]);
+  assert.deepEqual(h.calls.editorKeyUps,['Shift']);
+  assert.equal(h.calls.logs.filter(s=>s.startsWith('PROMPT_SHORTCUT_INPUT_TIMING=')&&s.includes('-dispatched"')).length,1);
+  assert.ok(h.calls.logs.some(s=>s.includes('VERIFIED_TEXT')));
+  assert.equal(h.calls.editorMenuReads??0,0);
+  assert.deepEqual(h.calls.editorMenus??[],[]);
+  assert.deepEqual(h.calls.editorKeys,[['Shift','Insert']]);
+  assert.deepEqual(h.calls.editorTypes??[],[]);
+  assert.deepEqual(h.calls.copies,[]);
+  assert.equal(h.env.clipboard,'synthetic sentinel');
+});
+
+test('desktop OpenCode chooses by content after reordering and never opens Edit',async t=>{
+  const single='短句',multi='第一段\n\n末段 😀';
+  const {h,field,bar}=await desktopOpenCode(single,'',{second:multi,noMenuAPI:true});
+  t.after(()=>h.api.closeRecovery());
+  for(const id of ['p1','p0','p1','p0'])await bar.click(id);
+  const expected=(multi+single).repeat(2);
+  assert.equal(field.value,expected);
+  assert.deepEqual(field.textInputState.selection,{location:expected.length,length:0});
+  assert.equal(h.calls.editorMenuReads??0,0);
+  assert.deepEqual(h.calls.editorMenus??[],[]);
+  assert.deepEqual(h.calls.editorKeys,[['Shift','Insert'],['Shift','Insert']]);
+  assert.deepEqual(h.calls.editorKeyUps,['Shift','Shift']);
+  assert.deepEqual(h.calls.editorTypes,[single,single]);
+  assert.equal(h.env.clipboard,'synthetic sentinel');
+  assert.equal(h.env.clipboardRevision,4);
+});
+
+test('desktop OpenCode only copies if Shift cannot be released',async t=>{
+  const body='第一段\n末段';
+  const {h,field,bar}=await desktopOpenCode(body,'原稿',{noKeyUp:true});
+  t.after(()=>h.api.closeRecovery());
+  await bar.click('p0');
+  assert.equal(field.value,'原稿');
+  assert.equal(h.env.clipboard,body);
+  assert.equal(h.env.clipboardRevision,undefined,'must not stage before checking key-up support');
+  assert.deepEqual(h.calls.copies,[body]);
+  assert.deepEqual(h.calls.editorKeys??[],[]);
+  assert.equal(h.calls.editorMenuReads??0,0);
+});
+
+test('desktop OpenCode checks the foreground after the last asynchronous caret read before plain text paste',async t=>{
+  const body='第一段\n末段';
+  const {h,field,bar}=await desktopOpenCode(body,'原稿');
+  t.after(()=>h.api.closeRecovery());
+  let stagedReads=0;
+  h.hooks.editorRead=()=>{
+    if(h.env.clipboard===body&&++stagedReads===2)h.env.active={...h.env.active,isForeground:false};
+  };
+  await bar.click('p0');
+  assert.equal(stagedReads,2);
+  assert.equal(field.value,'原稿');
+  assert.equal(h.env.clipboard,'synthetic sentinel');
+  assert.deepEqual(h.calls.editorKeyUps??[],[]);
+  assert.deepEqual(h.calls.editorKeys??[],[]);
+  assert.deepEqual(h.calls.editorMenus??[],[]);
+  assert.deepEqual(h.calls.copies,[]);
+});
+
+for(const problem of ['partial','caret','empty','unacknowledged','keyError','upError'])
+test('desktop OpenCode keeps the stage and blocks another write on '+problem,async t=>{
+  const body='正文\n\n第二段';
+  const {h,field,bar}=await desktopOpenCode(body,'前');
+  t.after(()=>h.api.closeRecovery());
+  h.hooks.keyError=problem==='keyError';
+  h.hooks.upError=problem==='upError';
+  h.hooks.editorPaste=()=>{
+    if(problem==='unacknowledged')throw error('TIMEOUT',{actionState:'unknown'});
+    if(problem==='empty')return;
+    field.value='前'+(problem==='partial'?body.slice(0,2):body);
+    field.textInputState.selection={location:field.value.length-(problem==='caret'?1:0),length:0};
+  };
+  await bar.click('p0');
+  assert.ok(h.calls.logs.some(s=>s.includes('"status":"blocked"')&&s.includes('"actionState":"unknown"')));
+  assert.equal(h.env.clipboard,body);
+  assert.equal(await h.api.allowAppQuit(),false);
+  assert.equal(h.calls.toasts.some(t=>t.message==='已复制，可手动粘贴'),false);
+  h.env.clipboard='new copy';h.env.clipboardRevision++;
+  await bar.click('p0');await h.api.copy(prompt.id);
+  assert.equal(h.env.clipboard,'new copy');
+  assert.deepEqual(h.calls.editorKeys,[['Shift','Insert']]);
+  assert.deepEqual(h.calls.editorKeyUps,['Shift']);
+  assert.deepEqual(h.calls.editorMenus??[],[]);
+  assert.deepEqual(h.calls.copies,[]);assert.deepEqual(h.calls.editorTypes??[],[]);
+});
+
+for(const change of ['before','staged','focus','selection','composition','draft','after','same-text'])
+test('desktop OpenCode respects clipboard and editor changes at '+change,async t=>{
+  const body='一行\n二行';
+  const {h,field,bar}=await desktopOpenCode(body,'稿');
+  t.after(()=>h.api.closeRecovery());
+  const consumed=change==='after'||change==='same-text';
+  const newer=change==='same-text'?body:'new copy';
+  const update=()=>{h.env.clipboard=newer;h.env.clipboardRevision=(h.env.clipboardRevision??0)+1;};
+  let revision;
+  h.hooks.editorRead=()=>{
+    if(change==='before')update();
+    else if(h.env.clipboard!==body)return;
+    else if(consumed&&field.value==='稿')return;
+    else if(change==='focus')field.focused=false;
+    else if(change==='selection')field.textInputState.selection={location:0,length:1};
+    else if(change==='composition')field.textInputState.composition='active';
+    else if(change==='draft')field.value='其他草稿';
+    else update();
+    revision=h.env.clipboardRevision;delete h.hooks.editorRead;
+  };
+  await bar.click('p0');
+  assert.deepEqual(h.calls.editorMenus??[],[]);
+  assert.deepEqual(h.calls.editorKeys??[],consumed?[['Shift','Insert']]:[]);
+  assert.equal(field.value,consumed?'稿'+body:change==='draft'?'其他草稿':'稿');
+  if(['focus','selection','composition','draft'].includes(change))assert.equal(h.env.clipboard,'synthetic sentinel');
+  else{assert.equal(h.env.clipboard,newer);assert.equal(h.env.clipboardRevision,revision);}
+  assert.deepEqual(h.calls.copies,[]);assert.deepEqual(h.calls.editorTypes??[],[]);
+});
+
+test('desktop OpenCode aborts if a safe clipboard snapshot cannot be acquired',async t=>{
+  const {h,field,bar}=await desktopOpenCode('一行\n二行','稿');
+  t.after(()=>h.api.closeRecovery());
+  h.hooks.noSnapshot=true;
+  await bar.click('p0');
+  assert.equal(field.value,'稿');assert.equal(h.env.clipboard,'synthetic sentinel');
+  assert.deepEqual(h.calls.editorKeys??[],[]);
+  assert.deepEqual(h.calls.editorMenus??[],[]);assert.deepEqual(h.calls.copies,[]);
+  assert.deepEqual(h.calls.editorTypes??[],[]);
+});
+
+test('desktop OpenCode retires an invalid presentation before a new gesture in the same window',async t=>{
+  const {h,field,bar}=await desktopOpenCode('单行','原稿');
+  t.after(()=>h.api.closeRecovery());
+  const original=bar.buttons.get('p0');
+  h.hooks.editorRead=(_,ref)=>{
+    if(ref.id==='codex-composer-1')throw Object.assign(error('STALE_TARGET'),{
+      operation:'Accessibility.read',phase:'read',actionState:'not_started',
+    });
+  };
+  await original.callback();
+  await h.api.sync(false,null,true);
+  assert.equal(field.value,'原稿');
+  const renewed=Array.from(bar.buttons.values()).find(button=>button.label.endsWith(' · 填写草稿'));
+  assert.ok(renewed);assert.notEqual(renewed,original);
+  await original.callback();assert.equal(field.value,'原稿');
+  await renewed.callback();assert.equal(field.value,'原稿单行');
+  assert.deepEqual(h.calls.editorTypes,['单行']);assert.deepEqual(h.calls.copies,[]);
+});
+
+test('desktop pending Codex paste permits only fresh direct OpenCode input and protects the clipboard',async t=>{
+  const doc=library(),first=doc.prompts[0].body,body='第一行\n第二行';
+  doc.prompts.push({...prompt,id:'ps_12345679',body,order:1},
+    {...prompt,id:'ps_12345680',body:'需复制\t正文',order:2});
+  const {h,cx,oc}=await desktopCodexAndOpenCode(doc);
+  t.after(()=>h.api.closeRecovery());
+  // Use the native menu fixture but deliberately withhold the paste readback.
+  h.installCodexEditor();
+  h.hooks.editorPaste=()=>{};
+  const {editors}=h.installEditors([cx,oc]);
+  const cxBase=editors.get(cx.id).body,ocDraft=editors.get(oc.id),ocBase=ocDraft.body;
+  await h.api.main(false);
+  const bar=h.api.bar();
+  await bar.click('p1');
+  assert.ok(h.calls.logs.some(s=>s.includes('READBACK_MISMATCH')));
+  assert.equal(h.env.clipboard,body);
+  h.env.active=oc;
+  await bar.click('p0'); // Old presentation cannot type in the new app.
+  assert.equal(ocDraft.body,ocBase);
+  await h.api.sync(false,null,true);
+  await bar.click('p0');
+  assert.equal(ocDraft.body,ocBase+first);
+  assert.equal(h.env.clipboard,body);
+  h.env.clipboard='newer copy';h.env.clipboardRevision++;
+  await bar.click('p2'); // Tab normally triggers a clipboard fallback.
+  await bar.click('p0');
+  assert.equal(ocDraft.body,ocBase+first+first);
+  h.hooks.allowSoftBreak=true;
+  await bar.click('p1');
+  assert.equal(ocDraft.body,ocBase+first+first+body);
+  assert.deepEqual(ocDraft.field.textInputState.selection,{location:ocDraft.body.length,length:0});
+  h.env.active=cx;
+  await h.api.sync(false,null,true);
+  await bar.click('p1');
+  await bar.click('p0');
+  await h.api.copy(prompt.id);
+  assert.equal(editors.get(cx.id).body,cxBase);
+  assert.deepEqual(h.calls.editorMenus,[['编辑','粘贴']]);
+  assert.deepEqual(h.calls.multiPastes,[oc.id,oc.id,oc.id,oc.id,oc.id]);
+  assert.deepEqual(h.calls.copies,[]);
+  assert.equal(h.env.clipboard,'newer copy');
+});
+
+test('desktop unknown menu dispatch does not authorize input after switching processes',async t=>{
+  const doc=library();
+  const body='第一行\n第二行';
+  doc.prompts.push({...prompt,id:'ps_12345679',body,order:1});
+  const {h,cx,oc}=await desktopCodexAndOpenCode(doc);
+  t.after(()=>h.api.closeRecovery());
+  h.installCodexEditor();
+  h.hooks.editorPaste=()=>{throw error('TIMEOUT',{actionState:'unknown'});};
+  h.installEditors([cx,oc]);
+  await h.api.main(false);
+  await h.api.bar().click('p1');
+  h.env.active=oc;
+  await h.api.sync(false,null,true);
+  await h.api.bar().click('p0');
+  assert.deepEqual(h.calls.editorMenus,[['编辑','粘贴']]);
+  assert.deepEqual(h.calls.multiPastes??[],[]);
+  assert.deepEqual(h.calls.copies,[]);
+  assert.equal(h.env.clipboard,body);
+  assert.ok(h.calls.logs.some(s=>s.includes(prompt.id)&&s.includes('INPUT_BLOCKED')));
+});
+
+test('desktop App Mode retires the retained Codex editor when switching to OpenCode and back',async()=>{
+  const doc=library();
+  const first=doc.prompts[0].body,second=' 下一步 😀';
+  doc.prompts.push({...prompt,id:'ps_12345679',name:'第二条',body:second,order:1});
+  const {h,cx,oc,missNextRead}=await desktopCodexAndOpenCode(doc);
+  const {editors,refs}=h.installEditors([cx,oc]);
+  const cxEditor=editors.get(cx.id),ocEditor=editors.get(oc.id);
+  const cxBase=cxEditor.body,ocBase=ocEditor.body;
 
   await h.api.main(false);
   const bar=h.api.bar();
   await bar.click('p0');
-  h.hooks.editorRead=()=>{missNextWindowRead=true;delete h.hooks.editorRead;};
+  h.hooks.editorRead=()=>{missNextRead();delete h.hooks.editorRead;};
   await bar.click('p1');
   assert.equal(cxEditor.body,cxBase+first);
   assert.equal(ocEditor.body,ocBase);

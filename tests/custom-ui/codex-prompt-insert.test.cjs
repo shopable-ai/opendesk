@@ -1205,6 +1205,38 @@ test('macOS OpenCode waits for its prior keyboard readback before typing a new p
   assert.deepEqual(mutations(h),[['type','第一条'],['type','第三条']]);
 });
 
+test('pinned macOS OpenCode pastes the entire entry once and releases Shift',async()=>{
+  const h=await transportHarness('auto','opencode');
+  const keys=[],type=h.runtime.keyboard.type;
+  h.runtime.keyboard.combination=(...chord)=>{keys.push(chord);return type(h.state.clipboard);};
+  h.runtime.keyboard.up=key=>keys.push([key]);
+  const inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',inputMethod:'auto',
+    editorModel:'opencode',recheckDraft:true,pinEditor:true});
+  await inserter.prepare();
+  const body='第一行\n\n第二行 😀';
+  assert.equal((await inserter.insert(body,undefined,undefined,()=>true)).code,'VERIFIED_TEXT');
+  assert.equal(h.logical,body);
+  assert.deepEqual(keys,[['Shift','Insert'],['Shift']]);
+  assert.deepEqual(h.calls.filter(x=>x==='stage'||x==='restore'),['stage','restore']);
+  assert.equal(h.state.clipboard,'original');
+  await inserter.dispose();
+});
+
+test('pinned macOS OpenCode never starts line-by-line typing when staging is unavailable',async()=>{
+  const h=await transportHarness('auto','opencode');
+  delete h.runtime.clipboard.stageText;
+  h.runtime.keyboard.up=()=>assert.fail('unexpected key release');
+  const inserter=h.createRuntimeInserter({...h.options,inputMode:'paste',inputMethod:'auto',
+    editorModel:'opencode',recheckDraft:true,pinEditor:true});
+  await inserter.prepare();
+  const result=await inserter.insert('第一行\n第二行',undefined,undefined,()=>true);
+  assert.equal(result.code,'INPUT_UNAVAILABLE');
+  assert.equal(result.actionState,'not_started');
+  assert.equal(h.logical,'');
+  assert.equal(h.state.clipboard,'original');
+  await inserter.dispose();
+});
+
 test('macOS OpenCode preserves internal line breaks with soft breaks instead of Unicode LF',async()=>{
   const h=await transportHarness('type','opencode');
   await h.runtime.keyboard.type('prefix suffix');
