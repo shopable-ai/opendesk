@@ -128,6 +128,54 @@ test('malformed record stays blocked without assigning unknown content to an ups
   assert.equal(read(path.join(root, 'progress.json')).status, 'blocked');
 });
 
+test('a global checker failure prevents starting a new Producer without a checked continuation', () => {
+  const root = task();
+  const record = path.join(root, 'malformed-record.json');
+  fs.writeFileSync(record, '{"stages":');
+  const roots = ['--task-root', root, '--root', 'task=' + root];
+  assert.equal(cmd('resume', ...roots, '--record', record).status, 2);
+  const progress = path.join(root, 'progress.json');
+  const before = fs.readFileSync(progress);
+  assert.equal(read(progress).next, null);
+  const attempt = 'unowned-restart';
+  const begin = cmd('begin', ...roots, '--stage', 'S1', '--attempt-id', attempt,
+    '--request', request(root, attempt));
+  assert.equal(begin.status, 2, 'A global checker failure must not start a new Producer attempt');
+  assert.match(begin.stderr, /No checker-confirmed continuation/);
+  assert.equal(fs.existsSync(path.join(root, 'attempts', attempt)), false);
+  assert.deepEqual(fs.readFileSync(progress), before);
+});
+
+test('a checked targeted-repair route still begins an attempt at its routed stage', t => {
+  const root = task();
+  const f = fixture(t);
+  f.reviews[6].hardFails = ['Necessary runtime first-result read omitted'];
+  f.run('S7', 'S8');
+  assert.equal(cmd('resume', '--task-root', root, '--record', path.join(f.dir, 'review.json'),
+    '--root', 'run=' + f.dir, '--from', 'S7', '--to', 'S8').status, 2);
+  const progress = path.join(root, 'progress.json');
+  assert.equal(read(progress).status, 'blocked');
+  assert.deepEqual(read(progress).next, { stage: 'S7', owner: 'trace-distill', mode: 'targeted-repair' });
+  const before = fs.readFileSync(progress);
+  const wrongMode = 'wrong-mode-s7';
+  const wrongFile = request(root, wrongMode);
+  fs.writeFileSync(wrongFile, JSON.stringify({ ...read(wrongFile), skill: 'trace-distill', mode: 'normal' }));
+  const rejected = cmd('begin', '--task-root', root, '--stage', 'S7', '--attempt-id', wrongMode,
+    '--request', wrongFile, '--root', 'task=' + root);
+  assert.equal(rejected.status, 2);
+  assert.match(rejected.stderr, /Request mode must match the checker-confirmed continuation/);
+  assert.equal(read(path.join(root, 'attempts', wrongMode, 'preparation-error.json')).producerStarted, false);
+  assert.deepEqual(fs.readFileSync(progress), before);
+  const attempt = 'repair-s7';
+  const file = request(root, attempt);
+  fs.writeFileSync(file, JSON.stringify({ ...read(file), skill: 'trace-distill', mode: 'targeted-repair' }));
+  const begin = cmd('begin', '--task-root', root, '--stage', 'S7', '--attempt-id', attempt,
+    '--request', file, '--root', 'task=' + root);
+  assert.equal(begin.status, 0, begin.stderr);
+  assert.equal(read(progress).status, 'running');
+  assert.equal(read(path.join(root, 'attempts', attempt, 'started.json')).checkerVerdict, 'not-run');
+});
+
 test('final scope is the checker final call and status inspection does not mutate retained files', t => {
   const root = task();
   const f = fixture(t);
@@ -143,4 +191,9 @@ test('final scope is the checker final call and status inspection does not mutat
   assert.equal(cmd('status', '--task-root', root).status, 0);
   assert.equal(checks(root).length, before);
   assert.equal(read(path.join(root, 'progress.json')).status, 'qualified');
+  const begin = cmd('begin', '--task-root', root, '--stage', 'S12', '--attempt-id', 'after-qualified',
+    '--request', request(root, 'after-qualified'), '--root', 'task=' + root);
+  assert.equal(begin.status, 2);
+  assert.match(begin.stderr, /No checker-confirmed continuation/);
+  assert.equal(fs.existsSync(path.join(root, 'attempts', 'after-qualified')), false);
 });

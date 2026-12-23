@@ -247,10 +247,15 @@ function main(argv) {
     if (options.command === 'begin') {
       if (options.stage !== progress.currentStage) throw new Error('Begin must use the current checker-confirmed responsibility; reconcile progress before selecting another stage.');
       if (progress.status === 'running') throw new Error('An attempt is already running; retain its output/interruption and obtain a checked continuation before another attempt.');
+      const responsibility = stage(spec, options.stage);
+      if (!['ready', 'blocked'].includes(progress.status) || progress.next?.stage !== options.stage
+        || progress.next.owner !== responsibility.owner || !progress.next.mode) {
+        throw new Error('No checker-confirmed continuation for this stage. Use resume to reconcile evidence before beginning.');
+      }
       if (typeof options.attemptId === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(options.attemptId)) {
         attemptRef = 'attempts/' + options.attemptId + '/attempt.md';
       }
-      const attempt = beginAttempt(taskRoot, options, progress, spec, rootEntries);
+      const attempt = beginAttempt(taskRoot, { ...options, expectedMode: progress.next.mode }, progress, spec, rootEntries);
       const updated = validateProgress({ ...progress, status: 'running', activeAttemptId: options.attemptId,
         activeWorkPackageId: attempt.request.workPackageId || null,
         planRevision: attempt.request.planRevision || progress.planRevision,

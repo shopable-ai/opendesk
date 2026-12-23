@@ -173,6 +173,9 @@ function beginAttempt(taskRoot, options, progress, spec, rootEntries) {
       || request.skill !== stage.owner || request.schemaVersion !== 'agent-to-recipe/v1') {
       throw new Error('Request identity/schema must match the task, attempt and stage owner.');
     }
+    if (options.expectedMode && request.mode !== options.expectedMode) {
+      throw new Error('Request mode must match the checker-confirmed continuation.');
+    }
     // Reuse the current checker report projection to retain exact permitted
     // input refs. No future artifacts or directory scan is performed.
     const snapshots = snapshotRefs(root, { stages: { [stage.id]: { inputs: request.inputRefs || [] } } }, rootEntries);
