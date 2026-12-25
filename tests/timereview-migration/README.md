@@ -2,7 +2,7 @@
 
 ## 本机手动启动
 
-TimeReview 开发包为 0.4.2，最低 Runtime 为 2.9.0。在 macOS 的桌面会话中，从 **OpenDesk 仓库根目录**运行。需要 Python 3.10+、仓库所需的 Go 工具链及本机构建工具，并已备好签名 Runtime。
+TimeReview 开发包版本见 [应用清单](../../apps/timereview/opendesk.app.json)。Windows 的本地记录和隔离测试见 [应用说明](../../apps/timereview/README.md)。以下步骤在 macOS 的桌面会话中，从 **OpenDesk 仓库根目录**运行。需要 Python 3.10+、仓库所需的 Go 工具链及本机构建工具，并已备好签名 Runtime。
 
 ```sh
 python3 tests/timereview-tray/run.py --manual

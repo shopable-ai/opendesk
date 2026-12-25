@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""From repo root: python3 tests/timereview-tray/run.py [--manual | --tray-only | --autostart-only]."""
+"""From repo root: python3 tests/timereview-tray/run.py [--manual | --tray-only | --autostart-only | --windows-contract]."""
 import argparse
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta
-import fcntl
 import hashlib
 import json
 import math
@@ -20,6 +19,9 @@ import tempfile
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
+
+if sys.platform == 'darwin':
+    import fcntl
 
 # Do not leave Python build artifacts beside the test sources.
 sys.dont_write_bytecode = True
@@ -916,10 +918,16 @@ def manual_session(app, receiver):
     app.check_exit()
 
 
+def windows_contract():
+    """Run the real entry and tray projection with an in-memory App Shell and no helper."""
+    subprocess.run(['node', '--test', HERE / 'windows-contract.cjs'], cwd=PACKAGE, check=True, timeout=15)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--runtime', type=Path, default=DEFAULT_RUNTIME, help='absolute signed Runtime executable')
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--windows-contract', action='store_true', help='test the Windows menu without a desktop or helper')
     mode.add_argument('--tray-only', action='store_true', help='stop after the first-launch/login/tray checks')
     mode.add_argument('--autostart-only', action='store_true',
                       help='exercise the isolated start-at-login tray and use captured URLs with headless Chromium')
@@ -928,6 +936,9 @@ def main():
     parser.add_argument('--runtime-home', type=Path, help='absolute short path to an isolated Runtime home inside .runtime')
     parser.add_argument('--evidence-dir', type=Path, default=EVIDENCE, help='parent of run directories inside .runtime')
     args = parser.parse_args()
+    if args.windows_contract:
+        windows_contract()
+        return
     if args.manual and (args.headless or args.runtime_home):
         parser.error('--manual uses hand-opened pages and a fresh isolated Runtime home')
     ensure(sys.platform == 'darwin' and args.runtime.is_absolute(), 'macOS and an absolute Runtime executable are required')

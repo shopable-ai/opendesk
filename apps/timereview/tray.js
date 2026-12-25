@@ -67,6 +67,17 @@ globalThis.TimeReviewTray = (() => {
     items[selected].label = '✓ ' + items[selected].label;
     if (start.checked) items.autostart.label = '✓ ' + items.autostart.label;
     items['language.reload'].enabled = !manual;
+    if (state.localViewer) {
+      // No service, account or system-language detector is running on Windows.
+      for (const item of ['login', 'logout', 'pause', 'autostart', 'autostart.approval',
+        'autostart.hint', 'language.system', 'language.reload', 'account', 'tasks']) {
+        items[item].visible = items[item].enabled = false;
+      }
+      items.report.label = text('viewer.report');
+      if (state.tracking) {
+        items.pause = {label: text('tracking.stop'), visible: true, enabled: true};
+      }
+    }
     const icon = !state.authenticated ? 'tray' : state.paused ? 'tray-stop' : 'tray-normal';
     let tooltip = 'tray.tooltip.signedOut';
     if (state.authenticated) {
@@ -129,7 +140,7 @@ globalThis.TimeReviewTray = (() => {
       pending = result.catch(() => {});
       return result;
     }
-    return {render, action, needsApproval, approvalDialog};
+    return {render, action, needsApproval, approvalDialog, catalogFor};
   }
   return {create};
 })();

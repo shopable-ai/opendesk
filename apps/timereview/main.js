@@ -8,9 +8,17 @@ if (!caps.available || caps.packageId !== 'com.opendesk.timereview.dev') {
 const packageDir = Execution.scriptDir;
 (0, eval)(File.read(File.join(packageDir, 'tray.js')));
 const tray = TimeReviewTray.create(app);
+const windows = System.getPlatformInfo().os === 'windows';
 const configuredRoot = System.getEnv('OPENDESK_APP_DATA_DIR');
-const home = System.getEnv('HOME');
+const home = System.getEnv('HOME') || (windows && System.getEnv('USERPROFILE'));
 const dataRoot = configuredRoot || (home && File.join(home, '.opendesk', 'apps', caps.packageId));
+if (windows) {
+  // Local, opt-in observations only. Never start the account service on Windows.
+  (0, eval)(File.read(File.join(packageDir, 'assets', 'windows-activity.js')));
+  (0, eval)(File.read(File.join(packageDir, 'assets', 'windows.js')));
+  await TimeReviewWindows({app, caps, dataRoot, tray});
+  return;
+}
 let profile, binary;
 const controller = new AbortController();
 const options = {emitOutput: false, maxOutputBytes: 8192, timeout: 10000};

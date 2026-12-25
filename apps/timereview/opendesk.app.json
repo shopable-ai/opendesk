@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "com.opendesk.timereview.dev",
-  "version": "0.4.2",
+  "version": "0.6.1",
   "name": "TimeReview",
   "runtime": { "minVersion": "2.9.0" },
   "entry": "main.js",
@@ -9,7 +9,7 @@
   "window": { "mainId": "timereview-main", "closeBehavior": "hide" },
   "tray": {
     "enabled": true,
-    "icons": { "macos": "assets/tray.png", "windows": "assets/tray.ico" },
+    "icons": { "macos": "assets/tray.png", "windows": "assets/tray-normal.ico" },
     "tooltip": "TimeReview",
     "primaryAction": "opendesk.open",
     "menuMode": "custom",
