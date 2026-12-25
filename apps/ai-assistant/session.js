@@ -212,6 +212,7 @@
       try {
         const conversation = await store.setDraft(id, draft);
         persistenceError = null;
+        if (lastError?.code === 'PERSIST_FAILED') lastError = null;
         return conversation;
       } catch (error) {
         recordPersistenceError(error);

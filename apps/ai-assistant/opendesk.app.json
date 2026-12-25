@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "com.opendesk.ai-assistant",
   "name": "OpenDesk AI Assistant",
-  "version": "0.6.0",
+  "version": "0.6.3",
   "runtime": {"minVersion": "2.0.1"},
   "entry": "main.js",
   "singleInstance": true,

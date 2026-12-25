@@ -32,8 +32,8 @@ app.onAction(async event => {
   if (event.id === 'app.quit-requested' && !quitting) {
     quitting = true;
     try {
-      await assistant.close();
-      await app.quit();
+      const result = await assistant.close();
+      if (!result.open) await app.quit();
     } finally {
       quitting = false;
     }

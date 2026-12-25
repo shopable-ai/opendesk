@@ -117,12 +117,13 @@
     return output.join('');
   }
 
-  function buildHTML() {
+  function buildHTML(windows) {
+    const titleInput = '<input id="titleInput" maxlength="120" placeholder="对话标题" aria-label="对话标题">';
     return `<!doctype html><html><head><meta charset="utf-8"></head><body>
       <main class="shell">
         <div class="sidebar">
           <div class="sidebar-head">
-            <strong>AI 助手</strong>
+            ${windows ? '<strong>对话</strong>' : '<strong>AI 助手</strong>'}
             <button id="newConversation" class="icon-button primary" data-icon="plus" title="新建对话" aria-label="新建对话">新建对话</button>
           </div>
           <section class="thread-section recent-section">
@@ -142,9 +143,12 @@
 
         <section class="workspace">
           <header class="conversation-head">
-            <div class="title-block"><strong id="currentTitle">新对话</strong><span id="conversationState" class="subtle">本地会话</span></div>
+            <div class="title-block">
+              ${windows ? titleInput : '<strong id="currentTitle">新对话</strong>'}
+              <span id="conversationState" class="subtle">本地会话</span>
+            </div>
             <div class="title-actions">
-              <input id="titleInput" maxlength="120" placeholder="对话标题" aria-label="对话标题">
+              ${windows ? '' : titleInput}
               <button id="renameConversation" class="icon-button" data-icon="pencil" title="保存标题" aria-label="保存标题">保存标题</button>
               <button id="archiveConversation" class="icon-button" data-icon="archivebox" title="归档当前对话" aria-label="归档当前对话">归档</button>
               <button id="deleteConversation" class="icon-button delete-action" data-icon="trash" title="删除当前对话" aria-label="删除当前对话">删除</button>
@@ -152,13 +156,13 @@
           </header>
 
           <section class="connection-card">
-            <div><p id="modelState" class="model-state">正在读取模型配置…</p><p id="globalStatus" class="global-status">会话历史保存在本地。</p></div>
+            <div><p id="modelState" class="model-state">正在读取模型配置…</p><p id="globalStatus" class="global-status" role="status">会话历史保存在本地。</p></div>
             <div class="connection-actions"><button id="refreshModel" class="icon-button" data-icon="arrow.clockwise" title="刷新模型配置状态" aria-label="刷新模型配置状态">刷新</button><button id="toggleHelp" class="icon-button" data-icon="questionmark.circle" title="查看连接说明" aria-label="查看连接说明">连接说明</button></div>
             <p id="modelHelp" class="model-help is-hidden"></p>
           </section>
 
           <section class="messages-card">
-            <p id="messageEmpty" class="message-empty">这是一个新对话。输入消息后才会调用模型；打开历史不会自动重发。</p>
+            <p id="messageEmpty" class="message-empty">点击“发送”才会提交消息。回车换行，草稿自动保存在本机。</p>
             <p id="messageTranscript" class="message-transcript is-hidden"></p>
             <div id="messageList" class="message-list" role="log" aria-live="polite" aria-label="聊天记录">
               ${buildMessageRows()}
@@ -175,8 +179,8 @@
               <div id="candidateSaveRow" class="candidate-save is-hidden"><input id="candidateSavePath" maxlength="8192" aria-label="候选另存路径" placeholder="候选另存绝对路径"><button id="saveCandidate" class="task-button" title="安全另存候选" aria-label="安全另存候选">另存候选</button></div>
             </div>
             <div class="composer-footer">
-              <span id="composerHint" class="subtle">直接描述需求；发送不会自动运行脚本、命令或桌面动作。</span>
-              <div class="composer-actions"><button id="stop" class="icon-button danger" data-icon="stop.fill" title="停止当前请求" aria-label="停止当前请求">停止</button><button id="send" class="icon-button primary" data-icon="arrow.up.circle.fill" title="发送消息" aria-label="发送消息">发送</button></div>
+              <div><span id="draftStatus" role="status" class="subtle"></span><span id="composerHint" class="subtle">直接描述需求；发送不会自动运行脚本、命令或桌面动作。</span></div>
+              <div class="composer-actions"><button id="saveDraft">保存草稿</button><button id="stop" class="icon-button danger" data-icon="stop.fill" title="停止当前请求" aria-label="停止当前请求">停止</button><button id="send" class="icon-button primary" data-icon="arrow.up.circle.fill" title="发送消息" aria-label="发送消息">发送</button></div>
             </div>
           </section>
         </section>
@@ -188,12 +192,43 @@
     :root{color-scheme:dark;--bg:#151515;--surface:#1d1d1f;--surface2:#252529;--line:#3a3a40;--text:#f4f4f5;--muted:#a4a4ad;--accent:#3977dc;--danger:#a74747;--user:#24456e;--assistant:#27272b;--warning:#d9ad68}
     html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}*{box-sizing:border-box}.shell{height:100vh;display:grid;grid-template-columns:270px minmax(0,1fr);overflow:hidden}.sidebar{min-width:0;border-right:1px solid var(--line);background:#191919;padding:14px 12px;display:flex;flex-direction:column;gap:14px;overflow:hidden}.sidebar-head,.section-head,.conversation-head,.composer-footer,.connection-card,.connection-actions,.title-actions{display:flex;align-items:center}.sidebar-head{justify-content:space-between;gap:10px}.sidebar-head strong{font-size:18px}.thread-section{min-height:0;display:flex;flex-direction:column;gap:8px}.recent-section{flex:1}.archived-section{flex:0 0 auto;max-height:42%}.section-head{justify-content:space-between;color:var(--muted);font-size:12px}.conversation-list{display:flex;flex-direction:column;gap:5px;min-height:0;overflow:hidden}.recent-list,.archived-list{overflow-y:auto;overscroll-behavior:contain;padding-right:2px}.conversation-item{position:relative;display:flex;align-items:center;min-width:0}.conversation-row{flex:1;min-width:0;min-height:36px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid transparent;background:transparent;color:#d6d6da;padding:8px 38px 8px 10px;border-radius:7px}.conversation-row:hover:not(:disabled){background:#27272a}.conversation-row.is-selected{background:#30343c;border-color:#4a586c;color:white}.conversation-row.is-active::after{content:"  •";color:#8fb5ff}.conversation-row.archived{color:#b0b0b8}.conversation-delete{position:absolute;right:4px;top:50%;transform:translate(4px,-50%);width:28px;min-width:28px;height:28px;padding:0;border-color:transparent;background:#242428;color:#aaaab2;font-size:0;opacity:0;pointer-events:none;transition:opacity .12s ease,transform .12s ease,background .12s ease,border-color .12s ease}.conversation-item:hover .conversation-delete:not(:disabled),.conversation-item:focus-within .conversation-delete:not(:disabled),.conversation-delete:focus-visible,.conversation-delete.is-armed{opacity:1;pointer-events:auto;transform:translate(0,-50%)}.conversation-delete:hover:not(:disabled){background:#3a2828;border-color:#704343;color:#fff}.conversation-delete::before{content:"";position:absolute;left:50%;top:50%;width:9px;height:10px;transform:translate(-50%,-38%);border:1.5px solid currentColor;border-top:0;border-radius:0 0 2px 2px}.conversation-delete::after{content:"";position:absolute;left:50%;top:6px;width:13px;height:5px;transform:translateX(-50%);background:linear-gradient(currentColor,currentColor) center top/5px 1.5px no-repeat,linear-gradient(currentColor,currentColor) center 3px/13px 1.5px no-repeat}.conversation-delete.is-armed{right:0;width:48px;min-width:48px;background:#4a2b2b;border-color:#8c5050;color:#fff}.conversation-delete.is-armed::before{content:"确认";position:static;width:auto;height:auto;transform:none;border:0;border-radius:0;font-size:11px;line-height:1}.conversation-delete.is-armed::after{content:none}.empty-note{margin:0;padding:8px 4px;color:#777;font-size:12px}.load-more{width:100%;flex:0 0 auto;border-color:transparent;background:transparent;color:#9ea6b4;font-size:12px;padding:7px 8px}.load-more:hover:not(:disabled){background:#27272a;color:#f0f0f2}.list-overflow{width:100%;flex:0 0 auto;border:1px solid #3d3d43;border-radius:7px;background:#232327;color:#c6c6cc;padding:7px 8px;font:inherit;font-size:12px}.workspace{min-width:0;height:100%;padding:16px 18px;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;gap:11px;overflow:hidden}.conversation-head{justify-content:space-between;gap:12px}.title-block{min-width:0;display:flex;flex-direction:column;gap:3px}.title-block strong{font-size:18px;max-width:440px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.subtle{color:var(--muted);font-size:12px}.title-actions{gap:6px}.title-actions input{width:210px}.connection-card{position:relative;justify-content:space-between;gap:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:10px 12px}.model-state,.global-status,.model-help{margin:0}.model-state{font-size:12px;color:#d7d7da}.global-status{font-size:11px;color:var(--muted);margin-top:3px}.connection-actions{gap:6px}.model-help{position:absolute;z-index:2;top:calc(100% + 6px);left:0;right:0;border:1px solid #45454d;background:#222227;border-radius:8px;padding:11px;white-space:pre-wrap;line-height:1.5;color:#c8c8cf;box-shadow:0 10px 30px rgba(0,0,0,.35)}.messages-card{position:relative;min-height:0;border:1px solid var(--line);border-radius:11px;background:var(--surface);padding:12px;overflow:hidden}.message-list{height:100%;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column-reverse;gap:9px;align-items:stretch}.message-empty{position:absolute;z-index:1;inset:12px;margin:0;display:flex;align-items:center;justify-content:center;color:#80808a;text-align:center;line-height:1.6;pointer-events:none}.message-transcript{position:absolute;z-index:2;inset:12px;margin:0;overflow-y:auto;overscroll-behavior:contain;border:1px solid #34343a;border-radius:9px;background:#202024;color:#d5e6ff;padding:10px 11px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.message-row{max-width:82%;margin:0;border:1px solid #3a3a40;border-radius:10px;background:var(--assistant);padding:9px 11px;align-self:flex-start;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}.message-row.role-user{align-self:flex-end;background:var(--user);border-color:#315a8d}.message-row.state-failed,.message-row.state-interrupted{border-color:#805151}.message-row.state-stopped{border-color:#6b6262}.message-overflow{width:100%;margin:0;border:1px solid #34343a;border-radius:9px;background:#202024;color:#b8b8c0;padding:10px 11px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;align-self:stretch}.composer-card{border:1px solid var(--line);border-radius:11px;background:var(--surface);padding:10px}.composer-card textarea,input,.composer-card select{border:1px solid #47474f;border-radius:8px;background:#202024;color:var(--text);font:inherit}.composer-card textarea{width:100%;min-height:78px;max-height:190px;resize:vertical;padding:10px 11px;line-height:1.5}.task-compose{display:grid;grid-template-columns:140px 160px minmax(180px,1fr);gap:6px;margin-bottom:7px}.task-compose select,.task-compose input{min-width:0;padding:7px 8px}.task-compose #assetEntry,.task-compose #businessCwd{grid-column:auto}.task-consent{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;min-height:34px}.task-consent input{width:auto;margin:0}.task-compose #taskInput{grid-column:1/-1;min-height:42px;max-height:90px}.candidate-save{display:flex;gap:7px;align-items:center}.candidate-save input{flex:1;min-width:0;padding:7px 8px}.task-panel{display:flex;flex-direction:column;gap:6px}.task-status,.task-preview{margin:0;border-radius:8px;white-space:pre-wrap;line-height:1.45}.task-status{padding:8px 10px;border:1px solid #695b3d;background:#302b22;color:#f0d59a}.task-preview{padding:9px 10px;border:1px solid #3d526d;background:#202a36;color:#d5e6ff}.task-actions{display:flex;gap:7px}.task-button{padding:7px 10px}.task-button[data-icon="checkmark.circle"]::before{content:"✓";margin-right:6px}.task-button[data-icon="xmark.circle"]::before{content:"×";margin-right:6px}.title-actions input{padding:7px 8px}.composer-footer{justify-content:space-between;gap:12px;margin-top:8px}.composer-actions{display:flex;gap:7px}button{border:1px solid #4a4a52;border-radius:7px;background:#2e2e33;color:var(--text);font:inherit;padding:7px 10px}button:not(:disabled){cursor:pointer}button:hover:not(:disabled){background:#393940}button:disabled{opacity:.36}.icon-button{width:34px;height:34px;min-width:34px;padding:0;display:inline-flex;align-items:center;justify-content:center;font-size:0}.icon-button::before{font-size:16px;line-height:1}.icon-button[data-icon="plus"]::before{content:"+";font-size:20px}.icon-button[data-icon="pencil"]::before{content:"✎"}.icon-button[data-icon="archivebox"]::before{content:"▣"}.icon-button[data-icon="trash"]::before{content:"×";font-size:18px}.icon-button[data-icon="arrow.up.circle.fill"]::before{content:"↑";font-size:19px}.icon-button[data-icon="stop.fill"]::before{content:"■";font-size:13px}.icon-button[data-icon="arrow.clockwise"]::before{content:"↻"}.icon-button[data-icon="questionmark.circle"]::before{content:"?"}.delete-action:hover:not(:disabled){background:#3a2828;border-color:#704343}.delete-action.is-armed{width:44px;min-width:44px;background:#4a2b2b;border-color:#8c5050}.delete-action.is-armed::before{content:"确认";font-size:11px}.primary{background:#245fbf;border-color:var(--accent)}.danger{background:#3d2828;border-color:#724343}.is-hidden{display:none!important}
     .message-transcript{padding:7px 10px;font:13px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    #draftStatus:not(:empty){display:block;color:#b7d5ff}
+    #draftStatus.save-error{color:#ffb2a7}
+    .composer-actions{flex:none;align-items:center}
+    #saveDraft{font-size:13px;min-height:34px}
     @media(max-width:760px){.shell{grid-template-columns:210px minmax(0,1fr)}.title-actions input{width:140px}.message-row{max-width:94%}}
+  `;
+
+  // On Windows the native caption names the app. Give the remaining width
+  // to one editable conversation heading, keeping the action buttons fixed.
+  const WINDOWS_CSS = `
+    .sidebar,.workspace{padding-top:12px}
+    .sidebar-head{min-height:50px}
+    .conversation-head .title-block{flex:1}
+    .title-block #titleInput{width:100%;min-width:0;padding:3px 5px;margin-left:-6px;font-size:18px;font-weight:600;background:transparent;border-color:transparent;text-overflow:ellipsis}
+    .title-block #titleInput:hover{border-color:var(--line)}
+    .title-block #titleInput:focus{outline:2px solid var(--accent);background:var(--surface);text-overflow:clip}
+    .title-actions{flex:none}
+    .title-actions .icon-button,#send{width:auto;min-width:54px;font-size:13px;padding:0 10px;white-space:nowrap}
+    .title-actions .icon-button::before,#send::before{content:none}
+    .title-actions .delete-action.is-armed{background:#803b3b}
+    :focus-visible{outline:2px solid #8abaff;outline-offset:2px}
+    .workspace{overflow-y:auto;grid-template-rows:auto auto minmax(90px,1fr) auto}
+    .connection-card{flex-wrap:wrap;overflow-wrap:anywhere}
+    .connection-card>div:first-child{flex:1;min-width:140px}
+    .model-help{position:static;flex-basis:100%;max-height:24vh;overflow-y:auto;box-shadow:none}
+    .task-panel{max-height:32vh;overflow:auto;overflow-wrap:anywhere}
+    .composer-footer,.composer-actions,.title-actions,.task-actions{flex-wrap:wrap;max-width:100%}
+    @media(max-width:900px){.title-actions .icon-button{padding:0 6px}.conversation-head{flex-wrap:wrap}.conversation-head .title-block{min-width:130px}.sidebar{padding-inline:8px}}
+    @media(max-height:570px){.workspace{gap:6px;padding-block:8px}.composer-card textarea{min-height:60px;height:72px}.connection-card{padding:6px 10px}}
+    @media(max-width:620px){.shell{grid-template-columns:minmax(120px,30%) minmax(0,1fr)}.workspace{padding-inline:12px}}
+    @media(max-width:460px){.conversation-head{flex-direction:column;align-items:stretch;gap:6px}}
   `;
 
   function createController(options) {
     const settings = options || {};
     const runtimeUI = settings.ui || global.ui;
+    const windows = (settings.system || global.System)?.getPlatformInfo?.().os === 'windows';
     const file = settings.file || global.File;
     const appDataRoot = settings.appDataRoot;
     const mainWindowId = settings.mainWindowId;
@@ -233,7 +268,7 @@
     }
 
     async function update(record, id, patch) {
-      if (!record || record.disposed) return null;
+      if (!record || record.disposed || record.closed) return null;
       try {
         return await record.handle.control(id).update(patch);
       } catch (error) {
@@ -301,8 +336,17 @@
         && active.conversationId === state.selectedConversationId
         && active.task.phase === 'awaitingConfirmation');
 
-      await update(record, 'composer', {value: selectedDraft(record, state), disabled: !selected || (busy && !canReplacePreview)});
-      await update(record, 'send', {disabled: !selected || (busy && !canReplacePreview), busy: state.submitting, text: '发送消息'});
+      // Assigning value during an unrelated repaint can reset a live IME composition.
+      const disabled = !selected || state.submitting || (active?.conversationId === selected?.id && !canReplacePreview);
+      const changed = record.composerId !== state.selectedConversationId;
+      const composer = {disabled};
+      if (changed || state.submitting) composer.value = selectedDraft(record, state);
+      if (await update(record, 'composer', composer) && changed) {
+        record.composerId = state.selectedConversationId;
+        await draftStatus(record, composer.value ? '草稿已保存在本机' : '');
+      }
+      await update(record, 'saveDraft', {disabled});
+      await update(record, 'send', {disabled: !selected || (busy && !canReplacePreview), busy: state.submitting, text: windows ? '发送' : '发送消息'});
       await update(record, 'stop', {disabled: !active, busy: !!(active && active.stopping), text: '停止当前请求'});
 
       await update(record, 'composerHint', {
@@ -380,9 +424,9 @@
 
     async function render(record, suppliedState) {
       if (!record || record.disposed || record.rendering) {
-        if (record && !record.disposed && suppliedState) {
-          record.pendingState = suppliedState;
-          void renderRequestControls(record, suppliedState);
+        if (record && !record.disposed) {
+          record.pendingState = suppliedState || record.session.snapshot();
+          if (suppliedState) void renderRequestControls(record, suppliedState);
         }
         return;
       }
@@ -457,7 +501,8 @@
           });
           await update(record, 'archivedEmpty', {visible: archivedItems.length === 0, classes: classes('empty-note', archivedItems.length === 0)});
 
-          for (let index = 0; index < RECENT_ROW_CAPACITY; index++) {
+          const recentRowsToUpdate = Math.max(record.recentRenderedCount, recentVisibleItems.length);
+          for (let index = 0; index < recentRowsToUpdate; index++) {
             const conversation = recentVisibleItems[index] || null;
             const visible = !!conversation;
             const isSelected = !!conversation && conversation.id === state.selectedConversationId;
@@ -483,6 +528,8 @@
               classes: classes('conversation-delete', visible, deleteArmed ? ['is-armed'] : []),
             });
           }
+
+          record.recentRenderedCount = recentVisibleItems.length;
 
           const archivedRowsToUpdate = Math.max(record.archivedRenderedCount || 0, archivedVisibleItems.length);
           for (let index = 0; index < archivedRowsToUpdate; index++) {
@@ -511,7 +558,7 @@
           const title = selected ? selected.title : '新对话';
           const selectedActive = !!(selected && active && active.conversationId === selected.id);
           const selectedDeleteArmed = !!(selected && record.pendingDeleteId === selected.id);
-          await update(record, 'currentTitle', {text: title});
+          if (!windows) await update(record, 'currentTitle', {text: title});
           await update(record, 'conversationState', {
             text: selectedActive
               ? (active.stopping ? '正在停止此对话的请求' : '此对话正在获取回复')
@@ -521,11 +568,11 @@
           await update(record, 'renameConversation', {disabled: !selected, text: '保存标题'});
           await update(record, 'archiveConversation', {
             disabled: !selected || selectedActive,
-            text: '归档当前对话',
+            text: windows ? '归档' : '归档当前对话',
           });
           await update(record, 'deleteConversation', {
             disabled: !selected || selectedActive,
-            text: selectedDeleteArmed ? '确认删除' : '删除当前对话',
+            text: selectedDeleteArmed ? '确认删除' : windows ? '删除' : '删除当前对话',
             classes: ['icon-button', 'delete-action', ...(selectedDeleteArmed ? ['is-armed'] : [])],
           });
 
@@ -605,32 +652,64 @@
       }
     }
 
-    async function persistDraft(record, conversationId, value) {
-      if (!record || record.disposed || !conversationId) return;
-      try {
-        await record.session.updateDraft(conversationId, value);
-        record.draftShadow.delete(conversationId);
-      } catch (error) {
-        logError('draft-save', error);
-      }
+    function draftStatus(record, text, failed = false) {
+      return update(record, 'draftStatus', {text, classes: failed ? ['subtle', 'save-error'] : ['subtle']});
     }
 
-    function scheduleDraftSave(record, conversationId, value) {
+    // Blur and a following click can both flush before the first file write finishes.
+    // Compare only after earlier writes settle, including when reverting to the old value.
+    function persistDraft(record, id, value) {
+      const task = record.draftWrite.then(async () => {
+        if (record.draftShadow.get(id) !== value) return;
+        try {
+          await record.session.updateDraft(id, value);
+        } catch (error) {
+          logError('draft-save', error);
+          await draftStatus(record, '草稿未保存。请检查磁盘空间和写入权限，再点“保存草稿”。', true);
+          throw error;
+        }
+        if (record.draftShadow.get(id) !== value) return;
+        record.draftShadow.delete(id);
+        if (record.composerId === id) await draftStatus(record, value ? '草稿已保存在本机' : '草稿已清空');
+        if (lastError?.stage === 'draft-save') {
+          lastError = null;
+          await render(record);
+        }
+      });
+      record.draftWrite = task.catch(() => {});
+      return task;
+    }
+
+    function scheduleDraftSave(record, id, value) {
       clearDraftTimer(record);
+      record.draftRevision++;
+      const firstEdit = !record.draftShadow.has(id);
+      record.draftShadow.set(id, value);
+      if (firstEdit) void draftStatus(record, '正在保存草稿…');
       record.draftTimer = setTimer(() => {
         record.draftTimer = null;
-        void persistDraft(record, conversationId, value);
+        void persistDraft(record, id, value);
       }, DRAFT_SAVE_DELAY_MS);
     }
 
     async function flushDraft(record) {
       if (!record || record.disposed) return;
       clearDraftTimer(record);
-      const state = record.session.snapshot();
-      const id = state.selectedConversationId;
+      const id = record.composerId;
       if (!id) return;
-      const controlState = await record.handle.control('composer').getState();
-      const value = String(controlState && controlState.value || '');
+      const revision = record.draftRevision;
+      let value;
+      try {
+        value = (await record.handle.control('composer').getState())?.value;
+        if (typeof value !== 'string') throw new Error('无法读取草稿，请重试。');
+      } catch (error) {
+        logError('draft-save', error);
+        await draftStatus(record, '无法读取草稿，请重试。', true);
+        throw error;
+      }
+      if (record.composerId !== id) return;
+      if (record.draftRevision !== revision) value = record.draftShadow.get(id) ?? record.session.getConversation(id).draft;
+      if (!record.draftShadow.has(id) && record.session.getConversation(id).draft === value && lastError?.stage !== 'draft-save') return;
       record.draftShadow.set(id, value);
       await persistDraft(record, id, value);
     }
@@ -639,13 +718,22 @@
       try {
         await action();
       } catch (error) {
-        logError(stage, error);
+        if (lastError?.stage !== 'draft-save') logError(stage, error);
         await render(record);
       }
     }
 
     function bind(record, control, event, stage, handler) {
-      const off = control.on(event, (...args) => runAction(record, stage, () => handler(...args)));
+      // App Shell dispatches listeners without waiting for an earlier async click.
+      const changesSelection = stage.endsWith('-conversation') || stage === 'send';
+      const off = control.on(event, async (...args) => {
+        if (record.disposed || record.closing) return;
+        if (changesSelection && record.selectionAction) return;
+        const task = runAction(record, stage, () => handler(...args));
+        if (!changesSelection) return task;
+        record.selectionAction = task;
+        try { await task; } finally { record.selectionAction = null; }
+      });
       if (typeof off === 'function') record.unsubscribers.push(off);
     }
 
@@ -760,8 +848,12 @@
         const state = record.session.snapshot();
         if (!state.selectedConversationId) return;
         const titleState = await record.handle.control('titleInput').getState();
-        await record.session.renameConversation(state.selectedConversationId, String(titleState && titleState.value || ''));
+        const title = String(titleState?.value || '').trim();
+        if (!title) return update(record, 'globalStatus', {text: '请填写对话标题后再保存。'});
+        await record.session.renameConversation(state.selectedConversationId, title);
         record.titleEditing = false;
+        if (title !== titleState.value) await update(record, 'titleInput', {value: title});
+        await update(record, 'globalStatus', {text: '对话标题已保存'});
       });
       bind(record, record.handle.control('archiveConversation'), 'click', 'archive-conversation', async () => {
         clearDeleteConfirmation(record);
@@ -775,8 +867,18 @@
         if (state.selectedConversationId) await requestConversationDelete(record, state.selectedConversationId);
       });
 
-      bind(record, record.handle.control('toggleHelp'), 'click', 'toggle-help', async () => { record.helpVisible = !record.helpVisible; await render(record); });
-      bind(record, record.handle.control('refreshModel'), 'click', 'refresh-model', async () => { await render(record); });
+      bind(record, record.handle.control('toggleHelp'), 'click', 'toggle-help', async () => {
+        record.helpVisible = !record.helpVisible;
+        await update(record, 'modelHelp', {visible: record.helpVisible, classes: classes('model-help', record.helpVisible)});
+        await update(record, 'toggleHelp', {text: record.helpVisible ? '隐藏连接说明' : '查看连接说明'});
+      });
+      bind(record, record.handle.control('refreshModel'), 'click', 'refresh-model', async () => {
+        const state = record.session.snapshot();
+        await update(record, 'modelState', {text: state.modelStatus || '模型状态未知'});
+        if (!state.persistenceError && !record.pendingDeleteId) {
+          await update(record, 'globalStatus', {text: '已刷新本机配置，未发起模型请求。'});
+        }
+      });
 
       bind(record, record.handle.control('candidateSavePath'), 'input', 'candidate-save-path', async () => {
         const control = await record.handle.control('candidateSavePath').getState();
@@ -797,14 +899,16 @@
       // There is intentionally no keydown/Enter-to-send binding. The Custom UI
       // public event surface does not need one for P0.1, so IME composition and
       // confirmation cannot accidentally submit a message.
-      bind(record, record.handle.control('composer'), 'input', 'draft-input', async () => {
-        const state = record.session.snapshot();
-        const id = state.selectedConversationId;
+      bind(record, record.handle.control('composer'), 'input', 'draft-input', async event => {
+        const id = record.composerId;
         if (!id) return;
-        const controlState = await record.handle.control('composer').getState();
-        const value = String(controlState && controlState.value || '');
-        record.draftShadow.set(id, value);
-        scheduleDraftSave(record, id, value);
+        const value = event.value ?? (await record.handle.control('composer').getState()).value;
+        if (id === record.composerId && typeof value === 'string') scheduleDraftSave(record, id, value);
+      });
+      bind(record, record.handle.control('saveDraft'), 'click', 'draft-save', async () => {
+        await flushDraft(record);
+        const current = record.session.getConversation(record.composerId);
+        if (!record.draftShadow.has(current.id)) await draftStatus(record, current.draft ? '草稿已保存在本机' : '当前没有草稿');
       });
       bind(record, record.handle.control('composer'), 'change', 'draft-change', async () => { await flushDraft(record); });
       bind(record, record.handle.control('send'), 'click', 'send', async () => {
@@ -812,13 +916,16 @@
         const state = record.session.snapshot();
         const id = state.selectedConversationId;
         if (!id) return;
-        clearDraftTimer(record);
         const input = await record.handle.control('composer').getState();
         const text = String(input && input.value || '').trim();
-        if (!text) return;
+        if (!text) return draftStatus(record, '请输入消息后再发送。');
+        clearDraftTimer(record);
+        await record.draftWrite;
         record.draftShadow.set(id, '');
+        await draftStatus(record, '');
         try {
           await record.session.submit(text);
+          record.draftShadow.delete(id);
         } catch (error) {
           record.draftShadow.set(id, String(input && input.value || ''));
           await update(record, 'composer', {value: String(input && input.value || '')});
@@ -842,16 +949,6 @@
           await record.session.stop();
         }
       });
-
-      const offClose = record.handle.on('close', async () => {
-        if (record.disposed || record.closing) return;
-        record.closing = true;
-        try { await record.session.stop(); } catch (_) {}
-        try { await flushDraft(record); } catch (_) {}
-        try { await record.session.close(); } catch (_) {}
-        clearWindow(record);
-      });
-      if (typeof offClose === 'function') record.unsubscribers.push(offClose);
     }
 
     function clearWindow(record) {
@@ -865,16 +962,53 @@
       if (windowRecord === record) windowRecord = null;
     }
 
+    // The native close button hides this App Mode window. On actual teardown
+    // the controls are already unreadable, so use the last delivered input.
     function observeWindowLifecycle(record) {
       record.lifecycle = record.handle.waitUntilClosed()
         .catch(error => { if (!record.disposed) logError('window-lifecycle', error); })
         .finally(async () => {
-          if (!record.disposed) {
-            try { await record.session.close(); } catch (_) {}
-            clearWindow(record);
+          record.closed = true;
+          if (record.disposed || record.closing) return;
+          record.closing = true;
+          clearDraftTimer(record);
+          const id = record.composerId;
+          try {
+            if (record.draftShadow.has(id)) await persistDraft(record, id, record.draftShadow.get(id));
+            else await record.draftWrite;
+          } finally {
+            try { await record.session.close(); } finally { clearWindow(record); }
           }
         });
       void record.lifecycle.catch(() => {});
+    }
+
+    async function createMainWindow(spec) {
+      if (!windows) return runtimeUI.createWindow(spec);
+
+      // The Windows host resolves display: 'active' at the cursor, in logical coordinates.
+      const displays = (settings.screen || global.Screen).getDisplays();
+      let display = displays.length === 1 ? displays[0] : null;
+      if (displays.length > 1) {
+        let point;
+        try { point = (settings.mouse || global.mouse).getPos(); } catch (_) { /* Let the host select the display. */ }
+        if (point) display = displays.find(d => point.x >= d.x && point.x < d.x + d.width &&
+          point.y >= d.y && point.y < d.y + d.height);
+      }
+      const preferred = spec.position.size;
+      const width = Math.min(preferred.width, display?.width || preferred.width);
+      const height = Math.min(preferred.height, display?.height || preferred.height);
+      // Display bounds include the taskbar. Only the host knows the remaining work area.
+      const scales = [1, 0.9, 0.75];
+      for (const scale of scales) {
+        const size = {width: Math.floor(width * scale), height: Math.floor(height * scale)};
+        try {
+          return await runtimeUI.createWindow({...spec, position: {...spec.position, size}});
+        } catch (error) {
+          if (scale === scales[scales.length - 1] || error?.code !== 'INVALID_SPEC' ||
+              !String(error.message).includes('window does not fit display work area')) throw error;
+        }
+      }
     }
 
     function ensureWindow() {
@@ -882,7 +1016,7 @@
       if (creatingPromise) return creatingPromise;
       const generation = ++windowGeneration;
       const task = (async () => {
-        const handle = await runtimeUI.createWindow({
+        const handle = await createMainWindow({
           id: mainWindowId || `opendeskAssistant${generation}`,
           kind: 'normal',
           title: 'OpenDesk · AI 助手',
@@ -890,7 +1024,7 @@
           theme: 'dark',
           alwaysOnTop: false,
           draggable: true,
-          content: {html: buildHTML(), css: CSS},
+          content: {html: buildHTML(windows), css: windows ? CSS + WINDOWS_CSS : CSS},
         });
         const store = Store.create({file, rootDir: assistantRoot, logger});
         const channel = ModelChannel.create({llm, agent});
@@ -914,12 +1048,18 @@
           unsubscribers: [],
           disposed: false,
           closing: false,
+          closed: false,
           rendering: false,
           pendingState: null,
           recentVisibleCount: RECENT_BATCH_SIZE,
           archivedVisibleCount: ARCHIVED_BATCH_SIZE,
+          recentRenderedCount: 0,
           archivedRenderedCount: 0,
           messageRenderedCount: 0,
+          composerId: null,
+          draftRevision: 0,
+          draftWrite: Promise.resolve(),
+          selectionAction: null,
           draftShadow: new Map(),
           draftTimer: null,
           pendingDeleteId: null,
@@ -958,17 +1098,18 @@
     }
 
     async function performOpen(source) {
-      let record = await ensureWindow();
+      const reopening = !!windowRecord;
+      const record = await ensureWindow();
+      clearDeleteConfirmation(record);
       try {
         await record.handle.show();
       } catch (error) {
-        clearWindow(record);
-        try { await record.session.close(); } catch (_) {}
-        record = await ensureWindow();
+        // A main window ID cannot be created twice in one execution. A failed
+        // activation does not mean the editor or its unsaved draft was destroyed.
+        if (record.disposed || record.closing) throw error;
         await record.handle.show();
       }
-      lastError = null;
-      await render(record);
+      if (reopening) await render(record);
       if (logger && typeof logger.log === 'function') {
         logger.log('OPENDESK_ASSISTANT_OPEN=' + JSON.stringify({source: source || 'assistant.open', generation: record.generation}));
       }
@@ -986,8 +1127,14 @@
       const record = windowRecord;
       if (!record || record.disposed) return state();
       record.closing = true;
-      try { await record.session.stop(); } catch (_) {}
-      try { await flushDraft(record); } catch (_) {}
+      try {
+        await record.selectionAction;
+        await flushDraft(record);
+      } catch (_) {
+        record.closing = false;
+        await record.handle.show();
+        return state();
+      }
       await record.session.close();
       try { await record.handle.close(); } finally { clearWindow(record); }
       return state();
