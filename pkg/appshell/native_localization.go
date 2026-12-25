@@ -32,13 +32,22 @@ func newLocalizedNativeHost(manifest Manifest, inner NativeHost, manager *locali
 	if inner == nil || manager == nil || !IsOpenDeskProduct(manifest) {
 		return inner
 	}
-	return &localizedNativeHost{
+	host := &localizedNativeHost{
 		inner:             inner,
 		manifest:          manifest,
 		manager:           manager,
 		productMenu:       policy,
 		runtimeLabelOwned: make(map[string]bool),
 	}
+	// AppKit owns the main thread. The Windows tray runs its own message
+	// loop, so exposing a no-op RunMain would signal an early shutdown.
+	if loop, ok := inner.(MainThreadHost); ok {
+		return struct {
+			*localizedNativeHost
+			MainThreadHost
+		}{host, loop}
+	}
+	return host
 }
 
 func (h *localizedNativeHost) Start(ctx context.Context, handler func(string, string)) error {
@@ -208,13 +217,6 @@ func (h *localizedNativeHost) ConfirmMarketplaceInstall(ctx context.Context, pro
 		return host.ConfirmMarketplaceInstall(ctx, prompt)
 	}
 	return FlowTrustCancel, fmt.Errorf("native Marketplace install confirmation is unavailable")
-}
-
-func (h *localizedNativeHost) RunMain(ctx context.Context) error {
-	if host, ok := h.inner.(MainThreadHost); ok {
-		return host.RunMain(ctx)
-	}
-	return nil
 }
 
 func (h *localizedNativeHost) switchLocale(ctx context.Context, preference string) error {

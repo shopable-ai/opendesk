@@ -372,8 +372,6 @@ func (h *windowsNativeHost) drainCommands() {
 		select {
 		case command := <-h.command:
 			switch command.kind {
-			case "activate":
-				command.done <- nil
 			case "update":
 				h.mu.Lock()
 				state, ok := h.menuState[command.id]
@@ -434,7 +432,15 @@ func (h *windowsNativeHost) send(ctx context.Context, command windowsHostCommand
 }
 
 func (h *windowsNativeHost) Activate(ctx context.Context) error {
-	return h.send(ctx, windowsHostCommand{kind: "activate"})
+	// Shell.ActivateObserved delivers ActionOpen to the UI owner. The native
+	// tray has no main window to show. This can run inside its own WndProc,
+	// so waiting for another turn of the message loop would deadlock.
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.closed || h.hwnd == 0 {
+		return ErrTornDown
+	}
+	return ctx.Err()
 }
 
 func (h *windowsNativeHost) UpdateMenuItem(ctx context.Context, id string, patch MenuItemPatch) error {

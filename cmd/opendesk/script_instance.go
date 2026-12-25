@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -184,6 +185,11 @@ func writeScriptInstanceInfo(file *os.File, info scriptInstanceInfo) error {
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return fmt.Errorf("seek script-instance lease: %w", err)
 	}
+	// Windows byte-range locks also deny reads by contenders. Keep byte zero
+	// locked for compatibility and put the readable JSON after a space.
+	if runtime.GOOS == "windows" {
+		encoded = append([]byte{' '}, encoded...)
+	}
 	if _, err := file.Write(append(encoded, '\n')); err != nil {
 		return fmt.Errorf("write script-instance lease: %w", err)
 	}
@@ -194,7 +200,11 @@ func writeScriptInstanceInfo(file *os.File, info scriptInstanceInfo) error {
 }
 
 func readScriptInstanceInfo(file *os.File) (scriptInstanceInfo, error) {
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
+	var offset int64
+	if runtime.GOOS == "windows" {
+		offset = 1
+	}
+	if _, err := file.Seek(offset, io.SeekStart); err != nil {
 		return scriptInstanceInfo{}, err
 	}
 	data, err := io.ReadAll(io.LimitReader(file, 4096))

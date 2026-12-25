@@ -58,6 +58,8 @@ separate observation from process count.
 
 ### Single-instance admission boundary
 
+Windows App Mode with an explicit absolute inherited `OPENDESK_APP_DATA_DIR` scopes ordinary single-instance activation to the package ID and the cleaned, case-folded profile path. Repeated Explorer launches in the same profile reuse the same owner. Use the same path spelling for junctions and aliases. Default launches retain their prior key. The Windows prompt toolbar uses `APPDATA` as its profile, matching its library owner even when the linked-app launcher strips product overrides. Private native extensions retain their package snapshot and consent scope. Portable launchers must isolate the other writable directories (home, roaming data and temporary files) as well.
+
 The App Mode package and entry are validated first, then the single-instance lease is acquired **before** environment
 resolution, native shell construction, the shared UI driver, Desktop Measurement, Flow/Marketplace services, Scheduler,
 Recorder, or Recipe Runner are initialized. A secondary launch therefore performs only the existing bounded instance

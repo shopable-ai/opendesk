@@ -3,10 +3,36 @@
 package appshell
 
 import (
+	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/lxn/win"
 )
+
+func TestWindowsTrayActivationDoesNotWaitOnItsOwnMessageLoop(t *testing.T) {
+	// The tray callback is synchronous. Nothing can receive a command until
+	// dispatch has returned to the Win32 message loop.
+	host := &windowsNativeHost{hwnd: 1, command: make(chan windowsHostCommand)}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	called := false
+	host.handler = func(id, source string) {
+		called = true
+		if err := host.Activate(ctx); err != nil {
+			t.Fatalf("activation inside tray dispatch: %v", err)
+		}
+	}
+	host.dispatch(ActionOpen, "tray-menu")
+	if !called {
+		t.Fatal("tray did not dispatch")
+	}
+	host.closed = true
+	if !errors.Is(host.Activate(ctx), ErrTornDown) {
+		t.Fatal("closed host accepted activation")
+	}
+}
 
 func TestWindowsTrayEventCodeSupportsVersion4Packing(t *testing.T) {
 	packed := uintptr(appShellIconID)<<16 | uintptr(win.NIN_SELECT)

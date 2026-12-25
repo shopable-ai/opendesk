@@ -22,12 +22,23 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 )
+
+// A portable launch with an explicit data profile must never redirect to a
+// different profile's process. Keep the default and extension leases intact.
+func windowsProfileManifest(manifest appshell.Manifest, root string) appshell.Manifest {
+	root = strings.TrimSpace(root)
+	if !filepath.IsAbs(root) {
+		return manifest
+	}
+	return manifest.WithPrivateInstanceScope("profile:" + strings.ToLower(filepath.Clean(root)))
+}
 
 func validateAppModeConfig(config *Config) error {
 	if config == nil {
@@ -214,6 +225,15 @@ func executeAppMode(config *Config) error {
 	}
 	instanceHandoff := &appModeInstanceHandoff{}
 	instanceManifest := privateAppInstanceManifest(appPackage, content, managedDigest)
+	if runtime.GOOS == "windows" && appPackage.NativeExtensions == nil {
+		profileRoot := os.Getenv(appdata.RootEnvironment)
+		// The linked-menu launcher strips product overrides. Both entry paths
+		// own the same roaming prompt library, including its write lock.
+		if instanceManifest.ID == macosbundle.PromptShortcutsPackageID {
+			profileRoot = os.Getenv("APPDATA")
+		}
+		instanceManifest = windowsProfileManifest(instanceManifest, profileRoot)
+	}
 	var miniCatalog *miniMarketplaceCatalog
 	var miniRunRoot string
 	if bundledMiniMarketplaceDemo == "1" && appshell.IsOpenDeskProduct(appPackage.Manifest) {

@@ -13,6 +13,22 @@ import (
 	"opendesk/pkg/localization"
 )
 
+func TestLocalizedHostPreservesMainThreadRequirement(t *testing.T) {
+	manifest := personalMenuManifest(t)
+	manager := &localization.Manager{}
+	tray := newLocalizedNativeHost(manifest, &fakeNative{}, manager, nil)
+	if _, ok := tray.(MainThreadHost); ok {
+		t.Fatal("a tray running its own event loop must not claim the main thread")
+	}
+	called := false
+	inner := &fakeMainThreadNative{runMain: func(context.Context) error { called = true; return nil }}
+	wrapped := newLocalizedNativeHost(manifest, inner, manager, nil)
+	loop, ok := wrapped.(MainThreadHost)
+	if !ok || loop.RunMain(context.Background()) != nil || !called {
+		t.Fatal("a main-thread host must retain its event loop")
+	}
+}
+
 func TestManifestMenuItemLabelKeyIsAdditiveInSchemaV1(t *testing.T) {
 	manifestJSON := `{
 		"schemaVersion":1,
@@ -429,6 +445,12 @@ func TestLocalizedNativeHostConsumesLocaleActionsAndPreservesRuntimeMenuState(t 
 		native.resetUpdates()
 		native.dispatch(test.action)
 		waitForLocalizedNative(t, func() bool {
+			// Locale preference is persisted before all labels and checkmarks
+			// are refreshed. Inspect only a completed menu update.
+			if !host.opMu.TryLock() {
+				return false
+			}
+			defer host.opMu.Unlock()
 			state, ok := native.snapshot(ActionOpen)
 			return ok && manager.GetLocalePreference() == test.preference && state.Label != nil && *state.Label == test.openLabel
 		})

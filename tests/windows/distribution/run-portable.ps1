@@ -96,6 +96,7 @@ $evidence = [ordered]@{
         customUIRuntimeHostDiscovery = $false
         nativeUIHostProtocol = 'covered-by-windows-core-native-host-smoke'
         missingHostFailsClearly = $false
+        restoredHostLaunch = $false
     }
     githubSHA = $env:GITHUB_SHA
     osVersion = [Environment]::OSVersion.VersionString
@@ -300,6 +301,13 @@ console.log("OPENDESK_DISTRIBUTION_UI_OK");
                 Rename-Item -LiteralPath $missingDirectory -NewName 'ui-host'
             }
         }
+        $restored = Invoke-OpenDesk -RuntimePath $copiedRuntime -Arguments @(
+            '-ui', '-script-text', $customUIProbe, '-console-mode', 'script'
+        )
+        if ($restored.ExitCode -ne 0 -or $restored.Output -notmatch 'OPENDESK_DISTRIBUTION_UI_OK') {
+            throw "Restored UI host failed to reopen the portable window. exit=$($restored.ExitCode) output=$($restored.Output)"
+        }
+        $evidence.checks.restoredHostLaunch = $true
     } finally {
         Pop-Location
     }

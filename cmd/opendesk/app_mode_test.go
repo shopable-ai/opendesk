@@ -266,3 +266,18 @@ func TestValidateAppModeHelperConflictRunsBeforePrivateHelperDispatch(t *testing
 		t.Fatalf("ordinary helper invocation rejected: %v", err)
 	}
 }
+
+func TestPortableInstanceUsesExplicitWindowsProfile(t *testing.T) {
+	m := appshell.Manifest{ID: "com.example.app", SingleInstance: true}
+	if windowsProfileManifest(m, "").InstanceKey() != m.InstanceKey() {
+		t.Fatal("the default Windows profile must retain the established lease")
+	}
+	root := t.TempDir()
+	profile := windowsProfileManifest(m, root).InstanceKey()
+	if profile == m.InstanceKey() || profile == windowsProfileManifest(m, filepath.Join(root, "other")).InstanceKey() {
+		t.Fatal("a different data profile must not activate an existing instance")
+	}
+	if profile != windowsProfileManifest(m, strings.ToUpper(root)+string(filepath.Separator)).InstanceKey() {
+		t.Fatal("equivalent Windows paths must share the same instance")
+	}
+}
