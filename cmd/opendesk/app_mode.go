@@ -8,6 +8,7 @@ import (
 	"log"
 	"opendesk/automation"
 	"opendesk/internal/appautomation"
+	"opendesk/internal/macosbundle"
 	"opendesk/internal/promptmanager"
 	"opendesk/internal/recorderbundle"
 	"opendesk/pkg/appdata"
@@ -185,6 +186,9 @@ func executeAppMode(config *Config) error {
 	appContext, cancelApp := context.WithCancel(ownerContext)
 	defer cancelApp()
 	managedDigest, releaseLease, err := readLinkedNativeLaunch(appContext, config, appPackage, content)
+	if executable, pathErr := os.Executable(); pathErr == nil && macosbundle.IsPromptShortcutsLinkedExecutable(executable) && releaseLease == nil {
+		return errors.New("prompt shortcuts Dock helper requires the installed OpenDesk menu entry")
+	}
 	if releaseLease != nil {
 		defer releaseLease.Close()
 	}
@@ -317,6 +321,15 @@ func executeAppMode(config *Config) error {
 			log.Printf("Finder reopen unavailable: %v", err)
 		}
 	}
+	// Only the product-launched, leased installation can own this Dock entry.
+	if executable, pathErr := os.Executable(); releaseLease != nil && pathErr == nil &&
+		macosbundle.IsPromptShortcutsLinkedExecutable(executable) {
+		nativeHost, err = appshell.NewLinkedPromptNativeHost(appPackage)
+		if err != nil {
+			return err
+		}
+	}
+
 	shell, err := appshell.NewWithProductMenu(appPackage.Manifest, nativeHost, menuPolicy)
 	if err != nil {
 		return err

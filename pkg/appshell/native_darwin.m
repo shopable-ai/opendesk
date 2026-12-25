@@ -2,7 +2,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdatomic.h>
 #include "native_darwin.h"
+
+// Cancellation is visible before the main thread can service teardown. This
+// fences ready/actions even when teardown wins before -run or during tracking.
+static _Atomic(uint64_t) ODReopenCancelledGeneration;
+static BOOL ODReopenCancelled(uint64_t generation) {
+    return generation && atomic_load(&ODReopenCancelledGeneration) >= generation;
+}
 
 @interface ODAppShellApplicationDelegate : NSObject <NSApplicationDelegate>
 @end
@@ -64,14 +72,14 @@
 
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)application hasVisibleWindows:(BOOL)hasVisibleWindows {
     (void)hasVisibleWindows;
-    if (application.delegate == self && self.generation) {
+    if (application.delegate == self && self.generation && !ODReopenCancelled(self.generation)) {
         opendeskAppShellDarwinReopenEvent(self.generation, ODAppShellReopenRequested);
     }
     return NO;
 }
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)application {
-    if (application.delegate == self && self.generation) {
+    if (application.delegate == self && self.generation && !ODReopenCancelled(self.generation)) {
         opendeskAppShellDarwinReopenEvent(self.generation, ODAppShellReopenQuitRequested);
     }
     // The Shell's existing quit path settles the execution and stops AppKit.
@@ -147,6 +155,9 @@
 @property(nonatomic, retain) id<NSApplicationDelegate> previousDelegate;
 @property(nonatomic) NSApplicationActivationPolicy previousActivationPolicy;
 @property(nonatomic) uint64_t reopenGeneration;
+@property(nonatomic) BOOL reopenReady;
+@property(nonatomic) BOOL promptActionsReady;
+@property(nonatomic) uint64_t promptSequence;
 @property(nonatomic, retain) ODPersonalMenuPanelController *personalMenuPanel;
 - (void)menuPressed:(id)sender;
 @end
@@ -289,6 +300,18 @@ void ODAppShellPresentPersonalMenuPanel(const char *panelJSON, uintptr_t token) 
     if (self.items[itemID] != sender) return;
     fprintf(stderr, "[APP_SHELL] action-id=%s stage=native-received\n", itemID.UTF8String ?: "");
     fflush(stderr);
+    if (self.reopenGeneration) {
+        if (ODAppShellController != self || ODReopenCancelled(self.reopenGeneration) || !self.reopenReady || !self.promptActionsReady || !sender.enabled) return;
+        fprintf(stderr, "[PROMPT_MENU] generation=%llu sequence=%llu stage=native-ingress action=%s wallMs=%.3f monotonicMs=%.3f\n",
+            (unsigned long long)self.reopenGeneration, (unsigned long long)++self.promptSequence,
+            itemID.UTF8String ?: "", NSDate.date.timeIntervalSince1970 * 1000,
+            NSProcessInfo.processInfo.systemUptime * 1000);
+        fflush(stderr);
+        char *rawItem = strdup(itemID.UTF8String ?: "");
+        opendeskAppShellDarwinPromptAction(self.reopenGeneration, rawItem);
+        free(rawItem);
+        return;
+    }
     [self emitItemID:itemID source:@"tray-menu"];
 }
 
@@ -432,6 +455,90 @@ int ODAppShellStart(const char *iconPath, int iconTemplate, const char *tooltip,
     return success ? 1 : 0;
 }
 
+// The verified standalone Prompt Shortcuts outer bundle owns the Dock entry.
+// Generic shells and the separate UI host retain their agent policy.
+static NSApplicationActivationPolicy ODReopenActivationPolicy(NSDictionary *info) {
+    id agent = info[@"LSUIElement"];
+    if (([info[@"CFBundleIdentifier"] isEqual:@"com.opendesk.prompt-shortcuts.dev"] ||
+         [info[@"CFBundleIdentifier"] isEqual:@"com.opendesk.prompt-shortcuts.linked"]) &&
+        [agent isKindOfClass:NSNumber.class] && ![agent boolValue]) {
+        return NSApplicationActivationPolicyRegular;
+    }
+    return NSApplicationActivationPolicyAccessory;
+}
+
+static BOOL ODEnsureReopenActivationPolicy(NSApplication *application, NSApplicationActivationPolicy policy) {
+    // AppKit can reject a redundant policy request. Registration depends on the
+    // resulting policy, not on whether a transition was performed.
+    if (application.activationPolicy != policy) [application setActivationPolicy:policy];
+    return application.activationPolicy == policy;
+}
+
+static void ODRefreshPromptActions(ODAppShellStatusController *controller) {
+    BOOL ready = controller.reopenReady && controller.promptActionsReady;
+    for (NSMenuItem *item in controller.items.allValues) item.enabled = ready;
+}
+
+// A run-loop block also runs during native menu tracking. Never block the Go
+// execution on dispatch_sync(main) while AppKit is tracking a menu.
+void ODAppShellSetPromptActionsReady(uint64_t generation, int ready) {
+    CFRunLoopRef loop = CFRunLoopGetMain();
+    CFRunLoopPerformBlock(loop, (CFArrayRef)@[NSRunLoopCommonModes, NSEventTrackingRunLoopMode], ^{
+        ODAppShellStatusController *controller = ODAppShellController;
+        if (!generation || ODReopenCancelled(generation) || controller.reopenGeneration != generation) return;
+        controller.promptActionsReady = ready != 0;
+        ODRefreshPromptActions(controller);
+    });
+    CFRunLoopWakeUp(loop);
+}
+
+int ODAppShellInstallPromptMenu(uint64_t generation, const char *iconPath, char **errorMessage) {
+    if (!NSThread.isMainThread || !generation || ODAppShellController.reopenGeneration != generation) {
+        ODSetError(errorMessage, @"managed prompt menu requires its current AppKit generation");
+        return 0;
+    }
+    @autoreleasepool {
+        ODAppShellStatusController *controller = ODAppShellController;
+        NSImage *image = ODLoadTrayImage(iconPath, 1, errorMessage);
+        if (!image) return 0;
+        const char *menuJSON = "[{\"id\":\"prompt-shortcuts.show\",\"label\":\"显示快捷栏\",\"enabled\":false},{\"id\":\"prompt-shortcuts.auto\",\"label\":\"恢复自动跟随\",\"enabled\":false},{\"type\":\"separator\"},{\"id\":\"opendesk.quit\",\"label\":\"退出提示词快捷栏\",\"enabled\":false}]";
+        if (!ODInstallMenu(controller, menuJSON, errorMessage)) return 0;
+        controller.statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
+        if (!controller.statusItem.button) {
+            ODClearMenuTargets(controller.menu);
+            [NSStatusBar.systemStatusBar removeStatusItem:controller.statusItem];
+            controller.statusItem = nil;
+            controller.menu = nil;
+            controller.items = nil;
+            ODSetError(errorMessage, @"AppKit did not create the managed status button; Dock retained");
+            return 0;
+        }
+        controller.statusItem.button.image = image;
+        controller.statusItem.button.imageScaling = NSImageScaleProportionallyDown;
+        ODSetTrayTooltip(controller.statusItem.button, @"提示词快捷栏");
+        controller.statusItem.menu = controller.menu;
+        fprintf(stderr, "[PROMPT_MENU] generation=%llu stage=registered\n", (unsigned long long)generation);
+        fflush(stderr);
+        return 1;
+    }
+}
+
+static void ODNotifyReopenReady(uint64_t generation, NSApplication *application) {
+    ODAppShellStatusController *controller = ODAppShellController;
+    if (!generation || ODReopenCancelled(generation) || controller.reopenGeneration != generation || controller.reopenReady ||
+        !application.running || application.delegate != controller.appDelegate) return;
+    controller.reopenReady = YES;
+    ODRefreshPromptActions(controller);
+    opendeskAppShellDarwinReopenEvent(generation, ODAppShellReopenReady);
+    // Launch Services delivers an open-application event on cold launch, not a
+    // reopen event. Send the same explicit open after the loop becomes usable.
+    // A quit/teardown caused by the ready callback must suppress this request.
+    if (ODAppShellController.reopenGeneration == generation && application.running &&
+        application.delegate == ODAppShellController.appDelegate) {
+        opendeskAppShellDarwinReopenEvent(generation, ODAppShellReopenLaunched);
+    }
+}
+
 int ODAppShellStartReopen(uint64_t generation, char **errorMessage) {
     if (!NSThread.isMainThread) {
         ODSetError(errorMessage, @"Finder reopen must start on the AppKit main thread");
@@ -448,8 +555,10 @@ int ODAppShellStartReopen(uint64_t generation, char **errorMessage) {
             return 0;
         }
         NSApplicationActivationPolicy previousPolicy = application.activationPolicy;
-        if (![application setActivationPolicy:NSApplicationActivationPolicyAccessory]) {
-            ODSetError(errorMessage, @"cannot activate the AppKit reopen host");
+        NSApplicationActivationPolicy policy = ODReopenActivationPolicy(NSBundle.mainBundle.infoDictionary);
+        if (!ODEnsureReopenActivationPolicy(application, policy)) {
+            ODSetError(errorMessage, [NSString stringWithFormat:@"cannot activate the AppKit reopen host (expected policy %ld, actual %ld)",
+                (long)policy, (long)application.activationPolicy]);
             return 0;
         }
         id<NSApplicationDelegate> previous = [[application delegate] retain];
@@ -873,10 +982,23 @@ void ODAppShellTeardown(void) {
 }
 
 void ODAppShellTeardownReopen(uint64_t generation) {
+    uint64_t previous = atomic_load(&ODReopenCancelledGeneration);
+    while (previous < generation && !atomic_compare_exchange_weak(&ODReopenCancelledGeneration, &previous, generation)) {}
     void (^teardown)(void) = ^{
         @autoreleasepool {
             ODAppShellStatusController *controller = ODAppShellController;
             if (!generation || controller.reopenGeneration != generation) return;
+            // Revoke the generation before cancelling tracking or clearing targets.
+            controller.reopenGeneration = 0;
+            controller.reopenReady = NO;
+            controller.promptActionsReady = NO;
+            [controller.menu cancelTracking];
+            ODClearMenuTargets(controller.menu);
+            controller.statusItem.menu = nil;
+            if (controller.statusItem) [NSStatusBar.systemStatusBar removeStatusItem:controller.statusItem];
+            controller.statusItem = nil;
+            controller.menu = nil;
+            controller.items = nil;
             ODAppShellController = nil;
             ODAppShellReopenDelegate *delegate = (ODAppShellReopenDelegate *)controller.appDelegate;
             delegate.generation = 0;
@@ -893,7 +1015,11 @@ void ODAppShellTeardownReopen(uint64_t generation) {
     // The execution may finish before RunMain starts, or after AppKit has
     // already returned. Do not synchronously wait for the main queue here.
     if (NSThread.isMainThread) teardown();
-    else dispatch_async(dispatch_get_main_queue(), teardown);
+    else {
+        CFRunLoopRef loop = CFRunLoopGetMain();
+        CFRunLoopPerformBlock(loop, (CFArrayRef)@[NSRunLoopCommonModes, NSEventTrackingRunLoopMode], teardown);
+        CFRunLoopWakeUp(loop);
+    }
 }
 
 int ODAppShellRunReopen(uint64_t generation, char **errorMessage) {
@@ -902,6 +1028,7 @@ int ODAppShellRunReopen(uint64_t generation, char **errorMessage) {
         return 0;
     }
     if (ODAppShellController.reopenGeneration != generation) return 1;
+    if (ODReopenCancelled(generation)) { ODAppShellTeardownReopen(generation); return 1; }
     if (NSApp.delegate != ODAppShellController.appDelegate) {
         ODAppShellTeardownReopen(generation);
         ODSetError(errorMessage, @"AppKit no longer owns the Finder reopen delegate");
@@ -910,10 +1037,7 @@ int ODAppShellRunReopen(uint64_t generation, char **errorMessage) {
     // Entering -run is insufficient. A block must actually execute on the
     // AppKit main queue while this generation still owns the delegate.
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (ODAppShellController.reopenGeneration == generation &&
-            NSApp.running && NSApp.delegate == ODAppShellController.appDelegate) {
-            opendeskAppShellDarwinReopenEvent(generation, ODAppShellReopenReady);
-        }
+        ODNotifyReopenReady(generation, NSApp);
     });
     @autoreleasepool {
         [NSApp run];

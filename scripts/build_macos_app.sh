@@ -16,6 +16,7 @@ APP_MODE_PACKAGE="${APP_MODE_PACKAGE-${ROOT_DIR}/apps/opendesk}"
 APP_FILENAME="${OPENDESK_PRODUCT_APP_NAME}"
 PROMPT_SHORTCUTS_PACKAGE="${ROOT_DIR}/apps/codex-prompt-shortcuts"
 PROMPT_SHORTCUTS_ID='com.opendesk.prompt-shortcuts.dev'
+OUTER_LSUIELEMENT=true
 SCREEN_RECORDER_PACKAGE="${ROOT_DIR}/apps/screen-recorder"
 SCREEN_RECORDER=false
 if [[ "${APP_MODE_PACKAGE}" == /* && ! -L "${APP_MODE_PACKAGE}" && "${APP_MODE_PACKAGE}" -ef "${SCREEN_RECORDER_PACKAGE}" ]]; then
@@ -36,6 +37,10 @@ if [[ "${APP_MODE_PACKAGE}" == "${PROMPT_SHORTCUTS_PACKAGE}" ]]; then
   BUNDLE_ID="${BUNDLE_ID:-${PROMPT_SHORTCUTS_ID}}"
   APP_NAME="${APP_NAME:-提示词快捷栏}"
   APP_FILENAME='提示词快捷栏.app'
+  # Only the known standalone identity owns a Dock icon. Its UI host stays an agent.
+  if [[ "${BUNDLE_ID}" == "${PROMPT_SHORTCUTS_ID}" ]]; then
+    OUTER_LSUIELEMENT=false
+  fi
 fi
 LEGACY_APP_ROOT=''
 if [[ "${APP_MODE_PACKAGE}" == "${ROOT_DIR}/apps/opendesk" ]]; then
@@ -381,6 +386,24 @@ cp "${EXECUTABLE_STAGE}" "${EXECUTABLE_PATH}"
 if [[ -n "${LEGACY_APP_ROOT}" ]]; then
   # Keep linked App Mode processes out of the product's LaunchServices identity.
   cp "${EXECUTABLE_STAGE}" "${HELPERS_DIR}/opendesk-linked-app"
+  # The installed Prompt Shortcuts entry owns a Dock identity, managed inside
+  # the product bundle. It executes the same Runtime with the leased -app root.
+  PROMPT_LINKED_APP="${HELPERS_DIR}/提示词快捷栏.app"
+  PROMPT_LINKED_PLIST="${PROMPT_LINKED_APP}/Contents/Info.plist"
+  mkdir -p "${PROMPT_LINKED_APP}/Contents/MacOS" "${PROMPT_LINKED_APP}/Contents/Resources"
+  cp "${EXECUTABLE_STAGE}" "${PROMPT_LINKED_APP}/Contents/MacOS/opendesk-prompt-shortcuts"
+  cp "${APP_ICON_SOURCE}" "${PROMPT_LINKED_APP}/Contents/Resources/${APP_ICON_NAME}"
+  plutil -create xml1 "${PROMPT_LINKED_PLIST}"
+  plutil -insert CFBundleIdentifier -string com.opendesk.prompt-shortcuts.linked "${PROMPT_LINKED_PLIST}"
+  plutil -insert CFBundleName -string '提示词快捷栏' "${PROMPT_LINKED_PLIST}"
+  plutil -insert CFBundleDisplayName -string '提示词快捷栏' "${PROMPT_LINKED_PLIST}"
+  plutil -insert CFBundleExecutable -string opendesk-prompt-shortcuts "${PROMPT_LINKED_PLIST}"
+  plutil -insert CFBundlePackageType -string APPL "${PROMPT_LINKED_PLIST}"
+  plutil -insert CFBundleIconFile -string "${APP_ICON_NAME}" "${PROMPT_LINKED_PLIST}"
+  plutil -insert CFBundleShortVersionString -string "${VERSION}" "${PROMPT_LINKED_PLIST}"
+  plutil -insert CFBundleVersion -string 1 "${PROMPT_LINKED_PLIST}"
+  plutil -insert LSMinimumSystemVersion -string "${MACOS_DEPLOYMENT_TARGET}" "${PROMPT_LINKED_PLIST}"
+  plutil -insert LSUIElement -bool false "${PROMPT_LINKED_PLIST}"
 fi
 
 
@@ -463,7 +486,7 @@ cat > "${PLIST_PATH}" <<EOF
   <key>LSMinimumSystemVersion</key>
   <string>${MACOS_DEPLOYMENT_TARGET}</string>
   <key>LSUIElement</key>
-  <true/>
+  <${OUTER_LSUIELEMENT}/>
   <key>LSMultipleInstancesProhibited</key>
   <true/>
   <key>NSAppleEventsUsageDescription</key>

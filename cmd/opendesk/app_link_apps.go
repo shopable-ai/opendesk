@@ -337,7 +337,7 @@ func (c *productLinkAppController) restoreWindows() {
 // The prompt toolbar is an accessory to the product menu. Only an explicit
 // open should start it, even if an older build left a window-restore marker.
 func productOwnsLinkedAppLifetime(id string) bool {
-	return runtime.GOOS == "darwin" && id == "com.opendesk.prompt-shortcuts.dev"
+	return runtime.GOOS == "darwin" && id == macosbundle.PromptShortcutsPackageID
 }
 
 func (c *productLinkAppController) startLinkedAppWindow(ctx context.Context, entry linkapp.Entry, restore bool) (<-chan error, error) {
@@ -355,7 +355,7 @@ func (c *productLinkAppController) startLinkedAppWindow(ctx context.Context, ent
 	if lease != nil {
 		defer lease.Close()
 	}
-	cmd, err := c.linkedAppProcess(root)
+	cmd, err := c.linkedAppProcess(root, entry.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -366,15 +366,15 @@ func (c *productLinkAppController) startLinkedAppWindow(ctx context.Context, ent
 	if c.productRoot != "" && !owned {
 		cmd.Env = append(cmd.Env, linkedWindowRootEnv+"="+c.productRoot)
 	}
-	if c.miniRunRoot != "" {
-		cmd.Env = append(cmd.Env, appdata.RootEnvironment+"="+filepath.Join(c.miniRunRoot, "fixture-app-data", entry.ID))
-	}
 	if restore {
 		cmd.Env = append(cmd.Env, linkedWindowRestoreEnv+"=1")
 	}
 	if lease != nil {
 		cmd.ExtraFiles = []*os.File{lease}
 		cmd.Env = append(cmd.Env, linkedReleaseEnv+"="+entry.Current.Key)
+		if diagnostic := linkedPromptShowDiagnostic(entry.ID, os.Getenv("OPENDESK_UI_DEBUG_MANAGED_SHOW_GATE")); diagnostic != "" {
+			cmd.Env = append(cmd.Env, diagnostic)
+		}
 	}
 	var owner *os.File
 	stopOwnerWatch := func() bool { return false }
@@ -414,21 +414,34 @@ func (c *productLinkAppController) startLinkedAppWindow(ctx context.Context, ent
 	return exit, nil
 }
 
-func (c *productLinkAppController) linkedAppProcess(root string) (*exec.Cmd, error) {
-	executable, err := linkedAppExecutable(c.executable, runtime.GOOS)
+func (c *productLinkAppController) linkedAppProcess(root, appID string) (*exec.Cmd, error) {
+	executable, err := linkedAppExecutable(c.executable, runtime.GOOS, appID)
 	if err != nil {
 		return nil, err
 	}
 	cmd := linkedAppCommand(executable, root)
 	cmd.Dir = filepath.Dir(c.executable)
+	if c.miniRunRoot != "" {
+		// Only the trusted demo sidecar loader supplies miniRunRoot. Isolate
+		// scripts using HOME as well as Runtime-owned application data.
+		home := filepath.Join(c.miniRunRoot, "fixture-home", appID)
+		if err := os.MkdirAll(home, 0700); err != nil {
+			return nil, err
+		}
+		cmd.Env = append(cmd.Env, "HOME="+home,
+			appdata.RootEnvironment+"="+filepath.Join(c.miniRunRoot, "fixture-app-data", appID))
+	}
 	return cmd, nil
 }
 
-func linkedAppExecutable(owner, platform string) (string, error) {
+func linkedAppExecutable(owner, platform, appID string) (string, error) {
 	if platform != "darwin" {
 		return owner, nil
 	}
 	helper := filepath.Join(filepath.Dir(filepath.Dir(owner)), "Helpers", macosbundle.LinkedAppExecutable)
+	if appID == macosbundle.PromptShortcutsPackageID {
+		helper = macosbundle.PromptShortcutsLinkedExecutablePath(owner)
+	}
 	if macosbundle.MainExecutableForLinkedApp(helper) != owner {
 		return "", errors.New("linked app launcher requires the OpenDesk bundle")
 	}
@@ -436,6 +449,15 @@ func linkedAppExecutable(owner, platform string) (string, error) {
 		return "", err
 	}
 	return helper, nil
+}
+
+// This single, opt-in scheduling diagnostic is admitted only after the managed
+// launcher has acquired its release lease. It grants no launch authorization.
+func linkedPromptShowDiagnostic(id, gate string) string {
+	if runtime.GOOS != "darwin" || id != macosbundle.PromptShortcutsPackageID || !filepath.IsAbs(gate) {
+		return ""
+	}
+	return "OPENDESK_UI_DEBUG_MANAGED_SHOW_GATE=" + gate
 }
 
 func linkedAppCommand(executable, root string) *exec.Cmd {

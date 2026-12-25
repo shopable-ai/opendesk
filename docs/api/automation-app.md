@@ -118,10 +118,14 @@ automation.app.onAction(
 interface OpenDeskAppActionEvent {
   id: string;
   source: string;
+  observedAtMs?: number;
+  nativeGeneration?: number;
 }
 ```
 
 当前 source 包括 `tray-primary`、`tray-menu`、`second-instance`、`app-activation`，以及 `window-menu`（macOS 窗口应用菜单）和 `window-close`（App Mode 主窗口的系统关闭操作）。
+
+可选的 `observedAtMs`（宿主观察时的 Unix 毫秒）和 `nativeGeneration`（当前受管 macOS 宿主世代）仅用于诊断关联，不保证每种动作均有这些字段，也不作为动作完成回执。
 
 **返回值**
 
@@ -626,6 +630,10 @@ App Mode 中返回当前 App Shell / package 信息，当前契约包括：
 ```
 
 调用方应以 `enabled` / `available` 作为能力判断；`reason` 是诊断说明，不是稳定错误码。不要通过 package path、process title 或其他实现细节猜测当前 execution 类型。
+
+`dockReopen: true` 表示当前执行由 OpenDesk 受管的 macOS 提示词快捷栏 Dock helper 承载。实际点击 Dock 产生 `opendesk.open`，`source` 为 `dock-reopen`；菜单启动和二次启动仍使用原入口语义。普通小应用不具备该能力，不能通过 Manifest 请求。
+
+Runtime `2.23.0` 起，最低 Runtime 为 `2.23.0` 或更新的受管提示词快捷栏还提供原生状态菜单。「显示快捷栏」和「恢复自动跟随」分别交给同一 Execution 的 `prompt-shortcuts.show` 与 `prompt-shortcuts.auto` 动作，`source` 为 `tray-menu`；「退出提示词快捷栏」走已有退出守卫。菜单就绪前不会开放业务命令，状态项失败时保留 Dock。旧 `dock.4` 包仍保持仅 Dock 行为。这是经过受管启动验证的第一方入口，不增加 Manifest 字段或改变普通小应用的 tray 语义。
 
 `guardQuit: true` 表示当前 Runtime 支持注册退出守卫；它不表示已有守卫注册。
 

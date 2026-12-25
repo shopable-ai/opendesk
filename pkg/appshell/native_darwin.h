@@ -5,12 +5,16 @@
 
 int ODAppShellStart(const char *iconPath, int iconTemplate, const char *tooltip, const char *menuJSON, char **errorMessage);
 int ODAppShellStartReopen(uint64_t generation, char **errorMessage);
+int ODAppShellInstallPromptMenu(uint64_t generation, const char *iconPath, char **errorMessage);
+void ODAppShellSetPromptActionsReady(uint64_t generation, int ready);
+extern void opendeskAppShellDarwinPromptAction(uint64_t generation, char *itemID);
 int ODAppShellRunReopen(uint64_t generation, char **errorMessage);
 void ODAppShellActivateReopen(uint64_t generation);
 void ODAppShellTeardownReopen(uint64_t generation);
 
 enum {
     ODAppShellReopenReady,
+    ODAppShellReopenLaunched,
     ODAppShellReopenStopped,
     ODAppShellReopenRequested,
     ODAppShellReopenQuitRequested,

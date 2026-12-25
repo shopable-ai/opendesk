@@ -716,3 +716,14 @@ The unchecked platform-live items are intentionally delegated to the local quali
 ---
 
 本文件是 App Shell / Tray P0 与 Localization L0 Native Menu 的实现基线。后续代码审查应优先检查“一个 App Shell、一个当前业务 Execution、业务 Action 不重启 Runtime、语言 Action 不进入 JS、Native backend 不复制 Localization Core、locale refresh 不丢 Runtime state”这些不变量，而不是只检查 Tray 图标或翻译文本是否能够显示。
+
+
+## 受管提示词菜单与显示提交（2.23.0）
+
+macOS 已核验的提示词 helper 在同一个 regular AppKit delegate、世代和事件循环中持有 Dock 与可选模板状态项。原生宿主与 JS 退出守卫都就绪后才开放菜单命令。状态项创建失败时保留 Dock。菜单 Show/Auto 使用专属业务动作，原 OpenDesk 冷热入口继续自动跟随。菜单唤回保持实际当前前台和选区；Dock 点击可能按 macOS 行为激活 helper。
+
+管理器显示的内部 NDJSON 协议协商 `revocableShow`，不新增公开 Manifest、TypeScript API 或公开 capability。每个 processWindow 分配独立 `showIntent.scope`，在异步调度之前预留 generation；`revokeShow` 绕过普通窗口 operation 锁并在 reader ingress 提高该 scope 的 generation 下限。原生提交锁覆盖显示、应用激活、置顶及取焦点，过期请求在这些副作用之前返回 `UI_CANCELED`。
+
+撤销回执为 `revoked-before-commit` 或 `already-committed`；未知传输结果保持 unknown，不重放。`already-committed` 含该 scope 的历史，不能单凭它断言本次 generation 已显示。两种回执均不证明窗口已经隐藏或完成清理；调用方仍等待原 Show 结算，再执行实际隐藏与模式切换。已派发输入同样先结算；模式切换及退出屏障阻止新派发，退出未知结果不自动重试输入。
+
+默认关闭的验收调度暂停只在显式设置 `OPENDESK_UI_DEBUG_MANAGED_SHOW_GATE` 为绝对路径且存在一次性 `.arm` 文件时生效；`.waiting` 表示到达真实原生提交锁前，`.release` 恢复，最长 8 秒。它保留真实 ingress、撤销、提交检查和响应，仅用于隔离候选的时序取证，不属于公开兼容合同。

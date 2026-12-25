@@ -21,6 +21,7 @@ import (
 	"opendesk/internal/flowcli"
 	"opendesk/internal/licensecli"
 	"opendesk/internal/linkapp"
+	"opendesk/internal/macosbundle"
 	"opendesk/internal/packagecli"
 	pkgContainer "opendesk/pkg/container"
 	"opendesk/pkg/customui"
@@ -236,6 +237,10 @@ func bundledAppModePathForExecutable(executable, platform string) string {
 
 func init() {
 	args := commandLineArgs()
+	if executable, err := os.Executable(); err == nil && macosbundle.IsPromptShortcutsLinkedExecutable(executable) && !appModeRequested(args) {
+		fmt.Fprintln(os.Stderr, "prompt shortcuts Dock helper requires the installed OpenDesk menu entry")
+		os.Exit(2)
+	}
 	if browsercli.IsCommand(args) {
 		return // Chrome stdio must not acquire AppKit/desktop initialization
 	}

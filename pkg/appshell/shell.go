@@ -43,9 +43,10 @@ var (
 )
 
 type ActionEvent struct {
-	ID           string `json:"id"`
-	Source       string `json:"source"`
-	ObservedAtMS int64  `json:"observedAtMs,omitempty"`
+	ID               string `json:"id"`
+	Source           string `json:"source"`
+	ObservedAtMS     int64  `json:"observedAtMs,omitempty"`
+	NativeGeneration uint64 `json:"nativeGeneration,omitempty"`
 }
 
 type MenuItemPatch struct {
@@ -245,8 +246,33 @@ func (s *Shell) Start(ctx context.Context) error {
 	return s.completeStartLocked()
 }
 
+type promptMenuNativeHost interface {
+	promptMenuEnabled() bool
+	setPromptActionsReady(bool)
+	promptMenuGeneration() uint64
+}
+
 func (s *Shell) dispatchReopenNativeAction(itemID, source string) {
-	if itemID == ActionOpen && source == "finder-reopen" {
+	if source == "tray-menu" && (itemID == ActionPromptShortcutsShow || itemID == ActionPromptShortcutsAuto || itemID == ActionQuit) {
+		s.mu.Lock()
+		host, ok := s.native.(promptMenuNativeHost)
+		active := ok && host.promptMenuEnabled() && s.userQuitGuard && s.started && !s.teardown && s.state == StateRunning
+		s.mu.Unlock()
+		if !active || !s.ReopenNativeReady() {
+			return
+		}
+		var err error
+		if itemID == ActionQuit {
+			err = s.RequestUserQuit(source)
+		} else {
+			err = s.enqueue(ActionEvent{ID: itemID, Source: source, ObservedAtMS: time.Now().UnixMilli(), NativeGeneration: host.promptMenuGeneration()})
+		}
+		if err != nil {
+			log.Printf("managed prompt menu dispatch failed: %v", err)
+		}
+		return
+	}
+	if itemID == ActionOpen && (source == "finder-reopen" || source == "dock-reopen") {
 		if s.ReopenNativeReady() {
 			if err := s.Activate(source); err != nil && !errors.Is(err, ErrNotRunning) && !errors.Is(err, ErrTornDown) {
 				log.Printf("Finder reopen dispatch failed: %v", err)
@@ -258,6 +284,9 @@ func (s *Shell) dispatchReopenNativeAction(itemID, source string) {
 		s.mu.Lock()
 		_, reopen := s.native.(reopenNativeHost)
 		active := reopen && s.started && !s.teardown && s.state == StateRunning
+		if host, ok := s.native.(promptMenuNativeHost); ok && host.promptMenuEnabled() && !s.userQuitGuard {
+			active = false
+		}
 		s.mu.Unlock()
 		if !active {
 			return
@@ -506,8 +535,14 @@ func (s *Shell) SetWindowCloseQuitHook(hook func()) {
 // SetUserQuitGuard is owned by the Runtime's registered action listeners.
 func (s *Shell) SetUserQuitGuard(enabled bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.userQuitGuard = enabled
+	host, ok := s.native.(promptMenuNativeHost)
+	active := enabled && !s.teardown && s.state == StateRunning
+	s.mu.Unlock()
+	// Never synchronously enter AppKit while holding Shell or callback locks.
+	if ok {
+		host.setPromptActionsReady(active)
+	}
 }
 
 // RequestUserQuit handles native intent; RequestQuit remains the explicit
@@ -515,9 +550,13 @@ func (s *Shell) SetUserQuitGuard(enabled bool) {
 func (s *Shell) RequestUserQuit(source string) error {
 	s.mu.Lock()
 	guarded := s.userQuitGuard || (s.productMenu != nil && !s.productMenu.linkOnly && source != "window-menu")
+	var generation uint64
+	if host, ok := s.native.(promptMenuNativeHost); ok && host.promptMenuEnabled() {
+		generation = host.promptMenuGeneration()
+	}
 	s.mu.Unlock()
 	if guarded {
-		return s.enqueue(ActionEvent{ID: ActionUserQuitRequested, Source: source})
+		return s.enqueue(ActionEvent{ID: ActionUserQuitRequested, Source: source, NativeGeneration: generation})
 	}
 	return s.ConfirmUserQuit(source)
 }
@@ -1031,4 +1070,20 @@ func (s *Shell) Teardown() error {
 	s.CancelAsync()
 	s.Wait()
 	return s.TerminalError()
+}
+
+// DockReopen reports an actual managed native entry, never a manifest opt-in.
+func (s *Shell) DockReopen() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	host, ok := s.native.(interface{ dockReopenEnabled() bool })
+	return ok && host.dockReopenEnabled()
+}
+
+// PromptMenuEnabled is an internal managed-host capability, not Manifest data.
+func (s *Shell) PromptMenuEnabled() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	host, ok := s.native.(promptMenuNativeHost)
+	return ok && host.promptMenuEnabled() && !s.teardown && s.state == StateRunning
 }

@@ -238,50 +238,55 @@ func TestShellRunMainRejectsUnexpectedLiveMainLoopReturn(t *testing.T) {
 	}
 }
 
-func TestShellNoTrayFinderReopenAndGuardedQuit(t *testing.T) {
-	ctx := context.Background()
-	native := &fakeReopenNative{}
-	shell := noTrayShell(t, native)
-	if err := shell.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if native.started != 1 || shell.ReopenNativeReady() {
-		t.Fatal("registration must start the host without marking its loop ready")
-	}
-	native.handler(ActionOpen, "finder-reopen")
-	var events []ActionEvent
-	if err := shell.BindActionSink(func(event ActionEvent) error {
-		events = append(events, event)
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	shell.SetUserQuitGuard(true)
-	native.runMain = func(context.Context) error {
-		native.ready = true // Simulate native dispatch on the main loop.
-		if !shell.ReopenNativeReady() {
-			t.Fatal("main-loop dispatch did not enable reopen")
-		}
-		native.handler(ActionOpen, "finder-reopen")
-		native.handler(ActionQuit, "os-quit")
-		if shell.State() != StateRunning {
-			t.Fatal("guarded OS quit stopped the Shell before confirmation")
-		}
-		if err := shell.RequestQuit(); err != nil {
-			t.Fatal(err)
-		}
-		if shell.ReopenNativeReady() {
-			t.Fatal("quitting Shell still reports ready")
-		}
-		native.handler(ActionOpen, "finder-reopen")
-		return nil
-	}
-	if err := shell.RunMain(ctx); err != nil {
-		t.Fatal(err)
-	}
-	want := []ActionEvent{{ID: ActionOpen, Source: "finder-reopen"}, {ID: ActionUserQuitRequested, Source: "os-quit"}}
-	if !reflect.DeepEqual(events, want) || native.activate != 1 {
-		t.Fatalf("events=%v, activated=%d, want %v and one activation", events, native.activate, want)
+func TestShellNoTrayReopenAndGuardedQuit(t *testing.T) {
+	for _, source := range []string{"finder-reopen", "dock-reopen"} {
+		t.Run(source, func(t *testing.T) {
+
+			ctx := context.Background()
+			native := &fakeReopenNative{}
+			shell := noTrayShell(t, native)
+			if err := shell.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if native.started != 1 || shell.ReopenNativeReady() {
+				t.Fatal("registration must start the host without marking its loop ready")
+			}
+			native.handler(ActionOpen, source)
+			var events []ActionEvent
+			if err := shell.BindActionSink(func(event ActionEvent) error {
+				events = append(events, event)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			shell.SetUserQuitGuard(true)
+			native.runMain = func(context.Context) error {
+				native.ready = true // Simulate native dispatch on the main loop.
+				if !shell.ReopenNativeReady() {
+					t.Fatal("main-loop dispatch did not enable reopen")
+				}
+				native.handler(ActionOpen, source)
+				native.handler(ActionQuit, "os-quit")
+				if shell.State() != StateRunning {
+					t.Fatal("guarded OS quit stopped the Shell before confirmation")
+				}
+				if err := shell.RequestQuit(); err != nil {
+					t.Fatal(err)
+				}
+				if shell.ReopenNativeReady() {
+					t.Fatal("quitting Shell still reports ready")
+				}
+				native.handler(ActionOpen, source)
+				return nil
+			}
+			if err := shell.RunMain(ctx); err != nil {
+				t.Fatal(err)
+			}
+			want := []ActionEvent{{ID: ActionOpen, Source: source}, {ID: ActionUserQuitRequested, Source: "os-quit"}}
+			if !reflect.DeepEqual(events, want) || native.activate != 1 {
+				t.Fatalf("events=%v, activated=%d, want %v and one activation", events, native.activate, want)
+			}
+		})
 	}
 }
 

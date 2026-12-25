@@ -9,11 +9,17 @@ declare global {
     mainWindowId?: string;
     closeBehavior?: "hide" | "quit";
     guardQuit?: boolean;
+    /** True only for the managed macOS Prompt Shortcuts Dock helper. */
+    dockReopen?: boolean;
   }
 
   interface OpenDeskAppActionEvent {
     id: string;
     source: "tray-primary" | "tray-menu" | "second-instance" | "app-activation" | string;
+    /** Optional host observation timestamp for diagnostic correlation. */
+    observedAtMs?: number;
+    /** Optional managed macOS host generation for diagnostic correlation. */
+    nativeGeneration?: number;
   }
 
   interface OpenDeskAppMenuItemPatch {

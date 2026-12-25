@@ -4,6 +4,6 @@ package appshell
 
 import "errors"
 
-func newPlatformReopenNativeHost() (NativeHost, error) {
+func newPlatformReopenNativeHost(linkedPrompt bool) (NativeHost, error) {
 	return nil, errors.New("Finder reopen requires macOS with cgo/AppKit")
 }

@@ -122,6 +122,7 @@ macos_signing_sign_app() {
     case "${relative}" in
       'Helpers/OpenDesk UI.app/Contents/MacOS/opendesk-ui-host') identifier="${bundle_id}.ui-host" ;;
       'Helpers/opendesk-linked-app') identifier="${bundle_id}.linked-app" ;;
+      'Helpers/提示词快捷栏.app/Contents/MacOS/opendesk-prompt-shortcuts') identifier='com.opendesk.prompt-shortcuts.linked' ;;
       'Resources/AppMode/bin/macos/openscreen-screencapturekit-helper') entitlements="${camera_entitlements}" ;;
     esac
     macos_signing_sign_one "${target}" "${identifier}" "${entitlements}" || return 1
@@ -137,6 +138,14 @@ macos_signing_sign_app() {
     codesign --verify --strict "${ui_app}" || return 1
     if [[ "${MACOS_SIGNING_MODE}" == development ]]; then
       codesign --verify -R "=$(macos_signing_requirement "${bundle_id}.ui-host")" "${ui_app}" || return 1
+    fi
+  fi
+  local prompt_app="${app}/Contents/Helpers/提示词快捷栏.app"
+  if [[ -d "${prompt_app}" ]]; then
+    macos_signing_sign_one "${prompt_app}" 'com.opendesk.prompt-shortcuts.linked' || return 1
+    codesign --verify --strict "${prompt_app}" || return 1
+    if [[ "${MACOS_SIGNING_MODE}" == development ]]; then
+      codesign --verify -R "=$(macos_signing_requirement 'com.opendesk.prompt-shortcuts.linked')" "${prompt_app}" || return 1
     fi
   fi
   macos_signing_sign_one "${app}" "${bundle_id}" "${camera_entitlements}" || return 1

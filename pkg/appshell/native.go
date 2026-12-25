@@ -19,7 +19,7 @@ func NewReopenNativeHost(appPackage *Package) (NativeHost, error) {
 	if appPackage == nil {
 		return nil, fmt.Errorf("app package is required")
 	}
-	return newPlatformReopenNativeHost()
+	return newPlatformReopenNativeHost(false)
 }
 
 // NewNativeHostWithProductMenu uses the trusted startup policy for the initial
@@ -59,4 +59,37 @@ func shouldConfigureLocalization(manifest Manifest) bool {
 	return findMenuItem(manifest.Tray.Menu, func(item MenuItem) bool {
 		return strings.TrimSpace(item.LabelKey) != ""
 	}) != nil
+}
+
+// PromptShortcutsMenuMinRuntime is the first release with the managed menu.
+// Gate on the package contract, so dock.4 retains its Dock-only behavior.
+const PromptShortcutsMenuMinRuntime = "2.23.0"
+
+const (
+	ActionPromptShortcutsShow = "prompt-shortcuts.show"
+	ActionPromptShortcutsAuto = "prompt-shortcuts.auto"
+)
+
+func linkedPromptMenuEnabled(manifest Manifest) bool {
+	minimum, ok := parseSemVersion(manifest.Runtime.MinVersion)
+	release, _ := parseSemVersion(PromptShortcutsMenuMinRuntime)
+	return manifest.ID == "com.opendesk.prompt-shortcuts.dev" && ok && compareSemVersion(minimum, release) >= 0
+}
+
+// NewLinkedPromptNativeHost owns the managed toolbar helper's Dock and optional menu.
+// The caller must first validate the menu parent, installed release and lease.
+func NewLinkedPromptNativeHost(appPackage *Package) (NativeHost, error) {
+	if appPackage == nil || appPackage.Manifest.ID != "com.opendesk.prompt-shortcuts.dev" {
+		return nil, fmt.Errorf("managed prompt shortcuts package is required")
+	}
+	host, err := newPlatformReopenNativeHost(true)
+	if err != nil {
+		return nil, err
+	}
+	if linkedPromptMenuEnabled(appPackage.Manifest) {
+		if configured, ok := host.(interface{ configurePromptMenu(*Package) }); ok {
+			configured.configurePromptMenu(appPackage)
+		}
+	}
+	return host, nil
 }

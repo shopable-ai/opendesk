@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"opendesk/internal/linkapp"
+	"opendesk/internal/macosbundle"
+	"opendesk/pkg/appdata"
 	"opendesk/pkg/appshell"
 )
 
@@ -25,17 +27,92 @@ func TestLinkedAppExecutableSeparatesMacOSIdentity(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(helper), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := linkedAppExecutable(owner, "darwin"); got != "" || err == nil {
+	if got, err := linkedAppExecutable(owner, "darwin", "com.example.other"); got != "" || err == nil {
 		t.Fatalf("missing helper must not fall back to the main app: %q, %v", got, err)
 	}
 	if err := os.WriteFile(helper, nil, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := linkedAppExecutable(owner, "darwin"); got != helper || err != nil {
+	if got, err := linkedAppExecutable(owner, "darwin", "com.example.other"); got != helper || err != nil {
 		t.Fatalf("got %q, %v; want bundled helper %q", got, err, helper)
 	}
-	if got, err := linkedAppExecutable(owner, "windows"); got != owner || err != nil {
+	if got, err := linkedAppExecutable(owner, "windows", macosbundle.PromptShortcutsPackageID); got != owner || err != nil {
 		t.Fatalf("Windows launcher changed: %q, %v", got, err)
+	}
+}
+
+func TestLinkedPromptAppSelectsOnlyFixedManagedHelper(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := filepath.Join(root, "OpenDesk.app", "Contents", "MacOS", "opendesk")
+	helper := macosbundle.PromptShortcutsLinkedExecutablePath(owner)
+	generic := filepath.Join(filepath.Dir(filepath.Dir(owner)), "Helpers", macosbundle.LinkedAppExecutable)
+	for _, path := range []string{helper, generic} {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{macosbundle.PromptShortcutsPackageID, "com.example.other", "", macosbundle.PromptShortcutsLinkedBundleID, macosbundle.PromptShortcutsPackageID + ".other"} {
+		want := generic
+		if id == macosbundle.PromptShortcutsPackageID {
+			want = helper
+		}
+		if got, err := linkedAppExecutable(owner, "darwin", id); got != want || err != nil {
+			t.Fatalf("id %q selected %q, %v; want %q", id, got, err, want)
+		}
+	}
+	if err := os.Remove(helper); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := linkedAppExecutable(owner, "darwin", macosbundle.PromptShortcutsPackageID); err == nil || got != "" {
+		t.Fatalf("missing prompt helper fell back to generic: %q, %v", got, err)
+	}
+	if err := os.Symlink(generic, helper); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := linkedAppExecutable(owner, "darwin", macosbundle.PromptShortcutsPackageID); err == nil || got != "" {
+		t.Fatalf("symlink prompt helper was accepted: %q, %v", got, err)
+	}
+	if got, err := linkedAppExecutable(filepath.Join(root, "opendesk"), "darwin", macosbundle.PromptShortcutsPackageID); err == nil || got != "" {
+		t.Fatalf("unbundled owner was accepted: %q, %v", got, err)
+	}
+}
+
+func TestLinkedAppDemoIsolatesScriptHomeAndRuntimeData(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := filepath.Join(root, "OpenDesk.app", "Contents", "MacOS", "opendesk")
+	helper := macosbundle.PromptShortcutsLinkedExecutablePath(owner)
+	if err := os.MkdirAll(filepath.Dir(helper), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(helper, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	c := &productLinkAppController{executable: owner, miniRunRoot: filepath.Join(root, "demo")}
+	cmd, err := c.linkedAppProcess(filepath.Join(root, "installed-package"), macosbundle.PromptShortcutsPackageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// exec.Cmd deduplicates inherited variables using the last value.
+	env := map[string]string{}
+	for _, pair := range cmd.Environ() {
+		key, value, _ := strings.Cut(pair, "=")
+		env[key] = value
+	}
+	wantHome := filepath.Join(c.miniRunRoot, "fixture-home", macosbundle.PromptShortcutsPackageID)
+	if env["HOME"] != wantHome || env[appdata.RootEnvironment] != filepath.Join(c.miniRunRoot, "fixture-app-data", macosbundle.PromptShortcutsPackageID) {
+		t.Fatalf("demo data isolation missing: HOME %q, data %q", env["HOME"], env[appdata.RootEnvironment])
+	}
+	if info, err := os.Stat(wantHome); err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+		t.Fatalf("isolated HOME not prepared: %v, %v", info, err)
 	}
 }
 

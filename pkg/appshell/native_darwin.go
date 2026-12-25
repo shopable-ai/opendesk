@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -22,9 +23,11 @@ import (
 )
 
 type darwinNativeHost struct {
-	appPackage  *Package
-	productMenu *ProductMenuPolicy
-	reopenID    uint64
+	appPackage        *Package
+	productMenu       *ProductMenuPolicy
+	reopenID          uint64
+	linkedPrompt      bool
+	promptMenuPackage *Package
 
 	mu           sync.RWMutex
 	handler      func(string, string)
@@ -41,12 +44,31 @@ type darwinReopenNativeHost struct{ *darwinNativeHost }
 
 var darwinReopenGeneration atomic.Uint64
 
-func newPlatformReopenNativeHost() (NativeHost, error) {
+func newPlatformReopenNativeHost(linkedPrompt bool) (NativeHost, error) {
 	return &darwinReopenNativeHost{&darwinNativeHost{
-		reopenID: darwinReopenGeneration.Add(1),
-		done:     make(chan struct{}),
+		reopenID:     darwinReopenGeneration.Add(1),
+		linkedPrompt: linkedPrompt,
+		done:         make(chan struct{}),
 	}}, nil
 }
+
+func (h *darwinReopenNativeHost) configurePromptMenu(appPackage *Package) {
+	h.promptMenuPackage = appPackage
+}
+
+func (h *darwinReopenNativeHost) promptMenuGeneration() uint64 { return h.reopenID }
+
+func (h *darwinReopenNativeHost) promptMenuEnabled() bool { return h.promptMenuPackage != nil }
+
+func (h *darwinReopenNativeHost) setPromptActionsReady(ready bool) {
+	value := C.int(0)
+	if ready {
+		value = 1
+	}
+	C.ODAppShellSetPromptActionsReady(C.uint64_t(h.reopenID), value)
+}
+
+func (h *darwinReopenNativeHost) dockReopenEnabled() bool { return h.linkedPrompt }
 
 func (h *darwinReopenNativeHost) reopenReady() bool {
 	return h.isReopenReady()
@@ -104,6 +126,26 @@ func (h *darwinNativeHost) startAppKit() error {
 		if C.ODAppShellStartReopen(C.uint64_t(h.reopenID), &nativeError) == 0 {
 			return darwinError("register Finder reopen delegate", nativeError)
 		}
+		if h.promptMenuPackage != nil {
+			iconPath, err := resolvePackageFile(h.promptMenuPackage.Root, "icon", "assets/prompt-shortcuts-template.png")
+			if err == nil {
+				var template bool
+				template, err = validateMacOSTrayIcon(iconPath)
+				if err == nil && !template {
+					err = fmt.Errorf("managed prompt menu requires a template icon")
+				}
+			}
+			if err == nil {
+				icon := C.CString(iconPath)
+				if C.ODAppShellInstallPromptMenu(C.uint64_t(h.reopenID), icon, &nativeError) == 0 {
+					err = darwinError("register managed prompt menu", nativeError)
+				}
+				C.free(unsafe.Pointer(icon))
+			}
+			if err != nil {
+				log.Printf("[PROMPT_MENU] unavailable; Dock retained: %v", err)
+			}
+		}
 		return nil
 	}
 	menuJSON, err := json.Marshal(nativeMenuWithProductPolicy(h.appPackage.Manifest, h.productMenu))
@@ -129,6 +171,9 @@ func (h *darwinNativeHost) startAppKit() error {
 
 func (h *darwinNativeHost) Activate(context.Context) error {
 	if h.reopenID != 0 {
+		if h.linkedPrompt {
+			return nil
+		} // Menu handoff must preserve the real foreground target.
 		if h.isReopenReady() {
 			C.ODAppShellActivateReopen(C.uint64_t(h.reopenID))
 		}
@@ -425,12 +470,36 @@ func opendeskAppShellDarwinReopenEvent(generation C.uint64_t, event C.int) {
 		return
 	}
 	switch event {
+	case C.ODAppShellReopenLaunched:
+		if ready && !host.linkedPrompt {
+			handler(ActionOpen, "finder-reopen")
+		}
 	case C.ODAppShellReopenRequested:
 		if ready {
-			handler(ActionOpen, "finder-reopen")
+			source := "finder-reopen"
+			if host.linkedPrompt {
+				source = "dock-reopen"
+			}
+			handler(ActionOpen, source)
 		}
 	case C.ODAppShellReopenQuitRequested:
 		handler(ActionQuit, "os-quit")
+	}
+}
+
+//export opendeskAppShellDarwinPromptAction
+func opendeskAppShellDarwinPromptAction(generation C.uint64_t, itemID *C.char) {
+	darwinActiveHost.RLock()
+	host := darwinActiveHost.host
+	darwinActiveHost.RUnlock()
+	if host == nil || host.reopenID != uint64(generation) || host.promptMenuPackage == nil {
+		return
+	}
+	host.mu.RLock()
+	handler, ready := host.handler, host.ready && !host.closed
+	host.mu.RUnlock()
+	if handler != nil && ready {
+		handler(C.GoString(itemID), "tray-menu")
 	}
 }
 
