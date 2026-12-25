@@ -25,7 +25,7 @@ func newRecorderTargetProbe() func(context.Context, *WindowInfo, recorderTargetP
 			return nil, fmt.Errorf("semantic target window is unavailable")
 		}
 		if point.InputSpace != "screen-logical" || point.NativePoint == nil ||
-			point.NativePoint.Space != "windowsPhysicalScreen" || point.NativePoint.Source != "GetPhysicalCursorPos" {
+			point.NativePoint.Space != "windowsPhysicalScreen" || point.NativePoint.Source != "MSLLHOOKSTRUCT.pt" {
 			return nil, fmt.Errorf("verified Windows physical input point is unavailable")
 		}
 
@@ -63,7 +63,7 @@ func (b *windowsAccessibilityBackend) recorderTargetAtPoint(ctx context.Context,
 	}
 
 	// UIA point APIs and BoundingRectangle use physical desktop coordinates.
-	// The callback-time GetPhysicalCursorPos result is accepted only when it
+	// The hook's MSLLHOOKSTRUCT.pt value is accepted only when it
 	// agrees with the same HWND's logical and UIA root rectangles.
 	scaleX := rootBounds.Width / float64(window.Width)
 	scaleY := rootBounds.Height / float64(window.Height)
@@ -178,7 +178,7 @@ func (b *windowsAccessibilityBackend) recorderTargetAtPoint(ctx context.Context,
 		CoordinateMapping: &recorderElementCoordinateMapping{
 			InputX: point.X, InputY: point.Y, InputSpace: point.InputSpace,
 			NativeX: nativeX, NativeY: nativeY, NativeSpace: "windowsPhysicalScreen",
-			Method: "GetPhysicalCursorPos+uia-root-bounds-correlation", Verified: true,
+			Method: "MSLLHOOKSTRUCT.pt+uia-root-bounds-correlation", Verified: true,
 		},
 		ObservedAt: time.Now().UTC().Format(time.RFC3339Nano),
 	}, nil

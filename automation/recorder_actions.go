@@ -3022,7 +3022,18 @@ func recorderValidateActionTarget(action recorderAction) error {
 			return err
 		}
 		element := action.Target.Element
-		if element.Bounds.X+element.Point.OffsetX != action.Position.X || element.Bounds.Y+element.Point.OffsetY != action.Position.Y {
+		x, y := element.Bounds.X+element.Point.OffsetX, element.Bounds.Y+element.Point.OffsetY
+		if element.BoundsSpace == "windowsPhysicalScreen" {
+			// UIA bounds are physical pixels. Validate the captured native point
+			// before comparing the corresponding logical point with the action.
+			m := element.CoordinateMapping
+			if m == nil || !m.Verified || m.NativeSpace != element.BoundsSpace || m.NativeX != x || m.NativeY != y ||
+				m.InputSpace != "screen-logical" || action.Position.Space != m.InputSpace {
+				return fmt.Errorf("element coordinate mapping is missing or inconsistent")
+			}
+			x, y = m.InputX, m.InputY
+		}
+		if x != action.Position.X || y != action.Position.Y {
 			return fmt.Errorf("element-relative and click positions disagree")
 		}
 	}

@@ -102,10 +102,8 @@ type RecorderInputEvent struct {
 	Amount     uint16
 	Rotation   int16
 	Direction  uint8
-	// PhysicalPoint is populated by the Windows bridge with
-	// GetPhysicalCursorPos in the native input callback. UI Automation point
-	// hit-testing consumes physical desktop coordinates; the logical libuiohook
-	// coordinates remain the authoritative raw input fact.
+	// The Windows hook provides the physical point of the event. Normalize it
+	// for logical playback while retaining the original point for UIA.
 	PhysicalPointAvailable bool
 	PhysicalX              int32
 	PhysicalY              int32
@@ -1613,11 +1611,17 @@ func (s *recorderSession) normalizeEvent(sequence uint64, input RecorderInputEve
 	}
 	if recorderIsMouseEvent(input.Type) {
 		x, y := int(input.X), int(input.Y)
+		mapped := true
+		if input.PhysicalPointAvailable {
+			x, y, mapped = recorderLogicalPoint(int(input.PhysicalX), int(input.PhysicalY), s.displays)
+		}
 		event.X, event.Y = &x, &y
 		event.Button = recorderButtonName(input.Button)
 		event.Clicks = input.Clicks
 		event.CoordinateSpace = "screen-logical"
-		event.CoordinateVerified, event.DisplayRef = recorderValidatePoint(x, y, s.displays)
+		if mapped {
+			event.CoordinateVerified, event.DisplayRef = recorderValidatePoint(x, y, s.displays)
+		}
 		if !event.CoordinateVerified {
 			event.Gaps = append(event.Gaps, "coordinate-outside-known-display")
 		}
@@ -1627,7 +1631,7 @@ func (s *recorderSession) normalizeEvent(sequence uint64, input RecorderInputEve
 		if input.PhysicalPointAvailable {
 			event.NativePoint = &recorderNativeInputPoint{
 				X: int(input.PhysicalX), Y: int(input.PhysicalY),
-				Space: "windowsPhysicalScreen", Source: "GetPhysicalCursorPos",
+				Space: "windowsPhysicalScreen", Source: "MSLLHOOKSTRUCT.pt",
 			}
 		}
 	}
@@ -2102,6 +2106,21 @@ func recorderJSErrorWithPartial(runtimeValue *goja.Runtime, err error, partial a
 		_ = object.Set("partial", partial)
 	}
 	return object
+}
+
+// Windows keeps monitor origins in desktop coordinates and virtualizes each
+// monitor's extent. Round offsets locally and keep the last pixel in bounds.
+func recorderLogicalPoint(x, y int, displays []DisplayInfo) (int, int, bool) {
+	for _, d := range displays {
+		dx, dy := x-d.X, y-d.Y
+		if d.Width <= 0 || d.Height <= 0 || dx < 0 || dy < 0 || dx >= d.PixelWidth || dy >= d.PixelHeight {
+			continue
+		}
+		lx := min(d.Width-1, (dx*d.Width+d.PixelWidth/2)/d.PixelWidth)
+		ly := min(d.Height-1, (dy*d.Height+d.PixelHeight/2)/d.PixelHeight)
+		return d.X + lx, d.Y + ly, true
+	}
+	return x, y, false
 }
 
 func recorderValidatePoint(x, y int, displays []DisplayInfo) (bool, string) {

@@ -29,10 +29,13 @@ type windowsAccessibilityHandle struct {
 	expansionSubmitted bool
 }
 
+var uiaSetThreadDPI = uiaUser32.NewProc("SetThreadDpiAwarenessContext")
+
 type windowsAccessibilityBackend struct {
 	client        *uiaAutomation
 	walker        *uiaTreeWalker
 	coInitialized bool
+	previousDPI   uintptr
 	closed        bool
 	nextHandle    uint64
 	handles       map[uint64]*windowsAccessibilityHandle
@@ -76,6 +79,21 @@ func (b *windowsAccessibilityBackend) Initialize(ctx context.Context) error {
 	}
 	if b.closed {
 		return accessibilityError(AccessibilityStaleTarget, "initialize", "accessibility backend is closed", nil)
+	}
+	// The UIA worker and recorder probes own a locked OS thread. Opt that
+	// thread into physical coordinates without changing logical Window APIs.
+	// Older Windows releases do not expose thread-specific DPI contexts.
+	if uiaSetThreadDPI.Find() == nil {
+		previous, _, err := uiaSetThreadDPI.Call(^uintptr(1)) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE (-2)
+		if previous == 0 {
+			return windowsAccessibilityNativeError("initialize", err, AccessibilityActionNotStarted)
+		}
+		b.previousDPI = previous
+		defer func() {
+			if b.walker == nil {
+				b.restoreThreadDPI()
+			}
+		}()
 	}
 	if err := uiaCoInitializeMTA(); err != nil {
 		return windowsAccessibilityNativeError("initialize", err, AccessibilityActionNotStarted)
@@ -156,6 +174,13 @@ func (b *windowsAccessibilityBackend) beforeNative(phase string, state Accessibi
 	return nil
 }
 
+func (b *windowsAccessibilityBackend) restoreThreadDPI() {
+	if b.previousDPI != 0 {
+		uiaSetThreadDPI.Call(b.previousDPI)
+		b.previousDPI = 0
+	}
+}
+
 func (b *windowsAccessibilityBackend) Close() error {
 	if b.closed {
 		return nil
@@ -179,6 +204,7 @@ func (b *windowsAccessibilityBackend) Close() error {
 		uiaCoUninitialize()
 		b.coInitialized = false
 	}
+	b.restoreThreadDPI()
 	b.resources.Store(0)
 	return nil
 }

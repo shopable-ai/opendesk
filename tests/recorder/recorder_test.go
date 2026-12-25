@@ -82,7 +82,7 @@ func TestStoreRecoversDamagedTail(t *testing.T) {
 	if err := store.AppendEvent("rec-recover", event); err != nil {
 		t.Fatal(err)
 	}
-	path, err := store.ArtifactPath("rec-recover", "raw/events.ndjson")
+	path, err := store.ArtifactPath("rec-recover", "events.ndjson")
 	if err != nil {
 		t.Fatal(err)
 	}

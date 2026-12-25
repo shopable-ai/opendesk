@@ -625,7 +625,9 @@ func Location() (int, int) {
 	x := int(pos.x)
 	y := int(pos.y)
 
-	if runtime.GOOS == "windows" {
+	// Invert MoveScale only when the caller opted into scaled coordinates.
+	// Otherwise GetCursorPos already uses the same logical desktop as Move.
+	if Scale && runtime.GOOS == "windows" {
 		f := ScaleF()
 		x, y = Scaled0(x, f), Scaled0(y, f)
 	}

@@ -85,12 +85,12 @@ static void opendesk_recorder_uiohook_dispatch(uiohook_event *const event) {
         case EVENT_MOUSE_MOVED:
         case EVENT_MOUSE_DRAGGED:
         case EVENT_MOUSE_WHEEL: {
-            POINT point;
-            if (GetPhysicalCursorPos(&point)) {
-                physical_point_available = 1;
-                physical_x = (int32_t) point.x;
-                physical_y = (int32_t) point.y;
-            }
+            /* The Windows hook copies MSLLHOOKSTRUCT.pt into the event.
+             * A later cursor query can be DPI-virtualized or already reflect
+             * the next move. Keep the physical point from this event. */
+            physical_point_available = 1;
+            physical_x = x;
+            physical_y = y;
             break;
         }
         default:

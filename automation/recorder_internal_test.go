@@ -17,6 +17,28 @@ import (
 	"time"
 )
 
+func TestRecorderPhysicalMouseInputMapsToLogicalDisplay(t *testing.T) {
+	s := &recorderSession{displays: []DisplayInfo{
+		{ID: "left", X: -1920, Y: -60, Width: 1280, Height: 720, PixelWidth: 1920, PixelHeight: 1080},
+		{ID: "main", Width: 2240, Height: 1400, PixelWidth: 3360, PixelHeight: 2100},
+	}}
+	for _, c := range []struct {
+		x, y, wantX, wantY int
+		id                 string
+	}{
+		{215, 303, 143, 202, "main"},
+		{3359, 2099, 2239, 1399, "main"},
+		{-1770, 90, -1820, 40, "left"},
+	} {
+		event := s.normalizeEvent(1, RecorderInputEvent{Type: recorderEventMouseReleased,
+			X: int16(c.x), Y: int16(c.y), PhysicalPointAvailable: true, PhysicalX: int32(c.x), PhysicalY: int32(c.y)})
+		if *event.X != c.wantX || *event.Y != c.wantY || !event.CoordinateVerified || event.DisplayRef != c.id ||
+			event.NativePoint.X != c.x || event.NativePoint.Y != c.y {
+			t.Fatalf("input %d,%d became %d,%d on %s", c.x, c.y, *event.X, *event.Y, event.DisplayRef)
+		}
+	}
+}
+
 type recorderMemoryBackend struct {
 	mu                sync.Mutex
 	sink              func(RecorderInputEvent)
@@ -829,6 +851,39 @@ func TestRecorderActionGroupingExcludesOnlyCaptureStartPointerEnvelope(t *testin
 			t.Fatalf("ambiguous capture-start pointer state must remain an explicit local issue: actions=%#v issues=%#v", actions, issues)
 		}
 	})
+}
+
+func TestRecorderWindowsClickValidatesBothCoordinateSpaces(t *testing.T) {
+	now := time.Now().UTC()
+	window, err := recorderSnapshotWindow(recorderTestWindow(42, "Recorder Fixture", "fixture.exe"), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hit := recorderElementDescriptor{Role: "button", NativeRole: "Button", NativeActions: []string{},
+		BoundsSpace: "windowsPhysicalScreen", Bounds: recorderWindowBounds{X: 155, Y: 287, Width: 120, Height: 32}}
+	mapping := recorderElementCoordinateMapping{InputX: 143, InputY: 202, InputSpace: "screen-logical",
+		NativeX: 215, NativeY: 303, NativeSpace: hit.BoundsSpace, Verified: true}
+	element := &recorderElementSnapshot{Source: "accessibility", Resolution: "point-hit", Role: hit.Role, NativeRole: hit.NativeRole,
+		NativeActions: hit.NativeActions, Bounds: hit.Bounds, BoundsSpace: hit.BoundsSpace, Hit: hit, Ancestors: []recorderElementDescriptor{},
+		Point: recorderElementPoint{OffsetX: 60, OffsetY: 16, XRatio: 0.5, YRatio: 0.5}, ObservedAt: now.Format(time.RFC3339Nano), CoordinateMapping: &mapping}
+	action := recorderAction{Kind: "click", Target: &recorderActionTarget{Kind: "window", Resolution: "application-identity+window-title",
+		Window: window, SemanticStatus: "verified", Element: element}, Position: &recorderActionPosition{X: 143, Y: 202, Space: "screen-logical", Verified: true,
+		Window: &recorderWindowPosition{Anchor: "top-left", OffsetX: 143, OffsetY: 202, Space: "window-logical", Verified: true, XRatio: 143.0 / 800, YRatio: 202.0 / 600}}}
+	if err := recorderValidateActionTarget(action); err != nil {
+		t.Fatal(err)
+	}
+	for _, corrupt := range []func(*recorderElementCoordinateMapping){
+		func(m *recorderElementCoordinateMapping) { m.InputX++ }, func(m *recorderElementCoordinateMapping) { m.NativeY-- },
+		func(m *recorderElementCoordinateMapping) { m.Verified = false }, func(m *recorderElementCoordinateMapping) { m.NativeSpace = m.InputSpace },
+		func(m *recorderElementCoordinateMapping) { m.InputSpace = m.NativeSpace }, func(*recorderElementCoordinateMapping) { element.CoordinateMapping = nil },
+	} {
+		bad := mapping
+		element.CoordinateMapping = &bad
+		corrupt(&bad)
+		if recorderValidateActionTarget(action) == nil {
+			t.Fatalf("invalid mapping accepted: %+v", element.CoordinateMapping)
+		}
+	}
 }
 
 func TestRecorderDragEndpointEvidenceKeepsWindowAndEditableTraits(t *testing.T) {

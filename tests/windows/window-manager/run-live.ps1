@@ -56,13 +56,17 @@ function Stop-WindowFixture {
 function Invoke-OpenDeskContract {
   param(
     [Parameter(Mandatory = $true)][string]$Script,
-    [Parameter(Mandatory = $true)][string]$LogName
+    [Parameter(Mandatory = $true)][string]$LogName,
+    [Parameter(Mandatory = $true)][string]$PassMarker
   )
   $logPath = Join-Path $evidenceDir $LogName
   & $OpenDeskPath -script $Script -console-mode script *>&1 | Tee-Object -FilePath $logPath
   $exitCode = $LASTEXITCODE
   if ($exitCode -ne 0) {
     throw "OpenDesk contract $Script failed with exit code $exitCode"
+  }
+  if (-not (Select-String -LiteralPath $logPath -SimpleMatch $PassMarker -Quiet)) {
+    throw "OpenDesk contract $Script ended before $PassMarker"
   }
 }
 
@@ -87,7 +91,32 @@ try {
   $env:OPENDESK_WINDOW_FIXTURE_PID = [string]$normal.Id
   $env:OPENDESK_WINDOW_HUNG_TITLE = $hungTitle
   $env:OPENDESK_WINDOW_HUNG_PID = [string]$hung.Id
-  Invoke-OpenDeskContract -Script "tests/runtime-api/windows-window-live.js" -LogName "window-runtime-live.log"
+  if (-not ('FixturePhysicalBounds' -as [type])) {
+    Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class FixturePhysicalBounds {
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, [Out] int[] rect);
+  public static string Read(IntPtr hwnd) {
+    if (hwnd == IntPtr.Zero) throw new InvalidOperationException("Fixture is missing");
+    var previous = SetThreadDpiAwarenessContext(new IntPtr(-4));
+    if (previous == IntPtr.Zero) throw new InvalidOperationException("Cannot enable per-monitor DPI awareness");
+    try {
+      var edit = FindWindowEx(hwnd, IntPtr.Zero, "EDIT", null);
+      var r = new int[4];
+      if (!GetWindowRect(edit, r)) throw new InvalidOperationException("Fixture EDIT is missing");
+      return String.Join(",", r[0], r[1], r[2] - r[0], r[3] - r[1]);
+    } finally { SetThreadDpiAwarenessContext(previous); }
+  }
+}
+'@
+  }
+  $env:OPENDESK_WINDOW_EDIT_PHYSICAL = [FixturePhysicalBounds]::Read($normal.MainWindowHandle)
+  Invoke-OpenDeskContract -Script "tests/runtime-api/windows-uia-physical.js" -LogName "window-uia-physical.log" -PassMarker "WINDOW_UIA_PHYSICAL_PASS"
+  Invoke-OpenDeskContract -Script "tests/runtime-api/windows-window-polling.js" -LogName "window-runtime-polling.log" -PassMarker "WINDOW_MANAGER_POLLING_PASS"
+  Invoke-OpenDeskContract -Script "tests/runtime-api/windows-window-live.js" -LogName "window-runtime-live.log" -PassMarker "WINDOW_MANAGER_LIVE_PASS"
 
   Stop-WindowFixture -Process $normal
   $normal = $null
@@ -98,7 +127,17 @@ try {
   $ambiguousB = Start-WindowFixture -Title $ambiguousTitle -CloseDelayMS 0 -LogStem "fixture-ambiguous-b"
   Start-Sleep -Milliseconds 500
   $env:OPENDESK_WINDOW_AMBIGUOUS_TITLE = $ambiguousTitle
-  Invoke-OpenDeskContract -Script "tests/runtime-api/windows-window-ambiguity.js" -LogName "window-runtime-ambiguity.log"
+  Invoke-OpenDeskContract -Script "tests/runtime-api/windows-window-ambiguity.js" -LogName "window-runtime-ambiguity.log" -PassMarker "WINDOW_MANAGER_AMBIGUITY_PASS"
+
+  $normal = Start-WindowFixture -Title $normalTitle -LogStem "app-normal"
+  $hung = Start-WindowFixture -Title $hungTitle -CloseDelayMS 5000 -LogStem "app-slow"
+  $env:OPENDESK_WINDOW_FIXTURE_PID = [string]$normal.Id
+  $env:OPENDESK_WINDOW_HUNG_PID = [string]$hung.Id
+  Start-Sleep -Milliseconds 500
+  Invoke-OpenDeskContract -Script "tests/runtime-api/windows-app-graceful.js" -LogName "app-graceful.log" -PassMarker "WINDOWS_APP_GRACEFUL_PASS"
+  if (-not $hung.WaitForExit(6500) -or $hung.ExitCode -ne 0) {
+    throw "The slow fixture did not finish processing WM_CLOSE after timeout"
+  }
 
   $status = "passed"
 } catch {
