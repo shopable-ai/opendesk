@@ -7,27 +7,22 @@
 #import "toolbar_tooltip_geometry.h"
 #import "toolbar_tooltip_text.h"
 #include "toolbar_icons_generated.inc"
+#include "toolbar_style_generated.inc"
 
-static const CGFloat CDToolbarContentItemHeight = 40.0;
-static const CGFloat CDToolbarButtonSize = CDToolbarContentItemHeight;
+static const CGFloat CDToolbarContentItemHeight = CDToolbarButtonSize;
 // Full-color artwork is the visual surface of an image button, so it uses the
 // complete 40pt hit target. Template glyphs keep the smaller system-icon slot.
 static const CGFloat CDToolbarOriginalImageSize = CDToolbarButtonSize;
-static const CGFloat CDToolbarTemplateImageSize = 22.0;
 static const CGFloat CDToolbarLabelHeight = CDToolbarContentItemHeight;
 static const CGFloat CDToolbarMinLabelWidth = 48.0;
 static const CGFloat CDToolbarMaxLabelWidth = 240.0;
 static const CGFloat CDToolbarMinControlWidth = 80.0;
 static const CGFloat CDToolbarMinCompactSwitchWidth = 48.0;
 static const CGFloat CDToolbarMaxControlWidth = 360.0;
-static const CGFloat CDToolbarContentItemGap = 8.0;
-static const CGFloat CDToolbarSeparatorThickness = 1.0;
 // A spacer uses the preceding standard stack gap and suppresses the following
 // one, creating a fixed 8pt group boundary. Giving the view another intrinsic
 // track or leaving both stack gaps would create an unintended larger gap.
 static const CGFloat CDToolbarSpacerIntrinsicSize = 0.0;
-static const CGFloat CDToolbarHorizontalPadding = 10.0;
-static const CGFloat CDToolbarVerticalPadding = 8.0;
 static const CGFloat CDToolbarMinOuterWidth = 60.0;
 static const CGFloat CDToolbarMaxOuterWidth = 960.0;
 static const NSUInteger CDToolbarMaxColumns = 19;
@@ -59,6 +54,11 @@ NSArray<NSURL *> *CDFileURLsFromDraggingInfo(id<NSDraggingInfo> info) {
 
 static NSColor *CDToolbarColor(CGFloat red, CGFloat green, CGFloat blue) {
 	return [NSColor colorWithCalibratedRed:red green:green blue:blue alpha:1.0];
+}
+
+static NSColor *CDToolbarSRGB(uint32_t rgb) {
+	return [NSColor colorWithSRGBRed:(rgb >> 16) / 255.0 green:((rgb >> 8) & 255) / 255.0
+		blue:(rgb & 255) / 255.0 alpha:1.0];
 }
 
 static NSDictionary *CDToolbarScreenBounds(NSWindow *window, NSRect local) {
@@ -529,24 +529,23 @@ static NSScreen *CDToolbarTooltipScreen(NSRect anchor) {
 - (void)drawRect:(NSRect)dirtyRect {
 	(void)dirtyRect;
 	NSRect box = NSInsetRect(self.bounds, 0.5, 0.5);
-	NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:box xRadius:8 yRadius:8];
-	NSColor *background = CDToolbarColor(0.21, 0.24, 0.29);
-	NSColor *border = CDToolbarColor(0.33, 0.36, 0.43);
+	NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:box xRadius:CDToolbarButtonRadius yRadius:CDToolbarButtonRadius];
+	uint32_t background = CDToolbarNormalFill, border = CDToolbarNormalBorder;
 	if (self.toolbarDisabled) {
-		background = CDToolbarColor(0.16, 0.18, 0.22); border = CDToolbarColor(0.23, 0.26, 0.32);
+		background = CDToolbarDisabledFill; border = CDToolbarDisabledBorder;
 	} else if (self.errorMessage.length) {
-		background = CDToolbarColor(0.40, 0.20, 0.24); border = CDToolbarColor(0.93, 0.55, 0.59);
+		background = CDToolbarErrorFill; border = CDToolbarErrorBorder;
 	} else if (self.toolbarBusy) {
-		background = CDToolbarColor(0.20, 0.26, 0.36); border = CDToolbarColor(0.51, 0.66, 0.87);
+		background = CDToolbarBusyFill; border = CDToolbarBusyBorder;
 	} else if (self.toolbarActive) {
-		background = CDToolbarColor(0.09, 0.42, 0.83); border = CDToolbarColor(0.47, 0.69, 1.0);
+		background = CDToolbarActiveFill; border = CDToolbarActiveBorder;
 	} else if (self.toolbarPressed || self.highlighted) {
-		background = CDToolbarColor(0.16, 0.19, 0.24); border = CDToolbarColor(0.54, 0.60, 0.70);
+		background = CDToolbarPressedFill; border = CDToolbarPressedBorder;
 	} else if (self.pointerInside) {
-		background = CDToolbarColor(0.28, 0.32, 0.39); border = CDToolbarColor(0.45, 0.51, 0.60);
+		background = CDToolbarHoverFill; border = CDToolbarHoverBorder;
 	}
-	[background setFill]; [path fill];
-	[border setStroke]; path.lineWidth = 1.0; [path stroke];
+	[CDToolbarSRGB(background) setFill]; [path fill];
+	[CDToolbarSRGB(border) setStroke]; path.lineWidth = 1.0; [path stroke];
 	if (self.keyboardNavigation) [self drawButtonContent];
 	if (self.keyboardNavigation ? self.isAccessibilityFocused : self.window.firstResponder == self) {
 		NSBezierPath *focus = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 2, 2) xRadius:6 yRadius:6];
@@ -560,7 +559,7 @@ static NSScreen *CDToolbarTooltipScreen(NSRect anchor) {
 	if (self.buttonText.length) {
 		NSString *text = self.buttonText;
 		NSFont *font = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
-		NSColor *color = self.toolbarDisabled ? CDToolbarColor(0.56, 0.60, 0.67) : NSColor.whiteColor;
+		NSColor *color = self.toolbarDisabled ? CDToolbarSRGB(CDToolbarDisabledInk) : NSColor.whiteColor;
 		NSDictionary *attributes = @{NSFontAttributeName:font, NSForegroundColorAttributeName:color};
 		NSSize size = [text sizeWithAttributes:attributes];
 		// A Unicode scalar can shape to a very wide ligature. Fit the measured
@@ -592,7 +591,7 @@ static NSScreen *CDToolbarTooltipScreen(NSRect anchor) {
 				fraction:opacity respectFlipped:YES hints:nil];
 			return;
 		}
-		NSColor *color = self.toolbarDisabled ? CDToolbarColor(0.56, 0.60, 0.67) :
+		NSColor *color = self.toolbarDisabled ? CDToolbarSRGB(CDToolbarDisabledInk) :
 			(self.errorMessage.length ? CDToolbarColor(1.0, 0.83, 0.85) : NSColor.whiteColor);
 		NSImage *tinted = [[NSImage alloc] initWithSize:size];
 		[tinted lockFocus];
@@ -613,7 +612,7 @@ static NSScreen *CDToolbarTooltipScreen(NSRect anchor) {
 	NSImageSymbolConfiguration *configuration = [NSImageSymbolConfiguration configurationWithPointSize:pointSize weight:NSFontWeightMedium scale:NSImageSymbolScaleMedium];
 	image = [image imageWithSymbolConfiguration:configuration] ?: image;
 	image.template = YES;
-	NSColor *color = self.toolbarDisabled ? CDToolbarColor(0.56, 0.60, 0.67) :
+	NSColor *color = self.toolbarDisabled ? CDToolbarSRGB(CDToolbarDisabledInk) :
 		(self.errorMessage.length ? CDToolbarColor(1.0, 0.83, 0.85) : NSColor.whiteColor);
 	CGFloat offsetX = [self.iconPresentation[@"offsetX"] doubleValue];
 	CGFloat offsetY = [self.iconPresentation[@"offsetY"] doubleValue];
@@ -1499,7 +1498,7 @@ static NSDictionary *CDToolbarLayoutForSpec(NSDictionary *spec, NSString **messa
 	NSMutableArray<NSStackView *> *rows = [NSMutableArray array];
 	NSUInteger totalCustomImageBytes = 0;
 	self.wantsLayer = YES;
-	self.layer.backgroundColor = CDToolbarColor(0.11, 0.13, 0.16).CGColor;
+	self.layer.backgroundColor = CDToolbarSRGB(CDToolbarSurface).CGColor;
 	// The toolbar itself is the native AX group. Its explicit child list below
 	// contains action buttons, static-text labels, and native controls in visual
 	// order; Separator and Spacer remain ignored views.

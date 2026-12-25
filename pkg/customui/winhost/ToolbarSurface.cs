@@ -3,6 +3,7 @@ using System.Drawing.Drawing2D;
 using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
+using static OpenDesk.UIHost.ToolbarStyle;
 
 namespace OpenDesk.UIHost;
 
@@ -14,18 +15,25 @@ internal sealed class ToolbarSurface : Surface
     private readonly Dictionary<string,RectangleF> boxes=new();
     private readonly ToolTip tips=new(){ShowAlways=true,InitialDelay=400,AutoPopDelay=6000};
     private readonly JsonObject toolbar;
+    private readonly bool singleRow;
     private Control? tooltipPeer;
     private SizeF desired;
     internal ToolbarSurface(Host host,string session,string id,JsonObject spec):base(host,session,id,spec)
     {
         toolbar=J.O(spec,"toolbar");
+        singleRow = J.S(toolbar,"orientation") == "horizontal" && J.I(toolbar,"maxRows") == 1
+            && J.S(spec,"theme") == "dark" && !SystemInformation.HighContrast;
         tips.Popup+=(_,e)=>tooltipPeer=e.AssociatedControl;
         Form.FormBorderStyle=FormBorderStyle.FixedToolWindow;Form.MaximizeBox=false;Form.MinimizeBox=false;
-        Form.BackColor=Color.FromArgb(24,24,27);Form.ForeColor=Color.White;
+        Form.BackColor=singleRow ? ToolbarStyle.Surface : Color.FromArgb(24,24,27);Form.ForeColor=Color.White;
+        Form.DarkCaption=true;
+        if (singleRow) { Form.CaptionBackground = Color.FromArgb(33,35,38); Form.EnableRoundedFrame(); }
         // FloatingWindow show() is always non-activating. A real Input may
         // explicitly activate the form only after the user's own mouse action.
         Form.NonActivating=true;
-        Form.DpiChanged+=(_,_)=>ApplyGeometry();
+        // WinForms applies the suggested window bounds after DpiChanged returns.
+        Form.DpiChanged += (_, _) => Form.BeginInvoke(new Action(ApplyGeometry));
+        if (singleRow) Form.SystemColorsChanged += (_, _) => ApplyGeometry();
     }
     internal override Task Initialize()
     {
@@ -37,12 +45,18 @@ internal sealed class ToolbarSurface : Surface
             throw new HostError("UNSUPPORTED_CAPABILITY","explicit tooltipPosition is not supported on Windows; omit it for native tooltips");
         }
         Plan();
+        // A single-button column has room for the native close button and
+        // drag area only. Retain the full name for UI Automation.
+        if (J.S(toolbar, "orientation") == "vertical" && desired.Width <= 60) {
+            Form.AccessibleName = Form.Text;
+            Form.Text = string.Empty;
+        }
         foreach(var item in J.A(toolbar,"items").OfType<JsonObject>()) {
             string id=J.S(item,"id"),kind=J.S(item,"type");
             if(!boxes.ContainsKey(id))continue; // structural boundary omitted by wrapping
             if(kind=="spacer")continue;
             if(kind=="separator") {
-                var line=new Panel{BackColor=Color.FromArgb(85,85,88),TabStop=false};peers[id]=line;kinds[id]=kind;Form.Controls.Add(line);continue;
+                var line=new Panel{BackColor=singleRow ? Color.FromArgb(107,119,136) : Color.FromArgb(85,85,88),TabStop=false};peers[id]=line;kinds[id]=kind;Form.Controls.Add(line);continue;
             }
             JsonObject declaration=J.Copy(J.O(item,kind=="button"?"button":kind=="label"?"label":"control"));
             if(kind=="button")Icons.ValidateButton(declaration);
@@ -61,45 +75,68 @@ internal sealed class ToolbarSurface : Surface
         bool vertical=J.S(toolbar,"orientation")=="vertical";
         int contentCount=items.Count(i=>J.S(i,"type") is not ("separator" or "spacer"));
         if(items.Length==0||items.Length>(vertical?163:63)||contentCount<1||contentCount>(vertical?82:32))throw new HostError("INVALID_SPEC","toolbar item count invalid");
-        float Width(JsonObject i)=>J.S(i,"type") switch{"button"=>40,"separator"=>vertical?40:1,"spacer"=>vertical?40:0,"label"=>(float)J.N(J.O(i,"label"),"width"),_=>(float)J.N(J.O(i,"control"),"width")};
+        float Width(JsonObject i)=>J.S(i,"type") switch{"button"=>ButtonSize,"separator"=>vertical?ButtonSize:SeparatorThickness,"spacer"=>vertical?ButtonSize:0,"label"=>(float)J.N(J.O(i,"label"),"width"),_=>(float)J.N(J.O(i,"control"),"width")};
         if(vertical){
-            float y=8,max=40;string previous="";
-            foreach(var item in items){if(y>8&&previous!="spacer")y+=8;float width=Width(item),height=J.S(item,"type") switch{"separator"=>1,"spacer"=>0,_=>40};boxes[J.S(item,"id")]=new RectangleF(10,y,width,height);y+=height;max=Math.Max(max,width);previous=J.S(item,"type");}
-            desired=new SizeF(max+20,y+8);return;
+            float y=VerticalPadding,max=ButtonSize;string previous="";
+            foreach(var item in items){if(y>VerticalPadding&&previous!="spacer")y+=ContentItemGap;float width=Width(item),height=J.S(item,"type") switch{"separator"=>SeparatorThickness,"spacer"=>0,_=>ButtonSize};boxes[J.S(item,"id")]=new RectangleF(HorizontalPadding,y,width,height);y+=height;max=Math.Max(max,width);previous=J.S(item,"type");}
+            desired=new SizeF(max+2*HorizontalPadding,y+VerticalPadding);return;
         }
         float maxWidth=(float)J.N(toolbar,"maxWidth",960);if(maxWidth==0)maxWidth=960;
         int maxColumns=J.I(toolbar,"maxColumns",19),maxRows=J.I(toolbar,"maxRows");
         var rows=new List<List<JsonObject>>();var row=new List<JsonObject>();JsonObject? pending=null;int count=0;
-        float RowWidth(IEnumerable<JsonObject> sequence){float width=0;string prev="";bool first=true;foreach(var i in sequence){if(!first&&prev!="spacer")width+=8;width+=Width(i);prev=J.S(i,"type");first=false;}return width;}
+        float RowWidth(IEnumerable<JsonObject> sequence){float width=0;string prev="";bool first=true;foreach(var i in sequence){if(!first&&prev!="spacer")width+=ContentItemGap;width+=Width(i);prev=J.S(i,"type");first=false;}return width;}
         void Flush(){if(row.Count>0){rows.Add(row);row=new();count=0;}}
         foreach(var item in items){
             string type=J.S(item,"type");if(type is "separator" or "spacer"){pending=item;continue;}
             var proposed=new List<JsonObject>(row);if(pending!=null)proposed.Add(pending);proposed.Add(item);
-            if(count>=maxColumns||RowWidth(proposed)>maxWidth-20){Flush();pending=null;}
-            if(Width(item)>maxWidth-20)throw new HostError("INVALID_SPEC","toolbar item exceeds maxWidth");
+            if(count>=maxColumns||RowWidth(proposed)>maxWidth-2*HorizontalPadding){Flush();pending=null;}
+            if(Width(item)>maxWidth-2*HorizontalPadding)throw new HostError("INVALID_SPEC","toolbar item exceeds maxWidth");
             if(pending!=null){row.Add(pending);pending=null;}row.Add(item);count++;
         }
         Flush();if(maxRows>0&&rows.Count>maxRows)throw new HostError("INVALID_SPEC","toolbar exceeds maxRows");
-        float yRow=8,widest=40;
-        foreach(var r in rows){float x=10;string prev="";foreach(var i in r){if(x>10&&prev!="spacer")x+=8;float w=Width(i);boxes[J.S(i,"id")]=new RectangleF(x,yRow,w,40);x+=w;prev=J.S(i,"type");}widest=Math.Max(widest,x-10);yRow+=48;}
-        if(J.N(toolbar,"maxWidth")==0 && items.All(i=>J.S(i,"type")=="button") && items.Length>19)widest=940;
-        desired=new SizeF(widest+20,yRow); // 8 top + rows*40 + gaps + 8 bottom
+        float yRow=VerticalPadding,widest=ButtonSize;
+        foreach(var r in rows){float x=HorizontalPadding;string prev="";foreach(var i in r){if(x>HorizontalPadding&&prev!="spacer")x+=ContentItemGap;float w=Width(i);boxes[J.S(i,"id")]=new RectangleF(x,yRow,w,ButtonSize);x+=w;prev=J.S(i,"type");}widest=Math.Max(widest,x-HorizontalPadding);yRow+=ButtonSize+ContentItemGap;}
+        if(J.N(toolbar,"maxWidth")==0 && items.All(i=>J.S(i,"type")=="button") && items.Length>19)widest=960-2*HorizontalPadding;
+        desired=new SizeF(widest+2*HorizontalPadding,yRow-ContentItemGap+VerticalPadding); // 8 top + rows*40 + gaps + 8 bottom
     }
     private void ApplyGeometry()
     {
-        float scale=Form.DeviceDpi/96f;
-        Form.ClientSize=new Size((int)Math.Ceiling(desired.Width*scale),(int)Math.Ceiling(desired.Height*scale));
-        foreach(var (id,peer) in peers){var b=boxes[id];peer.Bounds=new Rectangle((int)Math.Round(b.X*scale),(int)Math.Round(b.Y*scale),(int)Math.Round(b.Width*scale),(int)Math.Round(b.Height*scale));}
+        if (!Form.IsHandleCreated || Form.Disposing) return;
+        float scale = Form.DeviceDpi / 96f;
+        int Pixels(float dip) => (int)Math.Round(dip * scale);
+        var size = Size.Ceiling(desired * scale);
+        int left = 0;
+        if (singleRow && NativeForm.SupportsRoundedFrame && !SystemInformation.HighContrast) {
+            // DrawFrame paints the sides and bottom in the toolbar's background
+            // color. Count those pixels towards padding, but keep the caption
+            // above the content. The shared boxes stay in logical coordinates.
+            var outer = Native.Bounds(Form.Handle);
+            var client = Form.RectangleToScreen(Form.ClientRectangle);
+            int side = Pixels(HorizontalPadding);
+            left = Math.Clamp(client.Left - outer.Left, 0, side);
+            size.Width -= left + Math.Clamp(outer.Right - client.Right, 0, side);
+            size.Height -= Math.Clamp(outer.Bottom - client.Bottom, 0, Pixels(VerticalPadding));
+        }
+        Form.ClientSize = size;
+        foreach (var (id, peer) in peers) {
+            var b = boxes[id];
+            peer.Bounds = new Rectangle(Pixels(b.X) - left, Pixels(b.Y), Pixels(b.Width), Pixels(b.Height));
+        }
     }
     private Control CreatePeer(string id,string kind,JsonObject d)
     {
         switch(kind){
             case "button":
-                var button=new IconButton(()=>declarations[id]){TabStop=false};
+                var button=new IconButton(()=>declarations[id],singleRow){TabStop=false};
                 button.Click+=(_,_)=>{if(!Mutating&&!J.B(J.O(declarations[id],"state"),"disabled")&&!J.B(J.O(declarations[id],"state"),"busy"))Emit("click",id,bounds:J.Rect(button.RectangleToScreen(button.ClientRectangle)));};return button;
             case "label":return new Label{AutoSize=false,AutoEllipsis=true,UseMnemonic=false,BackColor=Form.BackColor,ForeColor=Color.White,AccessibleRole=AccessibleRole.StaticText};
             case "switch":case "checkbox":
-                var check=new CheckBox{AutoSize=false,ForeColor=Color.White,BackColor=Form.BackColor,UseVisualStyleBackColor=false,TextAlign=ContentAlignment.MiddleLeft,Appearance=kind=="switch"?Appearance.Button:Appearance.Normal};
+                // Keep the real CheckBox for UI Automation, focus and change events.
+                var check = singleRow && kind == "switch" && J.N(d,"width") < 80
+                    ? new CompactSwitch()
+                    : new CheckBox { Appearance=kind=="switch"?Appearance.Button:Appearance.Normal };
+                check.AutoSize=false; check.ForeColor=Color.White; check.BackColor=Form.BackColor;
+                check.UseVisualStyleBackColor=false; check.TextAlign=ContentAlignment.MiddleLeft;
                 check.CheckedChanged+=(_,_)=>{if(!Mutating){declarations[id]["checked"]=check.Checked;Emit("change",id,check:check.Checked);}};return check;
             case "input":
                 var input=new TextBox{AutoSize=false,BorderStyle=BorderStyle.FixedSingle,MaxLength=checked(2*J.I(d,"maxLength",256)),PlaceholderText=J.S(d,"placeholder")};
@@ -149,7 +186,7 @@ internal sealed class ToolbarSurface : Surface
                         case CheckBox check:
                             bool compactSwitch=kind=="switch"&&J.N(d,"width")<80;
                             check.Text=compactSwitch?"":J.S(d,"label");check.Checked=J.B(d,"checked");
-                            if(kind=="switch")check.BackColor=check.Checked?Color.FromArgb(10,132,255):Color.FromArgb(85,85,90);
+                            if(kind=="switch" && check is not CompactSwitch)check.BackColor=check.Checked?Color.FromArgb(10,132,255):Color.FromArgb(85,85,90);
                             break;
                         case TextBox input:input.Text=J.S(d,"text");input.PlaceholderText=J.S(d,"placeholder");break;
                         case ComboBox select:for(int i=0;i<select.Items.Count;i++)if(select.Items[i] is Choice choice&&choice.Value==J.S(d,"selected"))select.SelectedIndex=i;break;
@@ -169,7 +206,7 @@ internal sealed class ToolbarSurface : Surface
         result["accessibilityName"]=peer.AccessibleName??"";
         if(kind=="button"){
             result.Remove("iconImage");result["renderedText"]=J.B(J.O(d,"state"),"busy")?"":J.S(d,"text");result["tooltip"]=tips.GetToolTip(peer);result["tooltipVisible"]=ReferenceEquals(tooltipPeer,peer)&&Native.VisibleTooltip();
-            result["iconPresentation"]=Icons.Presentation(d);
+            result["iconPresentation"]=Icons.Presentation(d,singleRow);
             result["accessibilityValue"]=J.S(d,"badge");
         }else if(kind=="label"){
             result["renderedText"]=peer.Text;result["accessibilityRole"]="staticText";result["accessibilityValue"]=peer.Text;
@@ -208,23 +245,92 @@ internal sealed class ToolbarSurface : Surface
     private sealed record Choice(string Value,string Label){public override string ToString()=>Label;}
 }
 
+internal sealed class CompactSwitch : CheckBox
+{
+    internal CompactSwitch() { DoubleBuffered = true; FlatStyle = FlatStyle.Flat; }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        float scale = DeviceDpi / 96f;
+        float width = Math.Min(38 * scale, Width);
+        float height = Math.Min(21 * scale, width * .6f);
+        var track = new RectangleF((Width-width)/2, (Height-height)/2, width, height);
+        g.Clear(BackColor);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var pen = new Pen(!Enabled ? Color.FromArgb(67,75,89) : Checked
+            ? Color.FromArgb(36,126,231) : Color.FromArgb(112,119,129), height)
+            { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        g.DrawLine(pen, track.Left+height/2, Height/2f, track.Right-height/2, Height/2f);
+        float x = Checked ? track.Right-height : track.Left;
+        g.FillEllipse(Enabled ? Brushes.White : Brushes.DarkGray, x+2*scale, track.Top+2*scale,
+            height-4*scale, height-4*scale);
+        if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, ClientRectangle, ForeColor, BackColor);
+    }
+}
+
 internal sealed class IconButton : Button
 {
     // Full-color artwork is the visual surface of an image button and therefore
     // occupies the complete 40-DIP hit target. Template glyphs remain compact.
-    private const float OriginalIconSize=40;
-    private const float TemplateIconSize=24;
+    private const float OriginalIconSize=ButtonSize;
+    private const float TemplateIconSize=TemplateImageSize;
     private readonly Func<JsonObject> spec;
     private readonly System.Windows.Forms.Timer animation=new(){Interval=80};
     private Image? image;
     private string imageKey="";
-    internal IconButton(Func<JsonObject> spec){this.spec=spec;FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;DoubleBuffered=true;animation.Tick+=(_,_)=>Invalidate();}
+    private readonly bool singleRow;
+    internal IconButton(Func<JsonObject> spec, bool singleRow){this.spec=spec;this.singleRow=singleRow;FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;DoubleBuffered=true;animation.Tick+=(_,_)=>Invalidate();}
+    private void PaintTile(Graphics g, JsonObject state, float scale)
+    {
+        bool hover = Enabled && ClientRectangle.Contains(PointToClient(MousePosition));
+        var (fill, stroke) = J.B(state,"disabled") ? (DisabledFill, DisabledBorder)
+            : J.S(state,"error").Length > 0 ? (ErrorFill, ErrorBorder)
+            : J.B(state,"busy") ? (BusyFill, BusyBorder)
+            : J.B(state,"active") ? (ActiveFill, ActiveBorder)
+            : hover && Capture ? (PressedFill, PressedBorder)
+            : hover ? (HoverFill, HoverBorder) : (NormalFill, NormalBorder);
+        g.Clear(Parent!.BackColor);
+        float edge = scale / 2, diameter = 2 * ButtonRadius * scale;
+        float right = Width-edge-diameter, bottom = Height-edge-diameter;
+        using var path = new GraphicsPath();
+        path.AddArc(edge,edge,diameter,diameter,180,90);
+        path.AddArc(right,edge,diameter,diameter,270,90);
+        path.AddArc(right,bottom,diameter,diameter,0,90);
+        path.AddArc(edge,bottom,diameter,diameter,90,90);
+        path.CloseFigure();
+        using var brush = new SolidBrush(fill);
+        using var border = new Pen(stroke, scale);
+        g.FillPath(brush,path);
+        g.DrawPath(border,path);
+    }
+    // Font metrics include bearings and baseline space. Align the actual
+    // outline so switching from play to pause does not move the icon.
+    private void DrawSymbol(Graphics g, string family, string glyph, Color color, float scale)
+    {
+        using var font = new FontFamily(family);
+        using var path = new GraphicsPath();
+        path.AddString(glyph, font, (int)FontStyle.Regular, 24, PointF.Empty, StringFormat.GenericTypographic);
+        var bounds = path.GetBounds();
+        if (bounds.Width <= 0 || bounds.Height <= 0) return;
+        float side = (family == "Segoe UI Symbol" ? 14 : 15) * scale;
+        float ratio = side / Math.Max(bounds.Width, bounds.Height);
+        using var transform = new Matrix(ratio, 0, 0, ratio,
+            Width / 2f - (bounds.Left + bounds.Width / 2) * ratio,
+            Height / 2f - (bounds.Top + bounds.Height / 2) * ratio);
+        path.Transform(transform);
+        using var ink = new SolidBrush(color);
+        g.FillPath(ink, path);
+    }
     internal void Changed(){var d=spec();if(J.B(J.O(d,"state"),"busy"))animation.Start();else animation.Stop();Invalidate();}
     protected override void OnPaint(PaintEventArgs e)
     {
         var d=spec();var state=J.O(d,"state");bool active=J.B(state,"active"),busy=J.B(state,"busy");
-        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;e.Graphics.Clear(active?Color.FromArgb(55,95,135):Color.FromArgb(35,35,39));
-        float scale=DeviceDpi/96f;Color foreground=Enabled?Color.White:Color.Gray;
+        e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+        float scale=DeviceDpi/96f;
+        Color foreground=Enabled?Color.White:singleRow?DisabledInk:Color.Gray;
+        if(singleRow) PaintTile(e.Graphics,state,scale);
+        else e.Graphics.Clear(active?Color.FromArgb(55,95,135):Color.FromArgb(35,35,39));
         if(busy){using var pen=new Pen(Color.LightSkyBlue,2*scale);e.Graphics.DrawArc(pen,10*scale,10*scale,20*scale,20*scale,(float)(Stopwatch.GetTimestamp()/(double)Stopwatch.Frequency*240%360),260);}
         else if(d.ContainsKey("text")){
             string text=J.S(d,"text");
@@ -251,10 +357,15 @@ internal sealed class IconButton : Button
                 }else e.Graphics.DrawImage(image,r);
             }
         }else{
-            using var font=new Font("Segoe UI Symbol",16,FontStyle.Regular);TextRenderer.DrawText(e.Graphics,Icons.Glyph(J.S(d,"icon")),font,ClientRectangle,foreground,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix);
+            var (family,glyph) = Icons.Symbol(J.S(d,"icon"), singleRow);
+            if (singleRow && (family != "Segoe UI Symbol" || glyph is "▶" or "■")) DrawSymbol(e.Graphics, family, glyph, foreground, scale);
+            else {
+                using var font=new Font(family,16,FontStyle.Regular);
+                TextRenderer.DrawText(e.Graphics,glyph,font,ClientRectangle,foreground,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
+            }
         }
         string badge=J.S(d,"badge");if(badge.Length>0){using var font=new Font("Segoe UI",7,FontStyle.Bold);TextRenderer.DrawText(e.Graphics,badge,font,new Rectangle(0,0,Width,Height/2),Color.White,TextFormatFlags.Right|TextFormatFlags.Top|TextFormatFlags.NoPrefix);}
-        if(J.S(state,"error").Length>0){using var pen=new Pen(Color.OrangeRed,2*scale);e.Graphics.DrawRectangle(pen,1,1,Width-3,Height-3);}
+        if(!singleRow && J.S(state,"error").Length>0){using var pen=new Pen(Color.OrangeRed,2*scale);e.Graphics.DrawRectangle(pen,1,1,Width-3,Height-3);}
     }
     protected override void Dispose(bool disposing){if(disposing){animation.Dispose();image?.Dispose();}base.Dispose(disposing);}
 }
@@ -293,9 +404,24 @@ internal static class Icons
             if(count>4)throw new HostError("INVALID_SPEC","toolbar text must contain 1 to 4 Unicode scalars");
         }else if(!hasImage)Glyph(icon);
     }
-    internal static JsonObject Presentation(JsonObject d){
+    // Use a single Windows icon font for common actions. Emoji fallback may
+    // compose multiple glyphs or display a missing-character box at high DPI.
+    private static readonly string SymbolFont = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)
+        && FontFamily.Families.Any(f => f.Name == "Segoe Fluent Icons") ? "Segoe Fluent Icons" : "Segoe MDL2 Assets";
+    internal static (string family,string glyph) Symbol(string name, bool singleRow)
+    {
+        string? glyph = singleRow ? name switch {
+            "bag.fill" => "\uE719", "list.bullet" => "\uE8FD", "folder.fill" => "\uE8D5",
+            "ai.assistant" => "\uE8C8", "pencil" => "\uE70F", "info.circle" => "\uE946",
+            "repeat" => "\uE8EE", "viewfinder" => "\uE9A6", "timer" => "\uE823",
+            "pause.fill" => "\uE769", _ => null
+        } : null;
+        return glyph == null ? ("Segoe UI Symbol",Glyph(name)) : (SymbolFont,glyph);
+    }
+    internal static JsonObject Presentation(JsonObject d,bool singleRow){
         if(d.ContainsKey("text"))return new JsonObject { ["kind"]="text" };
         if(d["iconImage"] is JsonObject image)return new JsonObject { ["kind"]="image",["mediaType"]=J.S(image,"mediaType"),["pixelWidth"]=J.I(image,"pixelWidth"),["pixelHeight"]=J.I(image,"pixelHeight"),["renderingMode"]=J.S(image,"renderingMode") };
-        var icon=registry[J.S(d,"icon")];return new JsonObject { ["kind"]="windowsGlyph",["systemSymbol"]="",["scale"]=1,["offsetX"]=0,["offsetY"]=0,["glyph"]=J.S(icon,"glyph"),["fontFamily"]="Segoe UI Symbol" };
+        var (family,glyph)=Symbol(J.S(d,"icon"),singleRow);
+        return new JsonObject { ["kind"]="windowsGlyph",["systemSymbol"]="",["scale"]=1,["offsetX"]=0,["offsetY"]=0,["glyph"]=glyph,["fontFamily"]=family };
     }
 }

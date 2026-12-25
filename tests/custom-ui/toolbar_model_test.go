@@ -1,12 +1,43 @@
 package toolbar_test
 
 import (
+	"bytes"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"sort"
 	"testing"
 
 	. "opendesk/pkg/customui/toolbar"
 )
+
+func TestGeneratedToolbarStyleIsCurrent(t *testing.T) {
+	root := filepath.Join("..", "..", "pkg", "customui")
+	dir := t.TempDir()
+	cs := filepath.Join("winhost", "ToolbarStyle.g.cs")
+	objc := filepath.Join("machost", "toolbar_style_generated.inc")
+	cmd := exec.Command("go", "run", "./cmd/stylegen",
+		"-cs-out", filepath.Join(dir, filepath.Base(cs)),
+		"-objc-out", filepath.Join(dir, filepath.Base(objc)))
+	cmd.Dir = filepath.Join(root, "toolbar")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("stylegen: %v\n%s", err, output)
+	}
+	for _, path := range []string{cs, objc} {
+		got, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := os.ReadFile(filepath.Join(dir, filepath.Base(path)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(bytes.ReplaceAll(got, []byte("\r\n"), []byte("\n")), want) {
+			t.Errorf("%s is stale; run go generate -run stylegen ./pkg/customui/toolbar", path)
+		}
+	}
+}
 
 func TestGeneratedIconRegistryIsCompleteAndOrdered(t *testing.T) {
 	got := IconNames()
