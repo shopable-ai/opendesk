@@ -1,6 +1,6 @@
 // Windows live ambiguity check using two repository-owned fixture processes
 // with the exact same title.
-(async () => {
+await (async () => {
   const title = System.getEnv('OPENDESK_WINDOW_AMBIGUOUS_TITLE');
   const evidencePath = '.runtime/tests/windows-compat/window-ambiguity-result.json';
   File.ensureDir('.runtime/tests/windows-compat');

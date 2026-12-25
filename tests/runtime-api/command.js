@@ -5,7 +5,7 @@ RuntimeAPITest.load('tests/runtime-api/manifest.js');
 
 function commandFixture(script) {
   const platform = System.getPlatformInfo().os;
-  if (platform === 'windows') return { command: 'cmd.exe', args: ['/d', '/s', '/c', script] };
+  if (platform === 'windows') return { command: 'cmd.exe', args: ['/d', '/s', '/v:on', '/c', script] };
   return { command: '/bin/sh', args: ['-c', script] };
 }
 
@@ -28,23 +28,26 @@ function timeoutFixture() {
     equal(capabilities.enabled, true, 'local CLI capability');
     equal(capabilities.supported, true, 'platform support');
 
+    // set /p with an empty line exits 1 even when it printed the prompt.
+    // Check undefined variables explicitly: cmd can echo their literal spelling.
+    const eol = System.getPlatformInfo().os === 'windows' ? '\r\n' : '';
     const inheritedFixture = System.getPlatformInfo().os === 'windows'
-      ? commandFixture('echo|set /p=%OPENDESK_RUNTIME_API_RUN_ID%')
+      ? commandFixture('if defined OPENDESK_RUNTIME_API_RUN_ID (echo !OPENDESK_RUNTIME_API_RUN_ID!) else echo.')
       : commandFixture('printf %s "$OPENDESK_RUNTIME_API_RUN_ID"');
     const inherited = await Command.run(inheritedFixture.command, inheritedFixture.args);
-    equal(inherited.stdout, Execution.env.OPENDESK_RUNTIME_API_RUN_ID || '', 'Command default environment differs from Execution.env');
+    equal(inherited.stdout, (Execution.env.OPENDESK_RUNTIME_API_RUN_ID || '') + eol, 'Command default environment differs from Execution.env');
 
     const replaceFixture = System.getPlatformInfo().os === 'windows'
-      ? commandFixture('echo|set /p=%OPENDESK_RUNTIME_API_RUN_ID%:%OPENDESK_COMMAND_REPLACE%')
+      ? commandFixture('if not defined OPENDESK_RUNTIME_API_RUN_ID echo :!OPENDESK_COMMAND_REPLACE!')
       : commandFixture('printf "%s:%s" "$OPENDESK_RUNTIME_API_RUN_ID" "$OPENDESK_COMMAND_REPLACE"');
     const replaced = await Command.run(replaceFixture.command, replaceFixture.args, {
       envMode: 'replace',
       env: {OPENDESK_COMMAND_REPLACE: 'replace-ok'},
     });
-    equal(replaced.stdout, ':replace-ok', 'Command envMode replace leaked or dropped environment');
+    equal(replaced.stdout, ':replace-ok' + eol, 'Command envMode replace leaked or dropped environment');
 
     const fixture = System.getPlatformInfo().os === 'windows'
-      ? commandFixture('set /p OPENDESK_INPUT=& echo|set /p=out:%OPENDESK_INPUT%:%OPENDESK_COMMAND_TEST%& echo err 1>&2')
+      ? commandFixture('set /p OPENDESK_INPUT=& echo out:!OPENDESK_INPUT!:!OPENDESK_COMMAND_TEST!& echo err 1>&2')
       : commandFixture('IFS= read -r value; printf "out:%s:%s" "$value" "$OPENDESK_COMMAND_TEST"; printf "err" >&2');
     const result = await Command.run(fixture.command, fixture.args, {
       input: 'hello\n',
@@ -58,12 +61,12 @@ function timeoutFixture() {
 
     const quietToken = 'COMMAND_CAPTURE_ONLY_' + Execution.id;
     const captureOnlyFixture = System.getPlatformInfo().os === 'windows'
-      ? commandFixture('echo|set /p=' + quietToken)
+      ? commandFixture('echo ' + quietToken)
       : commandFixture('printf %s ' + quietToken);
     const captureOnly = await Command.run(captureOnlyFixture.command, captureOnlyFixture.args, {
       emitOutput: false,
     });
-    equal(captureOnly.stdout, quietToken, 'emitOutput=false changed captured stdout');
+    equal(captureOnly.stdout, quietToken + eol, 'emitOutput=false changed captured stdout');
     const captureOnlyEvents = File.read(File.join(Execution.artifactDir, 'events.ndjson'));
     assert(!captureOnlyEvents.includes(quietToken), 'emitOutput=false leaked protocol output into execution events');
 
@@ -71,7 +74,10 @@ function timeoutFixture() {
       ? commandFixture('(echo COMMAND_STREAM_LIVE_OUT)& (echo COMMAND_STREAM_LIVE_ERR 1>&2)& ping -n 3 127.0.0.1 >NUL')
       : commandFixture('printf "COMMAND_STREAM_LIVE_OUT\\n"; printf "COMMAND_STREAM_LIVE_ERR\\n" >&2; sleep 0.3');
     const streamPending = Command.run(streamFixture.command, streamFixture.args, {hideWindow: true});
-    await delay(100);
+    for (let i = 0; i < 20; i++) {
+      await delay(50);
+      if (File.read(File.join(Execution.artifactDir, 'stderr.log')).includes('COMMAND_STREAM_LIVE_ERR')) break;
+    }
     const liveStdout = File.read(File.join(Execution.artifactDir, 'stdout.log'));
     const liveStderr = File.read(File.join(Execution.artifactDir, 'stderr.log'));
     const liveEvents = File.read(File.join(Execution.artifactDir, 'events.ndjson'));
@@ -104,7 +110,7 @@ function timeoutFixture() {
     assert(exitError && exitError.code === 'EXIT_NONZERO' && exitError.exitCode === 7, String(exitError));
 
     const noisy = commandFixture(System.getPlatformInfo().os === 'windows'
-      ? 'for /L %i in (1,1,80) do @echo|set /p=x'
+      ? 'echo 0123456789abcdef'
       : 'printf 0123456789abcdef');
     let outputError = null;
     try {
@@ -115,6 +121,7 @@ function timeoutFixture() {
     assert(outputError && outputError.code === 'OUTPUT_LIMIT', String(outputError));
 
     const slow = timeoutFixture();
+    const timeoutStart = Date.now();
     let timeoutError = null;
     try {
       await Command.run(slow.command, slow.args, { timeout: 40 });
@@ -122,6 +129,9 @@ function timeoutFixture() {
       timeoutError = error;
     }
     assert(timeoutError && timeoutError.code === 'TIMEOUT', String(timeoutError));
+    if (System.getPlatformInfo().os === 'windows') {
+      assert(Date.now() - timeoutStart < 1500, 'A descendant kept the timed-out command pipes open');
+    }
 
     let invalidError = null;
     try {

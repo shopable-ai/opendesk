@@ -113,6 +113,7 @@ type commandProcess struct {
 	owner     *CommandRuntime
 	spec      commandSpec
 	cmd       *exec.Cmd
+	group     commandGroup
 	stdin     io.WriteCloser
 	waiter    commandWaiter
 	inputDone chan struct{}
@@ -304,7 +305,7 @@ func (c *CommandRuntime) launch(spec commandSpec, waiter commandWaiter) (*comman
 	}
 	cmd.Stdout = &commandOutputWriter{process: process}
 	cmd.Stderr = &commandOutputWriter{process: process, stderr: true}
-	if err := cmd.Start(); err != nil {
+	if err := process.group.start(cmd); err != nil {
 		c.mu.Unlock()
 		_ = stdin.Close()
 		return nil, commandStartError(spec, err)
@@ -463,6 +464,7 @@ func (p *commandProcess) wait() {
 	defer p.owner.workers.Add(-1)
 	defer p.owner.wg.Done()
 	waitErr := p.cmd.Wait()
+	p.group.close()
 	<-p.inputDone
 	p.flushOutputEvents()
 	if p.timer != nil {
@@ -563,7 +565,7 @@ func (p *commandProcess) timeout() {
 	}
 	p.timedOut = true
 	p.mu.Unlock()
-	_ = terminateCommand(p.cmd, false)
+	_ = p.group.terminate(p.cmd, false)
 	time.AfterFunc(commandKillGrace, p.forceKill)
 }
 
@@ -574,7 +576,7 @@ func (p *commandProcess) forceKill() {
 		return
 	}
 	p.mu.Unlock()
-	_ = terminateCommand(p.cmd, true)
+	_ = p.group.terminate(p.cmd, true)
 }
 
 func (p *commandProcess) cancel() {
@@ -594,7 +596,7 @@ func (p *commandProcess) cancelWithMessage(message string) {
 	p.canceled = true
 	p.cancelMessage = message
 	p.mu.Unlock()
-	_ = terminateCommand(p.cmd, false)
+	_ = p.group.terminate(p.cmd, false)
 	time.AfterFunc(commandKillGrace, p.forceKill)
 	_ = p.closeStdin()
 }

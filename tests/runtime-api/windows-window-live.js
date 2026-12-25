@@ -2,7 +2,7 @@
 // The PowerShell harness supplies two controlled fixture processes: a normal
 // top-level window with a focused EDIT child, and a deliberately hung WM_CLOSE
 // window used to prove bounded close delivery.
-(async () => {
+await (async () => {
   const title = System.getEnv('OPENDESK_WINDOW_FIXTURE_TITLE');
   const pid = Number(System.getEnv('OPENDESK_WINDOW_FIXTURE_PID'));
   const hungTitle = System.getEnv('OPENDESK_WINDOW_HUNG_TITLE');

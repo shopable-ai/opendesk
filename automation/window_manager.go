@@ -482,23 +482,29 @@ func getProcessExecutableInfo(processID uint32) (string, string, error) {
 	return "", "", windowsBackendError(WindowBackendFailed, "process executable path exceeded supported Windows path capacity", nil)
 }
 
+// Go keeps each NewCallback trampoline for the process lifetime. Both Win32
+// enumerators are synchronous, so pass the per-call visitor through LPARAM.
+var windowEnumCallback = syscall.NewCallback(func(hwnd uintptr, visit *func(uintptr)) uintptr {
+	(*visit)(hwnd)
+	return 1
+})
+
 func enumerateTopLevelWindows(includeHidden bool) []uintptr {
 	windowsList := make([]uintptr, 0, 32)
-	callback := syscall.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {
+	visit := func(hwnd uintptr) {
 		if !isValidWindow(hwnd) {
-			return 1
+			return
 		}
 		if !includeHidden && !isWindowVisible(hwnd) {
-			return 1
+			return
 		}
 		className := getClassName(hwnd)
 		if className == "Shell_TrayWnd" || className == "Shell_SecondaryTrayWnd" {
-			return 1
+			return
 		}
 		windowsList = append(windowsList, hwnd)
-		return 1
-	})
-	procEnumWindows.Call(callback, 0)
+	}
+	procEnumWindows.Call(windowEnumCallback, uintptr(unsafe.Pointer(&visit)))
 	return windowsList
 }
 
@@ -933,14 +939,13 @@ func collectWindowContent(hwnd uintptr) (string, error) {
 		values = append(values, value)
 	}
 	add(getWindowTitle(windows.Handle(hwnd)))
-	callback := syscall.NewCallback(func(child uintptr, _ uintptr) uintptr {
+	visit := func(child uintptr) {
 		add(boundedWindowText(child))
 		if text := getWindowTitle(windows.Handle(child)); text != "" {
 			add(text)
 		}
-		return 1
-	})
-	procEnumChildWindows.Call(hwnd, callback, 0)
+	}
+	procEnumChildWindows.Call(hwnd, windowEnumCallback, uintptr(unsafe.Pointer(&visit)))
 	return strings.Join(values, "\n"), nil
 }
 

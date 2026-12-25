@@ -13,7 +13,12 @@ func configureCommand(cmd *exec.Cmd, _ bool) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
-func terminateCommand(cmd *exec.Cmd, force bool) error {
+type commandGroup struct{}
+
+func (commandGroup) start(cmd *exec.Cmd) error { return cmd.Start() }
+func (commandGroup) close()                    {}
+
+func (commandGroup) terminate(cmd *exec.Cmd, force bool) error {
 	if cmd == nil || cmd.Process == nil {
 		return os.ErrProcessDone
 	}
