@@ -108,7 +108,7 @@ func (c *Clipboard) Paste() (string, error) {
 
 	for attempt := 1; attempt <= maxRetries; attempt++ {
 		log.Printf("Clipboard paste attempt %d", attempt)
-		text, err = clipboard.ReadAll()
+		text, err = readClipboardText()
 		if err == nil {
 			return text, nil
 		}
@@ -144,7 +144,7 @@ func (c *Clipboard) Clear() error {
 		}
 		return nil
 	}
-	if err := clipboard.WriteAll(""); err != nil {
+	if err := clearClipboardText(); err != nil {
 		return fmt.Errorf("failed to clear clipboard: %v", err)
 	}
 	return nil

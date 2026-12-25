@@ -20,14 +20,15 @@ const fileHandleMaxTruncateSize = 1<<53 - 1
 type FileHandle struct {
 	fs *FileSystem
 
-	mu     sync.Mutex
-	file   *os.File
-	closed bool
-	locked bool
+	mu         sync.Mutex
+	file       *os.File
+	closed     bool
+	locked     bool
+	appendMode bool
 }
 
-func newFileHandle(fs *FileSystem, file *os.File) *FileHandle {
-	return &FileHandle{fs: fs, file: file}
+func newFileHandle(fs *FileSystem, file *os.File, appendMode bool) *FileHandle {
+	return &FileHandle{fs: fs, file: file, appendMode: appendMode}
 }
 
 // Validate the original JS value before the reflection bridge can coerce a
@@ -165,6 +166,9 @@ func fileHandleReadLimit(values []int) (int, error) {
 // Write writes text at the current handle position.
 func (h *FileHandle) Write(text string) error {
 	return h.withFile("write", func(file *os.File) error {
+		if h.appendMode {
+			return appendRuntimeFile(file, []byte(text))
+		}
 		_, err := io.WriteString(file, text)
 		return err
 	})
@@ -173,6 +177,9 @@ func (h *FileHandle) Write(text string) error {
 // WriteBytes writes bytes at the current handle position.
 func (h *FileHandle) WriteBytes(bytes []byte) error {
 	return h.withFile("write", func(file *os.File) error {
+		if h.appendMode {
+			return appendRuntimeFile(file, bytes)
+		}
 		_, err := file.Write(bytes)
 		return err
 	})

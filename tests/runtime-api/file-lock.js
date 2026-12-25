@@ -14,6 +14,17 @@ try{
   if(role==='single'){
     assert(first.tryLock(),'first handle must acquire');
     assert(first.tryLock(),'same-handle acquisition must be idempotent');
+    const header='协议\n';
+    File.write(path,header+'stale receipt');
+    const reader=File.open(path,'r');
+    try{assert(reader.read(65536)===header+'stale receipt','separate reader must see locked metadata');}
+    finally{reader.close();}
+    first.truncate(new TextEncoder().encode(header).length);
+    first.write('held\n');first.sync();
+    File.append(path,'peer\n');
+    first.seek(0);
+    first.writeBytes(new TextEncoder().encode('released\n'));first.sync();
+    assert(File.read(path)===header+'held\npeer\nreleased\n','truncate must preserve header and writes must append at EOF');
     let preserved=false;try{File.writeNew(path,'must not replace a live locked inode');}catch(e){preserved=true;}
     assert(preserved,'exclusive publication must preserve an existing locked path');
     const published=File.join(root,run+'.published');

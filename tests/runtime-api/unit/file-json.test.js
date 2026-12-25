@@ -9,7 +9,8 @@
       caught = error;
     }
     assert(caught, `expected ${code}`);
-    equal(caught.code, code, `error code for ${operation}`);
+    if (Array.isArray(code)) assert(code.includes(caught.code), 'unexpected error code ' + caught.code);
+    else equal(caught.code, code, 'error code for ' + operation);
     equal(caught.operation, operation, `error operation for ${operation}`);
     return caught;
   }
@@ -35,6 +36,22 @@
       equal(await File.read(target), '{\n  "enabled": true,\n  "unicode": "雪",\n  "list": [\n    1,\n    null,\n    false\n  ]\n}\n');
       const restored = await File.readJSON(target);
       assert(restored.enabled && restored.unicode === '雪' && restored.list.length === 3, 'round trip mismatch');
+
+      const draft = { text: '草稿' };
+      await File.writeJSON(target, draft, { spaces: 0 });
+      equal(File.read(target), JSON.stringify(draft) + '\n', 'replace the entire previous document');
+      if (System.getPlatformInfo().os === 'windows') {
+        // File.open denies delete sharing. A truncate fallback would corrupt the draft.
+        const reader = File.open(target, 'r');
+        try {
+          const error = await expectCode(() => File.writeJSON(target, { text: 'blocked' }), ['IO_FAILED', 'PERMISSION_DENIED'], 'File.writeJSON');
+          equal(error.committed, false);
+          equal(File.read(target), JSON.stringify(draft) + '\n');
+          equal(File.listDir(File.join(root, 'nested path', 'unicode 雪')).length, 1, 'temporary file leaked');
+        } finally { reader.close(); }
+        await File.writeJSON(target, { text: 'retry' });
+        equal((await File.readJSON(target)).text, 'retry');
+      }
 
       await File.writeJSON(File.join(root, 'compact.json'), { n: NaN, infinity: Infinity, sparse: [, 2] }, { spaces: 0 });
       equal(await File.read(File.join(root, 'compact.json')), '{"n":null,"infinity":null,"sparse":[null,2]}\n');

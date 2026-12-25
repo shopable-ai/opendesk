@@ -2,6 +2,38 @@
   const { assert, equal, expectThrow, test } = RuntimeAPITest;
   RuntimeAPITest.contractObject('path');
 
+  if (path.sep === '\\') {
+    test({
+      name: 'Windows paths respect drive-relative, rooted and UNC segments without filesystem access',
+      tier: 'unit',
+      covers: ['path.resolve', 'path.normalize', 'path.isAbsolute', 'path.basename', 'path.extname', 'path.relative', 'path.join'],
+    }, async () => {
+      equal(path.isAbsolute('D:child'), false);
+      equal(path.isAbsolute('\\根 目录'), true);
+      equal(path.isAbsolute('/root'), true);
+      equal(path.resolve('D:\\old', '\\根 目录', '雪'), 'D:\\根 目录\\雪');
+      equal(path.resolve('D:\\base', 'D:child'), 'D:\\base\\child');
+      equal(path.resolve('D:\\base', 'C:/other', 'D:child'), 'D:\\base\\child');
+      if (/^[a-z]:/i.test(Execution.workdir)) {
+        const drive = Execution.workdir.slice(0, 2);
+        const other = drive.toUpperCase() === 'C:' ? 'D:' : 'C:';
+        equal(path.resolve(drive + 'child'), path.join(Execution.workdir, 'child'));
+        equal(path.resolve(other + 'child'), other + '\\child');
+      }
+      equal(path.basename('D:\\'), '');
+      equal(path.basename('D:文件.txt'), '文件.txt');
+      equal(path.extname('D:.git'), '');
+      const share = '\\\\host\\共享 盘';
+      equal(path.isAbsolute(share), true);
+      equal(path.normalize(share), share + '\\');
+      equal(path.resolve(share, '..', 'x'), share + '\\x');
+      equal(path.resolve(share, 'dir', '/root'), share + '\\root');
+      equal(path.relative(share + '\\dir', share + '\\雪'), '..\\雪');
+      equal(path.join(share, '目录'), share + '\\目录');
+      equal(path.relative('C:/a', 'D:/b'), 'D:\\b');
+    });
+  }
+
   test({
     name: 'path follows native Node-compatible string semantics from Execution.workdir',
     tier: 'unit',

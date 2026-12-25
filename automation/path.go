@@ -89,7 +89,8 @@ func registerPath(runtime *goja.Runtime, workDir string) error {
 		return err
 	}
 	if err := set("isAbsolute", func(call goja.FunctionCall) goja.Value {
-		return runtime.ToValue(filepath.IsAbs(pathRequiredString(runtime, "isAbsolute", call.Argument(0))))
+		value := pathRequiredString(runtime, "isAbsolute", call.Argument(0))
+		return runtime.ToValue(filepath.IsAbs(value) || (len(value) > 0 && pathIsSeparator(value[0])))
 	}); err != nil {
 		return err
 	}
@@ -134,6 +135,9 @@ func nodePathJoin(parts []string) string {
 }
 
 func nodePathResolve(workDir string, parts []string) string {
+	if filepath.Separator == '\\' {
+		return resolveWindowsPath(workDir, parts)
+	}
 	resolved := ""
 	for index := len(parts) - 1; index >= -1; index-- {
 		part := workDir
@@ -158,12 +162,47 @@ func nodePathResolve(workDir string, parts []string) string {
 	return filepath.Clean(resolved)
 }
 
+// A rooted Windows segment resets the directory, but may still need the
+// volume from an earlier segment. A drive-relative segment does the inverse.
+// Use the execution workdir only, never the process's per-drive cwd.
+func resolveWindowsPath(workDir string, parts []string) string {
+	var volume, tail string
+	rooted := false
+	for i := len(parts) - 1; i >= -1; i-- {
+		part := workDir
+		if i >= 0 {
+			part = parts[i]
+		}
+		device := filepath.VolumeName(part)
+		if device != "" {
+			if volume != "" && !strings.EqualFold(volume, device) {
+				continue
+			}
+			if volume == "" {
+				volume = device
+			}
+		}
+		if !rooted {
+			rest := part[len(device):]
+			rooted = filepath.IsAbs(part) || (len(rest) > 0 && pathIsSeparator(rest[0]))
+			tail = rest + "\\" + tail
+		}
+		if rooted && volume != "" {
+			break
+		}
+	}
+	return filepath.Clean(volume + "\\" + strings.TrimLeft(tail, "/\\"))
+}
+
 func nodePathNormalize(value string) string {
 	if value == "" {
 		return "."
 	}
 	trailingSeparator := pathIsSeparator(value[len(value)-1])
 	normalized := filepath.Clean(value)
+	if filepath.Separator == '\\' && strings.HasPrefix(normalized, "\\\\") && filepath.VolumeName(normalized) == normalized {
+		trailingSeparator = true
+	}
 	if trailingSeparator && normalized != string(filepath.Separator) && !pathIsSeparator(normalized[len(normalized)-1]) {
 		normalized += string(filepath.Separator)
 	}
@@ -171,6 +210,7 @@ func nodePathNormalize(value string) string {
 }
 
 func nodePathBasename(value string) string {
+	value = withoutDriveLetter(value)
 	end := len(value)
 	for end > 0 && pathIsSeparator(value[end-1]) {
 		end--
@@ -183,6 +223,14 @@ func nodePathBasename(value string) string {
 		start--
 	}
 	return value[start+1 : end]
+}
+
+func withoutDriveLetter(value string) string {
+	if filepath.Separator == '\\' && len(value) >= 2 && value[1] == ':' &&
+		((value[0] >= 'A' && value[0] <= 'Z') || (value[0] >= 'a' && value[0] <= 'z')) {
+		return value[2:]
+	}
+	return value
 }
 
 func nodePathDirname(value string) string {
@@ -226,6 +274,7 @@ func nodePathDirname(value string) string {
 // nodePathExtname follows Node's hidden-file and repeated-dot rules without
 // touching the filesystem. Separator handling is native to the target OS.
 func nodePathExtname(value string) string {
+	value = withoutDriveLetter(value)
 	startDot, startPart, end := -1, 0, -1
 	matchedSeparator := true
 	preDotState := 0

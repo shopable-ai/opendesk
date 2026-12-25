@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 )
 
@@ -142,7 +143,9 @@ func fileJSONWriteFileWithHooks(ctx context.Context, path string, payload []byte
 		}
 	}()
 
-	if targetExists {
+	// On Windows Chmod only copies the read-only bit. That would prevent
+	// cleanup when replacement of a read-only destination fails.
+	if targetExists && runtime.GOOS != "windows" {
 		// CreateTemp uses 0600. Preserve the existing basic mode explicitly;
 		// owner, ACL and xattr preservation are intentionally not promised.
 		if err := temporary.Chmod(targetInfo.Mode().Perm()); err != nil {

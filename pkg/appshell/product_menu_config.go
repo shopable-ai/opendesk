@@ -97,15 +97,11 @@ func ensureProductMenuFile(path string) (productMenuRevision, error) {
 	// The final name becomes visible only after the complete template is closed.
 	// Link publishes a new name without replacing an existing file or symlink.
 	data := []byte(productMenuConfigTemplate)
-	temp, err := writePrivateMenuFile(dir, ".menu-template-*", data)
+	temp, info, err := writePrivateMenuFile(dir, ".menu-template-*", data)
 	if err != nil {
 		return productMenuRevision{}, err
 	}
 	defer os.Remove(temp)
-	info, err := os.Lstat(temp)
-	if err != nil {
-		return productMenuRevision{}, err
-	}
 	if now, err := os.Lstat(dir); err != nil || !os.SameFile(before, now) {
 		return productMenuRevision{}, errors.Join(errProductMenuDirectory, err)
 	}
@@ -383,18 +379,14 @@ func (e *ProductMenuEdit) publish(data []byte) error {
 		return err
 	}
 	dir := filepath.Dir(e.path)
-	draft, err := writePrivateMenuFile(dir, ".menu-save-*", data)
+	draft, info, err := writePrivateMenuFile(dir, ".menu-save-*", data)
 	if err != nil {
 		return errors.Join(errProductMenuSave, err)
 	}
 	defer os.Remove(draft)
-	info, err := os.Lstat(draft)
-	if err != nil {
-		return errors.Join(errProductMenuSave, err)
-	}
 	var backup string
 	if e.issue != nil {
-		backup, err = writePrivateMenuFile(dir, "menu.json.invalid-*.backup", e.revision.data)
+		backup, _, err = writePrivateMenuFile(dir, "menu.json.invalid-*.backup", e.revision.data)
 		if err != nil {
 			return errors.Join(errProductMenuBackup, err)
 		}
@@ -429,20 +421,26 @@ func (e *ProductMenuEdit) publish(data []byte) error {
 	return nil
 }
 
-func writePrivateMenuFile(dir, pattern string, data []byte) (string, error) {
-	file, err := os.CreateTemp(dir, pattern)
+func writePrivateMenuFile(dir, pattern string, data []byte) (string, os.FileInfo, error) {
+	file, err := createPrivateMenuFile(dir, pattern)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	_, err = file.Write(data)
 	if err == nil {
 		err = file.Sync()
 	}
+	// Windows Lstat resolves the file ID lazily. Capture it from the open
+	// handle while the staging name still exists, before rename or unlink.
+	var info os.FileInfo
+	if err == nil {
+		info, err = file.Stat()
+	}
 	if err := errors.Join(err, file.Close()); err != nil {
 		_ = os.Remove(file.Name())
-		return "", err
+		return "", nil, err
 	}
-	return file.Name(), nil
+	return file.Name(), info, nil
 }
 
 func (p *ProductMenuPolicy) forManifest(manifest Manifest) *ProductMenuPolicy {

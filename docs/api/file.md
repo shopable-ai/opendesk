@@ -650,10 +650,9 @@ File.writeJSON(filePath: string, value: unknown, options?: {
 同目录唯一独占临时文件、完整写入和关闭、经平台验证的替换提交、清理本次临时资源。它不会通过先截断
 目标文件来降级。
 
-macOS 与 Linux 当前使用同目录 Unix rename 的真实后端；这承诺受当前文件系统条件约束的名称替换，
-不是断电持久性、事务、跨进程 CAS 或完整的路径竞争消除。Windows 当前明确返回
-`ATOMIC_REPLACE_UNSUPPORTED`，不会截断回退；Windows/Linux 尚未做目标系统 live Runtime 验证。
-已有文件尽力保留基本权限位，不承诺 owner、ACL 或 xattr。
+macOS/Linux 使用同目录 rename，Windows 使用同目录 MoveFileExW 替换。Windows 下，目标只读或其他句柄未共享删除权限时，提交可能失败，旧文件保持不变。请先关闭目标文件的读取句柄。
+名称替换受文件系统支持限制，不保证断电持久性、事务、跨进程 CAS 或消除所有路径竞争。
+macOS/Linux 尽力保留已有文件的基本权限位。各平台均不承诺保留 owner、ACL 或 xattr。
 
 `signal` 只能进一步收紧单次操作；execution 超时/取消仍会取消 owner。提交前取消保留旧文件并清理本次
 临时文件；替换成功就是提交点，若取消恰在其后被观察到，rejection 的 `committed` 为 `true`，不会谎称
@@ -1342,7 +1341,7 @@ file.tryLock(): boolean
 
 **行为与错误**
 
-- macOS/Linux 使用非阻塞 `flock`。Windows 和其他平台目前抛出 unsupported 错误；Linux 仅有源码实现，不能据此声称目标系统 live 验证。
+- macOS/Linux 使用非阻塞 `flock`。Windows 使用非阻塞 `LockFileEx` 锁定普通数据区之外的固定字节，持锁期间仍可通过其他句柄读写文件内容。其他平台抛出 unsupported 错误。
 - 锁随 `file.close()`、execution teardown 或进程退出释放，不靠文件年龄或 PID 推断存活。应在 `finally` 显式关闭。
 - 已关闭句柄、权限或文件系统不支持锁时抛错；不把错误压缩成“无人持锁”。
 - 锁是 advisory：忽略该协议的进程仍可能修改文件。它不提供权限隔离、文件内容事务、原子 CAS 或网络文件系统保证。

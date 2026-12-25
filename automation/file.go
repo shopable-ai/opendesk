@@ -532,7 +532,7 @@ func (fs *FileSystem) Open(path string, mode string) (*FileHandle, error) {
 	case "w":
 		flag = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
 	case "a":
-		flag = os.O_WRONLY | os.O_CREATE | os.O_APPEND
+		flag = os.O_WRONLY | os.O_CREATE | fileHandleAppendFlag
 	default:
 		return nil, errors.New("invalid file mode")
 	}
@@ -547,7 +547,7 @@ func (fs *FileSystem) Open(path string, mode string) (*FileHandle, error) {
 			return nil, err
 		}
 	}
-	handle := newFileHandle(fs, file)
+	handle := newFileHandle(fs, file, mode == "a")
 	fs.handlesMu.Lock()
 	fs.handles[handle] = struct{}{}
 	fs.handlesMu.Unlock()

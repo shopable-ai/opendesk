@@ -751,7 +751,7 @@ func TestProductMenuVisibilityEditKeepsImplicitResourceOrder(t *testing.T) {
 
 func TestProductMenuEditorDoesNotOverwriteStaleOrUnsafeState(t *testing.T) {
 	manifest := personalMenuManifest(t)
-	for _, scenario := range []string{"edit in place", "new file", "replace with symlink", "replace directory"} {
+	for _, scenario := range []string{"edit in place", "replace identical save", "new file", "replace with symlink", "replace directory"} {
 		t.Run(scenario, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "app-data")
 			policy, err := LoadProductMenuConfig(map[string]string{appdata.RootEnvironment: root})
@@ -767,6 +767,14 @@ func TestProductMenuEditorDoesNotOverwriteStaleOrUnsafeState(t *testing.T) {
 			other := `{"schemaVersion":2,"hiddenBuiltinItems":["open-examples"]}`
 			checkPath := path
 			switch scenario {
+			case "replace identical save":
+				if err := edit.Save(nil, nil); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(path, path+".previous"); err != nil {
+					t.Fatal(err)
+				}
+				other = productMenuConfigTemplate
 			case "replace with symlink":
 				checkPath = filepath.Join(root, "outside.json")
 				if err := os.Remove(path); err != nil {
@@ -845,8 +853,13 @@ func TestProductMenuEditorProtectsFutureAndBacksUpMalformedBytes(t *testing.T) {
 	if got, err := os.ReadFile(backups[0]); err != nil || string(got) != malformed {
 		t.Fatalf("backup not byte exact: %q, %v", got, err)
 	}
-	if info, err := os.Stat(backups[0]); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("backup is not private: %v, %v", info, err)
+	backup, err := os.Open(backups[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backup.Close()
+	if err := checkPrivateMenuFile(backup); err != nil {
+		t.Fatalf("backup is not private: %v", err)
 	}
 	if err := policy.ReviewConfigFile(); err != nil {
 		t.Fatalf("repaired layout does not parse: %v", err)

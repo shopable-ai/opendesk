@@ -140,7 +140,7 @@ Runtime 默认预加载的第三方库；按库级能力发现，不把第三方
 维护命令：`node scripts/api-docs.js generate`；校验：`node scripts/api-docs.js check`。不能手工改本表；修改 canonical 正文/类型后重生成。下面是内容版本，不把旧行号当成当前定位。
 
 
-- `docs/api/file.md` SHA-256 `a61efc386eb00334f96f8d60dc70ee8fcda2c5edffc814131c4145777144e6fc`
+- `docs/api/file.md` SHA-256 `efd57e94336c1fc46d38b05e50ee135295c56be705202960983b0e61fd6ecdc9`
 
 - `types/File.d.ts` SHA-256 `9b9351e485d2bf28e2c7c9bad0a724ba3530608b4ac363aa884fcb6907ed7fbf`
 
