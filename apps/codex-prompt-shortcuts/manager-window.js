@@ -2,7 +2,7 @@
 // may send input or invoke one of its registered buttons.
 (function installPromptManagerWindow(global) {
 'use strict';
-const SHA256 = '662aa5ea10eda08dc3086354b7035212f260ef232988a9f953488e24de9516c3';
+const SHA256 = '7e76d065000239dfdd6690bcd7272813efdcd6bf62ca2175f1ae645089db50a8';
 const PAGE_PROTOCOL = 1;
 const TRUSTED_MESSAGE_LIMIT = 64 * 1024;
 const CONTROL_PART_LENGTH = 8192;
@@ -13,7 +13,7 @@ const buttons = new Set([
   'import','export','copyExportPath','close','reconcile','quit','checkUpdates',
 ]);
 const appActions = new Set(['settingsOpen','settingsClose','automationSettings','automationCheck',
-  'quitRetry','quitCancel','quitDiscard']);
+  'quitRetry','quitCancel','quitDiscard','toolbarAuto']);
 const legacyActions = new Set(['calibrate','copyMode','follow','appSave','reset','checkUpdates']);
 const listActions = ['row0','row1','row2','row3','row4','row5','prev','next','up','down','copySelected'];
 const projectedActions = new Set([...listActions,'save','delete','discard']);

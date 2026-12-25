@@ -20,7 +20,7 @@ function setup() {
   const boundary = '\nconst model = harness();';
   assert.equal(support.split(boundary).length, 2, 'shared harness boundary must remain unique');
   const local = vm.runInNewContext(support.slice(0, support.indexOf(boundary)) +
-    '\n({harness, library})', { require, __dirname, URL, TextEncoder, Buffer }, { filename: harnessPath, timeout: 2000 });
+    '\n({harness, library})', { require, __dirname, URL, TextEncoder, TextDecoder, Buffer }, { filename: harnessPath, timeout: 2000 });
   const context = { URL, TextEncoder, crypto: webcrypto };
   const source = fs.readFileSync(oraclePath, 'utf8');
   vm.runInNewContext(source, context, { filename: oraclePath, timeout: 2000 });

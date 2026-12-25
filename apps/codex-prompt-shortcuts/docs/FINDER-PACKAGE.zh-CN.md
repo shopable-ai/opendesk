@@ -17,6 +17,22 @@ Finder 通过 Launch Services 运行包内的 `opendesk`。Runtime 在无参数�
 
 开发候选的 macOS Bundle ID 与快捷栏清单 ID 都是 `com.opendesk.prompt-shortcuts.dev`。Finder 版和菜单版共用这个 App Mode 单实例身份，以及当前用户的 `~/Library/Application Support/com.opendesk.prompt-shortcuts.dev/`。切换入口前从管理器正常退出当前实例，否则再次打开可能只是唤回原进程。更新前单独备份整个数据目录，保留词库、草稿和恢复记录。辅助功能授权按实际执行身份检查。 [数据目录与恢复](../INSTALL.zh-CN.md#已有提示词和草稿) · [macOS 签名与权限](../../../docs/development/macos-signing.md)
 
+## Dock 手动显示候选｜1.1.0-dock.1
+
+签名 Finder 包的外层应用作为 Dock 入口，内部 UI host 继续绘制浮栏。只有构建脚本确认的快捷栏独立包启用常规应用身份，其他 OpenDesk 小应用与内部 UI host 的策略沿用原值。原生重开回调通过 `finder-reopen` 路由到已有会话；冷启动默认显示手动栏。此候选的内置 Runtime 为 `2.21.0`。以下行为已通过定向模拟和构建检查，实际 Dock 点击与原生窗口验收仍待完成。 [本轮验证及待验清单](../../../docs/quality/prompt-shortcuts-dock-2026-12-15.md)
+
+| 操作 | 预期行为 |
+| --- | --- |
+| 启动 Finder 独立包、再次点 Dock 图标 | 显示或保持同一个独立浮栏，使用现有词库和独立停靠位置。目标最小化、普通软件前台或缺少辅助功能权限时也可复制。 |
+| 手动栏点词条 | 只复制完整正文。回到所需软件后由用户手动粘贴。 |
+| 点「隐藏」 | 整栏隐藏、进程留驻。切换应用不自动显示，下次点 Dock 唤回。 |
+| 点栏顶 OpenDesk 图标 | 打开原生管理器，保留未保存草稿。管理器底部的「恢复自动跟随」重新核对实时前台。 |
+| 恢复自动跟随 | 仅在合格且可容纳整栏的目标前台显示；目标最小化或切到普通软件时收起。再次点 Dock 切回手动复制。 |
+
+浮栏采用隐藏操作。标准最小化用于常规管理器窗口。Dock 请求若遇到先前的管理器打开或输入操作，会等其结算后执行，不中断在途输入的安全核对。OpenDesk 菜单入口仍按菜单自身的跟随行为运行；只有当前主实例是签名 Finder 独立包，才具备本节的 Dock 行为。跨入口切换仍须按上文正常退出原实例。
+
+独立包将词库绑定到实际登录用户的 Application Support。单独改 `HOME` 或复制 `.app` 到临时目录不能证明词库隔离。原生验收应使用独立 macOS 测试账户或测试机，保留实际入口、PID、加载路径、剪贴板及测试草稿证据。
+
 ## 已保存的本机候选
 
 - 2026-12-01 构建为 Apple Silicon `arm64`。快捷栏清单为 `0.2.7-dev`，Finder 的包版本和内置 Runtime 为 `2.3.2`。主程序构建元数据记录基线 `5fb3ec2d911acdaed86900a84359ea4ce572dc0f`，含未提交改动。签名为 `OpenDesk Local Development`。 [本机构建日志](../../../.runtime/build/system-install.2ooCLFNI/prompt-build.log)

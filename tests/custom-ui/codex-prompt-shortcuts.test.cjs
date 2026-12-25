@@ -191,6 +191,7 @@ async function harness(initial = library(), follow = true, mode, shared, executi
       updateHeight();
     };
     panel.setPlacement = async placement => {
+      await hooks.setPlacement?.(panel,placement);
       anchor=clone(placement);
       panel.placement=anchor;
       if(!shown)return clone(anchor);
@@ -358,7 +359,7 @@ async function harness(initial = library(), follow = true, mode, shared, executi
         bounds:{x:env.active.x+100,y:env.active.y+env.active.height-130,width:600,height:100,coordinateSpace:'screen'}}]}};
     }},
     System: { getPlatformInfo:()=>({processId:901,os:hooks.windowPlatform}),delay: async ms => { if (hooks.delay) await hooks.delay(ms); } },
-    App: { list: () => clone(env.applications), get: target => {
+    App: { list: () => clone(env.applications),isRunning:target=>hooks.running?.(clone(target))??true, get: target => {
       calls.appGets.push(clone(target));
       if(hooks.appGet)return hooks.appGet(target);
       if(!env.applications.some(a=>a.bundleId===target.bundleId))return null;
@@ -382,7 +383,7 @@ async function harness(initial = library(), follow = true, mode, shared, executi
         return hooks.current ? hooks.current(target) : clone(target); }
     },
     Events: { on: (type, fn) => on(events, type, fn) },
-    Screen: { getDisplays: () => [{ bounds: { x: 0, y: 0, width: 1920, height: 1080 } }] },
+    Screen: { getDisplays: () => hooks.displays ? clone(hooks.displays()) : [{ bounds: { x: 0, y: 0, width: 1920, height: 1080 } }] },
     Dialog: { confirm: async options => {
       calls.confirms.push(clone(options));
       return env.answers.length ? env.answers.shift() : false;
@@ -422,10 +423,46 @@ async function harness(initial = library(), follow = true, mode, shared, executi
     context.Command={getCapabilities:()=>({enabled:true,supported:true}),
       run:(command,args,options)=>sessionOptions.voiceTransport(command,Array.from(args),options)};
   }
-  vm.runInNewContext(instrumented, context, {filename: toolPath, timeout: 2000});
-  const api = await context.OpenDeskPromptShortcuts.createSession({scriptDir:context.Execution.scriptDir,...sessionOptions});
-  return { api, calls, hooks, env, executionEnv:context.Execution.env, panels, files, file, lock, leases, directories, timers, timerDelays,events,watchers,
-    useRealInsertion(){vm.runInNewContext(fs.readFileSync(path.join(path.dirname(toolPath),'insert.js'),'utf8'),context);},
+  let api, appAction;
+  const linkedMac=sessionOptions.linkedMac;
+  if(linkedMac||sessionOptions.linkedWindows){
+    if(linkedMac)env.active=linkedMac.active;
+    if(sessionOptions.linkedWindows){
+      context.ui.getCapabilities=()=>({enabled:true,available:true,platform:'windows',window:{trustedWindow:!!calls.probed}});
+      context.ui.probeCapabilities=async()=>{calls.probed=true;return context.ui.getCapabilities();};
+    }
+    context.System.getPlatformInfo=()=>({processId:901,os:linkedMac?'darwin':'windows'});
+    context.System.getEnv=key=>linkedMac?'/virtual/home':key==='APPDATA'?'/virtual/roaming':undefined;
+    context.Accessibility.getCapabilities=()=>({hostAuthorization:{enabled:true},implementation:{available:true},
+      permission:{granted:linkedMac?.permitted}});
+    context.setInterval=context.setTimeout;
+    context.clearInterval=context.clearTimeout;
+    context.automation={app:{
+      ...(sessionOptions.linkedWindows?{quit(){calls.quits=(calls.quits||0)+1;}}:{}),
+      getCapabilities:()=>({packageId:'com.opendesk.prompt-shortcuts.dev',closeBehavior:'quit',guardQuit:true,mainWindowId:'promptToolbar'}),
+      onAction(handler,{guardQuit}){assert.equal(guardQuit,true);appAction=handler;},
+    }};
+    files.set('/virtual/scripts/tool.js',instrumented);
+    for(const name of ['app-settings.js','browser-library.js'])
+      files.set('/virtual/scripts/'+name,fs.readFileSync(path.join(path.dirname(toolPath),name),'utf8'));
+    const entry=fs.readFileSync(path.join(path.dirname(toolPath),'app-mode.js'),'utf8');
+    api=await vm.runInNewContext('(async()=>{'+entry+'\nreturn running;})()',context,{filename:'app-mode.js',timeout:2000});
+  }else{
+    vm.runInNewContext(instrumented, context, {filename: toolPath, timeout: 2000});
+    api=await context.OpenDeskPromptShortcuts.createSession({scriptDir:context.Execution.scriptDir,...sessionOptions});
+  }
+  return { api, appAction, calls, hooks, env, executionEnv:context.Execution.env, panels, files, file, lock, leases, directories, timers, timerDelays,events,watchers,
+    useRealInsertion(){
+      // Keep the macOS application-focus query separate from the existing
+      // LaunchServices and voice fixtures. All other dependencies stay live.
+      const runtime=Object.create(context);
+      runtime.Command={run:async(command,args,options)=>{
+        (calls.focusChecks??=[]).push([command,clone(args),clone(options)]);
+        return {stdout:(await hooks.applicationFocus?.()??'focused')+'\n'};
+      }};
+      vm.runInNewContext(fs.readFileSync(path.join(path.dirname(toolPath),'insert.js'),'utf8'),runtime);
+      context.OpenDeskPromptInsertion=runtime.OpenDeskPromptInsertion;
+    },
     installCodexEditor(draft='',composition='unknown'){
       // Native dependencies are simulated; tool.js and insert.js perform the work.
       this.useRealInsertion();
@@ -458,9 +495,11 @@ async function harness(initial = library(), follow = true, mode, shared, executi
         (calls.editorStages??=[]).push(text);
         const previous=env.clipboard;
         env.clipboard=text;env.clipboardRevision=(env.clipboardRevision??0)+1;
-        const stageRevision=env.clipboardRevision;
-        const isCurrent=()=>env.clipboard===text&&env.clipboardRevision===stageRevision;
+        const stageRevision=env.clipboardRevision+calls.copies.length;
+        const isCurrent=()=>env.clipboard===text&&env.clipboardRevision+calls.copies.length===stageRevision;
         return {isCurrent,restore:()=>{
+          calls.stageReleases=(calls.stageReleases||0)+1;
+          if(hooks.restoreError)throw error('RESTORE_FAILED');
           if(!isCurrent())return false;
           env.clipboard=previous;env.clipboardRevision++;return true;
         }};
@@ -514,7 +553,8 @@ async function harness(initial = library(), follow = true, mode, shared, executi
         (calls.multiFinds??=[]).push({id,depth:options.maxDepth});return ref;
       };
       context.Accessibility.read=async ref=>{
-        const saved=refs.get(ref);assert.ok(saved&&!saved.released);assert.equal(saved.id,env.active?.id);
+        const saved=refs.get(ref);assert.ok(saved&&!saved.released);
+        if(saved.id!==hooks.retainedWindow)assert.equal(saved.id,env.active?.id);
         const {field}=editors.get(saved.id);
         await hooks.editorRead?.(field,ref);
         return {properties:clone(field)};
@@ -2003,19 +2043,19 @@ test('desktop App Mode preserves a newer clipboard after an unconfirmed paste',a
   h.hooks.editorPaste=()=>{throw error('NATIVE_TIMEOUT');};
   await bar.click('p0');
   assert.ok(h.calls.logs.some(log=>log.includes('NATIVE_TIMEOUT')&&log.includes('unknown')));
-  assert.equal(h.calls.toasts.at(-1)?.message,'已复制，可手动粘贴');
+  assert.deepEqual(h.calls.toasts.map(t=>t.message),['已复制，可手动粘贴']);
   h.env.clipboard='user copied after the unknown input';
   h.env.clipboardRevision++;
   const toastCount=h.calls.toasts.length;
   await bar.click('p1');
-  assert.equal(h.calls.toasts.length,toastCount);
+  assert.equal(h.calls.toasts.length,toastCount+1);assert.match(h.calls.toasts.at(-1).caption,/选取本次全文/);
   await h.api.copy(second.id);
   assert.deepEqual(h.calls.copies,[]);
   assert.equal(h.env.clipboard,'user copied after the unknown input');
   assert.deepEqual(h.calls.editorMenus,[['编辑','粘贴']]);
   assert.deepEqual(h.calls.editorTypes??[],[]);
   assert.ok(h.calls.logs.some(log=>log.includes('INPUT_BLOCKED')));
-  assert.equal(h.calls.toasts.at(-1)?.message,'未能复制到剪贴板。可在管理器查看词条全文。');
+  assert.match(h.calls.toasts.at(-1)?.message,/未复制/);
   assert.equal(h.calls.toasts.some(t=>t.message.includes('填写结果未确认')),false);
   await h.api.closeRecovery();
 });
@@ -2069,6 +2109,7 @@ test('unconfirmed literal input reports the actual clipboard outcome: '+scenario
   assert.equal(h.env.clipboard,scenario==='write failed'?original:
     scenario==='newer clipboard'?'用户新复制的文字':body);
   assert.deepEqual(h.calls.toasts.map(toast=>toast.message),scenario==='copied'?['已复制，可手动粘贴']:[]);
+  if(scenario!=='copied')assert.ok(h.calls.logs.some(l=>/COPY_SKIPPED|CODEX_SHORTCUT_ERROR/.test(l)));
 });
 for(const newerClipboard of [false,true]){
   test('desktop App Mode copies a rejected literal tab only if the clipboard is unchanged, newer='+newerClipboard,async()=>{
@@ -2184,6 +2225,361 @@ test('desktop Codex pastes long or multiline text once and verifies the existing
   assert.equal(h.calls.toasts.length,toastCount);
 });
 
+async function codexRecoveryFixture(t,menuCommand=false){
+  const doc=library(),first='第一行 😀\n\n第二行',second='后续';
+  doc.prompts[0].body=first;
+  doc.prompts.push({...prompt,id:'ps_next_prompt',body:second,order:1});
+  let actions;
+  const h=await harness(doc,null,undefined,undefined,{},{external:true,menuCommand,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar',
+      attach(_panel,handlers){actions=handlers;}}});
+  t.after(()=>h.api.closeRecovery());
+  h.hooks.windowPlatform='darwin';
+  if(menuCommand){
+    h.hooks.forbidGlobal=true;
+    h.hooks.command=async(command,args)=>{
+      assert.equal(command,'/usr/bin/lsappinfo');
+      return {stdout:args[0]==='front'?'ASN:0x0-0x123:\n':
+        '"pid"=101\n"CFBundleIdentifier"="com.openai.codex"\n"CFBundleExecutablePath"="/fixture/Codex"\n'};
+    };
+  }
+  const field=h.installCodexEditor();field.value='\n';
+  h.env.clipboard='sentinel';
+  await h.api.main(false);
+  return {h,field,first,second,bar:h.api.bar(),actions:()=>actions};
+}
+test('Codex recovery uses fresh bundle and exact window without global scans on fill or copy',async t=>{
+  const {h,field,first,second,bar}=await codexRecoveryFixture(t,true);
+  await bar.click('p1');
+  assert.equal(field.value,second);
+  h.env.now+=1000;
+  h.hooks.applicationFocus=()=> 'missing';
+  await bar.click('p0');
+  assert.deepEqual(h.calls.copies,[first]);
+  h.hooks.applicationFocus=()=>{
+    h.env.active={...h.env.active,id:'mac:101:502',handle:502};return 'missing';
+  };
+  await bar.click('p1');
+  assert.deepEqual(h.calls.copies,[first],'the copy still requires the same foreground window');
+  assert.deepEqual(h.calls.editorTypes,[second]);
+  assert.deepEqual(h.calls.appGets,[]);
+});
+test('Codex recovery reproduces five installed failures interleaved with successful gestures',async t=>{
+  const {h,field,first,second,bar}=await codexRecoveryFixture(t,true);
+  const draft='已有草稿 😀 ';
+  field.value=h.env.editorText=draft;field.textInputState.selection.location=draft.length;
+  const receipts=()=>h.calls.logs.filter(l=>l.startsWith('CODEX_SHORTCUT_INSERT=')).map(l=>JSON.parse(l.split('=')[1]));
+  const choose=async index=>{
+    const buttons=Array.from(bar.buttons.values()).filter(b=>b.label.endsWith(' · 填写草稿'));
+    await buttons[index].callback();
+  };
+  const failClick=async(index,code,phase)=>{
+    const before=field.value,caret=clone(field.textInputState.selection),count=h.calls.copies.length;
+    const fail=()=>{
+      delete h.hooks.scoped;delete h.hooks.editorRead;
+      throw error(code,code==='STALE_TARGET'?{phase:'read',operation:'Accessibility.read',actionState:'not_started'}:{});
+    };
+    if(phase==='window')h.hooks.scoped=fail;
+    else if(code==='TIMEOUT')h.hooks.editorRead=()=>{delete h.hooks.editorRead;h.hooks.scoped=fail;};
+    else h.hooks.editorRead=fail;
+    await choose(index);
+    const r=receipts().at(-1);
+    assert.equal(r.code,code);assert.equal(r.phase,phase);assert.equal(r.actionState,'not_started');
+    if(code==='STALE_TARGET')assert.equal(r.nativePhase,'read');
+    assert.equal(field.value,before);assert.deepEqual(field.textInputState.selection,caret);
+    assert.equal(h.calls.copies.length,count+1);assert.equal(h.env.clipboard,index?second:first);
+    assert.equal(h.calls.toasts.length,count+1);assert.equal(h.calls.toasts.at(-1).message,'已复制，可手动粘贴');
+    await h.api.sync(false,null,true);
+  };
+  await failClick(0,'STALE_TARGET','preflight');
+  await choose(0);assert.equal(field.value,draft+first);
+  await failClick(0,'INVALID_TARGET','window');
+  await failClick(0,'STALE_TARGET','preflight');
+  await failClick(1,'TIMEOUT','window');
+  await failClick(0,'TIMEOUT','preflight');
+  await choose(1);await choose(0);
+  assert.equal(field.value,draft+first+second+first);
+  assert.equal(h.calls.editorMenus.length,2);assert.deepEqual(h.calls.editorTypes,[second]);
+  assert.deepEqual(h.calls.copies,[first,first,first,second,first]);
+  assert.deepEqual(h.calls.appGets,[]);assert.equal(h.calls.toasts.length,5);
+});
+for(const change of ['window','title','button','new owner','same text new owner','unreadable','layout','retry read'])
+test('Codex recovery verifies click snapshot after a failed read: '+change,async t=>{
+  const {h,field,first,bar}=await codexRecoveryFixture(t,true);
+  h.hooks.editorRead=()=>{
+    delete h.hooks.editorRead;
+    if(change==='window')h.env.active={...codex(),id:'mac:101:503',handle:503};
+    if(change==='title')h.env.active.title='new conversation';
+    if(change==='button')h.api.invalidateFollowTarget();
+    if(change.endsWith('new owner')){h.env.clipboardRevision=1;h.env.clipboard=change==='new owner'?'user':first;}
+    if(change==='unreadable')h.hooks.clipboardRead=()=>first.slice(1);
+    if(change==='layout')h.env.active.width-=5;
+    if(change==='retry read')h.hooks.scoped=()=>{delete h.hooks.scoped;throw error('TIMEOUT');};
+    throw error('STALE_TARGET',{operation:'Accessibility.read',actionState:'not_started',phase:'read'});
+  };
+  await bar.click('p0');
+  const ok=['layout','retry read'].includes(change);
+  assert.deepEqual(h.calls.copies,ok||change==='unreadable'?[first]:[]);
+  assert.deepEqual(h.calls.toasts.map(t=>t.message),ok?['已复制，可手动粘贴']:[]);
+  assert.equal(field.value,'\n');assert.deepEqual(h.calls.editorMenus??[],[]);
+  assert.equal(h.env.clipboard,change==='new owner'?'user':ok||change==='unreadable'||change==='same text new owner'?first:'sentinel');
+});
+for(const paste of [true,false])test('Codex recovery already delivered text survives read timeout without duplicate input: paste='+paste,async t=>{
+  const {h,field,first,second,bar}=await codexRecoveryFixture(t);
+  const body=paste?first:second,id=paste?'p0':'p1',draft='原稿 '+body+' ';
+  field.value=h.env.editorText=draft;field.textInputState.selection.location=draft.length;
+  h.hooks.editorRead=()=>{
+    if(field.value!==draft){delete h.hooks.editorRead;throw error('TIMEOUT');}
+  };
+  await bar.click(id);
+  assert.equal(field.value,draft+body);assert.equal(h.env.clipboard,'sentinel');
+  assert.ok(h.calls.logs.some(l=>l.includes('TEXT_OBSERVED')));
+  assert.deepEqual(h.calls.toasts,[]);
+  await bar.click(id);
+  assert.equal(field.value,draft+body);assert.equal(h.env.clipboard,'sentinel');
+  assert.deepEqual(h.calls.copies,[]);assert.deepEqual(h.calls.toasts,[]);
+  assert.equal(h.calls.editorMenus?.length??0,Number(paste));assert.equal(h.calls.stageReleases??0,Number(paste));
+  assert.deepEqual(h.calls.editorTypes??[],paste?[]:[second]);
+});
+test('Codex recovery refuses a false promise on a truncated stage or superseding copy',async t=>{
+  const {h,first,bar}=await codexRecoveryFixture(t);
+  h.hooks.editorPaste=()=>{h.hooks.clipboardRead=()=>first.slice(1);};
+  await bar.click('p0');await bar.click('p0');
+  assert.deepEqual(h.calls.toasts.map(t=>t.level),['info','info']);assert.deepEqual(h.calls.copies,[]);
+  h.hooks.clipboardRead=()=>{h.env.clipboardRevision++;return first;};
+  await bar.click('p0');assert.equal(h.calls.toasts.at(-1).level,'info');
+  assert.equal(h.calls.editorMenus.length,1);
+});
+for(const focus of ['missing','other','error','window','lost after staging'])
+test('Codex recovery checks application focus independently: '+focus,async t=>{
+  const {h,field,first,second,bar}=await codexRecoveryFixture(t);
+  h.hooks.applicationFocus=()=>{
+    if(focus==='error')throw error('TIMEOUT');
+    if(focus==='lost after staging')return h.calls.editorStages?'missing':'focused';
+    return focus;
+  };
+  await bar.click('p0');
+  const [command,args,options]=h.calls.focusChecks[0];
+  assert.equal(command,'/usr/bin/osascript');assert.equal(options.emitOutput,false);
+  assert.deepEqual(args.slice(4),['101','501','随心输入']);assert.ok(!args.join(' ').includes(first));
+  assert.equal(field.value,'\n');assert.deepEqual(h.calls.editorMenus??[],[]);
+  const staged=focus==='lost after staging',canCopy=focus!=='window';
+  assert.deepEqual(h.calls.editorStages??[],staged?[first]:[]);
+  assert.equal(h.calls.stageReleases??0,Number(staged));
+  assert.equal(h.env.clipboard,canCopy?first:'sentinel');
+  if(canCopy){
+    await bar.click('p1');
+    assert.deepEqual(h.calls.copies,[first,second]);assert.equal(h.env.clipboard,second);
+    assert.ok(h.calls.toasts.every(t=>t.message==='已复制，可手动粘贴'));
+  }
+  assert.deepEqual(h.calls.editorTypes??[],[]);
+  delete h.hooks.applicationFocus;
+  await bar.click('p0');
+  assert.equal(field.value,first);assert.deepEqual(h.calls.editorMenus,[['编辑','粘贴']]);
+});
+for(const scenario of ['original','newer','same text newer','restore failed'])
+test('Codex recovery settles a delayed exact paste once: '+scenario,async t=>{
+  const {h,field,first,second,bar}=await codexRecoveryFixture(t);
+  h.hooks.editorPaste=()=>{};
+  await bar.click('p0');
+  if(scenario.includes('newer')){
+    h.env.clipboard=scenario==='newer'?'user copy':first;
+    h.env.clipboardRevision++;
+  }
+  for(const id of ['p0','p1','p1','p0'])await bar.click(id);
+  assert.equal(h.calls.toasts.length,5);
+  assert.equal(h.calls.toasts.filter(t=>t.level==='success').length,scenario==='newer'?1:3);
+  assert.ok(h.calls.toasts.every(t=>t.level==='success'?t.message==='已复制，可手动粘贴':t.caption.includes('选取本次全文')));
+  assert.deepEqual(h.calls.editorStages,[first]);assert.deepEqual(h.calls.copies,[]);
+  field.value=first.slice(1);
+  await bar.click('p1'); // Partial content cannot settle.
+  assert.equal(h.calls.stageReleases,undefined);
+  field.value=first;h.env.editorText=first;
+  field.textInputState.selection.location=first.length;
+  h.hooks.restoreError=scenario==='restore failed';
+  await bar.click('p1');
+  assert.equal(h.calls.stageReleases,1);
+  assert.equal(h.env.clipboard,scenario.includes('newer')?(scenario==='newer'?'user copy':first):second);
+  assert.deepEqual(h.calls.copies,scenario.includes('newer')?[]:[second]);
+  assert.ok(h.calls.logs.some(l=>l.includes('PASTE_SETTLED')&&l.includes(h.hooks.restoreError?'failed':'superseded')));
+  assert.deepEqual(h.calls.editorTypes??[],[]);assert.equal(h.calls.editorMenus.length,1);
+  delete h.hooks.editorPaste;delete h.hooks.restoreError;
+  await h.api.sync(false,null,true);
+  await bar.click('p1');
+  assert.equal(field.value,first+second);assert.deepEqual(h.calls.editorTypes,[second]);
+  await bar.click('p0');
+  assert.equal(field.value,first+second+first);assert.equal(h.calls.stageReleases,2);
+});
+for(const delivery of ['delayed','missing','stale','unknown'])
+test('Codex recovery same-process four clicks retrieve each full body: '+delivery,async t=>{
+  const doc=library(),first='  总结 😀\n\n完整正文  ',second=' 润色 🔎 ';
+  doc.prompts[0].body=first;
+  doc.prompts.push({...prompt,id:'ps_next_prompt',body:second,order:1});
+  let actions;
+  const h=await harness(doc,null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,readPermission:()=>true,libraryDirectory:'/isolated-app-data',mainId:'promptToolbar',
+      attach(_panel,handlers){actions=handlers;}}});
+  t.after(()=>h.api.closeRecovery());
+  const original={...codex(),model:'codex'},other={...original,id:'mac:101:502',handle:502};
+  h.env.active=original;h.env.clipboard='sentinel';h.hooks.windowPlatform='darwin';
+  h.installCodexEditor();const {editors,refs}=h.installEditors([original,other]);
+  const a=editors.get(original.id).field,b=editors.get(other.id).field,initial=a.value;
+  b.value=initial+first;b.textInputState.selection={location:b.value.length,length:0};
+  h.hooks.editorPaste=()=>{if(delivery==='unknown')throw error('TIMEOUT',{actionState:'unknown'});};
+  await h.api.main(false);await h.api.bar().click('p0');
+  assert.equal(a.value,initial);assert.equal(h.env.clipboard,first);
+  assert.ok(h.calls.logs.some(l=>l.includes(delivery==='unknown'?'TIMEOUT':'READBACK_MISMATCH')));
+  h.hooks.retainedWindow=original.id;h.env.active=other;
+  h.hooks.current=win=>{assert.equal(win.id,original.id);return {...original,isForeground:false};};
+  if(delivery==='stale')h.hooks.editorRead=()=>{throw error('STALE_TARGET');};
+  a.focused=false;
+  await h.api.sync(false,null,true);
+  const saved=clone(b),version=()=>h.env.clipboardRevision+h.calls.copies.length;
+  for(const [i,id] of ['p1','p0','p1','p0'].entries()){
+    if(i===3&&delivery==='delayed'){
+      a.value=initial+first;a.textInputState.selection={location:1,length:0};
+    }
+    const prior=clone(a),n=h.calls.toasts.length;
+    await h.api.bar().click(id);
+    assert.deepEqual(a,prior);assert.deepEqual(b,saved);
+    assert.equal(h.calls.toasts.length,n+1);
+    assert.equal(h.env.clipboard,first);
+    assert.equal(version(),1+Number(delivery==='delayed'&&i===3));
+    assert.equal(h.calls.toasts.at(-1).message,id==='p0'?'已复制，可手动粘贴':'未复制，剪贴板正用于上次粘贴');
+  }
+  assert.equal(h.calls.stageReleases??0,Number(delivery==='delayed'));
+  assert.equal([...refs.values()][0].released,delivery==='delayed'||delivery==='unknown');
+  assert.deepEqual(h.calls.editorMenus,[['编辑','粘贴']]);assert.deepEqual(h.calls.multiPastes??[],[]);
+  assert.deepEqual(h.calls.editorKeys??[],[]);assert.deepEqual(h.calls.editorTypes??[],[]);
+  assert.ok(h.calls.logs.every(l=>!l.includes(second)));
+  if(delivery!=='delayed'){
+    await h.api.bar().click('p1');await h.api.openManager();
+    assert.equal(actions.pendingPromptText(),second);
+    assert.equal(version(),1);assert.equal(h.env.clipboard,first);
+  }
+});
+test('Codex recovery never settles from identical content in a different window',async t=>{
+  const {h,field,first,bar}=await codexRecoveryFixture(t);
+  h.hooks.editorPaste=()=>{};
+  await bar.click('p0');
+  const old=bar.buttons.get('p1');
+  h.env.active={...h.env.active,id:'mac:101:502',handle:502};
+  // The retained ref belongs to A, not to the similarly named active window B.
+  h.hooks.current=()=>({...codex(),title:'different conversation'});
+  field.value=first;field.textInputState.selection.location=first.length;
+  await h.api.sync(false,null,true);
+  const reads=h.calls.editorReads.length;
+  // Same-profile windows may reuse the mounted button. Only an actually
+  // revoked callback should be ignored; a fresh press must warn every time.
+  if(old!==bar.buttons.get('p1'))await old.callback();
+  await bar.click('p1');
+  assert.equal(h.calls.editorReads.length,reads);
+  assert.equal(h.calls.stageReleases,undefined);
+  assert.equal(h.calls.editorMenus.length,1);assert.deepEqual(h.calls.copies,[]);
+  assert.deepEqual(h.calls.toasts.map(t=>t.message),['已复制，可手动粘贴','未复制，剪贴板正用于上次粘贴']);
+});
+for(const change of ['none','newer','same text newer','click window changed','original title changed'])
+test('Codex recovery cross-window settlement checks both windows and version: '+change,async t=>{
+  const {h,field,first,second,bar}=await codexRecoveryFixture(t);
+  h.hooks.editorPaste=()=>{};await bar.click('p0');
+  h.env.active={...codex(),id:'mac:101:502',handle:502};await h.api.sync(false,null,true);
+  field.value=first;field.focused=false;field.textInputState.selection={location:2,length:1};
+  h.hooks.editorRead=()=>{
+    delete h.hooks.editorRead;
+    if(change.endsWith('newer')){h.env.clipboardRevision++;h.env.clipboard=change==='newer'?'user':first;}
+    if(change==='click window changed')h.env.active=codex();
+    if(change==='original title changed')h.hooks.current=()=>({...codex(),title:'new scene'});
+  };
+  await bar.click('p1');
+  assert.equal(h.env.clipboard,change==='none'?second:change==='newer'?'user':first);
+  assert.deepEqual(h.calls.copies,change==='none'?[second]:[]);
+  assert.equal(h.calls.stageReleases??0,Number(!change.endsWith('changed')));
+  assert.equal(field.value,first);assert.equal(h.calls.editorMenus.length,1);
+  assert.deepEqual(h.calls.editorTypes??[],[]);
+});
+for(const newer of [false,true])
+test('Codex recovery same-window late text with moved selection never invites a second paste: newer='+newer,async t=>{
+  const {h,field,first,bar}=await codexRecoveryFixture(t);
+  const prefix='原稿 😀 ',suffix=' 结尾';
+  field.value=h.env.editorText=prefix+'选中'+suffix;
+  field.textInputState.selection={location:prefix.length,length:2};
+  h.hooks.editorPaste=()=>{};
+  await bar.click('p0');
+  assert.equal(h.env.clipboard,first);assert.equal(h.calls.toasts.length,1);
+  if(newer){h.env.clipboard='新内容';h.env.clipboardRevision++;}
+  field.value=h.env.editorText=prefix+first+suffix;
+  field.textInputState.selection={location:0,length:2};
+  const saved=clone(field);
+  await bar.click('p0');
+  assert.deepEqual(field,saved);assert.equal(h.calls.toasts.length,1);
+  assert.equal(h.env.clipboard,newer?'新内容':first);
+  assert.deepEqual(h.calls.copies,newer?[]:[first]);
+  assert.equal(h.calls.stageReleases,1);assert.equal(h.calls.editorReleases,1);
+  assert.deepEqual(h.calls.editorMenus,[['编辑','粘贴']]);assert.deepEqual(h.calls.editorTypes??[],[]);
+  assert.ok(h.calls.logs.some(l=>l.includes('PASTE_SETTLED')&&l.includes('late-text')));
+  assert.ok(h.calls.logs.every(l=>!l.includes('VERIFIED_TEXT')&&!l.includes(prefix)));
+});
+for(const change of ['value','selection','composition'])
+test('Codex recovery refuses inconsistent second read of the original editor: '+change,async t=>{
+  const {h,field,first,second,bar,actions}=await codexRecoveryFixture(t);
+  h.hooks.editorPaste=()=>{};await bar.click('p0');
+  field.value=first;field.textInputState.selection.location=first.length;
+  let reads=0;
+  h.hooks.editorRead=()=>{
+    if(++reads!==2)return;
+    if(change==='value')field.value+='!';
+    if(change==='selection')field.textInputState.selection.location=first.length+1;
+    if(change==='composition')field.textInputState.composition='active';
+  };
+  await bar.click('p1');
+  assert.equal(reads,2);assert.equal(h.calls.stageReleases,undefined);
+  assert.deepEqual(h.calls.copies,[]);assert.equal(h.env.clipboard,first);
+  assert.equal(h.calls.toasts.at(-1).level,'info');
+  await h.api.openManager();assert.equal(actions().pendingPromptText(),second);
+  assert.equal(actions().canCheckCodexPaste(),true);
+  assert.deepEqual(h.calls.editorMenus,[['编辑','粘贴']]);assert.deepEqual(h.calls.editorTypes??[],[]);
+});
+test('Codex recovery settings recheck reads the original editor without exiting Codex',async t=>{
+  const {h,field,first,bar,actions}=await codexRecoveryFixture(t);
+  h.hooks.editorPaste=()=>{};await bar.click('p0');await h.api.openManager();
+  assert.match(await actions().checkCodexPaste(),/保护已保留/);
+  field.focused=false;field.value=first;field.textInputState.selection.location=1;
+  assert.match(await actions().checkCodexPaste(),/已解除暂停/);
+  assert.equal(actions().canCheckCodexPaste(),false);assert.equal(h.calls.stageReleases,1);
+  assert.equal(h.env.clipboard,first);assert.equal(h.calls.editorMenus.length,1);
+});
+test('Codex recovery full pending text is selectable in settings without replacing manager edits',()=>{
+  const {nodes,document,receive}=managerPageFixture();
+  receive({type:'controls',appMode:true,inputSeq:0,controls:{}});
+  document.getElementById('appSettings').dataset={};
+  const body='  <示例> 😀\n\n'+'长'.repeat(8000)+'\t ';
+  const state={type:'automation',open:true,status:'插入已暂停',state:'insertion-blocked',detail:'请核对原稿'};
+  document.getElementById('body').value='未保存';
+  receive({...state,promptText:body});
+  assert.equal(nodes.get('pendingPrompt').hidden,false);
+  assert.equal(nodes.get('pendingPromptText').textContent,body);
+  receive({...state,open:false});assert.equal(nodes.get('pendingPrompt').hidden,true);
+  assert.equal(nodes.get('pendingPromptText').textContent,'');assert.equal(nodes.get('body').value,'未保存');
+});
+test('Codex recovery keeps an unknown menu protected until the original process exits',async t=>{
+  const {h,field,first,bar,actions}=await codexRecoveryFixture(t);
+  h.hooks.editorPaste=()=>{throw error('TIMEOUT',{actionState:'unknown'});};
+  await bar.click('p0');
+  field.value=first;field.textInputState.selection.location=first.length;
+  await bar.click('p1');assert.equal(h.calls.stageReleases,undefined);
+  await h.api.openManager();
+  assert.equal(actions().canCheckCodexPaste(),true);
+  assert.match(await actions().checkCodexPaste(),/保护已保留/);
+  h.hooks.running=()=>{throw error('BACKEND_FAILED');};
+  assert.match(await actions().checkCodexPaste(),/未能确认/);
+  assert.equal(h.calls.stageReleases,undefined);
+  h.hooks.running=target=>{assert.deepEqual(target,{pid:101});return false;};
+  assert.match(await actions().checkCodexPaste(),/已解除暂停/);
+  assert.equal(actions().canCheckCodexPaste(),false);
+  await actions().checkCodexPaste();assert.equal(h.calls.stageReleases,1);
+  assert.equal(h.env.clipboard,first);assert.equal(h.calls.editorMenus.length,1);
+  assert.deepEqual(h.calls.editorTypes??[],[]);
+});
 test('desktop Codex leaves an unconfirmed paste in flight and dispatches no further input',async t=>{
   const doc=library(),body='第一行\n第二行';
   doc.prompts[0].body=body;
@@ -2205,7 +2601,7 @@ test('desktop Codex leaves an unconfirmed paste in flight and dispatches no furt
   assert.equal(h.env.clipboard,body);
   assert.ok(h.calls.logs.some(log=>log.includes('READBACK_MISMATCH')&&log.includes('unknown')));
   assert.equal(h.calls.toasts.some(t=>t.message==='已填写草稿'),false);
-  assert.equal(h.calls.toasts.at(-1)?.message,'已复制，可手动粘贴');
+  assert.deepEqual(h.calls.toasts.map(t=>t.message),Array(2).fill('已复制，可手动粘贴'));
   assert.equal(h.calls.toasts.some(t=>t.message.includes('填写结果未确认')),false);
 });
 
@@ -2235,7 +2631,7 @@ test('desktop Codex settles a native menu failure: '+scenario,async t=>{
   assert.deepEqual(h.calls.editorKeys??[],[]);
   assert.deepEqual(h.calls.editorTypes??[],[]);
   assert.equal(h.env.editorText,draft);
-  const copied=scenario==='menu unavailable';
+  const copied=scenario==='menu unavailable'||scenario==='not_started';
   assert.deepEqual(h.calls.copies,copied?[body]:[]);
   assert.equal(h.env.clipboard,copied||scenario==='unknown'?body:scenario==='clipboard changed'?'并发复制':original);
   assert.equal(h.calls.toasts.some(toast=>toast.message==='已填写草稿'),false);
@@ -2635,19 +3031,20 @@ test('desktop Codex renews the toolbar after a stale native editor read',async t
   await original.callback();
   await h.api.sync(false,null,true);
   assert.equal(field.value,before);
-  assert.deepEqual(h.calls.toasts,[]);
+  assert.deepEqual(h.calls.toasts.map(t=>t.message),['已复制，可手动粘贴']);
   const renewed=Array.from(bar.buttons.values()).find(button=>button.label.endsWith(' · 填写草稿'));
   assert.ok(renewed);
   assert.notEqual(renewed,original);
   await original.callback();
   assert.equal(field.value,before,'a callback from the revoked presentation cannot write');
+  assert.equal(h.calls.toasts.length,1);
   await renewed.callback();
   assert.equal(field.value,before+prompt.body);
   assert.equal(field.focused,true);
   assert.deepEqual(field.textInputState.selection,{location:field.value.length,length:0});
   assert.deepEqual(h.calls.editorTypes,[prompt.body,prompt.body]);
-  assert.deepEqual(h.calls.copies,[]);
-  assert.equal(h.env.clipboard,'sentinel');
+  assert.deepEqual(h.calls.copies,[prompt.body]);
+  assert.equal(h.env.clipboard,prompt.body);
 });
 test('desktop App Mode starts detached, copies, then follows eligible windows with the same toolbar', async () => {
   const h=await harness(library(),null,undefined,undefined,{},{external:true,
@@ -2666,6 +3063,281 @@ test('desktop App Mode starts detached, copies, then follows eligible windows wi
   assert.equal(bar.state.visible,true);
   assert.equal(bar.state.bounds.x,416);
   await h.api.closeRecovery();
+});
+test('linked Windows startup uses roaming app data without HOME and copies one enabled button',async t=>{
+  const h=await harness(library(),null,undefined,undefined,{},{external:true,linkedWindows:true});
+  t.after(()=>h.api.closeRecovery());
+  const bar=h.api.bar();
+  assert.equal(bar.spec.id,'promptToolbar');
+  assert.equal(bar.state.visible,true);
+  assert.equal(h.api.state().following,false);
+  assert.equal(h.calls.storageOptions.userDataDir,'/virtual/roaming/OpenDesk/codex-prompt-shortcuts');
+  assert.equal(h.calls.probed,true);
+  await h.appAction({id:'opendesk.open',source:'second-instance'});
+  assert.equal(h.api.bar(),bar);
+  await bar.click('p0');
+  assert.equal(h.calls.storageOptions.initial().prompts.length,3);
+  assert.deepEqual(h.calls.copies,[prompt.body]);
+  assert.deepEqual(h.calls.inserts,[]);
+});
+async function windowsToolbar(t,initial=library()){
+  const h=await harness(initial,null,undefined,undefined,{},{external:true,linkedWindows:true});
+  t.after(()=>h.api.closeRecovery());
+  h.hooks.forbidGlobal=true;
+  h.reopen=()=>h.appAction({id:'opendesk.open',source:'second-instance'});
+  return h;
+}
+
+test('linked Windows reopens on the first launch after copying advances the native busy revision',async t=>{
+  const h=await windowsToolbar(t),bar=h.api.bar();
+  const read=bar.getButtonState;
+  await bar.click('p0');
+  // The real floatingWindow increments revision on both sides of a callback.
+  bar.getButtonState=async id=>id==='p0'?{...await read(id),revision:3,busy:false}:read(id);
+  await bar.click('toolbar-hide');
+  assert.equal(bar.state.visible,false);
+  await h.reopen();
+  assert.equal(bar.state.visible,true);
+  await bar.click('p0');
+  assert.equal(h.calls.copies.length,2);
+});
+test('linked Windows refuses a different label despite a newer callback revision',async t=>{
+  const h=await windowsToolbar(t),bar=h.api.bar();
+  const read=bar.getButtonState;
+  await bar.click('toolbar-hide');
+  bar.getButtonState=async id=>({...await read(id),revision:3,busy:false,label:'changed'});
+  await h.reopen();
+  assert.equal(bar.state.visible,false);
+  await bar.click('p0');
+  assert.deepEqual(h.calls.copies,[]);
+});
+test('linked Windows hides without quitting and revalidates a toolbar already shown by App Shell',async t=>{
+  const initial=library();
+  initial.prompts[0].body='合成 😀\n第二行\n';
+  const h=await windowsToolbar(t,initial),bar=h.api.bar();
+  assert.deepEqual(bar.items.map(item=>item.id),['settings','toolbar-hide','p0']);
+  assert.match(bar.buttons.get('toolbar-hide').label,/托盘/);
+  assert.equal(bar.spec.options.tooltipPosition,undefined);
+  assert.match(bar.buttons.get('p0').label,/复制全文/);
+  assert.doesNotMatch(bar.buttons.get('p0').label,/合成/);
+  await bar.click('toolbar-hide');
+  await h.api.sync();
+  assert.equal(bar.state.visible,false);
+  await bar.click('p0');await bar.click('settings');
+  assert.deepEqual(h.calls.copies,[]);
+  assert.equal(h.panel(),undefined);
+  await bar.show(); // Native requestOpenMainWindow can complete before onAction.
+  await h.reopen();await h.reopen();
+  assert.equal(h.api.bar(),bar);
+  assert.equal(h.panels.length,1);
+  await bar.click('p0');
+  assert.equal(h.env.clipboard,initial.prompts[0].body);
+  assert.equal(h.calls.toasts.at(-1).position.target,'promptToolbar');
+  assert.match(h.calls.toasts.at(-1).caption,/Ctrl\+V/);
+  h.hooks.clipboardRead=()=>'';
+  await bar.click('p0');
+  assert.equal(h.calls.notices.at(-1).options.level,'error');
+  assert.deepEqual(h.calls.inserts,[]);
+  assert.deepEqual(h.calls.discovers,[]);
+  await bar.click('toolbar-hide');
+  await h.reopen();
+  assert.equal(bar.state.visible,true);
+  assert.equal(h.calls.quits,undefined);
+  await h.appAction({id:'app.quit-requested',source:'window-close'});
+  assert.equal(h.calls.quits,1);
+});
+
+test('linked Windows manager replaces the topmost toolbar, preserves edits and restores click ownership',async t=>{
+  const h=await windowsToolbar(t),bar=h.api.bar();
+  await bar.click('settings');
+  assert.equal(bar.state.visible,false);
+  const manager=h.panel();
+  assert.equal(manager.state.visible,true);
+  h.hooks.trustedMessage=async(panel,message)=>{
+    if(message.projection)await panel.emitMessage({...message.projection,type:'projectionAck'});
+  };
+  await manager.emitMessage({type:'ready',protocol:1});
+  await bar.click('p0');
+  assert.deepEqual(h.calls.copies,[]);
+  await manager.emitMessage({type:'action',id:'close'});
+  assert.equal(manager.state.visible,false);
+  assert.equal(bar.state.visible,true);
+  await bar.click('p0');
+  await bar.click('settings');
+  await manager.emitMessage({type:'input',id:'body',value:'保留合成草稿',seq:1});
+  await bar.show();await h.reopen();
+  assert.equal(manager.state.visible,false);
+  await bar.click('p0');
+  assert.deepEqual(h.calls.copies,[prompt.body,prompt.body]);
+  await bar.click('settings');
+  assert.equal(h.panel(),manager);
+  assert.equal(h.api.state().draft.body,'保留合成草稿');
+  await manager.close();
+  assert.equal(bar.state.visible,true);
+  await bar.click('settings');
+  assert.equal(h.api.state().draft.body,'保留合成草稿');
+  assert.equal(h.api.state().editDirty,true);
+});
+
+test('linked Windows restores the clickable bar if the trusted manager cannot open',async t=>{
+  const h=await windowsToolbar(t),bar=h.api.bar();
+  h.hooks.createTrustedWindow=()=>{throw error('UI_BUSY');};
+  await bar.click('settings');
+  assert.equal(bar.state.visible,true);
+  assert.equal(h.calls.toasts.at(-1).level,'error');
+  await bar.click('p0');
+  assert.deepEqual(h.calls.copies,[prompt.body]);
+});
+
+test('linked Windows sizes the manager in logical units and leaves room for the taskbar',async t=>{
+  const h=await windowsToolbar(t);
+  h.hooks.displays=()=>[{x:0,y:0,width:2240,height:1400,pixelWidth:3360,pixelHeight:2100,scale:1.5}];
+  await h.api.bar().click('settings');
+  assert.deepEqual(clone(h.panel().spec.position.size),{width:820,height:660});
+  await h.panel().close();
+  h.hooks.displays=()=>[{x:0,y:0,width:800,height:600}];
+  await h.api.bar().click('settings');
+  assert.ok(h.panel().spec.position.size.width<800);
+  assert.ok(h.panel().spec.position.size.height<=540);
+});
+
+test('linked Windows saved changes stay behind the manager and only enabled rows copy on return',async t=>{
+  const initial=library(),first=initial.prompts[0];
+  initial.prompts.push({...first,id:'ps_second_001',name:'第二条',body:'合成原文',order:1});
+  const h=await windowsToolbar(t,initial),old=h.api.bar();
+  const page=await openAppModeManagerPage(h);
+  const click=async id=>{
+    await page.flush();
+    page.nodes.get(id).fire('click',{detail:0});
+    await page.flush();
+  };
+  const toggle=page.nodes.get('enabled');
+  toggle.checked=false;toggle.fire('change');
+  await click('save');
+  assert.equal(h.disk().prompts[0].enabled,false);
+  assert.equal(h.api.bar().state.visible,false);
+  await click('row1');
+  const body=page.nodes.get('body');
+  body.value='验证更新\n第二行 😀\n';body.fire('input');
+  await click('save');
+  assert.equal(h.disk().prompts[1].body,body.value);
+  await click('copySelected');
+  assert.equal(h.env.clipboard,body.value);
+  await click('close');
+  const current=h.api.bar();
+  assert.equal(current.state.visible,true);
+  assert.deepEqual(current.items.map(item=>item.id),['settings','toolbar-hide','p0']);
+  await old.click('p0');await current.click('p0');
+  assert.deepEqual(h.calls.copies,[body.value,body.value]);
+});
+
+test('linked Windows settings describe manual copy and preview quoted Explorer paths without writing',async t=>{
+  const h=await windowsToolbar(t),page=await openAppModeManagerPage(h);
+  const {manager,nodes,document}=page;
+  document.getElementById('appSettings').dataset={};
+  await manager.emitMessage({type:'action',id:'settingsOpen'});
+  assert.equal(nodes.get('automationStatus').textContent,'手动复制');
+  assert.match(nodes.get('automationDetail').textContent,/Ctrl\+V/);
+  assert.doesNotMatch(nodes.get('automationDetail').textContent,/恢复自动跟随/);
+  assert.match(nodes.get('backupHint').textContent,/资源管理器/);
+  assert.equal(nodes.get('automationActions').hidden,true);
+  const path='D:\\合成 目录\\备份.json';
+  h.files.set(path,JSON.stringify({format:'opendesk.prompt-shortcuts',version:2,items:[{body:'临时文本'}]}));
+  await manager.emitMessage({type:'input',id:'backup',value:'"'+path+'"',seq:1});
+  await manager.emitMessage({type:'action',id:'import'});
+  assert.equal(h.calls.confirms.at(-1)?.title,'导入预览');
+  assert.deepEqual(h.disk(),library());
+  await manager.emitMessage({type:'action',id:'settingsClose'});
+  assert.equal(manager.state.visible,true);
+  assert.equal(h.api.bar().state.visible,false);
+});
+
+test('linked Windows pages a full manual library and retires stale page callbacks',async t=>{
+  const initial=dockPagingLibrary(),h=await windowsToolbar(t,initial);
+  const first=h.api.bar();
+  assert.equal(first.buttons.has('toolbar-next'),true);
+  const stale=first.buttons.get('p0').callback;
+  let count=0;
+  for(let page=0;page<80;page++){
+    const bar=h.api.bar();
+    assert.equal(bar.state.visible,true);
+    assert.ok(bar.state.bounds.height<=1080);
+    assert.equal(h.panels.filter(p=>p.state.visible).length,1);
+    for(const [id] of dockPromptButtons(bar)){
+      await bar.click(id);
+      assert.equal(h.env.clipboard,initial.prompts[count++].body);
+    }
+    if(bar.buttons.get('toolbar-next').disabled)break;
+    await bar.click('toolbar-next');
+  }
+  assert.equal(count,80);
+  await stale();
+  assert.equal(h.calls.copies.length,80);
+  await h.api.bar().click('toolbar-prev');
+  assert.equal(h.api.bar().buttons.get('toolbar-next').disabled,false);
+  await h.api.bar().click('toolbar-hide');
+  await h.api.persist(next=>{next.prompts[0].name='更新后的名称';});
+  assert.equal(h.api.bar().state.visible,false);
+  await h.reopen();
+  assert.equal(h.api.bar().buttons.has('toolbar-prev'),true);
+  h.hooks.displays=()=>[{height:600,width:900}];
+  await h.reopen();
+  assert.ok(h.api.bar().state.bounds.height<=600);
+  await h.api.bar().click('p0');
+  assert.equal(h.calls.copies.length,81);
+});
+
+test('linked macOS product menu cold launch and second-instance open show only the current target toolbar', async t => {
+  const h=await harness(library(),null,undefined,undefined,{},{external:true,linkedMac:{active:codex(),permitted:true}});
+  t.after(()=>h.api.closeRecovery());
+  const bar=h.api.bar(), manager=h.panels.find(panel=>panel.spec.id==='promptToolbar');
+  const visible=()=>h.panels.filter(panel=>panel.state.onScreen).map(panel=>panel.spec.id);
+  const menuOpen=()=>h.appAction({id:'opendesk.open',source:'second-instance'});
+  const frame=clone(bar.state.bounds), nativeId=bar.state.nativeWindowId;
+  const assertToolbar=()=>{
+    assert.deepEqual(visible(),[bar.spec.id]);
+    assert.equal(bar.state.nativeWindowId,nativeId);
+    assert.equal(bar.spec.options.orientation,'vertical');
+    assert.equal(bar.buttons.get('p0').disabled,false);
+  };
+  assertToolbar();
+  assert.equal(manager.state.visible,false);
+  await menuOpen();
+  assertToolbar();
+  assert.deepEqual(bar.state.bounds,frame);
+
+  await bar.click('settings');
+  assert.deepEqual(visible(),[manager.spec.id]);
+  await manager.emitMessage({type:'ready',protocol:1});
+  await manager.emitMessage({type:'input',id:'body',value:'未保存的合成草稿',seq:1});
+  await h.appAction({id:'app.quit-requested',source:'window-close'});
+  assertToolbar();
+  await menuOpen();
+  assertToolbar();
+  assert.equal(h.api.state().draft.body,'未保存的合成草稿');
+
+  const oldButton=bar.buttons.get('p0');
+  h.env.active={id:'finder',pid:998,handle:890};
+  await menuOpen();
+  assert.deepEqual(visible(),[]);
+  await oldButton.callback();
+  assert.deepEqual(h.calls.inserts,[]);
+  assert.deepEqual(h.calls.copies,[]);
+
+  h.env.active={...codex(),id:'mac:101:502',handle:502,x:560,width:390};
+  await menuOpen();
+  assert.deepEqual(visible(),[]);
+  h.env.active.width=1000;
+  await menuOpen();
+  assertToolbar();
+  assert.equal(bar.state.bounds.x,frame.x+460);
+});
+test('linked macOS menu leaves both windows hidden when permission is unavailable', async t => {
+  const h=await harness(library(),null,undefined,undefined,{},{external:true,linkedMac:{active:codex(),permitted:false}});
+  t.after(()=>h.api.closeRecovery());
+  assert.equal(h.panels.some(panel=>panel.state.visible),false);
+  await h.appAction({id:'opendesk.open',source:'second-instance'});
+  assert.equal(h.panels.some(panel=>panel.state.visible),false);
 });
 test('linked macOS App Mode keeps other apps clear and restores the original anchor on every return', async t => {
   let permitted=true;
@@ -2716,6 +3388,343 @@ test('linked macOS App Mode keeps other apps clear and restores the original anc
   assert.equal(bar.state.onScreen,false);
   assert.deepEqual(h.calls.inserts,[]);
   assert.deepEqual(h.calls.copies,[]);
+});
+
+async function dockFixture(t,initial=library(),permitted=true,managed=false,configure){
+  let actions;
+  const h=await harness(initial,null,undefined,undefined,{},{external:true,
+    appMode:{desktopFollow:true,foregroundOnly:true,dockEntry:true,initialAutomatic:managed,voiceBuffer:managed,readPermission:()=>permitted,
+      libraryDirectory:'/isolated-app-data',mainId:'promptToolbar',attach(_panel,value){actions=value;}}},managed?{}:undefined);
+  t.after(()=>h.api.closeRecovery());
+  h.env.active={id:'editor',pid:998,handle:890};
+  configure?.(h);
+  await h.api.run(false);
+  await h.api.mainWindowReady;
+  return {h,actions};
+}
+test('installed Dock helper starts automatic, actual Dock reopens copy, menu reopens automatic',async t=>{
+  const {h}=await dockFixture(t,library(),true,true);
+  const bar=h.api.bar();
+  assert.equal(bar.state.onScreen,false);
+  assert.equal(h.api.manager().state.visible,false);
+  assert.equal(h.api.state().following,true);
+  await h.api.reveal('dock-reopen');
+  const nativeId=bar.state.nativeWindowId;
+  assert.equal(bar.state.onScreen,true);
+  assert.equal(h.api.state().following,false);
+  await bar.click([...bar.buttons.keys()][2]);
+  assert.equal(h.env.clipboard,prompt.body);
+  assert.deepEqual(h.calls.inserts,[]);
+  await h.api.reveal('second-instance');
+  assert.equal(h.api.state().following,true);
+  assert.equal(bar.state.onScreen,false);
+  assert.equal(h.api.manager().state.visible,false);
+  h.env.active=codex();await h.api.reveal('second-instance');
+  assert.equal(bar.state.onScreen,true);
+  assert.equal(bar.state.nativeWindowId,nativeId);
+  assert.equal(h.api.manager().state.visible,false);
+  await h.api.reveal('dock-reopen');await h.api.reveal('dock-reopen');
+  assert.equal(bar.state.nativeWindowId,nativeId);
+  assert.equal(h.api.state().following,false);
+});
+test('Dock cold start copies exact multiline text without permission and stays manual across apps',async t=>{
+  const initial=library();initial.prompts[0].body='合成全文\n第二行 😀\n';
+  const {h}=await dockFixture(t,initial,false);
+  const bar=h.api.bar(),nativeId=bar.state.nativeWindowId;
+  assert.equal(h.api.manager().state.visible,false);
+  assert.equal(bar.state.onScreen,true);
+  assert.equal(h.api.state().following,false);
+  await bar.click('p0');
+  assert.equal(h.env.clipboard,initial.prompts[0].body);
+  assert.deepEqual(h.calls.inserts,[]);
+  for(const win of [codex(),null,{id:'calculator',pid:997,handle:891}]){
+    h.env.active=win;await h.api.sync(false,null,true);
+    assert.equal(bar.state.onScreen,true);
+    assert.equal(bar.state.nativeWindowId,nativeId);
+    assert.equal(h.api.state().following,false);
+  }
+});
+test('hide persists through sync and stale clicks; repeated Dock opens restore the same toolbar and draft',async t=>{
+  const {h}=await dockFixture(t);
+  const bar=h.api.bar(),nativeId=bar.state.nativeWindowId;
+  const oldClick=bar.buttons.get('p0').callback;
+  await bar.click('toolbar-hide');
+  await h.api.sync(false,null,true);
+  await oldClick();
+  assert.equal(bar.state.onScreen,false);
+  assert.deepEqual(h.calls.copies,[]);
+  await h.api.reveal('finder-reopen');await h.api.reveal('finder-reopen');
+  assert.equal(h.api.bar(),bar);
+  assert.equal(bar.state.nativeWindowId,nativeId);
+  assert.equal(bar.state.onScreen,true);
+  // The OpenDesk / second-instance route keeps its manager behavior.
+  await h.api.reveal('second-instance');
+  const manager=h.api.manager();
+  assert.equal(manager.state.visible,true);
+  const native=h.panels.find(panel=>panel.spec.id==='promptToolbar');
+  await native.emitMessage({type:'ready',protocol:1});
+  await native.emitMessage({type:'input',id:'body',value:'未保存的合成草稿',seq:1});
+  await h.api.reveal('finder-reopen');
+  assert.equal(manager.state.visible,false);
+  assert.equal(bar.state.onScreen,true);
+  assert.equal(h.api.state().editDirty,true);
+  assert.equal(h.api.state().draft.body,'未保存的合成草稿');
+  assert.equal(h.panels.filter(panel=>panel.spec.kind==='floating').length,1);
+});
+test('restore automatic follow revalidates foreground, inserts as before, and withdraws on minimization',async t=>{
+  const {h,actions}=await dockFixture(t);
+  const bar=h.api.bar();
+  await actions.resumeAutomatic();
+  assert.equal(h.api.state().following,true);
+  assert.equal(bar.state.onScreen,false,'ordinary foreground stays clear');
+  h.env.active=codex();h.installCodexEditor('');
+  await h.api.sync(false,null,true);
+  assert.equal(bar.state.onScreen,true);
+  await bar.click('p0');
+  assert.deepEqual(h.calls.editorTypes,[prompt.body]);
+  h.env.active=null;await h.api.sync(false,null,true);
+  assert.equal(bar.state.onScreen,false);
+  h.env.active=codex();await h.api.sync(false,null,true);
+  assert.equal(bar.state.onScreen,true);
+  await h.api.reveal('finder-reopen');
+  await bar.click('p0');
+  assert.equal(h.api.state().following,false);
+  assert.deepEqual(h.calls.editorTypes,[prompt.body],'Dock mode never inserts even in a qualified editor');
+  assert.equal(h.env.clipboard,prompt.body);
+});
+function dockPagingLibrary(){
+  const initial=library();
+  initial.prompts=Array.from({length:80},(_,i)=>({...prompt,id:'ps_dock_'+String(i).padStart(4,'0'),
+    name:'词条'+String(i+1).padStart(2,'0'),label:String(i+1),
+    body:'第'+(i+1)+'条中文 😀\n第二行\n\n尾行\n',order:i}));
+  return initial;
+}
+const dockPagerLabels=['上一页提示词','下一页提示词'];
+function dockButtonId(bar,label){
+  const matches=[...bar.buttons].filter(([,button])=>button.label===label);
+  assert.equal(matches.length,1,'expected unique toolbar label '+label);
+  return matches[0][0];
+}
+function dockPromptButtons(bar){
+  return [...bar.buttons].slice(4);
+}
+// Opt-in contract: historical non-Dock fixtures intentionally permit tall bars.
+// This models a native placement rejection, not a native UI acceptance result.
+function dockPlacementContract(h,displays){
+  h.hooks.displays=()=>displays;
+  h.calls.placements=[];
+  h.hooks.setPlacement=async(panel,placement)=>{
+    const display=displays.find(d=>d.isPrimary)||displays[0],bounds=display.bounds||display;
+    const margin=placement.margin??0,frame=clone(panel.state.bounds);
+    const invalid=frame.width+2*margin>bounds.width||frame.height+2*margin>bounds.height;
+    h.calls.placements.push({frame,placement:clone(placement),invalid});
+    if(invalid)throw error('INVALID_SPEC',{message:'toolbar cannot fit display work area'});
+  };
+}
+for(const height of [480,900,1080,5000]){
+  test('Dock manual pages fit '+height+'pt display without INVALID_SPEC',async t=>{
+    const initial=dockPagingLibrary();
+    const displays=[{id:'primary',isPrimary:true,bounds:{x:0,y:0,width:1920,height}},
+      {id:'secondary',bounds:{x:1920,y:0,width:1920,height:height+400}}];
+    const {h}=await dockFixture(t,initial,true,true,h=>dockPlacementContract(h,displays));
+    await h.api.reveal('dock-reopen');
+    const bar=h.api.bar(),capacity=Math.max(1,Math.min(76,Math.floor((height-240)/48)-4));
+    assert.equal(bar.state.onScreen,true);
+    assert.equal(bar.buttons.size,capacity+4,'logo, hide, two pagers and a screen-sized prompt page');
+    assert.ok(h.calls.placements.length>0,'manual reveal must exercise placement');
+    assert.equal(h.calls.placements.some(p=>p.invalid),false,'no asynchronous INVALID_SPEC placement rejection');
+    for(const [index,label] of dockPagerLabels.entries()){
+      const button=bar.buttons.get(dockButtonId(bar,label));
+      assert.equal(button.icon.text,index===0?'上页':'下页');
+    }
+    for(let page=1;page<Math.ceil(80/capacity);page++){
+      await bar.click(dockButtonId(bar,'下一页提示词'));
+      assert.equal(bar.state.onScreen,true);
+      assert.ok(bar.state.bounds.height+32<=height,'every page fits the display');
+    }
+    assert.equal(h.calls.placements.some(p=>p.invalid),false);
+  });
+}
+test('Dock manual capacity uses the smaller secondary display rather than the primary display',async t=>{
+  const {h}=await dockFixture(t,dockPagingLibrary(),true,true,h=>dockPlacementContract(h,[
+    {isPrimary:true,bounds:{x:0,y:0,width:1920,height:1480}},
+    {bounds:{x:-1920,y:0,width:1920,height:1080}}
+  ]));
+  await h.api.reveal('dock-reopen');
+  assert.equal(h.api.bar().buttons.size,17,'the 1080pt secondary display limits the page to 13 prompts');
+  assert.equal(h.api.bar().state.onScreen,true);
+});
+for(const mounted of [false,true]){
+test('Dock manual paging '+(mounted?'replaces a mounted bar':'converts a cold unmounted automatic bar')+' and reaches every saved prompt on the same bar',async t=>{
+  const initial=dockPagingLibrary();
+  const {h}=await dockFixture(t,initial,true,true,mounted?h=>{
+    h.hooks.displays=()=>[{bounds:{x:0,y:0,width:1920,height:5000}}];
+    h.env.active={...codex(),height:5000};
+  }:undefined);
+  assert.equal(h.api.bar().state.onScreen,mounted);
+  assert.equal(h.api.bar().state.nativeWindowId!==null,mounted);
+  h.hooks.displays=()=>[{bounds:{x:0,y:0,width:1920,height:1080}}];
+  h.env.active={id:'editor',pid:998,handle:890};
+  const bar=h.api.bar(),libraryBytes=h.files.get(h.file),previousId=bar.state.nativeWindowId;
+  await h.api.reveal('dock-reopen');
+  const nativeId=bar.state.nativeWindowId;
+  assert.ok(nativeId!==null);
+  if(mounted)assert.equal(nativeId,previousId);
+  assert.deepEqual([...bar.buttons.values()].slice(0,4).map(b=>b.label),
+    ['OpenDesk · 管理提示词与导入','隐藏快捷栏 · 点 Dock 图标再次显示',...dockPagerLabels]);
+  const seen=[];
+  // Re-resolve by label after every replacement; native IDs are not stable.
+  const pageCount=Math.ceil(80/13);
+  for(let page=0;page<pageCount;page++){
+    for(const [id,button] of dockPromptButtons(bar)){
+      const expected=initial.prompts[seen.length];
+      assert.ok(expected,'no duplicate or extra page entry');
+      assert.equal(button.label,expected.name+' · 复制全文');
+      await bar.click(id);
+      assert.equal(h.env.clipboard,expected.body,'page callback copies its original complete body');
+      seen.push(expected.id);
+    }
+    assert.equal(h.api.bar(),bar);
+    assert.equal(bar.state.nativeWindowId,nativeId);
+    assert.equal(bar.buttons.get(dockButtonId(bar,'上一页提示词')).disabled,page===0);
+    assert.equal(bar.buttons.get(dockButtonId(bar,'下一页提示词')).disabled,page===pageCount-1);
+    if(page+1<pageCount)await bar.click(dockButtonId(bar,'下一页提示词'));
+  }
+  assert.deepEqual(seen,initial.prompts.map(p=>p.id));
+  assert.equal(h.env.clipboard,initial.prompts[79].body);
+  const lastPage=[...bar.buttons.keys()];
+  await bar.click(dockButtonId(bar,'下一页提示词'));
+  assert.deepEqual([...bar.buttons.keys()],lastPage,'last page cannot move past the end');
+  assert.equal(h.calls.copies.length,80);
+  assert.deepEqual(h.calls.inserts,[]);
+  assert.equal(h.files.get(h.file),libraryBytes,'paging must not rewrite the saved 80-entry library');
+  assert.deepEqual(clone(h.api.state().data.prompts),initial.prompts);
+  for(let page=pageCount-1;page>0;page--)await bar.click(dockButtonId(bar,'上一页提示词'));
+  const [firstId]=dockPromptButtons(bar)[0];
+  await bar.click(firstId);
+  assert.equal(h.env.clipboard,initial.prompts[0].body);
+  assert.equal(h.api.bar(),bar);
+  assert.equal(bar.buttons.get(dockButtonId(bar,'上一页提示词')).disabled,true);
+  const firstPage=[...bar.buttons.keys()];
+  await bar.click(dockButtonId(bar,'上一页提示词'));
+  assert.deepEqual([...bar.buttons.keys()],firstPage,'first page cannot move before the beginning');
+});
+}
+test('Dock manual toolbar hides after displays shrink instead of requesting an invalid placement',async t=>{
+  let height=1080;
+  const displays=()=>[{isPrimary:true,bounds:{x:0,y:0,width:1920,height}}];
+  const {h}=await dockFixture(t,dockPagingLibrary(),true,true,h=>{
+    dockPlacementContract(h,displays());h.hooks.displays=displays;
+  });
+  await h.api.reveal('dock-reopen');
+  const bar=h.api.bar();
+  assert.equal(bar.state.onScreen,true);
+  const placementCount=h.calls.placements.length;
+  height=600;
+  await h.api.sync(false,null,true);
+  assert.equal(bar.state.onScreen,false);
+  assert.equal(h.calls.placements.length,placementCount,'oversized stale geometry must not reach setPlacement');
+  assert.equal(h.calls.placements.some(p=>p.invalid),false);
+});
+test('Dock reopen repaginates the same hidden manual toolbar after the display shrinks',async t=>{
+  const initial=dockPagingLibrary();
+  const displays=[{isPrimary:true,bounds:{x:0,y:0,width:1920,height:1080}}];
+  const {h}=await dockFixture(t,initial,true,true,h=>dockPlacementContract(h,displays));
+  await h.api.reveal('dock-reopen');
+  const bar=h.api.bar(),nativeId=bar.state.nativeWindowId,libraryBytes=h.files.get(h.file);
+  assert.equal(bar.state.onScreen,true);
+  assert.equal(bar.buttons.size,17,'1080pt manual page has 13 prompts and four utilities');
+  assert.equal(dockPromptButtons(bar).length,13);
+  const placementCount=h.calls.placements.length;
+  displays[0].bounds.height=600;
+  await h.api.sync(false,null,true);
+  assert.equal(bar.state.onScreen,false,'sync hides the stale oversized projection');
+  assert.equal(bar.buttons.size,17,'sync does not silently rebuild the page');
+  assert.equal(h.calls.placements.length,placementCount,'guard rejects oversized geometry before placement');
+
+  await h.api.reveal('dock-reopen');
+  assert.equal(h.api.bar(),bar,'same-mode Dock reopen must reuse the toolbar instance');
+  assert.equal(bar.state.nativeWindowId,nativeId);
+  assert.equal(bar.state.onScreen,true);
+  assert.equal(bar.buttons.size,7,'600pt manual page has three prompts and four utilities');
+  assert.equal(dockPromptButtons(bar).length,3);
+  assert.deepEqual([...bar.buttons.values()].slice(0,4).map(button=>button.label),
+    ['OpenDesk · 管理提示词与导入','隐藏快捷栏 · 点 Dock 图标再次显示',...dockPagerLabels]);
+  assert.ok(bar.state.bounds.height+200<=600,'rebuilt native geometry satisfies the display guard');
+  assert.ok(h.calls.placements.length>placementCount,'the smaller column reaches placement');
+  assert.equal(h.calls.placements.some(placement=>placement.invalid),false);
+  await bar.click(dockPromptButtons(bar)[2][0]);
+  assert.equal(h.env.clipboard,initial.prompts[2].body,'third prompt copies its complete multiline body');
+  await bar.click(dockButtonId(bar,'下一页提示词'));
+  await bar.click(dockPromptButtons(bar)[0][0]);
+  assert.deepEqual(h.calls.copies,[initial.prompts[2].body,initial.prompts[3].body],
+    'replacement callbacks use the new three-prompt page offset');
+  assert.deepEqual(h.calls.inserts,[]);
+  assert.equal(h.files.get(h.file),libraryBytes);
+  assert.deepEqual(clone(h.api.state().data.prompts),initial.prompts);
+});
+test('non-Dock eighty-prompt toolbar stays hidden on a screen too short for its full column',async t=>{
+  const h=await harness(dockPagingLibrary(),false,'copy',undefined,{}, {external:true,
+    appMode:{desktopFollow:true,voiceBuffer:true,readPermission:()=>false,
+      libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}},{});
+  t.after(()=>h.api.closeRecovery());
+  dockPlacementContract(h,[{bounds:{x:0,y:0,width:1920,height:1080}}]);
+  await h.api.main(false);
+  const bar=h.api.bar();
+  assert.equal(bar.buttons.size,82);
+  assert.equal(bar.state.onScreen,false);
+  assert.deepEqual(h.calls.placements,[],'oversized non-Dock column must not reach native placement');
+  await bar.click('p79');
+  assert.deepEqual(h.calls.copies,[],'a hidden projection cannot authorize a copy');
+  assert.equal(h.api.state().data.prompts.length,80);
+});
+test('managed automatic toolbar retains eighty prompts and voice after returning from manual paging',async t=>{
+  const {h}=await dockFixture(t,dockPagingLibrary(),true,true);
+  const bar=h.api.bar();
+  assert.equal(bar.buttons.size,82);
+  assert.equal(bar.buttons.has('toolbar-hide'),false);
+  assert.equal([...bar.buttons.values()].some(b=>dockPagerLabels.includes(b.label)),false);
+  await h.api.reveal('dock-reopen');
+  assert.equal(bar.buttons.size,17);
+  await bar.click(dockButtonId(bar,'下一页提示词'));
+  await h.api.reveal('second-instance');
+  assert.equal(h.api.bar(),bar);
+  assert.equal(bar.buttons.size,82);
+  assert.equal([...bar.buttons.values()].some(b=>dockPagerLabels.includes(b.label)),false);
+  assert.equal(h.api.state().following,true);
+});
+test('Dock reveal waits for an opening manager and then restores the manual toolbar',async t=>{
+  const {h}=await dockFixture(t);
+  h.hooks.activate=async()=>{};
+  let enter,release;
+  const entered=new Promise(resolve=>{enter=resolve;}),held=new Promise(resolve=>{release=resolve;});
+  h.hooks.active=async()=>{enter();await held;return codex();};
+  const opening=h.api.openManager();await entered;
+  const reveal=h.api.reveal('finder-reopen');
+  await Promise.resolve();release();
+  await Promise.all([opening,reveal]);
+  assert.equal(h.api.manager().state.visible,false);
+  assert.equal(h.api.bar().state.onScreen,true);
+  assert.equal(h.api.state().following,false);
+});
+test('Dock reveal waits for input settlement and preserves its pending manual intent',async t=>{
+  const {h,actions}=await dockFixture(t);
+  h.env.active=codex();const field=h.installCodexEditor('原草稿','inactive');
+  await actions.resumeAutomatic();await h.api.sync(false,null,true);
+  let enter,release;
+  const entered=new Promise(resolve=>{enter=resolve;}),held=new Promise(resolve=>{release=resolve;});
+  h.hooks.editorRead=async()=>{enter();await held;};
+  const inserting=h.api.bar().click('p0');await entered;
+  h.env.active={id:'editor',pid:998,handle:890};
+  const reveal=h.api.reveal('finder-reopen');
+  await Promise.resolve();release();
+  await Promise.all([inserting,reveal]);
+  assert.equal(h.api.state().following,false);
+  assert.equal(h.api.bar().state.onScreen,true);
+  assert.equal(field.value,'原草稿','a pending input never targets the newly foreground app');
+  await h.api.bar().click('p0');
+  assert.equal(h.env.clipboard,prompt.body);
+  assert.equal(field.value,'原草稿');
 });
 
 test('closing the desktop manager reactivates its original native window or follows the new front window if it closed', async () => {
@@ -4054,6 +5063,7 @@ test('installed toolbar opens before its manager and preserves the latest draft 
 test('desktop settings follow authorization by default and expose only recovery actions',async()=>{
   const handlers=new Map(),messages=[],transitions=[];
   let poll,closeWindow,permission=false,following=false,insertionBlocked=false,settingsOpens=0;
+  let checkPaste=false,checks=0;
   const context={console,setInterval(fn){poll=fn;return 1;},clearInterval(){poll=null;}};
   vm.runInNewContext(fs.readFileSync(path.join(path.dirname(toolPath),'app-settings.js'),'utf8'),context);
   const settings=context.OpenDeskPromptAppSettings.create({identity:'isolation fixture',
@@ -4068,6 +5078,9 @@ test('desktop settings follow authorization by default and expose only recovery 
   },{
     following:()=>following,
     insertionBlocked:()=>insertionBlocked,
+    canCheckCodexPaste:()=>checkPaste,
+    pendingPromptText:()=>checkPaste?'  原文\n😀  ':'',
+    async checkCodexPaste(){checks++;if(checks===1)return '原稿尚未核实';insertionBlocked=checkPaste=false;return '已解除暂停';},
     setFollowing(value){transitions.push(value);following=value;},
   });
   const click=id=>handlers.get(id)();
@@ -4104,7 +5117,15 @@ test('desktop settings follow authorization by default and expose only recovery 
   check(true,'insertion-blocked',[]);
   assert.equal(status().status,'插入已暂停');
   assert.match(status().detail,/已暂停填写和快捷复制.*管理器选取正文/);
-  insertionBlocked=false;
+  checkPaste=true;await poll();
+  check(true,'insertion-blocked',['automationCheck']);
+  assert.match(status().detail,/核对原稿/);assert.doesNotMatch(status().detail,/退出 Codex/);
+  assert.equal(checks,0,'automatic refresh never clears a pending paste');
+  await click('automationCheck');
+  assert.match(status().detail,/原稿尚未核实/);assert.equal(status().promptText,'  原文\n😀  ');
+  await click('automationCheck');
+  check(true,'enabled',[]);assert.match(status().detail,/已解除暂停/);
+  await click('automationCheck');assert.equal(checks,2);
   await poll();
   await click('settingsClose');
   check(false,'enabled',[]);
@@ -4129,6 +5150,32 @@ test('desktop settings follow authorization by default and expose only recovery 
   assert.deepEqual(transitions,[true,false,true,false]);
   closeWindow();
   assert.equal(poll,null);
+});
+
+test('settings polling preserves manual and hidden Dock mode until explicit automatic restore',async()=>{
+  const handlers=new Map(),transitions=[];
+  let poll,automatic=false,following=false,permission=true;
+  const context={console,setInterval(fn){poll=fn;return 1;},clearInterval(){}};
+  vm.runInNewContext(fs.readFileSync(path.join(path.dirname(toolPath),'app-settings.js'),'utf8'),context);
+  const settings=context.OpenDeskPromptAppSettings.create({identity:'fixture',verifyPermission:()=>permission});
+  settings.attach({control:id=>({on:(_type,fn)=>handlers.set(id,fn)}),on(){},
+    getState:()=>({visible:false}),postMessage(){}},{following:()=>following,automatic:()=>automatic,
+    setFollowing(value){following=value;transitions.push(value);},
+    resumeAutomatic(){automatic=true;}});
+  await poll();permission=false;await poll();permission=true;await poll();
+  assert.deepEqual(transitions,[],'permission polling must not opt out of explicit Dock mode');
+  await handlers.get('toolbarAuto')();await poll();
+  assert.deepEqual(transitions,[true]);
+});
+
+test('manual toolbar restore uses the buffered manager controls and keeps the draft intact',()=>{
+  const {nodes,receive}=managerPageFixture();
+  receive({type:'controls',appMode:true,inputSeq:0,controls:{toolbarAuto:{hidden:false},body:{value:'合成草稿'}}});
+  assert.equal(nodes.get('toolbarAuto').hidden,false);
+  assert.equal(nodes.get('body').value,'合成草稿');
+  receive({type:'controls',appMode:true,inputSeq:0,controls:{toolbarAuto:{hidden:true}}});
+  assert.equal(nodes.get('toolbarAuto').hidden,true);
+  assert.equal(nodes.get('body').value,'合成草稿');
 });
 
 test('menu shows the same toolbar without a target, then follows and can be revealed again', async () => {
@@ -7333,6 +8380,9 @@ test('R2 full enabled prompt library preserves all eighty actions plus the two u
     appMode:{desktopFollow:true,voiceBuffer:true,readPermission:()=>false,
       libraryDirectory:'/isolated-app-data',mainId:'promptToolbar'}},{});
   t.after(()=>h.api.closeRecovery());
+  // Non-Dock mode retains all 80 actions; test copying only on a display
+  // that can actually contain this full native column.
+  h.hooks.displays=()=>[{bounds:{x:0,y:0,width:1920,height:5000}}];
   await h.api.main(false);
   const bar=h.api.bar();
   assert.equal(bar.buttons.size,82);
@@ -7342,6 +8392,7 @@ test('R2 full enabled prompt library preserves all eighty actions plus the two u
   const replacement=assertVoiceGroup(bar,[...Array.from({length:79},(_,i)=>String(i+1)),'尾']);
   assert.equal(h.api.bar(),bar);
   assert.equal(bar.items.length,83);
+  assert.equal(bar.state.onScreen,true,'the copy action requires a visible projection');
   await bar.click(replacement.promptIds[79]);
   assert.deepEqual(h.calls.copies,['正文79']);
   await h.api.allowAppQuit();

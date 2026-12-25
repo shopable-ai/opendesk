@@ -18,20 +18,28 @@ for(const file of ['tool.js','app-settings.js']){
   const source=File.join(Execution.scriptDir,file);
   (0,eval)(browserBridge?loadPinnedSource(file):File.read(source)+'\n//# sourceURL='+source);
 }
+const platform=System.getPlatformInfo().os;
 let libraryDirectory;
 if(browserBridge){
   libraryDirectory=browserBridge.libraryPath();
   if(typeof libraryDirectory!=='string'||!path.isAbsolute(libraryDirectory)||
       browserBridge.allowLibrary(libraryDirectory)!==true)
     throw new Error('宿主未批准固定的提示词库目录。');
+}else if(platform==='windows'){
+  // Use the same per-user directory as storage.js, without relying on HOME.
+  const roaming=System.getEnv('APPDATA');
+  if(typeof roaming!=='string'||!path.isAbsolute(roaming))throw new Error('无法确认当前用户的应用数据目录。');
+  libraryDirectory=File.join(roaming,'OpenDesk','codex-prompt-shortcuts');
 }else{
   const home=System.getEnv('HOME');
   if(typeof home!=='string'||!path.isAbsolute(home))throw new Error('无法确认当前用户的数据目录。');
   libraryDirectory=File.join(home,'Library','Application Support',caps.packageId);
 }
 const quit=()=>app.quit();
-const desktopFollow=System.getPlatformInfo().os==='darwin';
+const desktopFollow=platform==='darwin';
+const windowsManual=platform==='windows';
 const settings=OpenDeskPromptAppSettings.create({
+  windowsManual,
   identity:desktopFollow&&!browserBridge?'OpenDesk 或其本地应用启动程序':'OpenDesk 提示词快捷栏（开发版）',
   verifyPermission:()=>{
     const value=Accessibility.getCapabilities();
@@ -42,13 +50,22 @@ const settings=OpenDeskPromptAppSettings.create({
   quit,
 });
 const session=OpenDeskPromptShortcuts.createSession({scriptDir:Execution.scriptDir,external:true,browserBridge,readPinnedSource:browserBridge?loadPinnedSource:null,
-  appMode:{...settings,desktopFollow,foregroundOnly:desktopFollow&&!browserBridge,
+  appMode:{...settings,desktopFollow,windowsManual,foregroundOnly:desktopFollow,dockEntry:desktopFollow&&(!!browserBridge||caps.dockReopen===true),
+    initialAutomatic:!browserBridge,
     voiceBuffer:desktopFollow&&!browserBridge,mainId:caps.mainWindowId,libraryDirectory,quit}});
+let actionSequence=0;
 app.onAction(async event=>{
+  console.log('PROMPT_SHORTCUT_ACTION='+JSON.stringify({id:event.id,source:event.source,
+    sequence:++actionSequence,nativeGeneration:event.nativeGeneration,executionId:Execution.id,
+    observedAtMs:event.observedAtMs,wallMs:Date.now(),
+    monotonicMs:app.automation?.monotonicMs?.()??globalThis.performance?.now?.()??null}));
   if(event.id==='app.quit-requested')await (await session).requestQuit(event.source);
-  else if(event.id==='opendesk.open'){
+  else if(event.id==='prompt-shortcuts.show'||event.id==='prompt-shortcuts.auto'){
     await settings.cancelPending();
-    await (await session).reveal();
+    await (await session).reveal(event.id);
+  }else if(event.id==='opendesk.open'){
+    await settings.cancelPending();
+    await (await session).reveal(event.source);
   }
 },{guardQuit:true});
 const running=await session;

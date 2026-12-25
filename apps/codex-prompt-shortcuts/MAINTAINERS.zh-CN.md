@@ -33,6 +33,10 @@ macOS 和 Windows 使用共同的产品判据，分别按平台和用例编号�
 
 Windows 仍按共同判据在兼容候选与实际桌面上单独验收。 [Windows 验收](docs/continuous-write-release.zh-CN.md#windows-验收)
 
+### Finder 独立包与 Dock
+
+签名 Finder 候选的 Dock 入口唤出手动复制栏，点「隐藏」后留驻，点栏顶图标打开原生管理器并可从底部「恢复自动跟随」。菜单入口按自身跟随行为运行。两种入口共用开发身份和词库，切换前正常退出原实例。受信 Finder 包按实际登录用户定位库，不能仅用 HOME 隔离；原生实点使用独立测试账户或测试机。 [行为及构建](docs/FINDER-PACKAGE.zh-CN.md#dock-手动显示候选110-dock1) · [验证与待验清单](../../docs/quality/prompt-shortcuts-dock-2026-12-15.md)
+
 ### WorkBuddy 使用方法
 
 在 macOS WorkBuddy 的「助理 BETA」或「新建任务」中，单击草稿输入框，将光标放在要插入的位置或选中文字，再点浮栏词条。满足填写条件时，快捷栏粘贴一次并核对草稿。草稿失焦或暂时无法识别时，仍可点词条。看到「已复制，可手动粘贴」后，可在所需输入框按 ⌘V。拖动浮栏顶部可为 WorkBuddy 单独保存相对位置。 [版本记录](VERSIONS.zh-CN.md#108--2026-12-07)
@@ -55,9 +59,9 @@ App Mode 有独立库，切换时可在旧管理器导出正式 v2 备份，再�
 1. [tool.js](tool.js)通过 `targetWindow` 核对前台应用、PID 和路径，再由 Runtime 的 [AX 精确窗口查询](../../automation/window_app_scoped_darwin.go)读取实际焦点窗并复核 PID。默认跟随中，延迟或合并的失活提示使在途观察过期，并唤醒新的前台核对。进程终止、身份失效或窗体销毁仍撤销旧绑定。浮栏宿主的层叠窗口可触发对已呈现外部目标的独立前台核对。输入需要独立复核外部目标，宽查询若返回宿主浮层，只允许屏上当前浮栏的宿主 PID 和原生窗 ID 精确吻合时复查输入目标。
 2. [targets.js](targets.js)定义应用身份、编辑器策略和 Claude Code 场景。Claude 需要同一文档中的唯一 Prompt 及 Code 结构，支持主 pane 模式和现有的 Code 专用控件组。`tool.js` 用确认的窗口身份和几何管理绑定。点同窗及单纯平移保持栏可见；确认换窗、失焦、尺寸变化或打开管理器时撤下旧位置并作废旧输入绑定。迟到的查询不可恢复旧绑定。窗口查验和位置写入经过 [UI bridge](../../automation/custom_ui.go) 与 [进程驱动](../../pkg/customui/process_driver.go)，非激活浮栏及层级由 [AppKit UI host](../../pkg/customui/machost/native_darwin.m)负责。
 3. 桌面 App Mode 的填写按钮通过 `currentInserter` 查验原来绑定的前台、窗口、场景、编辑器、草稿及 UTF-16 选区。WorkBuddy 的「新建任务」使用一次受控粘贴。Codex 的短单行词条直接键入，多行、含 Tab 或超过单次原生 Unicode 键入上限的词条使用一次受控粘贴。macOS OpenCode 跟窗填写按正文选择输入方式。普通单行用 `keyboard.type`，含内部 LF 的普通多行用 `clipboard.stageText` 暂存全文，只发一次 `keyboard.combination('Shift', 'Insert')`，并在 `finally` 中释放 Shift。派发前复核前台原窗、编辑器、正文、选区和暂存版本。读回全文和 UTF-16 光标后才恢复仍属本次的剪贴板。若另一进程的 Codex 菜单粘贴仍待核对，剪贴板受保护，此时只允许原有的直接键入。旧 CLI 可通过 `OPENDESK_SHORTCUTS_INPUT_METHOD` 选择传输方式。`auto` 为 OpenCode 和多行正文优先使用粘贴。粘贴前用[临时剪贴板接口](../../docs/api/clipboard.md#clipboardstagetexttext)暂存正文，派发前再核对版本，恢复时保留外部较新的复制。
-4. `VERIFIED_TEXT` 表示完成精确读回。兼容路径的 `TEXT_OBSERVED` 表示观察到变化。若未知结果可能涉及在途粘贴，整个 Execution 暂停填写和快捷复制，保留剪贴板。常规输入经由键鼠和结果读回，严格的编辑器事务、可证明的 IME inactive 和跨重启未知结果日志仍待资格验证。 [输入接口](../../docs/api/accessibility.md)
+4. `VERIFIED_TEXT` 表示完成精确读回。Codex 普通词条原稿已精确拼接但原光标未证实时，记 `TEXT_OBSERVED`，不引导重复粘贴。`not_started` 在原点击有效时先核对复制，再撤销过期编辑器。粘贴可能在途时保留剪贴板，逐字核验已有正文。换窗点击或「设置 → 重新检查」使用原窗口和原引用只读核对；前台新点击单独查验，结算时可复制当前词条，不再填写。保护期间异词保留在设置页供选取。若进程已自然结束，重新检查也可结算。解除保护前保留已承诺的复制，避免 `restore()` 将其覆盖。严格的编辑器事务、可证明的 IME inactive 和跨重启未知结果日志仍待资格验证。 [输入接口](../../docs/api/accessibility.md)
 5. macOS Codex 的编辑器可能在完整搜索中缺失。快捷栏为已绑定的原窗口请求渲染器无障碍树，Runtime 按应用身份使用 AXEnhancedUserInterface，等待树异步发布。这条发现路径需要包含该修复的 Runtime（2.8.1）。Codex 26.1123.92249 的原生读回显示，ProseMirror 文本区的名称为「随心输入」或「和 Codex 一起工作」时，空稿都可投影为单个 LF、UTF-16 选区 [0,0]。快捷栏在同一个已绑定的输入区按完整词条和精确末尾光标识别该投影，同时保留真实 LF 参与拼接等正常验证路径。 [Accessibility.find](../../docs/api/accessibility.md#accessibilityfindselector-options)
-6. Codex 与 OpenCode 已绑定的直接键入若结果未知，下次手势先读同一个编辑器，以先前的完整期望正文和光标对账。达到原期望后才按当次手势填写新词条。未达到时继续限制键入。OpenCode 的派发结果不明时保留剪贴板，避免把部分稿误当成待粘贴的空稿。Codex 仍按前台窗口和剪贴板版本检查决定能否复制。仍有在途粘贴时保留其剪贴板。 [填写与复制回归排查](docs/continuous-write-release.zh-CN.md#填写与复制回归排查)
+6. Codex 与 OpenCode 已绑定的直接键入若结果未知，下次手势先读同一个编辑器，以先前的完整期望正文和光标对账。达到原期望后才按当次手势填写新词条。未达到时继续限制键入。OpenCode 的派发结果不明时保留剪贴板，避免把部分稿误当成待粘贴的空稿。Codex 仍按前台窗口和剪贴板版本检查决定能否复制。仍有在途粘贴时保留其剪贴板。Codex 原生菜单已确认派发但未确认粘贴结果时，只有另一个进程和应用路径下已重新绑定的 OpenCode 或 Claude Code 能接受新的直接键入。原应用、复制、暂存和粘贴仍受保护。 [填写与复制回归排查](docs/continuous-write-release.zh-CN.md#填写与复制回归排查)
 7. macOS Antigravity（`com.google.antigravity`）使用 `targets.js` 的 `inspectAntigravityLayout` 识别 `Sidebar` 与深度 64 以内的唯一 `Message input`、`Record voice memo`、`Send message`/`Start Voice mode` 锚点（传入 `{ readDraft: true }` 时须兼容 `readElectronTree` 返回数组节点）。由于 Antigravity Chromium 从第二次粘贴起会冻结 `AXTextArea.Value` 且 Lexical 空行 `<p><br></p>` 不产生 `AXStaticText` 节点，`insert.js` 在 `antigravity` 模型中通过同窗口 `Accessibility.snapshot` 的 `AXStaticText` 投影（`_agExact` / `_agLines` / `_agJoined`、`allowCollapsedLines`、`expectedLines`）与 `SELECTION_UNREADABLE` 聚焦重读完成连击、选区替换及多行空段读回校对；离线全套测试命令追加运行 `node --test tests/custom-ui/codex-prompt-*.test.cjs tests/custom-ui/prompt-*.test.cjs`。
 
 ### 目标配置
@@ -106,7 +110,7 @@ OPENDESK_SHORTCUTS_TARGET_CONFIG=.runtime/apps/codex-prompt-shortcuts/targets.js
 
 ### 设置入口与当前能力
 
-- App Mode 的入口为快捷栏顶部 OpenDesk 图标 →「提示词管理」→「设置」。跟随栏因空间不足隐藏时可用真实 OpenDesk 菜单唤回。设置卡显示当前 Runtime 读到的权限或插入状态，授权不足时仍可从管理器主动复制。`app-settings.js` 处理设置页、显式重查、轮询及退出反馈。`app-mode.js` 从实际宿主读取 Accessibility 能力。权限后台变更可先于按钮响应。 [设置目标和保存规则](docs/requirements.zh-CN.md#设置目标与保存规则) · [设置代码](app-settings.js) · [运行入口](app-mode.js)
+- App Mode 的入口为快捷栏顶部 OpenDesk 图标 →「提示词管理」→「设置」。跟随栏因空间不足隐藏时，先放大目标窗，再从「OpenDesk → 提示词快捷栏」重新检查前台。仅需复制时可选独立菜单的「显示快捷栏」。设置卡显示当前 Runtime 读到的权限或插入状态，授权不足时仍可从管理器主动复制。`app-settings.js` 处理设置页、显式重查、轮询及退出反馈。`app-mode.js` 从实际宿主读取 Accessibility 能力。权限后台变更可先于按钮响应。 [设置目标和保存规则](docs/requirements.zh-CN.md#设置目标与保存规则) · [设置代码](app-settings.js) · [运行入口](app-mode.js)
 - App Mode 隐藏「目标应用与写入」和「展示配置」，消息桥也拦截这些旧动作。旧「重置位置」处理器按原跟随目标或最近的位置归属归零，缺少可确认目标时可能进入兼容偏移。App Mode 待提供只重置已确认应用的可见入口。既有单应用偏移位于 `settings.offsetX/offsetY`，其他应用位于 `settings.positions`，独立屏幕位置位于 `settings.standalonePosition`。核对三类值及对应实窗位置。 [可信管理器](assets/manager.html) · [消息桥](manager-window.js) · [位置和设置持久化](tool.js)
 - 「高级 → 核对词库版本」负责核对恢复草稿、磁盘变化和待确认提交。「词库备份」的导入和导出独立操作已保存词条。管理器「退出提示词快捷栏」与主浮栏关闭走 App Mode 的退出保护。应对管理器关窗、子应用退出和 OpenDesk 正常退出分别观察恢复值与实际进程。 [连续写入测试矩阵](docs/continuous-write-tests.zh-CN.md#设置与关键-ui-实窗验收)
 
@@ -119,6 +123,16 @@ OPENDESK_SHORTCUTS_TARGET_CONFIG=.runtime/apps/codex-prompt-shortcuts/targets.js
 - [preview.js](preview.js)保留空操作组件演示。旧 CLI 的本地广告演示在 [message-demo.json](message-demo.json) 中默认关闭，手动开启时使用右下角和同包图片。普通操作提示使用右上角，退出时清理通知。
 
 ## 回归与取证
+
+打包前从仓库根目录用 `git status --short -- apps/codex-prompt-shortcuts tests/custom-ui tests/app-package` 和 `git diff HEAD -- apps/codex-prompt-shortcuts` 核对候选。若修复或测试仅在工作区，单独从 HEAD 构建可能漏掉这些文件。逐项核对实际 ZIP 中的 `app-mode.js`、`tool.js` 和清单，版本号无法证明它们包含了修复。
+
+每次交付快捷栏时，从**实际打包的源码根目录**运行 `node --test tests/custom-ui/prompt-shortcuts-menubar.test.cjs tests/app-package/prompt-shortcuts-menubar.test.cjs`。普通菜单用例在有无 Dock 重开能力两种情况下，从启动起记录显示请求，再触发第二实例的 `opendesk.open`，检查管理器、浮栏数量、可用按钮和前台变化。包测试检查入口、单实例和主窗口。兼容分支也要验证普通菜单，缺少独立菜单只影响对应专项。不要用主线绿灯放行另一个目录的 ZIP。
+
+打包后、替换前，对可信本地 ZIP 运行 `/bin/bash tests/prompt-shortcuts-release/tools/menu/check-linked-zip.sh "$ZIP"`。[检查脚本](../../tests/prompt-shortcuts-release/tools/menu/check-linked-zip.sh)从归档中读取实际入口和脚本，使用当前仓库的用例，也能检查旧 Runtime 兼容包。核对输出的 SHA-256 和准备导入的文件，命令失败时保留现有安装。
+
+包含本次 Codex 修复的主线与兼容包须在命令末尾加 `--codex`。它从 ZIP 提取 `insert.js`，同包运行填写、复制、保护和设置恢复回归，输出 `menu.tap` 与 `codex.tap`。本机验收另录 `click → target-start → paste-start/type-start → verified/input-settled`。常规 Codex 点击应使用刚核实的前台应用与精确窗口，避免每个阶段都用 `App.get` 遍历全部应用。定位慢时区分目标查验、AX 读回、剪贴板及提示延迟。异常时按[填写与复制回归排查](docs/continuous-write-release.zh-CN.md#填写与复制回归排查)确认真实结果。
+
+[根目录约束](AGENTS.md#macos-菜单唤回)用于指导维护。测试失败时停止交付，核对实际分支和 ZIP 后修复重测。导入后按[安装后冒烟](INSTALL.zh-CN.md#安装后冒烟)验证注册、运行副本及两个菜单入口，尤其检查旧版兼容修复是否带回旧唤回逻辑。
 
 快捷栏出现已填却报错、后续按钮失效或草稿与剪贴板均无变化时，按应用逐项定位首次失败，并在同一安装版本上复跑受影响应用及已通过的应用。 [排查顺序](docs/continuous-write-release.zh-CN.md#填写与复制回归排查) · [macOS 实窗回归](docs/continuous-write-tests.zh-CN.md#macos-实窗回归)
 
@@ -195,3 +209,10 @@ OPENDESK_SHORTCUTS_TARGET_CONFIG=.runtime/apps/codex-prompt-shortcuts/targets.js
 升级或发包前，记录源码与实际安装载荷的 SHA-256、Runtime/helper/UI host 路径和签名，核对匹配的安装入口。签名并公证的独立 Finder 方案另有冻结双候选、离线准入及前版回退要求，见[历史发行方案与状态](docs/HISTORY.zh-CN.md#外置试用与独立发行方案)。
 
 需要复用本机 Finder 候选或评估独立发行时，见 [macOS Finder 独立包的启动、归档和验证](docs/FINDER-PACKAGE.zh-CN.md)。
+
+
+### 小应用 Dock 入口（1.1.0-dock.4）
+
+正式候选仍使用 `package_prompt_shortcuts_macos.sh --linked-app`。Runtime 2.22.0 的官方包内有受管 `Helpers/提示词快捷栏.app`，只由对应已安装 entry 的 menu parent + release lease 启动；其他小应用仍使用通用 helper。`automation.app.getCapabilities().dockReopen` 只表示该实际宿主能力，不由 Manifest 请求。原生冷启动不发手动意图，实际 Dock 重开以 `dock-reopen` 交给同一 Execution。菜单二次启动保持前台并恢复自动跟随。UI host 从外层产品查找，保持 agent 身份。
+
+原生栏上限 82 个按钮。自动模式使用管理入口、80 词条和语音入口；手动模式把语音工具位换为隐藏按钮，并根据最小显示器高度分页，预留窗口装饰、菜单栏与 Dock 空间。分页只改变本次投影，不截断 80 条词库；前后页边界按钮禁用，重建按钮仍校验原投影绑定。组替换须通过既有原生投影，不能修改已挂载声明。安装与 A–I 验收记录见[本轮报告](../../docs/quality/prompt-shortcuts-linked-dock-2026-12-16.md)。

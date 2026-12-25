@@ -712,6 +712,7 @@ test('paste awaits a deferred staging guard without switching to type',async()=>
 // Measured Codex model; this remains a dependency simulation, not native proof.
 async function codexPasteHarness(draft='',name='随心输入') {
   const h=await pasteHarness(draft);h.logical=draft;
+  h.runtime.Command={run:async()=>({stdout:'focused\n'})};
   h.field.name=name;h.field.nativeRole='AXTextArea';
   const project=()=>{h.field.value=h.logical||name+'\n';};project();
   h.runtime.keyboard.type=async text=>{
@@ -808,7 +809,7 @@ test('pinned macOS Codex verifies LF at zero against the exact text and UTF-16 c
   await inserter.dispose();
 });
 
-test('pinned macOS Codex reconciles the prior blank-draft delivery only after the caret matches',async()=>{
+test('pinned macOS Codex observes a changed exact blank-draft splice separately from the caret',async()=>{
   const h=await codexPasteHarness('\n','和 Codex 一起工作');
   h.runtime.System.getPlatformInfo=()=>({os:'darwin'});
   h.field.textInputState.selection={location:0,length:0};
@@ -818,9 +819,9 @@ test('pinned macOS Codex reconciles the prior blank-draft delivery only after th
   const first='第一条 😀',next='下一条';
   h.hooks.paste=text=>{h.field.value=text;h.logical=text;};
   assert.deepEqual({...await inserter.insert(first)},{
-    status:'blocked',code:'CARET_UNVERIFIED',actionState:'unknown',clipboardIndependent:true,phase:'readback',
+    status:'inserted',code:'TEXT_OBSERVED',actionState:'acknowledged',verified:false,
   });
-  assert.equal((await inserter.insert(next)).code,'INPUT_BLOCKED');
+  assert.equal((await inserter.insert(first)).code,'LATE_TEXT_CONFIRMED');
   assert.deepEqual(mutations(h),[['type',first]]);
   h.field.textInputState.selection={location:first.length,length:0};
   delete h.hooks.paste;
@@ -831,6 +832,22 @@ test('pinned macOS Codex reconciles the prior blank-draft delivery only after th
   await inserter.dispose();
 });
 
+test('pinned macOS Codex distinguishes observation timeout from a dispatched literal',async()=>{
+  const h=await codexPasteHarness('草稿');
+  h.runtime.System.getPlatformInfo=()=>({os:'darwin'});
+  const inserter=h.createRuntimeInserter({...h.options,layout:undefined,inputMode:'paste',inputMethod:'type',
+    editorModel:'codex',nativeRole:'AXTextArea',searchDepth:64,pinEditor:true,recheckDraft:true});
+  await inserter.prepare();
+  h.hooks.read=()=>{throw fail('TIMEOUT',{actionState:'unknown'});};
+  assert.deepEqual({...await inserter.insert('A')},{status:'rejected',code:'TIMEOUT',actionState:'not_started',phase:'preflight'});
+  assert.deepEqual(mutations(h),[]);
+  h.hooks.read=()=>{if(h.field.value==='草稿A')throw fail('TIMEOUT',{actionState:'not_started'});};
+  const result=await inserter.insert('A');
+  assert.equal(result.phase,'readback');assert.equal(result.actionState,'unknown');assert.equal(result.clipboardIndependent,true);
+  delete h.hooks.read;
+  assert.equal((await inserter.insert('A')).code,'LATE_TEXT_CONFIRMED');
+  assert.deepEqual(mutations(h),[['type','A']]);await inserter.dispose();
+});
 test('Codex literal placeholder text at caret zero is never stripped from the draft',async()=>{
   const h=await codexPasteHarness('随心输入\n');h.field.textInputState.selection.location=0;
   assert.equal((await h.inserter.insert('BODY')).verified,true);
@@ -927,6 +944,7 @@ test('macOS Codex long paste handles '+scenario+' with one paste',async()=>{
   h.runtime.System.getPlatformInfo=()=>({os:'darwin'});
   h.runtime.clipboard.stageText=text=>{
     assert.equal(text,body); h.calls.push('stage');
+    h.state.clipboard=text;
     return {isCurrent:()=>true,restore:()=>{h.calls.push('restore');return true;}};
   };
   h.runtime.UI={getMenuItems:async options=>{

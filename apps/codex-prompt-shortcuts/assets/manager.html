@@ -249,6 +249,7 @@
     .automation-card:is([data-state="denied"], [data-state="revoked"], [data-state="insertion-blocked"]) .automation-state { background: var(--attention-soft); color: var(--notice); }
     .settings-copy { color: var(--muted); font-size: 13px; line-height: 1.65; }
     .permission-actions { margin-top: 3px; }
+    #pendingPromptText { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; padding: 10px; margin: 6px 0 0; border: 1px solid var(--field-line); border-radius: 8px; font: inherit; user-select: text; -webkit-user-select: text; }
     #backupTools { display: grid; gap: 8px; margin-top: 18px; }
     .settings-form { display: grid; gap: 7px; padding-top: 5px; }
     .settings-form label { font-size: 13px; }
@@ -410,6 +411,7 @@
   <footer class="bottom">
     <p id="status" role="status">正在载入管理器…</p>
     <div class="actions">
+      <button type="button" id="toolbarAuto" hidden>恢复自动跟随</button>
       <button type="button" id="close">关闭</button>
       <button type="button" id="discard" hidden>取消</button>
       <button type="button" id="save" class="primary" hidden>保存</button>
@@ -436,6 +438,10 @@
         <span id="automationStatus" class="automation-state" role="status">正在检查</span>
       </div>
       <p id="automationDetail" class="settings-copy">正在检查窗口跟随与插入状态。</p>
+      <div id="pendingPrompt" hidden>
+        <h3 id="pendingPromptHeading">最近未复制的提示词全文</h3>
+        <pre id="pendingPromptText" tabindex="0" aria-labelledby="pendingPromptHeading"></pre>
+      </div>
       <div id="automationActions" class="actions permission-actions" hidden>
         <button type="button" class="primary" id="automationSettings" aria-describedby="automationDetail" hidden>打开系统设置</button>
         <button type="button" id="automationCheck" hidden>重新检查</button>
@@ -535,8 +541,8 @@
   const actions = new Set([...rowIds, 'prev', 'next', 'new', 'up', 'down', 'calibrate', 'copyMode',
     'save', 'delete', 'discard', 'copySelected', 'appSave', 'reset', 'follow', 'import', 'export', 'copyExportPath',
     'reconcile', 'close', 'quit', 'checkUpdates', 'automationSettings', 'automationCheck',
-    'quitRetry','quitCancel','quitDiscard']);
-  const automationStates = new Set(['enabled', 'denied', 'revoked', 'unverified', 'unavailable', 'insertion-blocked']);
+    'quitRetry','quitCancel','quitDiscard','toolbarAuto']);
+  const automationStates = new Set(['enabled', 'denied', 'revoked', 'unverified', 'unavailable', 'insertion-blocked', 'manual']);
   const limits = new Map([['body', 8192], ['label', 16], ['name', 60], ['bundleId', 200], ['backup', 4096]]);
   const fields = new Set([...limits.keys(), 'enabled']);
   const editorFields = ['body', 'label', 'name', 'enabled'];
@@ -667,6 +673,7 @@
       }
       if ((actions.has(id) || fields.has(id)) && typeof patch.disabled === 'boolean') node.disabled = patch.disabled;
       if (id === 'copyExportPath') node.hidden = node.disabled;
+      if (id === 'toolbarAuto' && typeof patch.hidden === 'boolean') node.hidden = patch.hidden;
       if (actions.has(id) && typeof patch.active === 'boolean') node.setAttribute('aria-pressed', String(patch.active));
       if (unsent.has(id) || composing.has(id)) continue;
       if (applyFields) {
@@ -778,6 +785,10 @@
       byId('appSettings').dataset.state = message.state;
       text('automationStatus', message.status);
       text('automationDetail', message.detail);
+      const pendingText = message.open && bounded(message.promptText, limits.get('body')) ? message.promptText : '';
+      text('pendingPromptText', pendingText);
+      byId('pendingPrompt').hidden = !pendingText;
+      if (bounded(message.backupHint, 150)) text('backupHint', message.backupHint);
       const controls = ['automationSettings', 'automationCheck'].map(byId);
       const focused = document.activeElement;
       for (const control of controls) control.hidden = !Array.isArray(message.visible) || !message.visible.includes(control.id);
