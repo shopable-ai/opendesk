@@ -54,7 +54,7 @@ order: 240
 ```ts
 interface OpenDeskAudioPatternOptions {
   source: { type: 'system' } | { type: 'process'; pid: number };
-  references: string[];
+  references: { id: string; path: string }[];
   threshold?: number;
   cooldownMs?: number;
   startupTimeoutMs?: number;
@@ -64,7 +64,7 @@ interface OpenDeskAudioPatternOptions {
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `source` | `{type:'system'} \| {type:'process', pid:number}` | 是 | 无 | 明确捕获来源；不自动 fallback。 |
-| `references` | `string[]` | 是 | 无 | 非空声音 reference ID/本地 wav/mp3 路径列表。 |
+| `references` | `{ id: string; path: string }[]` | 是 | 无 | 非空列表，每项提供参考声音的 ID 和本地 wav/mp3 文件路径。 |
 | `threshold` | `number` | 否 | `0.88` | `(0,1]` 匹配阈值。 |
 | `cooldownMs` | `number` | 否 | `3000` | 同 reference 冷却；`0..600000`。 |
 | `startupTimeoutMs` | `number` | 否 | `10000` | backend 启动 timeout；`1..60000`。 |
@@ -365,7 +365,7 @@ Audio.watchSound(options: OpenDeskAudioPatternOptions, callback: (match: OpenDes
 ```js
 const watcher = await Audio.watchSound({
   source: { type: 'system' },
-  references: ['./sounds/notification.wav'],
+  references: [{ id: 'notification', path: './sounds/notification.wav' }],
 }, match => console.log(match.reference));
 await watcher.stop();
 ```
@@ -398,7 +398,7 @@ setup timeout 与匹配 timeout 分开计算。超时、取消、backend/source/
 ```js
 const match = await Audio.waitForSound({
   source: { type: 'system' },
-  references: ['./sounds/notification.wav'],
+  references: [{ id: 'notification', path: './sounds/notification.wav' }],
   timeoutMs: 10000,
 });
 ```
