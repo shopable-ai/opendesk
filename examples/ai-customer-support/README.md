@@ -1,5 +1,17 @@
 # OpenDesk Desktop · AI 客服助手
 
+## 微信未读会话与客服建议（离线 R2）
+
+在仓库根目录用 Node.js 24 或更新版本运行。
+
+~~~sh
+node examples/ai-customer-support/scripts/wechat-inbox-demo.mjs
+~~~
+
+Demo 先回放会话列表中的未读红点，再观察模拟选中私聊中的两条连续追问。程序输出有来源 ID、原文及校验摘要的待审核建议，同条消息再次轮询或重开检查点时返回 `duplicate`。每次 Demo 创建独立的 `.runtime/tests/wechat-customer-service-r2/demo.*/`，其中 `review.json` 可供人工查看。知识查询使用本地合成 FAQ，实际模型调用、微信输入和发送均为零。
+
+用 `node --test tests/wechat/customer-service-inbox.test.mjs` 验证边界场景。[R2 任务树、测试与接续入口](../../docs/quality/wechat/customer-service-r2.md)
+
 ## 人工辅助试用：本地 Query 环境
 
 试用使用下文的双实窗、六业务 Tab 和独立设置。助手观察到待答来信后自动查知识，生成供人工审核的建议。Query 模式和普通离线体验均由客服自行发送；只有 Host 明确启用独立的本地受控验收时才提供模拟自动发送。历史试用见[操作员试用记录](../../docs/quality/ai-customer-support-operator-trial-20261119.md)和[试用复现记录](../../docs/quality/ai-customer-support-trial-repro-20261119.md)。
