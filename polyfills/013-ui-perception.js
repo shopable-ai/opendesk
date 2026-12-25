@@ -13,6 +13,7 @@
     hasText: UI.hasText.bind(UI),
     tapText: UI.tapText.bind(UI),
     tapTexts: UI.tapTexts.bind(UI),
+    activateExactButton: UI.tapTexts.activateExactButton,
     waitText: UI.waitText.bind(UI),
     waitTextGone: UI.waitTextGone.bind(UI),
     findTextMatches: UI.findTextMatches.bind(UI),
@@ -372,6 +373,14 @@
         error('BACKEND_FAILED', operation, 'Accessibility observation failed') };
     }
   }
+  function windowsButtonAvailable() {
+    const A = g.Accessibility;
+    if (!A || typeof A.getCapabilities !== 'function') return false;
+    try {
+      const caps = A.getCapabilities();
+      return caps && caps.backend === 'windows-uia' && caps.available === true;
+    } catch (_) { return false; }
+  }
   function isVLMEnabled(options) {
     if (options.region !== undefined || options.relativeTo !== undefined) return false;
     const bridge = g.DesktopVision;
@@ -479,7 +488,7 @@
   function nonWindowScope(options) {
     return options.within !== undefined && !validWindow(options.within);
   }
-  async function observeText(query, rawOptions, operation, deadline) {
+  async function observeText(query, rawOptions, operation, deadline, exactButton) {
     const options = textOptions(rawOptions, operation, false);
     if (deadline === undefined) deadline = Date.now() + options.timeout;
     if (typeof query !== 'string' || query.length === 0) {
@@ -510,26 +519,32 @@
       // Invalid scope/identity/arguments and cancellation cannot be rescued
       // by switching from OCR to a different observation source.
       if (['INVALID_ARGUMENT', 'TARGET_SCOPE_NOT_VISIBLE', 'STALE_TARGET', 'CANCELED'].indexOf(failure.code) >= 0) throw failure;
+      if (exactButton && (failure.code !== 'OCR_FAILED' || failure.actionState !== 'not_started')) throw failure;
       failures.push(failure);
     }
     options.timeout = remaining(deadline, options.signal, operation);
-    const ax = await observeAccessibility(query, options, win, operation);
+    // UIA can prove uniqueness with find even when an unmaterialized menu
+    // makes the window snapshot incomplete. Leave the ref to the input owner.
+    const ax = exactButton ? { candidates: [] } : await observeAccessibility(query, options, win, operation);
     remaining(deadline, options.signal, operation);
     if (ax.failure) failures.push(ax.failure);
     const fused = fuse([].concat(ocr || [], ax.candidates || []));
-    if (fused.length) return { options: options, window: win, candidates: fused, failures: failures, deadline: deadline };
-    if (isVLMEnabled(options) && typeof query === 'string') {
-      const vlm = await observeVLM(query, options, win, operation, deadline);
-      const resolved = fuse(vlm);
-      if (resolved.length) return { options: options, window: win, candidates: resolved, failures: failures, deadline: deadline };
-    }
-    if (failures.length) throw failures[0];
-    return { options: options, window: win, candidates: [], failures: failures, deadline: deadline };
+    const observed = { options: options, window: win, candidates: fused, failures: failures, deadline: deadline };
+    if (fused.length || exactButton) return observed;
+    return unresolvedText(query, observed, operation);
   }
-  async function resolveText(query, rawOptions, operation, deadline) {
-    const observed = await observeText(query, rawOptions, operation, deadline);
+  async function unresolvedText(query, observed, operation) {
+    if (isVLMEnabled(observed.options) && typeof query === 'string') {
+      const vlm = await observeVLM(query, observed.options, observed.window, operation, observed.deadline);
+      observed.candidates = fuse(vlm);
+    }
+    if (!observed.candidates.length && observed.failures.length) throw observed.failures[0];
+    return observed;
+  }
+  async function resolveText(query, rawOptions, operation, deadline, exactButton) {
+    const observed = await observeText(query, rawOptions, operation, deadline, exactButton);
     const result = unique(observed.candidates, operation);
-    if (!result) fail('TARGET_NOT_FOUND', operation, 'target was not found in the visible scope');
+    if (!result && !exactButton) fail('TARGET_NOT_FOUND', operation, 'target was not found in the visible scope');
     return { candidate: result, observed: observed };
   }
   async function sendInput(resolution, rawOptions, operation) {
@@ -606,14 +621,17 @@
     if (!Number.isInteger(interval) || interval < 0 || interval > 86400000) {
       fail('INVALID_ARGUMENT', operation, 'intervalMs must be an integer from 0 to 86400000', { phase: 'arguments' });
     }
+    const exactButton = each && !advanced(options) && !nonWindowScope(options) && options.click === undefined &&
+      (options.match === undefined || options.match === 'exact') && windowsButtonAvailable();
     const completed = [];
-    let pinned = options.within;
+    let pinned = options.within === undefined ? undefined : copy(options.within);
     for (let index = 0; index < sequence.length; index += 1) {
       let phase = 'interval';
       try {
         if (index > 0) await wait(interval, operation, signal(options.signal, operation));
         const deadline = Date.now() + options.timeout;
         let resolution = null;
+        let sent = null;
         phase = 'locate';
         while (!resolution) {
           checkCanceled(signal(options.signal, operation), operation);
@@ -626,27 +644,51 @@
             // Waiting sequences stay in the same active window, including when
             // a foreground change happens during a successful OCR/AX observation.
             if (each && pinned !== undefined) stepOptions.within = await currentWindow(pinned, operation, false);
-            resolution = await resolveText(sequence[index], stepOptions, operation, deadline);
+            resolution = await resolveText(sequence[index], stepOptions, operation, deadline, exactButton);
             if (each) await currentWindow(resolution.observed.window, operation, false);
             if (pinned === undefined) pinned = resolution.observed.window;
             else if (!sameWindow(identity(pinned), identity(resolution.observed.window), false)) {
               fail('STALE_TARGET', operation, 'sequence window identity changed');
             }
           } catch (caught) {
-            if (!each || !caught || caught.code !== 'TARGET_NOT_FOUND') throw caught;
+            if (exactButton || resolution || !each || !caught || caught.code !== 'TARGET_NOT_FOUND') throw caught;
+          }
+          // Keep the managed-ref owner outside the retry catch. Only a complete
+          // no-match (null) can return control to visual resolution or polling.
+          if (resolution && exactButton) {
+            if (typeof base.activateExactButton !== 'function') fail('NOT_SUPPORTED', operation, 'native revalidation is unavailable');
+            const observed = resolution.observed;
+            sent = await base.activateExactButton(sequence[index], observed.window, deadline, options.signal, operation, function () {
+              // No calibrated rectangle can prove this is the OCR candidate.
+              if (resolution.candidate) fail('AMBIGUOUS_TARGET', operation, 'OCR and UIA identity cannot be reconciled', {candidateCount: 2});
+              phase = 'input';
+            });
+            if (sent === null && !resolution.candidate) {
+              const rest = await unresolvedText(sequence[index], observed, operation);
+              resolution.candidate = unique(rest.candidates, operation);
+              if (!resolution.candidate) resolution = null;
+            }
+          }
+          if (!resolution) {
             if (Date.now() >= deadline) fail('TIMEOUT', operation, 'timed out waiting for the next text target', { timeout: options.timeout });
             await wait(Math.min(options.polling, Math.max(1, deadline - Date.now())), operation, signal(options.signal, operation));
           }
         }
-        phase = 'input';
-        const sent = await sendInput(resolution, options, operation);
+        if (sent === null) {
+          phase = 'input';
+          sent = await sendInput(resolution, options, operation);
+        }
         completed.push(sent);
         if (options.signal && options.signal.aborted) {
           fail('CANCELED', operation, 'text sequence was canceled after input', {
             actionState: sent.actionState || 'acknowledged',
           });
         }
+        if (sent.action === 'invoke' && Date.now() >= deadline) {
+          fail('TIMEOUT', operation, 'native activation exceeded the step deadline', { actionState: sent.actionState });
+        }
       } catch (caught) {
+        if (caught && caught.completedAction) completed.push(caught.completedAction);
         throw tapSequenceError(caught, operation, index, sequence[index], phase, completed);
       }
     }

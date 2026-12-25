@@ -106,6 +106,53 @@ function harness(settings = {}) {
   vm.runInContext(source, sandbox, {filename: '013-ui-perception.js'});
   return {UI, calls, state};
 }
+
+// Exercise the real OCR error mapping and managed-ref lifecycle together.
+// UIA snapshot can stop at an unmaterialized menu even when find is complete.
+function windowsReplay() {
+  const button = {role: 'button', name: '2', identifier: 'Key13', enabled: true, actions: ['invoke'], bounds: null,
+    nativeBounds: {X: 1987, Y: 978, Width: 126, Height: 105, CoordinateSpace: 'windowsPhysicalScreen'}};
+  const snapshot = {backend: 'windows-uia', complete: false, truncated: true, reason: 'unmaterializedSubtree',
+    root: {role: 'window', children: [{...button, children: []}]}};
+  const win = clone(WIN);
+  const calls = {ocr: 0, snapshot: 0, find: [], read: [], perform: [], release: [], mouse: 0, waits: 0};
+  const host = {
+    window: {getActiveWindow: () => clone(win), current: () => clone(win)},
+    Screen: {
+      getVirtualBounds: () => ({x: 0, y: 0, width: 800, height: 600}),
+      getDisplays: () => [{id: 'fixture', index: 1, isPrimary: true, x: 0, y: 0, width: 800, height: 600,
+        pixelWidth: 800, pixelHeight: 600, scale: 1}],
+    },
+    page: {screenshot: async () => 'fixture-image', waitForTimeout: async () => { calls.waits++; }},
+    ImageColor: {getSize: () => [win.width, win.height]},
+    Vision: {runOCR: async () => { calls.ocr++; throw Error('fixture OCR unavailable'); }},
+    mouse: {click: async () => { calls.mouse++; }},
+    Accessibility: {
+      getCapabilities: () => ({available: true, backend: snapshot.backend, hostAuthorization: {enabled: true},
+        implementation: {available: true, actions: {invoke: true}}, permission: {granted: true}}),
+      snapshot: async () => { calls.snapshot++; return clone(snapshot); },
+      find: async (selector, options) => {
+        calls.find.push({selector: clone(selector), within: clone(options.within)});
+        return selector.role === button.role && selector.name === button.name ? {id: 'ref-' + calls.find.length} : null;
+      },
+      read: async (ref, options) => {
+        calls.read.push(ref);
+        return {ref, backend: 'windows-uia', properties: Object.fromEntries(options.properties.map(key => [key, button[key]]))};
+      },
+      perform: async (ref, action) => {
+        calls.perform.push({ref, action: action.action});
+        return {backend: snapshot.backend, actionState: 'acknowledged', requestId: 'request-' + ref.id};
+      },
+      release: async ref => { calls.release.push(ref); return true; },
+    },
+  };
+  vm.createContext(host);
+  for (const name of ['005-geometry', '006-ui', '011-ui-targets', '012-ui-scope-locator', '013-ui-perception']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../../polyfills', name + '.js'), 'utf8'), host, {filename: name + '.js'});
+  }
+  return {host, calls, button, snapshot, win};
+}
+
 async function rejects(run, code) {
   let caught = null;
   try { await run(); } catch (value) { caught = value; }
@@ -190,6 +237,179 @@ async function rejects(run, code) {
     assert.strictEqual(h.calls.nativeInput, 0);
     assert.strictEqual(h.calls.mouse, 0);
     assert.strictEqual(h.calls.vlm, 0);
+  });
+
+  await test('Windows tapTexts revalidates an exact UIA button after OCR failure without inventing a point', async () => {
+    const {host, calls} = windowsReplay();
+    const result = await host.UI.tapTexts(['2'], {within: clone(WIN)});
+    const locator = {role: 'button', name: '2'};
+    assert.strictEqual(calls.ocr, 1);
+    assert.strictEqual(calls.snapshot, 0);
+    assert.deepStrictEqual(calls.find, [{selector: locator, within: clone(WIN)}]);
+    assert.deepStrictEqual(calls.perform, [{ref: {id: 'ref-1'}, action: 'invoke'}]);
+    assert.strictEqual(calls.read[0], calls.perform[0].ref);
+    assert.strictEqual(calls.release[0], calls.perform[0].ref);
+    assert.strictEqual(calls.mouse, 0);
+    assert.deepStrictEqual(clone(result.completed), [{ok: true, action: 'invoke', backend: 'windows-uia',
+      actionState: 'acknowledged', requestId: 'request-ref-1', target: {source: 'accessibility', text: '2', locator}}]);
+  });
+
+  await test('Windows physical-only UIA evidence stays out of geometry APIs and works for a complete OCR miss', async () => {
+    const {host, calls, snapshot} = windowsReplay();
+    host.Vision.runOCR = async () => ({lines: []});
+    Object.assign(snapshot, {complete: true, truncated: false, reason: null});
+    Object.assign(snapshot.root.children[0], {value: '2',
+      nativeBounds: {x: 1987, y: 978, width: 126, height: 105, coordinateSpace: 'windowsPhysicalScreen'}});
+    assert.strictEqual(await host.UI.findText('2'), null);
+    await rejects(() => host.UI.readText(), 'TARGET_NOT_FOUND');
+    await rejects(() => host.UI.tapText('2'), 'TARGET_NOT_FOUND');
+    assert.strictEqual(calls.find.length, 0);
+    await host.UI.tapTexts(['2', '2'], {intervalMs: 0});
+    assert.deepStrictEqual(calls.release.map(ref => ref.id), ['ref-1', 'ref-2']);
+    assert.strictEqual(calls.perform.length, 2);
+    assert.strictEqual(calls.mouse, 0);
+  });
+
+  await test('Windows UIA cannot relax the matching mode, name, scope or requested pointer gesture', async () => {
+    for (const options of [{match: 'contains'}, {click: {button: 'right'}}, {waitForEach: false}, {index: 0},
+      {region: {x: 130, y: 220, width: 60, height: 40, coordinateSpace: 'screen'}},
+      {relativeTo: {text: 'Anchor', direction: 'right', maxGap: 80}}]) {
+      const {host, calls} = windowsReplay();
+      await rejects(() => host.UI.tapTexts(['2'], {within: clone(WIN), ...options}), 'OCR_FAILED');
+      assert.strictEqual(calls.find.length + calls.perform.length + calls.mouse, 0);
+    }
+    for (const changes of [{name: 'TEST'}, {name: ' Test '}, {name: null, value: 'Test'}, {name: 'Test', role: 'menuItem'}]) {
+      const {host, calls, button} = windowsReplay();
+      Object.assign(button, changes);
+      await rejects(() => host.UI.tapTexts(['Test']), 'OCR_FAILED');
+      assert.deepStrictEqual(calls.find.map(f => f.selector), [{role: 'button', name: 'Test'}]);
+      assert.strictEqual(calls.waits + calls.perform.length + calls.mouse, 0);
+    }
+  });
+
+  await test('Windows never treats a partial snapshot as proof when find fails or is ambiguous', async () => {
+    for (const code of ['SEARCH_INCOMPLETE', 'AMBIGUOUS_TARGET', 'STALE_TARGET', 'PERMISSION_DENIED']) {
+      const {host, calls} = windowsReplay();
+      host.Accessibility.find = async () => { throw structured(code); };
+      const error = await rejects(() => host.UI.tapTexts(['2']), code);
+      assert.strictEqual(error.actionState, 'not_started');
+      assert.strictEqual(error.failedPhase, 'locate');
+      assert.strictEqual(calls.snapshot + calls.read.length + calls.perform.length + calls.mouse + calls.waits, 0);
+    }
+  });
+
+  await test('Windows stops on competing OCR evidence without merging physical and logical rectangles', async () => {
+    for (const count of [1, 2]) {
+      const {host, calls} = windowsReplay();
+      host.Vision.runOCR = async () => ({lines: Array.from({length: count}, (_, i) =>
+        ({text: '2', confidence: 1, bbox: {x: 5 + 80 * i, y: 5, width: 40, height: 20}}))});
+      const error = await rejects(() => host.UI.tapTexts(['2']), 'AMBIGUOUS_TARGET');
+      assert.strictEqual(error.candidateCount, 2);
+      assert.strictEqual(calls.release.length, count === 1 ? 1 : 0);
+      assert.strictEqual(calls.perform.length + calls.mouse, 0);
+    }
+  });
+
+  await test('Windows retains a sole OCR target only after a complete native miss', async () => {
+    const {host, calls} = windowsReplay();
+    host.Vision.runOCR = async () => ({lines: [{text: 'Save', confidence: 1, bbox: {x: 5, y: 5, width: 40, height: 20}}]});
+    const result = await host.UI.tapTexts(['Save']);
+    assert.deepStrictEqual(clone(result.completed[0].target.sources), ['ocr']);
+    assert.strictEqual(calls.find.length, 1);
+    assert.strictEqual(calls.mouse, 1);
+    assert.strictEqual(calls.read.length + calls.perform.length, 0);
+  });
+
+  await test('Windows read-only executions cannot start a native activation', async () => {
+    const {host, calls} = windowsReplay();
+    const caps = host.Accessibility.getCapabilities();
+    caps.hostAuthorization.readOnly = true;
+    host.Accessibility.getCapabilities = () => caps;
+    await rejects(() => host.UI.tapTexts(['2']), 'CAPABILITY_DISABLED');
+    assert.strictEqual(calls.perform.length + calls.mouse, 0);
+  });
+
+  await test('Windows UIA rechecks the same ref and stops on window, identity or state drift', async () => {
+    for (const [changes, code] of [[{name: 'Other'}, 'STALE_TARGET'], [{role: 'checkbox'}, 'STALE_TARGET'],
+      [{enabled: false}, 'ELEMENT_DISABLED'], [{enabled: null}, 'STATE_UNKNOWN'],
+      [{actions: []}, 'ACTION_NOT_SUPPORTED'], ['replaced', 'STALE_TARGET'], ['lost', 'STALE_TARGET'], ['otherRef', 'STALE_TARGET']]) {
+      const {host, calls, button, win} = windowsReplay();
+      host.Accessibility.read = async ref => {
+        if (changes === 'replaced') win.handle++;
+        if (changes === 'lost') delete win.handle;
+        if (changes === 'otherRef') ref = {...ref};
+        return {ref, properties: typeof changes === 'string' ? button : {...button, ...changes}};
+      };
+      const error = await rejects(() => host.UI.tapTexts(['2']), code);
+      assert.strictEqual(error.actionState, 'not_started');
+      assert.strictEqual(calls.release.length, 1);
+      assert.strictEqual(calls.perform.length + calls.mouse, 0);
+    }
+  });
+
+  await test('Windows shares one step deadline and retains only acknowledged inputs on cancel or timeout', async () => {
+    for (const stage of ['read', 'perform']) for (const code of ['CANCELED', 'TIMEOUT']) {
+      const {host, calls} = windowsReplay();
+      const controller = new AbortController();
+      let now = 0;
+      host.Date = {now: () => now};
+      const original = host.Accessibility[stage];
+      host.Accessibility[stage] = async (...args) => {
+        const result = await original(...args);
+        if (code === 'CANCELED') controller.abort(); else now += 11;
+        return result;
+      };
+      const error = await rejects(() => host.UI.tapTexts(['2', '2'], {
+        timeout: 10, intervalMs: 0, signal: controller.signal,
+      }), code);
+      const submitted = stage === 'perform';
+      assert.strictEqual(error.actionState, submitted ? 'acknowledged' : 'not_started');
+      assert.strictEqual(error.failedIndex, 0);
+      assert.strictEqual(error.completed.length, submitted ? 1 : 0);
+      assert.strictEqual(calls.perform.length, error.completed.length);
+      assert.deepStrictEqual(calls.release, calls.read);
+      assert.strictEqual(calls.find.length, 1);
+      assert.strictEqual(calls.mouse + calls.waits, 0);
+    }
+  });
+
+  await test('Windows only polls complete misses and keeps the first window pinned', async () => {
+    const {host, calls, button, win} = windowsReplay();
+    host.Vision.runOCR = async () => ({lines: []});
+    button.name = 'Other';
+    host.page.waitForTimeout = async () => {
+      if (++calls.waits === 1) button.name = '2'; else win.handle++;
+    };
+    const error = await rejects(() => host.UI.tapTargets(['2', '2']), 'STALE_TARGET');
+    assert.strictEqual(error.failedIndex, 1);
+    assert.strictEqual(error.completed[0].requestId, 'request-ref-2');
+    assert.strictEqual(calls.find.length, 2);
+    assert.strictEqual(calls.perform.length, 1);
+    assert.strictEqual(calls.mouse, 0);
+  });
+
+  await test('Windows UIA never retries an uncertain invoke or drops an acknowledgement on cleanup failure', async () => {
+    for (const mode of ['unknown', 'rejected', 'cleanup']) {
+      const {host, calls} = windowsReplay();
+      const perform = host.Accessibility.perform;
+      host.Accessibility.perform = async (...args) => {
+        const result = await perform(...args);
+        if (mode === 'unknown') result.actionState = 'unknown';
+        if (mode === 'rejected') throw structured('TARGET_NOT_FOUND', 'after input', {actionState: 'unknown'});
+        return result;
+      };
+      if (mode === 'cleanup') host.Accessibility.release = async ref => { calls.release.push(ref); return false; };
+      const error = await rejects(() => host.UI.tapTexts(['2', '2'], {intervalMs: 0}),
+        {unknown: 'STATE_UNKNOWN', rejected: 'TARGET_NOT_FOUND', cleanup: 'BACKEND_FAILED'}[mode]);
+      assert.strictEqual(error.actionState, mode === 'cleanup' ? 'acknowledged' : 'unknown');
+      assert.strictEqual(error.completed.length, mode === 'cleanup' ? 1 : 0);
+      assert.strictEqual(error.failedIndex, 0);
+      assert.strictEqual(error.failedPhase, 'input');
+      assert.strictEqual(calls.ocr, 1);
+      assert.strictEqual(calls.perform.length, 1);
+      assert.strictEqual(calls.release.length, 1);
+      assert.strictEqual(calls.mouse + calls.waits, 0);
+    }
   });
 
   await test('D local unresolved accepts one valid fresh VLM candidate and submits one input', async () => {

@@ -547,9 +547,10 @@
     } catch (error) {
       throw wrapTargetSequenceError(error, operation, 'capability', 'not_started');
     }
-    if (!capabilities || !capabilities.hostAuthorization || capabilities.hostAuthorization.enabled !== true) {
+    if (!capabilities || !capabilities.hostAuthorization || capabilities.hostAuthorization.enabled !== true ||
+        capabilities.hostAuthorization.readOnly === true) {
       throw makeTargetSequenceError(
-        'CAPABILITY_DISABLED', operation, 'native Accessibility is disabled for this execution', 'capability', 'not_started',
+        'CAPABILITY_DISABLED', operation, 'native Accessibility input is disabled for this execution', 'capability', 'not_started',
       );
     }
     if (!capabilities.implementation || capabilities.implementation.available !== true) {
@@ -1793,6 +1794,9 @@
   async function requireSemanticWindow(expected, operation) {
     const current = await currentActiveWindow(operation);
     assertExpectedWindow(identitySnapshot(expected), current, operation);
+    if (expected.handle && current.handle !== expected.handle) {
+      fail('STALE_TARGET', operation, 'the active window lost its native identity');
+    }
     return frozenWindowCopy(current);
   }
 
@@ -1867,6 +1871,9 @@
         timeout: checkSemanticDeadline(deadline, signal, operation, phase, actionState),
       });
       checkSemanticDeadline(deadline, signal, operation, phase, actionState);
+      if (read && read.ref !== undefined && read.ref !== ref) {
+        throw makeTargetSequenceError('STALE_TARGET', operation, 'read returned a different reference', phase, actionState);
+      }
       requireInvokableTarget(read, locator, operation, phase, actionState);
       await requireSemanticWindow(win, operation);
       checkSemanticDeadline(deadline, signal, operation, phase, actionState);
@@ -2605,5 +2612,14 @@
     },
   };
 
+  // Private installation handoff. 013 replaces this function, so neither a
+  // public UI method nor a caller-selectable retry option is introduced.
+  Object.defineProperty(UI.tapTexts, 'activateExactButton', {
+    value: function (name, win, deadline, signal, operation, beforeInput) {
+      const locator = cloneTargetLocator({role: 'button', name: name}, 'resolved target', operation);
+      return activateNativeTarget(locator, requireTargetSequenceWindow(win, operation).within,
+        deadline, signal, operation, beforeInput);
+    },
+  });
   global.UI = UI;
 })(globalThis);
