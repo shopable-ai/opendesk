@@ -551,6 +551,19 @@ func (m Manifest) StatusOnlyMenuItem(itemID string) bool {
 	return item != nil && item.Children == nil && item.Action == ""
 }
 
+// AllowsWindowChrome pins each approved main document independently of the
+// digest supplied by the script. The caller must also verify the file bytes.
+func (m Manifest) AllowsWindowChrome(id, digest string) bool {
+	if id != m.Window.MainID || m.Entry != "native-app.js" {
+		return false
+	}
+	switch m.ID {
+	case screenRecorderPackageID, screenRecorderPackageID + ".review":
+		return id == "screenRecorder" && strings.EqualFold(digest, "4ccfd3d98e940ce0a113ac7e96725ee3da1032edbc09bd0f073eb16bfcea8976")
+	}
+	return false
+}
+
 func EnsureRecorderMenu(manifest Manifest) Manifest {
 	if !manifest.Tray.Enabled || manifest.UsesCustomTrayMenu() || manifest.ID == OpenDeskAssistantPackageID || manifest.ID == screenRecorderPackageID {
 		return manifest

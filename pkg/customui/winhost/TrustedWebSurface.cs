@@ -19,6 +19,8 @@ internal sealed class TrustedWebSurface : Surface
         "--proxy-server=http://opendesk-blocked.invalid --proxy-bypass-list=<-loopback> " +
         "--host-resolver-rules=\"MAP * ~NOTFOUND\" --force-webrtc-ip-handling-policy=disable_non_proxied_udp";
 
+    private readonly bool allowChromeChange;
+    private bool applyingFrame;
     private readonly WebView2 web = new() { Dock = DockStyle.Fill };
     private readonly string url = $"https://{RandomToken()}.opendesk.invalid/index.html";
     private readonly string nonce = RandomToken();
@@ -34,7 +36,13 @@ internal sealed class TrustedWebSurface : Surface
     internal TrustedWebSurface(Host host, string session, string id, JsonObject spec)
         : base(host, session, id, ValidateSpec(spec))
     {
+        allowChromeChange = J.B(spec, "allowChromeChange");
         Form.FormBorderStyle = FormBorderStyle.Sizable;
+        if (allowChromeChange)
+        {
+            Form.SizeChanged += (_, _) => { if (!applyingFrame) UpdateFrameRegion(); };
+            Form.DpiChanged += (_, _) => { if (!applyingFrame) UpdateFrameRegion(); };
+        }
         Form.Controls.Add(web);
     }
 
@@ -99,6 +107,8 @@ internal sealed class TrustedWebSurface : Surface
             J.B(spec, "draggable") || J.B(spec, "resizableWidth") || J.N(spec, "cornerRadius") != 0 ||
             J.B(spec, "centerOnActiveDisplay") || J.B(spec, "keyEvents") || J.S(spec, "interactionGroup") != "")
             throw new HostError("UNSUPPORTED_CAPABILITY", "Windows trusted windows require a normal window with system chrome", "trustedWindow");
+        if (J.B(spec, "allowChromeChange") && !J.B(spec, "appOwned"))
+            throw new HostError("INVALID_SPEC", "a chrome grant requires an App Mode owner", "dynamicChrome");
         if (spec["trustedContent"] is not JsonObject snapshot || snapshot.Count != 1 ||
             snapshot["html"] is not JsonValue html || !html.TryGetValue<string>(out var value) ||
             TrustedWebPolicy.Utf8.GetByteCount(value) > TrustedWebPolicy.MaxHtmlBytes ||
@@ -188,6 +198,9 @@ internal sealed class TrustedWebSurface : Surface
     private void Configure(CoreWebView2 core)
     {
         var settings = core.Settings;
+        // WebView2 reads app-region support at navigation. Only the compact
+        // grip is draggable. No bridge command or host object is exposed.
+        if (allowChromeChange) settings.IsNonClientRegionSupportEnabled = true;
         settings.IsScriptEnabled = true;
         settings.IsWebMessageEnabled = true;
         settings.AreHostObjectsAllowed = false;
@@ -303,10 +316,68 @@ internal sealed class TrustedWebSurface : Surface
 
     protected override void OnShown() => web.Focus();
 
+    internal override JsonObject State()
+    {
+        var result = base.State();
+        result["chrome"] = Form.FormBorderStyle == FormBorderStyle.None ? "none" : "system";
+        return result;
+    }
+
+    private void UpdateFrameRegion()
+    {
+        // CSS alone leaves the WebView background and HWND hit area square.
+        // WinForms disposes the previous region when it is replaced or cleared.
+        Form.Region = Form.FormBorderStyle == FormBorderStyle.None && Form.WindowState == FormWindowState.Normal
+            ? Native.RoundedRegion(Form.Size, Form.DeviceDpi, 13) : null;
+    }
+
+    private void ApplyFrame(Rectangle frame, FormBorderStyle style)
+    {
+        var previous = Form.FormBorderStyle;
+        var state = Form.WindowState;
+        var bounds = state == FormWindowState.Normal ? Native.Bounds(Form.Handle) : Form.RestoreBounds;
+        Form.SuspendLayout();
+        applyingFrame = true;
+        try
+        {
+            if (state != FormWindowState.Normal) Form.WindowState = FormWindowState.Normal;
+            if (style != previous) Form.FormBorderStyle = style;
+            Native.Place(Form, frame);
+            UpdateFrameRegion();
+        }
+        catch
+        {
+            Form.FormBorderStyle = previous;
+            Native.Place(Form, bounds);
+            Form.WindowState = state;
+            UpdateFrameRegion();
+            throw;
+        }
+        finally
+        {
+            applyingFrame = false;
+            Form.ResumeLayout(true);
+        }
+    }
+
     internal override Task<JsonNode?> Apply(string operation, JsonObject payload)
     {
         if (operation is "setDraggable" or "enableManagedClose" || (operation == "show" && J.B(payload, "focus")))
             throw new HostError("UNSUPPORTED_CAPABILITY", "operation is not supported for Windows trusted windows: " + operation, "trustedWindow");
+        if (operation == "setBounds" && payload.ContainsKey("chrome"))
+        {
+            if (!allowChromeChange)
+                throw new HostError("UNSUPPORTED_CAPABILITY", "this window cannot change chrome", "dynamicChrome");
+            if (payload["chrome"] is not JsonValue field || !field.TryGetValue<string>(out var chrome) || chrome is not ("system" or "none"))
+                throw new HostError("INVALID_SPEC", "chrome must be system or none", "dynamicChrome");
+            // Validate and map the outer frame before changing any WinForms state.
+            var frame = J.Rect(payload);
+            if (frame.Width <= 0 || frame.Height <= 0)
+                throw new HostError("INVALID_SPEC", "window dimensions must be positive");
+            ApplyFrame(frame, chrome == "none" ? FormBorderStyle.None : FormBorderStyle.Sizable);
+            Revision++;
+            return Task.FromResult<JsonNode?>(State());
+        }
         if (operation != "postMessage") return base.Apply(operation, payload);
 
         var core = web.CoreWebView2;

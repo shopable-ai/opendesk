@@ -5,6 +5,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <WebKit/WebKit.h>
 #import <unistd.h>
+#import <fcntl.h>
 #import <math.h>
 #import <stdlib.h>
 #import <string.h>
@@ -18,6 +19,105 @@ static NSMutableDictionary<NSString *, NSDictionary *> *CDClosedNotifications;
 static void CDReflowBottomNotifications(NSString *session);
 static BOOL CDSyncDockPresentation(void);
 static uint64_t CDPresentationSequence;
+
+// Only the managed parent uses this negotiated internal protocol. Its reader
+// thread can revoke a queued main-thread Show without entering AppKit or waiting
+// behind that Show. The lock defines the revoke-vs-native-commit boundary.
+static void CDRejectManagedShow(NSDictionary *request, NSString *message);
+static NSLock *CDShowIntentLock;
+static NSMutableDictionary<NSArray<NSString *> *, NSMutableDictionary *> *CDShowIntents;
+static void CDInitializeShowIntents(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        CDShowIntentLock = [NSLock new];
+        CDShowIntents = [NSMutableDictionary dictionary];
+    });
+}
+static NSDictionary *CDRequestShowIntent(NSDictionary *request) {
+    id payload = request[@"payload"];
+    if (![payload isKindOfClass:NSDictionary.class]) return nil;
+    id intent = payload[@"showIntent"];
+    if (![intent isKindOfClass:NSDictionary.class] ||
+        ![intent[@"scope"] isKindOfClass:NSString.class] || ![intent[@"scope"] length] ||
+        ![intent[@"generation"] isKindOfClass:NSNumber.class] ||
+        ![request[@"sessionId"] isKindOfClass:NSString.class] ||
+        ![request[@"windowId"] isKindOfClass:NSString.class]) return nil;
+    return intent;
+}
+static NSMutableDictionary *CDShowIntentRecord(NSDictionary *request, NSDictionary *intent) {
+    NSArray *key = @[request[@"sessionId"], request[@"windowId"], intent[@"scope"]];
+    NSMutableDictionary *record = CDShowIntents[key];
+    if (!record) {
+        record = [@{@"generation": @0, @"committed": @NO} mutableCopy];
+        CDShowIntents[key] = record;
+    }
+    return record;
+}
+
+// Begin/End hold the same gate across all native presentation effects. Revocation
+// runs on ingress; it either raises the floor first or observes a completed commit.
+static void CDTraceShowIntent(NSString *phase, NSDictionary *intent) {
+    static uint64_t sequence;
+    uint64_t next = __atomic_add_fetch(&sequence, 1, __ATOMIC_RELAXED);
+    fprintf(stderr, "[PROMPT_SHOW_INTENT] phase=%s scope=%s generation=%llu sequence=%llu monotonicMs=%.3f\n",
+        phase.UTF8String, [intent[@"scope"] UTF8String], [intent[@"generation"] unsignedLongLongValue],
+        (unsigned long long)next, NSProcessInfo.processInfo.systemUptime * 1000.0);
+}
+// Opt-in, one-shot diagnostic pause in the final host. Only scheduling changes:
+// real ingress, revocation, commit validation and responses remain untouched.
+// <base>.arm is consumed; <base>.waiting signals queued; <base>.release resumes.
+static void CDPauseManagedShowForDiagnostics(NSDictionary *intent) {
+    const char *base = getenv("OPENDESK_UI_DEBUG_MANAGED_SHOW_GATE");
+    if (!base || base[0] != '/') return;
+    NSString *path = [NSString stringWithUTF8String:base];
+    if (unlink([[path stringByAppendingString:@".arm"] fileSystemRepresentation]) != 0) return;
+    NSString *waiting = [path stringByAppendingString:@".waiting"];
+    NSString *release = [path stringByAppendingString:@".release"];
+    int fd = open(waiting.fileSystemRepresentation, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+    if (fd >= 0) close(fd);
+    CDTraceShowIntent(@"diagnostic-before-commit-wait", intent);
+    NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 8.0;
+    while (access(release.fileSystemRepresentation, F_OK) != 0 && NSProcessInfo.processInfo.systemUptime < deadline) usleep(10000);
+    unlink(release.fileSystemRepresentation);
+    unlink(waiting.fileSystemRepresentation);
+    CDTraceShowIntent(@"diagnostic-before-commit-resume", intent);
+}
+static BOOL CDBeginShowIntent(NSDictionary *request, NSDictionary *intent) {
+    CDInitializeShowIntents();
+    [CDShowIntentLock lock];
+    if ([intent[@"generation"] unsignedLongLongValue] < [CDShowIntentRecord(request, intent)[@"generation"] unsignedLongLongValue]) {
+        CDTraceShowIntent(@"revoked-before-commit", intent);
+        [CDShowIntentLock unlock];
+        return NO;
+    }
+    return YES;
+}
+static void CDEndShowIntent(NSDictionary *request, NSDictionary *intent, BOOL committed) {
+    if (committed) {
+        CDShowIntentRecord(request, intent)[@"committed"] = @YES;
+        CDTraceShowIntent(@"committed", intent);
+    }
+    [CDShowIntentLock unlock];
+}
+
+// Internal C bridge also permits gate tests without starting AppKit or windows.
+int OpenDeskUIBeginShowIntent(const char *json) {
+    @autoreleasepool {
+        NSDictionary *request = [NSJSONSerialization JSONObjectWithData:[[NSString stringWithUTF8String:json] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+        NSDictionary *intent = [request isKindOfClass:NSDictionary.class] ? CDRequestShowIntent(request) : nil;
+        if (intent) CDPauseManagedShowForDiagnostics(intent);
+        if (!intent) return NO;
+        if (CDBeginShowIntent(request, intent)) return YES;
+        CDRejectManagedShow(request, @"managed Show revoked before native commit");
+        return NO;
+    }
+}
+void OpenDeskUIEndShowIntent(const char *json, int committed) {
+    @autoreleasepool {
+        NSDictionary *request = [NSJSONSerialization JSONObjectWithData:[[NSString stringWithUTF8String:json] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+        CDEndShowIntent(request, CDRequestShowIntent(request), committed != 0);
+    }
+}
 
 static BOOL CDDragDebugEnabled(void) {
 	const char *value = getenv("OPENDESK_UI_DEBUG_DRAG");
@@ -40,7 +140,7 @@ static void CDEmit(NSDictionary *object) {
 }
 
 static void CDEmitHello(void) {
-    CDEmit(@{@"version": CDProtocolVersion, @"kind": @"hello"});
+    CDEmit(@{@"version": CDProtocolVersion, @"kind": @"hello", @"capabilities": @{@"revocableShow": @YES}});
 }
 
 static void CDRespond(NSString *requestID, id result) {
@@ -69,6 +169,10 @@ static void CDFail(NSString *requestID, NSString *code, NSString *operation,
         @"ok": @NO,
         @"error": error,
     });
+}
+
+static void CDRejectManagedShow(NSDictionary *request, NSString *message) {
+    CDFail(request[@"requestId"], @"UI_CANCELED", @"show", request[@"windowId"], nil, message);
 }
 
 static NSString *CDWindowKey(NSString *sessionID, NSString *windowID) {
@@ -1078,6 +1182,7 @@ static NSArray *CDVisibleAccessibilityChildren(NSArray<NSView *> *children) {
 @property(nonatomic) BOOL miniaturizing;
 @property(nonatomic) BOOL hiddenByOwner;
 @property(nonatomic, readonly) uint64_t ownerVisibilityGeneration;
+@property(nonatomic, copy) NSString *managedShowScope;
 @property(nonatomic) uint64_t presentationOrder;
 @property(nonatomic, copy) NSString *appCloseBehavior;
 @property(nonatomic) BOOL appOwned;
@@ -1497,6 +1602,9 @@ static BOOL CDWebViewHasFirstResponder(CDWindowController *controller);
         @"revision": @(self.revision),
         @"lastSequence": @(self.sequence),
     } mutableCopy];
+    if (self.floatingToolbarView && self.window.screen) {
+        state[@"workArea"] = CDBoundsFromNativeRect(self.window.screen.visibleFrame);
+    }
     if (self.notificationView) state[@"notification"] = self.notificationView.state;
     return state;
 }
@@ -2336,6 +2444,19 @@ static void CDHandleCreate(NSDictionary *request, NSString *requestID) {
 	}
     [window setFrame:frame display:NO];
 	NSDictionary *placement = [spec[@"placement"] isKindOfClass:NSDictionary.class] ? spec[@"placement"] : nil;
+	if (isNativeToolbar && [spec[@"constrainToWorkArea"] boolValue] && !placement) {
+		// This host-owned marker is never accepted from public JS declarations.
+		// Resolve before first presentation, while preserving a valid saved point.
+		NSRect work = (window.screen ?: CDPrimaryScreen()).visibleFrame;
+		if (NSWidth(frame) > NSWidth(work) || NSHeight(frame) > NSHeight(work)) {
+			CDFail(requestID, @"INVALID_SPEC", @"create", windowID, nil, @"managed toolbar must fit the display work area");
+			[window close];
+			return;
+		}
+		frame.origin.x = MAX(NSMinX(work), MIN(NSMinX(frame), NSMaxX(work) - NSWidth(frame)));
+		frame.origin.y = MAX(NSMinY(work), MIN(NSMinY(frame), NSMaxY(work) - NSHeight(frame)));
+		[window setFrame:frame display:NO];
+	}
 	if (placement) {
 		NSRect placedFrame = NSZeroRect;
 		NSString *placementError = nil;
@@ -2821,6 +2942,23 @@ static void CDHandleRequest(NSDictionary *request) {
 				@"Trusted focus owner is no longer key in the same foreground application");
 			return;
 		}
+        NSDictionary *intent = payload[@"showIntent"] ? CDRequestShowIntent(request) : nil;
+        if (payload[@"showIntent"] && (!intent || !controller.trustedSchemeHandler || ![controller.kind isEqualToString:@"normal"])) {
+            CDFail(requestID, @"INVALID_SPEC", operation, controller.windowID, nil, @"managed Show intent requires a trusted normal window");
+            return;
+        }
+        if (intent && controller.managedShowScope && ![controller.managedShowScope isEqual:intent[@"scope"]]) {
+            CDRejectManagedShow(request, @"managed Show belongs to a different window generation");
+            return;
+        }
+        if (intent) CDPauseManagedShowForDiagnostics(intent);
+        if (intent && !CDBeginShowIntent(request, intent)) {
+            CDRejectManagedShow(request, @"managed Show revoked before native commit");
+            return;
+        }
+        BOOL intentCommitted = NO;
+        @try {
+            if (intent) controller.managedShowScope = intent[@"scope"];
 		controller.hiddenByOwner = NO;
 		controller.presentationOrder = ++CDPresentationSequence;
 		if ([controller.kind isEqualToString:@"measurement"]) {
@@ -2873,6 +3011,8 @@ static void CDHandleRequest(NSDictionary *request) {
         }
         controller.revision += 1;
 		CDSyncDockPresentation();
+        intentCommitted = YES;
+        } @finally { if (intent) CDEndShowIntent(request, intent, intentCommitted); }
 		CDRespondWhenVisible(controller, requestID, focus || linkedFocus, 0);
 	} else if ([operation isEqualToString:@"hide"]) {
 		[controller cancelTrustedMenu];
@@ -3039,17 +3179,35 @@ static void CDHandleRequest(NSDictionary *request) {
 
 void OpenDeskUIHandleCommand(const char *json) {
     if (!json) return;
-    NSString *copy = [NSString stringWithUTF8String:json];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        NSData *data = [copy dataUsingEncoding:NSUTF8StringEncoding];
+    @autoreleasepool {
+        NSData *data = [[NSString stringWithUTF8String:json] dataUsingEncoding:NSUTF8StringEncoding];
         NSError *error = nil;
         id value = [NSJSONSerialization JSONObjectWithData:data options:0 error:&error];
         if (![value isKindOfClass:NSDictionary.class]) {
             CDFail(@"", @"UI_DRIVER_FAILURE", @"decode", nil, nil, error.localizedDescription ?: @"invalid protocol frame");
             return;
         }
-        CDHandleRequest((NSDictionary *)value);
-    });
+        NSDictionary *request = value;
+        if ([request[@"operation"] isEqual:@"revokeShow"]) {
+            NSDictionary *intent = CDRequestShowIntent(request);
+            if (!intent || ![request[@"version"] isEqual:CDProtocolVersion] || ![request[@"kind"] isEqual:@"request"]) {
+                CDFail(request[@"requestId"], @"INVALID_SPEC", @"revokeShow", request[@"windowId"], nil, @"invalid Show revocation");
+                return;
+            }
+            CDInitializeShowIntents();
+            [CDShowIntentLock lock];
+            NSMutableDictionary *record = CDShowIntentRecord(request, intent);
+            NSString *outcome = [record[@"committed"] boolValue] ? @"already-committed" : @"revoked-before-commit";
+            if ([intent[@"generation"] unsignedLongLongValue] > [record[@"generation"] unsignedLongLongValue])
+                record[@"generation"] = intent[@"generation"];
+            CDTraceShowIntent(outcome, intent);
+            [CDShowIntentLock unlock];
+            // This is a revocation receipt, not a hide or cleanup receipt.
+            CDRespond(request[@"requestId"], @{@"outcome": outcome});
+            return;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ CDHandleRequest(request); });
+    }
 }
 
 void OpenDeskUIShutdown(void) {

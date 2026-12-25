@@ -20,6 +20,7 @@
     console.log('TRUSTED_APP_WINDOW_DISABLED_OK'); return;
   }
   await rejected(() => ui.createTrustedWindow({ ...spec, trusted: true }), 'INVALID_SPEC');
+  await rejected(() => ui.createTrustedWindow({ ...spec, allowChromeChange: true }), 'INVALID_SPEC');
   for (const field of ['html', 'css', 'assets', 'controls', 'trust']) {
     await rejected(() => ui.createTrustedWindow({ ...spec, content: { ...spec.content, [field]: null } }), 'INVALID_SPEC');
   }
@@ -83,10 +84,21 @@
       ordinary.on('message', () => { ordinaryEvents++; });
       assert(typeof ordinary.postMessage === 'undefined', 'ordinary surface exposed the trusted bridge');
       assert((await ordinary.show()).visible && ordinary.controls().some(control => control.id === 'plain'), 'ordinary surface startup failed');
+      await rejected(() => ordinary.setBounds({...position.bounds, chrome:'none'}), 'UNSUPPORTED_CAPABILITY');
       await rejected(() => ui.createTrustedWindow({ ...spec, id: 'unsupportedChrome', kind: 'floating', chrome: 'none' }), 'UNSUPPORTED_CAPABILITY');
     }
     const a = await ui.createTrustedWindow(spec); windows.push(a);
     assert(Array.isArray(a.controls()) && a.controls().length === 0, "trusted controls must be empty");
+    for (const chrome of ['invalid', null, '', true]) {
+      await rejected(() => a.setBounds({...position.bounds, chrome}), 'INVALID_SPEC');
+    }
+    await rejected(() => a.setBounds({...position.bounds, chrome:'none'}), 'UNSUPPORTED_CAPABILITY');
+    if (windowsPlatform) {
+      await a.setAlwaysOnTop(true);
+      const small = await a.setBounds({...position.bounds, width:304, height:54});
+      assert(small.chrome === 'system', 'small topmost window lost system chrome');
+      await a.setAlwaysOnTop(false);
+    }
     await a.setSize(380, 480);
     if (windowsPlatform) {
       await rejected(() => a.setDraggable(false), 'UNSUPPORTED_CAPABILITY');

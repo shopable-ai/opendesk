@@ -43,7 +43,61 @@ func TestWatchedWindowVisibilitySurvivesSessionClose(t *testing.T) {
 	}
 }
 
+func TestAppMainWindowReopensAfterConfirmedClose(t *testing.T) {
+	ctx := context.Background()
+	session, err := NewSession("app-main-reopen", t.TempDir(), NewMemoryDriver(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close(ctx)
+	spec := testWindowSpec("assistant-main")
+	spec.Kind, spec.AppOwned, spec.AppCloseBehavior = "normal", true, "hide"
+	first, err := session.Create(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Show(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Hide(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var uiErr *Error
+	if _, err := session.Create(ctx, spec); !errors.As(err, &uiErr) || uiErr.Code != CodeDuplicateID {
+		t.Fatalf("hidden window lost its reservation: %v", err)
+	}
+	if _, err := first.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	next, err := session.Create(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if current, ok := session.Window(spec.ID); !ok || current != next || first == next {
+		t.Fatal("closing a retired handle affected the replacement")
+	}
+	next.handleEvent(Event{Type: "appWindowHidden", Reason: "user", Sequence: 1})
+	if current, ok := session.Window(spec.ID); !ok || current != next {
+		t.Fatal("native hide released the live window")
+	}
+	// A native terminal close (e.g. Windows WM_CLOSE) can arrive without a
+	// script Close request. The native driver has retired its event sink.
+	next.handleEvent(Event{Type: "close", Reason: "user", Sequence: 2})
+	if _, ok := session.Window(spec.ID); ok {
+		t.Fatal("confirmed native close retained the main window ID")
+	}
+}
+
 func TestAppMainToolbarCanReplaceConfirmedClosedLayout(t *testing.T) {
+	for _, policy := range []string{"hide", "quit"} {
+		t.Run(policy, func(t *testing.T) { checkMainToolbarReplacement(t, policy) })
+	}
+}
+
+func checkMainToolbarReplacement(t *testing.T, policy string) {
 	ctx := context.Background()
 	session, err := NewSession("app-toolbar-rebuild", t.TempDir(), NewMemoryDriver(), nil)
 	if err != nil {
@@ -52,7 +106,7 @@ func TestAppMainToolbarCanReplaceConfirmedClosedLayout(t *testing.T) {
 	defer session.Close(ctx)
 
 	spec := WindowSpec{
-		ID: "main", Kind: "floating", AppOwned: true, AppCloseBehavior: "hide",
+		ID: "main", Kind: "floating", AppOwned: true, AppCloseBehavior: policy,
 		Bounds: Bounds{X: 10, Y: 20, Width: 60, Height: 160},
 		Toolbar: &toolbar.ToolbarSpec{
 			SchemaVersion: toolbar.SchemaVersion,

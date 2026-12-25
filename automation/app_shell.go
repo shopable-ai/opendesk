@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	goruntime "runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -578,7 +579,7 @@ func (a *AppShellRuntime) jsObject() map[string]any {
 			return map[string]any{
 				"enabled": true, "available": true, "packageId": manifest.ID,
 				"mainWindowId": manifest.Window.MainID, "closeBehavior": manifest.Window.CloseBehavior,
-				"guardQuit": true,
+				"guardQuit": true, "dockReopen": a.shell.DockReopen(),
 			}
 		},
 		"getPermission": func(call goja.FunctionCall) goja.Value {
@@ -819,7 +820,7 @@ func (a *AppShellRuntime) scheduleActionDrain() error {
 	return nil
 }
 
-func (a *AppShellRuntime) drain(runtime *goja.Runtime) {
+func (a *AppShellRuntime) drain(rt *goja.Runtime) {
 	for {
 		a.queueMu.Lock()
 		if len(a.queue) == 0 {
@@ -830,14 +831,29 @@ func (a *AppShellRuntime) drain(runtime *goja.Runtime) {
 		a.queue = nil
 		a.queueMu.Unlock()
 		for _, event := range events {
+			if a.shell.PromptMenuEnabled() && (event.ID == appshell.ActionPromptShortcutsShow || event.ID == appshell.ActionPromptShortcutsAuto || event.ID == appshell.ActionOpen || event.ID == appshell.ActionUserQuitRequested) {
+				receipt, err := a.ui.revokePromptManagerShow()
+				emitRuntimeLog(a.eventSink, "info", "Managed prompt Show revocation", map[string]any{"action": event.ID, "nativeGeneration": event.NativeGeneration, "outcome": receipt.Outcome})
+				if err != nil {
+					a.reportAsyncError(fmt.Errorf("managed prompt Show revocation unknown; action not replayed: %w", err))
+					continue
+				}
+			}
 			if event.ID == appshell.ActionOpen && !a.promptManager.nativeReady() {
-				a.requestOpenMainWindow()
+				// The linked macOS toolbar revalidates the foreground before showing.
+				// Its mounted main window is the editor, opened by the toolbar logo.
+				if goruntime.GOOS != "darwin" || (event.Source != "second-instance" && event.Source != "dock-reopen") || a.shell.Manifest().ID != "com.opendesk.prompt-shortcuts.dev" {
+					a.requestOpenMainWindow()
+				}
 			}
 			fields := map[string]any{"id": event.ID, "source": event.Source}
 			if event.ObservedAtMS != 0 {
 				fields["observedAtMs"] = event.ObservedAtMS
 			}
-			argument := runtime.ToValue(fields)
+			if event.NativeGeneration != 0 {
+				fields["nativeGeneration"] = event.NativeGeneration
+			}
+			argument := rt.ToValue(fields)
 			ids := make([]int, 0, len(a.listeners))
 			for id := range a.listeners {
 				ids = append(ids, int(id))

@@ -257,3 +257,19 @@ func startWindowsOwnedHostProcess(path string, args []string, stderr io.Writer) 
 	allFiles[1], allFiles[2], allFiles[4] = nil, nil, nil
 	return process, parentStdin, parentStdout, nil
 }
+
+var allowSetForegroundWindow = windows.NewLazySystemDLL("user32.dll").NewProc("AllowSetForegroundWindow")
+
+func (p *windowsHostProcess) allowForeground() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.process == 0 || p.pid <= 0 {
+		return
+	}
+	var foreground uint32
+	if _, err := windows.GetWindowThreadProcessId(windows.GetForegroundWindow(), &foreground); err != nil || foreground != uint32(os.Getpid()) {
+		return
+	}
+	// A later input event can revoke the grant. Do not force focus or retry.
+	allowSetForegroundWindow.Call(uintptr(p.pid))
+}

@@ -102,6 +102,12 @@ type WindowSpec struct {
 	// AppOwned is internal lifecycle ownership, injected for every window of an
 	// App Mode runtime. Public JavaScript declarations cannot set it.
 	AppOwned bool `json:"appOwned,omitempty"`
+	// AllowChromeChange grants the verified App Mode main document permission
+	// to change its frame. It is absent from public JavaScript declarations.
+	AllowChromeChange bool `json:"allowChromeChange,omitempty"`
+	// ConstrainToWorkArea is private initial-placement policy for the verified
+	// managed prompt toolbar. Public Custom UI/FloatingWindow cannot set it.
+	ConstrainToWorkArea bool `json:"constrainToWorkArea,omitempty"`
 	// AppCloseBehavior is host-owned App Mode policy. It is absent from the
 	// public JavaScript declaration and is injected only for window.mainId.
 	AppCloseBehavior string `json:"appCloseBehavior,omitempty"`
@@ -110,8 +116,14 @@ type WindowSpec struct {
 	DisableWindowAnimation bool `json:"disableWindowAnimation,omitempty"`
 }
 
-func (w WindowSpec) isHideOnCloseAppMainToolbar() bool {
-	return w.Kind == "floating" && w.AppOwned && w.AppCloseBehavior == "hide"
+// A user hide keeps the main ID reserved. A confirmed terminal close can
+// retire a normal app page or a mounted toolbar before its replacement.
+func (w WindowSpec) canRebuildAppWindow() bool {
+	if w.AppOwned && w.Kind == "normal" && w.AppCloseBehavior == "hide" && w.Trusted == nil {
+		return true
+	}
+	return w.Kind == "floating" && w.AppOwned && (w.AppCloseBehavior == "hide" ||
+		(w.AppCloseBehavior == "quit" && w.Toolbar != nil))
 }
 
 type MeasurementSurfaceSpec struct {
@@ -175,11 +187,15 @@ type SessionDriverResourceReporter interface {
 }
 
 type WindowState struct {
-	ID             string             `json:"id"`
-	SessionID      string             `json:"sessionId"`
-	Status         WindowStatus       `json:"status"`
-	Visible        bool               `json:"visible"`
-	Bounds         Bounds             `json:"bounds"`
+	Chrome    string       `json:"chrome,omitempty"`
+	ID        string       `json:"id"`
+	SessionID string       `json:"sessionId"`
+	Status    WindowStatus `json:"status"`
+	Visible   bool         `json:"visible"`
+	Bounds    Bounds       `json:"bounds"`
+	// WorkArea is optional native toolbar metadata, in the same desktop logical
+	// coordinates as Bounds. Omitted by hosts without a verified work area.
+	WorkArea       *Bounds            `json:"workArea,omitempty"`
 	AlwaysOnTop    bool               `json:"alwaysOnTop"`
 	Draggable      bool               `json:"draggable"`
 	HostPID        int                `json:"hostPid,omitempty"`

@@ -264,7 +264,7 @@ func (w *memoryWindow) Close(context.Context) (WindowState, error) {
 	if !already && w.sink != nil {
 		w.sink(Event{SessionID: w.sessionID, WindowID: w.spec.ID, Type: "close", Reason: "script", Sequence: sequence, Timestamp: time.Now().UTC()})
 	}
-	if w.spec.isHideOnCloseAppMainToolbar() {
+	if w.spec.canRebuildAppWindow() {
 		w.driver.mu.Lock()
 		key := w.sessionID + "/" + w.spec.ID
 		if w.driver.windows[key] == w {

@@ -588,3 +588,9 @@ OPENDESK_LIVE_CLIPBOARD_TEST=1 go test ./automation -run '^TestDarwinRichClipboa
 | `pkg/nativeextension/app_launch_windows_test.go` | `KEEP_PACKAGE` | 是：Win32 进程句柄、Job、ACL、备用数据流 | 验证单一进程、超时、取消、崩溃和启动镜像锁 | Windows 文件系统和子进程 | 防止未校验镜像或残留进程 | macOS 上交叉编译，Windows 运行另记。 |
 | `pkg/nativeextension/app_macho_test.go` | `KEEP_PACKAGE` | 是：Mach-O 结构和目标验证 | 允许本机布局，拒绝越界、错误架构和无效入口 | 合成 Mach-O 字节 | 核对验证结果 | 真实 Go Mach-O 由 Demo 验收。 |
 | `pkg/nativeextension/app_launch_darwin_test.go` | `KEEP_PACKAGE` | 是：快照、quarantine 与进程组 | 校验快照、保留 quarantine、清理工作目录和子进程 | 临时文件、xattr 与测试子进程 | 核对生命周期清理 | macOS 白盒测试，公开入口由 Demo 验收。 |
+
+| `internal/macosbundle/linked_app_test.go` | `KEEP_PACKAGE` | 是：私有路径布局 | 精确 helper 与 owner 映射 | 合成路径 | 防止普通小应用误用专属 helper | 核对内部身份边界，不证明实际安装或原生 UI。 |
+| `internal/macosbundle/signing_test.go` | `KEEP_PACKAGE` | 是：签名遍历内部 seam | 内部 helper 标识与签名顺序 | 临时目录与命令替身 | 验证内部 executable 与嵌套包先于外层封装 | 核对签名脚本遍历顺序，不替代真实包的严格验签。 |
+| `pkg/appshell/prompt_menu_internal_test.go` | `KEEP_PACKAGE` | 是：受管菜单宿主与 Shell 内部路由 | 版本门槛、ready、退出守卫及失效宿主 | 内存 native host 替身 | 禁用过早动作并保留旧 Dock 合同 | 纯 Go 白盒证据；真实 AppKit、安装和菜单交互另验。 |
+| `pkg/customui/show_intent_internal_test.go` | `KEEP_PACKAGE` | 是：窗口 operation gate 与内部 Show 代数 | 撤销绕过在途 Show 锁，未知结果不重放 | 假驱动与并发控制 | 验证撤销不死锁且保留提交结果 | 内部协议回归，真实 AppKit 与焦点另验。 |
+| `pkg/customui/machost/show_intent_darwin_test.go` | `KEEP_PACKAGE` | 是：原生 Show commit gate 与 ingress 回执 | 撤销前提交、提交前撤销及窗口 scope | Darwin cgo、合成 NDJSON 和受控并发 | 直接验证原生 gate 阻止过期显示副作用 | 默认无窗口；最终签名宿主真机竞态另验。 |

@@ -399,6 +399,33 @@ func normalizeCustomUIActivationSource(source customui.ActivationSource, enabled
 	}
 }
 
+func (u *CustomUIRuntime) managedPromptWindow(window *customui.Window) bool {
+	return u.appShell != nil && u.appShell.shell.PromptMenuEnabled() && window.ID() == u.appShell.shell.Manifest().Window.MainID
+}
+
+func (u *CustomUIRuntime) startWindowShow(window *customui.Window, focused bool) goja.Value {
+	show := window.Show
+	if focused {
+		show = window.ShowFocused
+	} else if u.managedPromptWindow(window) {
+		show = window.PrepareRevocableShow()
+	}
+	return u.startAsync("show", func(ctx context.Context) (any, error) { return show(ctx) }, nil)
+}
+
+func (u *CustomUIRuntime) revokePromptManagerShow() (customui.ShowRevocation, error) {
+	if u == nil || u.session == nil {
+		return customui.ShowRevocation{Outcome: "revoked-before-commit"}, nil
+	}
+	window, ok := u.session.Window(u.appShell.shell.Manifest().Window.MainID)
+	if !ok {
+		return customui.ShowRevocation{Outcome: "revoked-before-commit"}, nil
+	}
+	ctx, cancel := context.WithTimeout(u.context, 2*time.Second)
+	defer cancel()
+	return window.RevokePendingShows(ctx)
+}
+
 func (u *CustomUIRuntime) jsWindowObject(window *customui.Window) map[string]any {
 	asyncState := func(operation string, worker func(context.Context) (customui.WindowState, error)) func(goja.FunctionCall) goja.Value {
 		return func(goja.FunctionCall) goja.Value {
@@ -410,16 +437,28 @@ func (u *CustomUIRuntime) jsWindowObject(window *customui.Window) map[string]any
 		"controls": func() any {
 			return jsonCompatible(window.Controls())
 		},
-		"show":     asyncState("show", window.Show),
+		"show":     func(goja.FunctionCall) goja.Value { return u.startWindowShow(window, false) },
 		"hide":     asyncState("hide", window.Hide),
 		"close":    asyncState("close", window.Close),
 		"getState": asyncState("getState", window.State),
 		"setBounds": func(call goja.FunctionCall) goja.Value {
-			var bounds customui.Bounds
+			var bounds struct {
+				customui.Bounds
+				Chrome json.RawMessage `json:"chrome"`
+			}
 			if err := exportCustomUIValue(call.Argument(0), &bounds); err != nil {
 				panic(customUIJSError(u.runtime, &customui.Error{Code: customui.CodeInvalidSpec, Operation: "setBounds", WindowID: window.ID(), Message: "bounds are invalid", Cause: err}))
 			}
-			return u.startAsync("setBounds", func(ctx context.Context) (any, error) { return window.SetBounds(ctx, bounds) }, nil)
+			return u.startAsync("setBounds", func(ctx context.Context) (any, error) {
+				if bounds.Chrome == nil {
+					return window.SetBounds(ctx, bounds.Bounds)
+				}
+				var chrome string
+				if err := json.Unmarshal(bounds.Chrome, &chrome); err != nil {
+					return nil, &customui.Error{Code: customui.CodeInvalidSpec, Operation: "setBounds", WindowID: window.ID(), Message: "chrome must be system or none"}
+				}
+				return window.SetBoundsWithChrome(ctx, bounds.Bounds, chrome)
+			}, nil)
 		},
 		"setPosition": func(call goja.FunctionCall) goja.Value {
 			x, y := call.Argument(0).ToFloat(), call.Argument(1).ToFloat()
@@ -693,6 +732,7 @@ func (u *CustomUIRuntime) appWindowSpec(spec customui.WindowSpec) customui.Windo
 	spec.AppOwned = u.appShell != nil
 	if u.appShell != nil {
 		manifest := u.appShell.shell.Manifest()
+		spec.ConstrainToWorkArea = spec.Toolbar != nil && spec.Kind == "floating" && u.appShell.shell.PromptMenuEnabled()
 		if spec.ID == manifest.Window.MainID {
 			spec.AppCloseBehavior = manifest.Window.CloseBehavior
 			spec.DisableWindowAnimation = u.appShell.voiceReceiver

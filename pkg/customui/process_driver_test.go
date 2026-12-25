@@ -16,6 +16,22 @@ import (
 	"time"
 )
 
+func TestProcessDriverWindowsColdStartBudget(t *testing.T) {
+	for _, tc := range []struct {
+		platform       string
+		override, want time.Duration
+	}{
+		{"windows", 0, 20 * time.Second},
+		{"windows", time.Second, time.Second},
+		{"darwin", 0, 5 * time.Second},
+	} {
+		d := NewProcessDriver(ProcessDriverOptions{Platform: tc.platform, StartupTimeout: tc.override})
+		if d.opts.StartupTimeout != tc.want {
+			t.Fatalf("%s override %s: got %s, want %s", tc.platform, tc.override, d.opts.StartupTimeout, tc.want)
+		}
+	}
+}
+
 func TestProcessDriverRejectsMacSelectOptionsOnWindows(t *testing.T) {
 	driver := NewProcessDriver(ProcessDriverOptions{Platform: "windows"})
 	control := toolbar.ControlSpec{
@@ -878,6 +894,8 @@ func helperUIHost() {
 	mode := os.Getenv("CUSTOM_UI_HELPER_MODE")
 	hello := protocolFrame{Version: ProtocolVersion, Kind: protocolKindHello}
 	switch mode {
+	case "windows-chrome":
+		hello.Capabilities = &protocolCapabilities{TrustedWindow: true, DynamicChrome: true}
 	case "windows-trusted", "windows-forged-message":
 		hello.Capabilities = &protocolCapabilities{TrustedWindow: true}
 	case "windows-no-webview2":
@@ -890,7 +908,7 @@ func helperUIHost() {
 	var delayedCreateRejection *protocolFrame
 	closeAttempts := 0
 	scanner := bufio.NewScanner(os.Stdin)
-	if mode == "windows-trusted" {
+	if mode == "windows-trusted" || mode == "windows-chrome" {
 		scanner.Buffer(make([]byte, 64*1024), 6*MaxTrustedHTMLBytes+64*1024)
 	}
 	for scanner.Scan() {
@@ -925,6 +943,9 @@ func helperUIHost() {
 				continue
 			}
 			state = WindowState{ID: request.WindowID, SessionID: request.SessionID, Status: StatusHidden, Bounds: spec.Bounds, HostPID: os.Getpid(), NativeWindowID: 99, Revision: 1}
+			if mode == "windows-chrome" {
+				state.Chrome = "system"
+			}
 			states[key] = state
 			if mode == "reject-registered-create" && request.WindowID == "panel" && !droppedCreate {
 				droppedCreate = true
@@ -1001,6 +1022,14 @@ func helperUIHost() {
 			states[key] = state
 			response.Result, _ = json.Marshal(state)
 		case "setBounds":
+			var frame struct{ Chrome string }
+			_ = json.Unmarshal(request.Payload, &frame)
+			if frame.Chrome != "" {
+				if mode != "windows-chrome" {
+					return
+				}
+				state.Chrome = frame.Chrome
+			}
 			_ = json.Unmarshal(request.Payload, &state.Bounds)
 			state.Revision++
 			states[key] = state
@@ -1081,9 +1110,16 @@ func helperUIHost() {
 
 func TestResolveUIHostPrefersNestedAppAndFallsBackToBareHost(t *testing.T) {
 	root := t.TempDir()
+	platform := "darwin"
 	executable := filepath.Join(root, "OpenDesk.app", "Contents", "MacOS", "opendesk")
 	nested := filepath.Join(root, "OpenDesk.app", "Contents", "Helpers", "OpenDesk UI.app", "Contents", "MacOS", "opendesk-ui-host")
 	bare := filepath.Join(root, "OpenDesk.app", "Contents", "Helpers", "opendesk-ui-host")
+	if runtime.GOOS == "windows" {
+		platform = "windows"
+		executable = filepath.Join(root, "opendesk-desktop.exe")
+		nested = filepath.Join(root, "ui-host", "opendesk-ui-host.exe")
+		bare = filepath.Join(root, "opendesk-ui-host.exe")
+	}
 	for _, filename := range []string{nested, bare} {
 		if err := os.MkdirAll(filepath.Dir(filename), 0o755); err != nil {
 			t.Fatal(err)
@@ -1092,14 +1128,14 @@ func TestResolveUIHostPrefersNestedAppAndFallsBackToBareHost(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	resolved, err := resolveUIHostPathForExecutable(executable, "darwin")
+	resolved, err := resolveUIHostPathForExecutable(executable, platform)
 	if err != nil || resolved != nested {
 		t.Fatalf("nested resolution = %q, %v", resolved, err)
 	}
 	if err := os.Remove(nested); err != nil {
 		t.Fatal(err)
 	}
-	resolved, err = resolveUIHostPathForExecutable(executable, "darwin")
+	resolved, err = resolveUIHostPathForExecutable(executable, platform)
 	if err != nil || resolved != bare {
 		t.Fatalf("legacy resolution = %q, %v", resolved, err)
 	}
@@ -1155,5 +1191,36 @@ func TestResolveUIHostFollowsExecutableSymlinkBeforeStaleSibling(t *testing.T) {
 	actual, err = resolveUIHostPath(stale)
 	if err != nil || actual != stale {
 		t.Fatalf("configured override changed: %q, %v", actual, err)
+	}
+}
+
+func TestManagedPromptDockHelperUsesProductUIHost(t *testing.T) {
+	contents := filepath.Join(t.TempDir(), "OpenDesk.app", "Contents")
+	owner := filepath.Join(contents, "MacOS", "opendesk")
+	helper := filepath.Join(contents, "Helpers", "提示词快捷栏.app", "Contents", "MacOS", "opendesk-prompt-shortcuts")
+	got := uiHostCandidates(helper, "darwin")
+	want := uiHostCandidates(owner, "darwin")
+	if len(got) != len(want) {
+		t.Fatalf("host candidates: %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("host candidates: %v, want %v", got, want)
+		}
+	}
+}
+
+func TestForegroundHandoffOnlyForNormalWindows(t *testing.T) {
+	for _, tc := range []struct {
+		spec WindowSpec
+		want bool
+	}{
+		{WindowSpec{}, true}, {WindowSpec{Kind: "normal"}, true},
+		{WindowSpec{Kind: "floating"}, false}, {WindowSpec{Kind: "measurement"}, false},
+		{WindowSpec{Toolbar: &toolbar.ToolbarSpec{}}, false}, {WindowSpec{Notification: &NotificationSpec{}}, false},
+	} {
+		if shouldActivateHost(tc.spec) != tc.want {
+			t.Fatalf("wrong activation policy: %+v", tc.spec)
+		}
 	}
 }

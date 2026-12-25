@@ -89,7 +89,8 @@ HTTP UI 还要求 server 已启用 UI、单次请求声明 `"capabilities":["ui"
 | `controls()` | 返回稳定公开控件顺序。 |
 | `show()` / `hide()` / `close()` | 显示、隐藏或终止窗口。 |
 | `getState()` | 读取实际 `WindowState`。 |
-| `setBounds()` / `setPosition()` / `setPlacement()` / `setRelativeTo()` / `setSize()` | 调整窗口 frame。 |
+| `setBounds(bounds)` | 调整外框。获准的 Windows 可信主窗可同时切换系统窗框。 |
+| `setPosition()` / `setPlacement()` / `setRelativeTo()` / `setSize()` | 调整窗口 frame。 |
 | `setAlwaysOnTop()` / `setDraggable()` | 更新 native 窗口行为。 |
 | `waitUntilClosed()` | 显式等待窗口关闭。 |
 | `control(id)` | 获取 `ControlHandle`。 |
@@ -126,6 +127,8 @@ interface WindowState {
   status: 'creating' | 'hidden' | 'visible' | 'closing' | 'closed' | 'failed';
   visible: boolean;
   bounds: {x:number; y:number; width:number; height:number};
+  chrome?: 'system' | 'none';
+  workArea?: {x:number; y:number; width:number; height:number};
   alwaysOnTop: boolean;
   draggable: boolean;
   revision: number;
@@ -140,6 +143,10 @@ interface WindowState {
   notification?: ToastState;
 }
 ```
+
+Windows 可信窗口从 2.25.0 起通过 `chrome` 返回实际窗框。旧宿主和其他平台可省略该字段。
+
+部分 macOS 原生工具条的 `workArea` 返回查询时所在屏幕的可用区域，与 `bounds` 共用桌面逻辑坐标；屏幕或 Dock 改变后须重新查询。缺省不表示整个显示器区域均可用。
 
 公开事件为 `click`、`change`、`input`、`move`、`resize`、`key`、`interactionOutside`、`close`。事件带 `sessionId`、`windowId`、可选 `targetId`、`type`、单调 `sequence`、`timestamp` 以及相应的 `value` / `checked` / `bounds` / `reason`；`key` 的 `fields` 带按键及修饰键事实。
 
@@ -411,7 +418,7 @@ ui.probeCapabilities(): Promise<Capabilities>
 
 **行为与错误**
 
-需要已获授权的 UI capability。Windows 会启动原生宿主并读取协议 hello。旧宿主或不具备所需 WebView2 的宿主报告 `window.trustedWindow: false`，普通窗口按其原有条件可用。宿主找不到、无法启动或协议版本不符时返回相应宿主错误。其他平台读取当前能力。该方法不创建窗口。
+需要已获授权的 UI capability。Windows 会启动原生宿主并读取协议 hello。旧宿主或不具备所需 WebView2 的宿主报告 `window.trustedWindow: false`，普通窗口按其原有条件可用。宿主找不到、无法启动或协议版本不符时返回相应宿主错误。其他平台读取当前能力。该方法不创建窗口。Windows 从 2.25.0 起协商 `window.dynamicChrome`。该值仅表示宿主支持，具体窗口还须获得 App Shell 授权。
 
 **示例**
 
@@ -437,6 +444,7 @@ ui.createTrustedWindow(spec: TrustedWindowSpec): Promise<TrustedWindowHandle>
 | `spec.id` | string | 是 | 无 | 与普通窗口共享当前 execution 的 ID 空间。 |
 | `spec.kind` | "normal" \| "floating" | 否 | "normal" | floating 沿用非激活 NSPanel，show 不主动抢焦点。 |
 | `spec.title` | string | 否 | 空字符串 | 原生窗口标题。 |
+| `spec.theme` | "system" \| "dark" | 否 | "system" | 原生窗口主题。Windows 11 深色模式可使标题栏与深色页面协调，页面颜色仍由 CSS 定义。 |
 | `spec.chrome` | "system" \| "none" | 否 | "system" | `none` 仅用于 `kind: "floating"`，隐藏系统标题栏及窗口按钮。 |
 | `spec.draggable` | boolean | 否 | false | `true` 仅用于 `chrome: "none"`，启用页面声明的拖动区。 |
 | `spec.resizableWidth` | boolean | 否 | false | `true` 仅用于 `kind: "floating"` 且 `chrome: "none"`，启用原生窗口边缘和 AXSize 的宽度调整。 |
@@ -508,6 +516,8 @@ handle.show(options?: { focus?: boolean }): Promise<WindowState>
 **行为与错误**
 
 省略选项或传入 `focus: false` 时使用 [WindowHandle.show](#windowhandleshow) 的行为。`focus: true` 请求面板接收键盘事件，无需激活宿主应用，页面自行管理具体 DOM 元素的焦点。其他窗口配置返回 `UNSUPPORTED_CAPABILITY`。参数无效时返回 `INVALID_SPEC`。需要配套的 Runtime 和 macOS UI Host。宿主未确认焦点时返回 `UI_DRIVER_FAILURE`，此时窗口可能已经显示。
+
+OpenDesk 2.23.0 的 macOS 受管提示词管理器使用内部可撤销显示：菜单唤回先于原生显示提交时，该次非 focused `show()` 可返回 `UI_CANCELED`。超时或传输失败表示结果未知，不能据此重放显示或恢复旧前台。此行为限定于已核验的受管入口。
 
 **示例**
 
@@ -958,30 +968,43 @@ console.log(await panel.getState());
 
 ## WindowHandle.setBounds(bounds)
 
-同时设置窗口位置和尺寸。
+在一次请求中设置窗口的逻辑外框，可为获准的 Windows 可信主窗同时切换系统窗框。
 
 **签名**
 
 ```ts
-window.setBounds(bounds: {x:number; y:number; width:number; height:number}): Promise<WindowState>
+window.setBounds(bounds: {x:number; y:number; width:number; height:number; chrome?:"system" | "none"}): Promise<WindowState>
 ```
 
 **参数**
 
-宽高必须为正，坐标使用 OpenDesk logical desktop coordinate space。
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `bounds.x` | number | 是 | 无 | 外框左边的桌面逻辑坐标。 |
+| `bounds.y` | number | 是 | 无 | 外框顶边的桌面逻辑坐标。 |
+| `bounds.width` | number | 是 | 无 | 外框逻辑宽度，必须为正。 |
+| `bounds.height` | number | 是 | 无 | 外框逻辑高度，必须为正。 |
+| `bounds.chrome` | "system" \| "none" | 否 | 保持当前值 | `system` 恢复系统标题栏和调整大小边框，`none` 隐藏系统窗框。 |
 
 **返回值**
 
-应用后的状态。
+`Promise<WindowState>` 返回实际位置和大小。支持切换的 Windows 宿主还返回生效的 `chrome`。`bounds` 只包含几何字段。
 
 **行为与错误**
 
-失败不伪装成成功；混合 DPI 由 native host 做平台映射。
+- 窗口保留同一 HWND。初建 Windows 可信窗口只支持 `normal` 和默认 `system`。仅移动、缩放、置顶或隐藏再显示都会保留当前窗框。
+- 显式传入 `chrome` 需要 OpenDesk 2.25.0 及支持 `window.dynamicChrome` 的 Windows 宿主。App Shell 按包、入口、清单主窗口和预先批准的 HTML 摘要授权，Runtime 还会核对实际加载的页面字节。当前仅批准录屏器及其评审版的控制台。自行声明 capability、窗口 ID 或内容摘要无法授权。设置窗、普通脚本、未授权窗口、旧宿主及 macOS 请求切换会收到 `UNSUPPORTED_CAPABILITY`。macOS 的创建期浮窗配置保持原有语义。
+- 坐标和尺寸必须有限。非法窗框值或无效尺寸返回 `INVALID_SPEC`。校验或授权失败时保留原窗框和位置。宿主通信失败时先用 `getState()` 确认实际状态。
+- 系统框占用外框内的部分空间。无框时客户区填满外框，页面按内容尺寸请求。宿主根据目标显示器 DPI 映射到设备像素，150% 下 304×54 对应 456×81。脚本无需再乘缩放比例。无框页面应提供恢复或关闭按钮，只给独立手柄设置 `app-region: drag`，锁定时移除此样式，按钮留在拖动区外。
 
 **示例**
 
+在获准的 Windows App Mode 主窗口脚本中，`panel` 为已创建的可信主窗句柄。保存原始外框，在操作结束时恢复。
+
 ```js
-await panel.setBounds({x:100, y:100, width:480, height:300});
+const ready = (await panel.getState()).bounds;
+await panel.setBounds({...ready, width: 400, height: 64, chrome: 'none'});
+await panel.setBounds({...ready, chrome: 'system'});
 ```
 
 ## WindowHandle.setPosition(x, y)

@@ -116,3 +116,75 @@ func TestWindowsRejectsTrustedMessageForOrdinaryRoute(t *testing.T) {
 		t.Fatal("ordinary window received a trusted message")
 	}
 }
+
+func TestWindowsChromeRequiresGrantAndHostSupport(t *testing.T) {
+	for _, mode := range []string{"windows-chrome", "windows-trusted"} {
+		t.Run(mode, func(t *testing.T) {
+			driver := newFailureProcessDriver(mode)
+			driver.opts.Platform = "windows"
+			defer driver.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			session, err := NewSession("chrome", t.TempDir(), driver, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close(ctx)
+			if driver.Capabilities(ctx).Window["dynamicChrome"] {
+				t.Fatal("chrome support reported before hello")
+			}
+			probe, err := ProbeCapabilities(ctx, driver)
+			if err != nil || probe.Window["dynamicChrome"] != (mode == "windows-chrome") {
+				t.Fatalf("unexpected chrome negotiation: %+v, %v", probe, err)
+			}
+			initial := "system"
+			if mode == "windows-trusted" {
+				initial = ""
+			} // Legacy hosts omit frame metadata.
+			ready := Bounds{X: 10, Y: 20, Width: 880, Height: 340}
+			small := Bounds{Width: 304, Height: 54}
+			// The real console exceeds 64 KiB after wire encoding.
+			spec := WindowSpec{ID: "other", Kind: "normal", AppOwned: true, AppCloseBehavior: "hide", Bounds: ready, Trusted: &TrustedContent{HTML: strings.Repeat("<p>test</p>", 6500)}}
+			for _, grant := range []bool{false, true} {
+				if grant {
+					spec.ID, spec.AllowChromeChange = "main", true
+				}
+				w, err := session.Create(ctx, spec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := w.SetAlwaysOnTop(ctx, true); err != nil {
+					t.Fatal(err)
+				}
+				old, err := w.SetBounds(ctx, small)
+				if err != nil || old.Chrome != initial {
+					t.Fatalf("size triggered chrome change: %+v, %v", old, err)
+				}
+				if _, err := w.SetAlwaysOnTop(ctx, false); err != nil {
+					t.Fatal(err)
+				}
+				wide := Bounds{Width: 417, Height: 63}
+				bar, err := w.SetBoundsWithChrome(ctx, wide, "none")
+				if !grant || mode == "windows-trusted" {
+					var e *Error
+					if !errors.As(err, &e) || e.Code != CodeUnsupportedCapability {
+						t.Fatalf("expected denial, got %v", err)
+					}
+					if after, err := w.State(ctx); err != nil || after.Chrome != initial || after.Bounds != small {
+						t.Fatalf("rejected update mutated state: %+v, %v", after, err)
+					}
+					continue
+				}
+				if err != nil || bar.Chrome != "none" || bar.Bounds != wide || old.NativeWindowID != bar.NativeWindowID {
+					t.Fatalf("explicit compact: %+v, %v", bar, err)
+				}
+				if resized, err := w.SetBounds(ctx, ready); err != nil || resized.Chrome != "none" {
+					t.Fatalf("resize changed chrome: %+v, %v", resized, err)
+				}
+				if restored, err := w.SetBoundsWithChrome(ctx, small, "system"); err != nil || restored.Chrome != "system" || restored.Bounds != small {
+					t.Fatalf("restore: %+v, %v", restored, err)
+				}
+			}
+		})
+	}
+}

@@ -1,12 +1,64 @@
 package automation
 
 import (
+	"context"
 	"errors"
 	"opendesk/pkg/customui"
 	"opendesk/pkg/customui/toolbar"
 	"strings"
 	"testing"
+
+	"github.com/dop251/goja"
+	"github.com/dop251/goja_nodejs/eventloop"
 )
+
+func TestFloatingWindowControlSyncAfterNativeClose(t *testing.T) {
+	ctx := context.Background()
+	session, err := customui.NewSession("sync-close", t.TempDir(), customui.NewMemoryDriver(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close(ctx)
+	w, err := session.Create(ctx, customui.WindowSpec{
+		ID: "editor", Bounds: customui.Bounds{Width: 320, Height: 180},
+		Content: customui.ContentSpec{HTML: `<input id="draft">`},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop := eventloop.NewEventLoop(eventloop.EnableConsole(false))
+	loop.Start()
+	defer loop.Terminate()
+	var reported error
+	ui := &CustomUIRuntime{context: ctx, loop: loop, onAsyncError: func(err error) { reported = err }}
+	control := &floatingControl{spec: toolbar.ControlSpec{ID: "draft", Kind: toolbar.ItemInput}}
+	f := &floatingWindow{ui: ui, windowID: w.ID(), window: w, items: []floatingToolbarItem{{id: "draft", control: control}}}
+	syncControl := func() {
+		reported = nil
+		f.syncControlState(control)
+		ui.workers.wg.Wait()
+		done := make(chan struct{})
+		loop.RunOnLoop(func(*goja.Runtime) { close(done) })
+		<-done
+		if control.syncInFlight {
+			t.Fatal("sync did not settle")
+		}
+	}
+	// An open non-toolbar window must still report the invalid control.
+	syncControl()
+	if reported == nil {
+		t.Fatal("lost a live control error")
+	}
+	// Validation can enqueue a change just before Cancel closes the native
+	// window. The owner loop has not received its close event yet.
+	if _, err := w.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	syncControl()
+	if reported != nil {
+		t.Fatalf("obsolete native sync failed the application: %v", reported)
+	}
+}
 
 func TestFloatingWindowBuildsOrderedStructuredToolbarSpec(t *testing.T) {
 	value := &floatingWindow{

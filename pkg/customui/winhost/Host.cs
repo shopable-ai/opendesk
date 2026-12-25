@@ -41,6 +41,8 @@ internal sealed class Host : IDisposable
                 var spec=J.O(request,"payload");
                 if(string.IsNullOrWhiteSpace(session)||string.IsNullOrWhiteSpace(id)) throw new HostError("INVALID_SPEC","session and window id are required");
                 if(Windows.Count>=64) throw new HostError("UI_BUSY","native window limit reached");
+                if (spec.ContainsKey("allowChromeChange") && !spec.ContainsKey("trustedContent"))
+                    throw new HostError("INVALID_SPEC", "a chrome grant requires trusted content", "dynamicChrome");
                 if (spec.ContainsKey("trustedContent") && trustedWindowUnavailable is not null)
                     throw new HostError("UNSUPPORTED_CAPABILITY", trustedWindowUnavailable, "trustedWindow");
                 Surface w = spec.ContainsKey("trustedContent") ? new TrustedWebSurface(this,session,id,spec)
@@ -54,7 +56,12 @@ internal sealed class Host : IDisposable
                 if(!Windows.TryGetValue(Key(session,id),out var w)) {
                     if(closed.TryGetValue(Key(session,id),out var end) && operation is "close" or "getState" or "updateNotification") result=end.DeepClone();
                     else throw new HostError("NOT_FOUND","custom UI window was not found");
-                } else result=await w.Apply(operation,J.O(request,"payload"));
+                } else {
+                    var payload = J.O(request, "payload");
+                    if (operation == "setBounds" && payload.ContainsKey("chrome") && w is not TrustedWebSurface)
+                        throw new HostError("UNSUPPORTED_CAPABILITY", "this window cannot change chrome", "dynamicChrome");
+                    result = await w.Apply(operation, payload);
+                }
             }
             Program.Emit(new JsonObject { ["version"]=Program.Protocol,["kind"]="response",["requestId"]=requestID,["ok"]=true,["result"]=result });
         } catch(Exception error) {
@@ -120,9 +127,14 @@ internal abstract class Surface : IDisposable
         string kind=J.S(spec,"kind");
 		bool floating=kind=="floating", measurement=kind=="measurement", referenceSelection=kind=="reference-selection", frameless=floating&&J.S(spec,"chrome","system")=="none";
 		Form=new NativeForm { Text=(measurement||referenceSelection)?"":J.S(spec,"title"),TopMost=J.B(spec,"alwaysOnTop")||J.B(spec,"centerOnActiveDisplay"),BackgroundDraggable=J.B(spec,"draggable"),ShowInTaskbar=!floating&&!measurement&&!referenceSelection };
+        // An untitled, grouped pop-up (e.g. the flow picker) dismisses on
+        // outside interaction. Keep it off the taskbar along with host dialogs.
+        bool transient = Form.Text.Length == 0 && Form.TopMost && J.S(spec,"interactionGroup").Length != 0;
+        if (transient || J.B(spec,"centerOnActiveDisplay")) Form.ShowInTaskbar = false;
         if(frameless)Form.FormBorderStyle=FormBorderStyle.None;
-        Form.BackColor=J.S(spec,"theme")=="dark"?Color.FromArgb(25,25,28):SystemColors.Window;
-        Form.ForeColor=J.S(spec,"theme")=="dark"?Color.White:SystemColors.WindowText;
+        Form.DarkCaption = J.S(spec,"theme") == "dark";
+        Form.BackColor = Form.DarkCaption ? Color.FromArgb(23,23,23) : SystemColors.Window;
+        Form.ForeColor = Form.DarkCaption ? Color.White : SystemColors.WindowText;
 		// Measurement is a tool-window surface, not a click-through overlay: it
 		// intentionally activates only long enough to receive Esc and arrow keys.
 		Form.NonActivating=floating||referenceSelection;
@@ -205,7 +217,7 @@ internal abstract class Surface : IDisposable
     internal void Place(JsonObject p)
     {
         var screen=J.S(p,"display","active") switch {"primary"=>Screen.PrimaryScreen!,"current"=>Screen.FromHandle(Form.Handle),_=>Screen.FromPoint(Cursor.Position)};
-        var work=screen.WorkingArea;var b=Native.Bounds(Form.Handle);int margin=J.I(p,"margin");
+        var work=screen.WorkingArea;var b=Native.Bounds(Form.Handle);int margin=Native.Distance(J.I(p,"margin"),screen);
         string h=J.S(p,"horizontal"),v=J.S(p,"vertical");
         int x=h switch {"left"=>work.Left+margin,"right"=>work.Right-b.Width-margin,"center"=>work.Left+(work.Width-b.Width)/2,_=>throw new HostError("INVALID_SPEC","invalid horizontal placement")};
         int y=v switch {"top"=>work.Top+margin,"bottom"=>work.Bottom-b.Height-margin,"center"=>work.Top+(work.Height-b.Height)/2,_=>throw new HostError("INVALID_SPEC","invalid vertical placement")};
@@ -221,7 +233,8 @@ internal abstract class Surface : IDisposable
 		if(sides.Length is <1 or >4||sides.Distinct().Count()!=sides.Length||sides.Any(side=>side is not("above" or "below" or "left" or "right")))throw new HostError("INVALID_SPEC","relative preferredSides is invalid");
 		string align=J.S(p,"align","center");if(align is not("start" or "center" or "end"))throw new HostError("INVALID_SPEC","relative align is invalid");
 		double rawGap=J.N(p,"gap");if(!double.IsFinite(rawGap)||rawGap<0||rawGap>int.MaxValue)throw new HostError("INVALID_SPEC","relative gap is invalid");int gap=(int)Math.Round(rawGap);
-		var work=Screen.FromRectangle(anchor).WorkingArea;var size=Native.Bounds(Form.Handle).Size;
+		var screen=Screen.FromRectangle(anchor);gap=Native.Distance(gap,screen);
+		var work=screen.WorkingArea;var size=Native.Bounds(Form.Handle).Size;
 		if(size.Width>work.Width||size.Height>work.Height)throw new HostError("INVALID_SPEC","window must fit the anchor display work area");
 		Rectangle Candidate(string side){
 			int x,y;

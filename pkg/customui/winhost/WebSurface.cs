@@ -24,7 +24,9 @@ internal sealed class WebSurface : Surface
         // accidental nonactivating/tool-window semantic on normal pages.
 		bool measurement=J.S(spec,"kind")=="measurement", referenceSelection=J.S(spec,"kind")=="reference-selection";
 		Form.FormBorderStyle=J.B(spec,"centerOnActiveDisplay")?FormBorderStyle.FixedDialog:(measurement||referenceSelection)?FormBorderStyle.None:J.S(spec,"kind")=="floating"?FormBorderStyle.SizableToolWindow:FormBorderStyle.Sizable;
-		Form.MaximizeBox=!J.B(spec,"centerOnActiveDisplay")&&!measurement&&!referenceSelection;Form.MinimizeBox=false;
+		Form.MaximizeBox=!J.B(spec,"centerOnActiveDisplay")&&!measurement&&!referenceSelection;
+        Form.MinimizeBox = Form.ShowInTaskbar;
+        if (Form.DarkCaption && Form.FormBorderStyle == FormBorderStyle.Sizable) Form.EnableRoundedFrame();
         Form.Controls.Add(web);
     }
     internal override async Task Initialize()
@@ -36,7 +38,10 @@ internal sealed class WebSurface : Surface
         environment.BrowserProcessExited+=(_,_)=>DeleteProfile();
         await web.EnsureCoreWebView2Async(environment).WaitAsync(TimeSpan.FromSeconds(15));
         var core=web.CoreWebView2;
-        core.Settings.IsScriptEnabled=false; // document code off; only fixed host ExecuteScript runs
+        // WebView2 also suppresses listeners installed by ExecuteScript when
+        // scripting is disabled. The host prepends script-src 'none' below
+        // to block page code while allowing the fixed bridge to handle input.
+        core.Settings.IsScriptEnabled=true;
         core.Settings.AreHostObjectsAllowed=false;
         core.Settings.AreDevToolsEnabled=false;core.Settings.AreDefaultContextMenusEnabled=false;
         core.Settings.IsStatusBarEnabled=false;core.Settings.AreBrowserAcceleratorKeysEnabled=false;
@@ -77,10 +82,11 @@ internal sealed class WebSurface : Surface
         var config=new JsonObject { ["ids"]=array,["types"]=types,["css"]=J.S(content,"css"),["draggable"]=Form.BackgroundDraggable,["measurementTarget"]=measurement is null?"":J.S(measurement,"targetId"),["keyEvents"]=J.B(Spec,"keyEvents") };
         using var resource=Assembly.GetExecutingAssembly().GetManifestResourceStream("OpenDesk.UIHost.bridge.js") ?? throw new HostError("UI_DRIVER_FAILURE","fixed WebView bridge is missing");
         string source=await new StreamReader(resource).ReadToEndAsync();
-        await Eval(source.Replace("__CONFIG__",config.ToJsonString()));
+        var layout=await Eval(source.Replace("__CONFIG__",config.ToJsonString()));
         if(J.B(Spec,"centerOnActiveDisplay")) {
-            var layout=await Eval("(()=>{const r=document.getElementById('dialogRoot');return r?Math.ceil(Math.max(r.scrollHeight,r.getBoundingClientRect().height)):0;})()");
-            double height=layout?.GetValue<double>()??0;
+            // The flex message can scroll inside a fixed-height root. Measure
+            // the message itself before limiting the frame to the work area.
+            double height=J.N(layout,"contentHeight");
             if(height>0){
                 var area=Screen.FromHandle(Form.Handle).WorkingArea;int scaleHeight=(int)Math.Ceiling(height*Form.DeviceDpi/96.0);
                 Form.ClientSize=new Size(Form.ClientSize.Width,Math.Min(area.Height-80,Math.Max(Form.ClientSize.Height,scaleHeight)));
@@ -158,7 +164,11 @@ internal sealed class WebSurface : Surface
     {
         var state=await base.Apply(operation,payload);
         if(operation=="setDraggable")await Eval("window.__opendesk.setDraggable("+(Form.BackgroundDraggable?"true":"false")+")");
-        if(operation=="show"&&!Form.NonActivating){web.Focus();await Eval("(()=>{const e=document.querySelector('[data-opendesk-dialog-focus]');if(e)e.focus();})()");}
+        if(operation=="show"&&!Form.NonActivating){
+            web.Focus();
+            if(J.B(Spec,"centerOnActiveDisplay"))
+                await Eval("(document.querySelector('[data-opendesk-dialog-focus]') ?? document.querySelector('[data-opendesk-dialog-default]'))?.focus()");
+        }
         return state;
     }
     private void DeleteProfile(){try{if(Directory.Exists(profile))Directory.Delete(profile,true);}catch(IOException){}catch(UnauthorizedAccessException){}}

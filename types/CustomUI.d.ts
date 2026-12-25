@@ -104,6 +104,8 @@ declare global {
   }
 
   interface ClawdeskUITrustedWindowSpec {
+    /** Native window theme. The page supplies its own CSS. */
+    theme?: "system" | "dark";
     id: string;
     kind?: "normal" | "floating";
     title?: string;
@@ -139,6 +141,7 @@ declare global {
     platform: string;
     driver: string;
     maxSessions: number;
+    /** dynamicChrome indicates negotiated Windows host support, independent of any per-window grant. */
     window: Record<string, boolean>;
     controls: string[];
     reason?: string;
@@ -204,6 +207,11 @@ declare global {
     status: ClawdeskUIWindowStatus;
     visible: boolean;
     bounds: ClawdeskUIBounds;
+    /** Confirmed by compatible Windows trusted windows. */
+    chrome?: "system" | "none";
+    /** Optional native toolbar work area, in the same desktop logical coordinates as bounds.
+     * A query-time snapshot; omission does not mean the whole display is usable. */
+    workArea?: ClawdeskUIBounds;
     alwaysOnTop: boolean;
     draggable: boolean;
     hostPid?: number;
@@ -287,7 +295,8 @@ declare global {
     hide(): Promise<ClawdeskUIWindowState>;
     close(): Promise<ClawdeskUIWindowState>;
     getState(): Promise<ClawdeskUIWindowState>;
-    setBounds(bounds: ClawdeskUIBounds): Promise<ClawdeskUIWindowState>;
+    /** Logical outer bounds. Only approved Windows trusted main windows may change chrome. Omission preserves it. */
+    setBounds(bounds: ClawdeskUIBounds & { chrome?: "system" | "none" }): Promise<ClawdeskUIWindowState>;
     setPosition(x: number, y: number): Promise<ClawdeskUIWindowState>;
     setPlacement(placement: ClawdeskUIWindowPlacement): Promise<ClawdeskUIWindowState>;
     setRelativeTo(anchor: ClawdeskUIBounds, options: ClawdeskUIRelativePlacement): Promise<ClawdeskUIWindowState>;

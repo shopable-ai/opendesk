@@ -70,7 +70,7 @@ docType: index
 | `WindowHandle.hide(): Promise<ClawdeskUIWindowState>;` | 暂时隐藏窗口，可用同一句柄再次 `show()`。 无。 隐藏后的状态。 `hide()` 不是终止；与 `close()` 语义不同。 | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [WindowHandle.hide](../ui.md#windowhandlehide)；`read ui WindowHandle.hide` |
 | `WindowHandle.on(type: ClawdeskUIEventSelector, listener: ClawdeskUIEventListener): ClawdeskUIUnsubscribe;` | 监听本窗口事件。 公开事件类型与 listener。 取消订阅函数。 只接收本窗口事件。 | 等待/订阅；回调副作用由调用方决定，须清理；继承本节限制 | [WindowHandle.on](../ui.md#windowhandleontype-listener)；`read ui WindowHandle.on` |
 | `WindowHandle.setAlwaysOnTop(alwaysOnTop: boolean): Promise<ClawdeskUIWindowState>;` | 更新 native 置顶状态。 `enabled` boolean。 host readback。 只影响当前窗口层级。 | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [WindowHandle.setAlwaysOnTop](../ui.md#windowhandlesetalwaysontopenabled)；`read ui WindowHandle.setAlwaysOnTop` |
-| `WindowHandle.setBounds(bounds: ClawdeskUIBounds): Promise<ClawdeskUIWindowState>;` | 同时设置窗口位置和尺寸。 宽高必须为正，坐标使用 OpenDesk logical desktop coordinate space。 应用后的状态。 失败不伪装成成功；…（摘要） | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [WindowHandle.setBounds](../ui.md#windowhandlesetboundsbounds)；`read ui WindowHandle.setBounds` |
+| `WindowHandle.setBounds(bounds: ClawdeskUIBounds & { chrome?: "system" \| "none" }): Promise<ClawdeskUIWindowState>;` | 在一次请求中设置窗口的逻辑外框，可为获准的 Windows 可信主窗同时切换系统窗框。 `Promise<WindowState>` 返回实际位置和大小。支持切换的 Wi…（摘要） | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [WindowHandle.setBounds](../ui.md#windowhandlesetboundsbounds)；`read ui WindowHandle.setBounds` |
 | `WindowHandle.setDraggable(enabled: boolean): Promise<ClawdeskUIWindowState>;` | 运行时切换声明的 native dragging 行为。 `enabled` boolean。 host readback。 HTML 中只有允许的 `data-open…（摘要） | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [WindowHandle.setDraggable](../ui.md#windowhandlesetdraggableenabled)；`read ui WindowHandle.setDraggable` |
 | `WindowHandle.setPlacement(placement: ClawdeskUIWindowPlacement): Promise<ClawdeskUIWindowState>;` | 按目标显示器 work area 重新停靠窗口。 `horizontal`: left/center/right；`vertical`: top/center/botto…（摘要） | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [WindowHandle.setPlacement](../ui.md#windowhandlesetplacementplacement)；`read ui WindowHandle.setPlacement` |
 | `WindowHandle.setPosition(x: number, y: number): Promise<ClawdeskUIWindowState>;` | 移动窗口而不改变尺寸。 `x`、`y` 为有限 logical coordinates。 应用后的状态。 一次明确移动，不建立持续 anchor constraint。 | 依方法：呈现/交互/资源；不得视为纯查询；继承本节限制 | [WindowHandle.setPosition](../ui.md#windowhandlesetpositionx-y)；`read ui WindowHandle.setPosition` |
@@ -144,9 +144,9 @@ docType: index
 维护命令：`node scripts/api-docs.js generate`；校验：`node scripts/api-docs.js check`。不能手工改本表；修改 canonical 正文/类型后重生成。下面是内容版本，不把旧行号当成当前定位。
 
 
-- `docs/api/ui.md` SHA-256 `5665f61b5307aed7744db4c29cc4bbdd5184e585e46006c16af56047b3ada358`
+- `docs/api/ui.md` SHA-256 `7caf7092112d55ff005ab7821f341703e6c1f07e7e8977103bf98f39c4243674`
 
-- `types/CustomUI.d.ts` SHA-256 `936484ada285281d67c84d18df3c58d85ef66a7b8c406db222426e669bfff8e9`
+- `types/CustomUI.d.ts` SHA-256 `fb9fb26c4bad9e240c9ee8b24dbe1d019b235532cc995465df92bc8ba89fb83e`
 
 - `types/FloatingWindow.d.ts` SHA-256 `32da29325abe201d7c6c912634e428708d6c17355005a25e32622079aafce7a1`
 
@@ -158,6 +158,6 @@ docType: index
 
 - `types/global.d.ts` SHA-256 `1cf9e19b27cd13fb50d7147713d1a2a67c2176a0be2de6791a2e325b5519da8c`
 
-- `docs/api/automation-app.md` SHA-256 `350b7be5670e938bb9d4044a80324a43e6e58f36e02c6fb0407535c55ed1d8c5`
+- `docs/api/automation-app.md` SHA-256 `9309568af0b1d12cd7549358ce7705261bd98b6d8cd8381544377eaf0c8837ef`
 
-- `types/automation-app.d.ts` SHA-256 `93c3c14b029cd85cddf3e42d58d05abf384a411fde1212e0d5ce8a594fb0090f`
+- `types/automation-app.d.ts` SHA-256 `da91e5e98e278ed0dc74ce0c2eef1406bba82d3c1a9ba7a0a55ac1e04a94bfec`

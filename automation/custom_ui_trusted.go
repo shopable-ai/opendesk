@@ -18,12 +18,20 @@ type customUITrustedDeclaration struct {
 	Kind           string                  `json:"kind,omitempty"`
 	ID             string                  `json:"id"`
 	Title          string                  `json:"title,omitempty"`
+	Theme          string                  `json:"theme,omitempty"`
 	Chrome         string                  `json:"chrome,omitempty"`
 	Draggable      bool                    `json:"draggable,omitempty"`
 	ResizableWidth bool                    `json:"resizableWidth,omitempty"`
 	CornerRadius   json.RawMessage         `json:"cornerRadius,omitempty"`
 	Position       *customUIWindowPosition `json:"position"`
 	Content        customui.TrustedFile    `json:"content"`
+}
+
+// Check policy on the Goja owner. Only attach the grant after the worker
+// verifies the exact HTML snapshot against this digest.
+func (u *CustomUIRuntime) allowTrustedChrome(spec customui.WindowSpec, digest string) bool {
+	return spec.AppOwned && (spec.Kind == "" || spec.Kind == "normal") && (spec.Chrome == "" || spec.Chrome == "system") &&
+		u.appShell != nil && u.appShell.shell.Manifest().AllowsWindowChrome(spec.ID, digest)
 }
 
 func (u *CustomUIRuntime) jsCreateTrustedWindow(call goja.FunctionCall) goja.Value {
@@ -40,12 +48,13 @@ func (u *CustomUIRuntime) jsCreateTrustedWindow(call goja.FunctionCall) goja.Val
 	}
 	spec, err := (customUIWindowDeclaration{
 		ID: declaration.ID, Kind: declaration.Kind, Title: declaration.Title, Position: declaration.Position,
-		Chrome: chrome, Draggable: declaration.Draggable,
+		Chrome: chrome, Draggable: declaration.Draggable, Theme: declaration.Theme,
 	}).windowSpec()
 	if err != nil {
 		fail(err)
 	}
 	spec = u.appWindowSpec(spec)
+	allowChrome := u.allowTrustedChrome(spec, declaration.Content.SHA256)
 	spec.ResizableWidth = declaration.ResizableWidth
 	if len(declaration.CornerRadius) != 0 {
 		var radius *float64
@@ -66,6 +75,7 @@ func (u *CustomUIRuntime) jsCreateTrustedWindow(call goja.FunctionCall) goja.Val
 		}
 		spec.Content = customui.ContentSpec{}
 		spec.Trusted = content
+		spec.AllowChromeChange = allowChrome && caps.Platform == "windows"
 		return u.session.Create(ctx, spec)
 	}, func(value any) goja.Value {
 		window := value.(*customui.Window)
@@ -83,12 +93,7 @@ func (u *CustomUIRuntime) jsCreateTrustedWindow(call goja.FunctionCall) goja.Val
 					panic(customUIJSError(u.runtime, &customui.Error{Code: customui.CodeInvalidSpec, Operation: "show", WindowID: window.ID(), Message: "invalid trusted window show options", Cause: err}))
 				}
 			}
-			return u.startAsync("show", func(ctx context.Context) (any, error) {
-				if options.Focus {
-					return window.ShowFocused(ctx)
-				}
-				return window.Show(ctx)
-			}, nil)
+			return u.startWindowShow(window, options.Focus)
 		}
 		object["getState"] = func(goja.FunctionCall) goja.Value {
 			return u.startAcknowledged("getState", trustedWindowAcknowledgmentTimeout, func(ctx context.Context) (any, error) {

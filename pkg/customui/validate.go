@@ -48,6 +48,9 @@ var allowedInputTypes = map[string]bool{
 // Normalize validates a public declaration, loads local HTML/CSS files, and
 // produces the stable control order consumed by every platform driver.
 func Normalize(spec WindowSpec, baseDir string) (WindowSpec, error) {
+	if spec.AllowChromeChange && (!spec.AppOwned || spec.Trusted == nil || (spec.Kind != "" && spec.Kind != "normal") || (spec.Chrome != "" && spec.Chrome != "system")) {
+		return WindowSpec{}, invalidSpec("dynamic chrome requires an app-owned normal trusted window with initial system chrome")
+	}
 	if spec.ResizableWidth && (spec.Trusted == nil || spec.Kind != "floating" || strings.TrimSpace(spec.Chrome) != "none") {
 		return WindowSpec{}, invalidSpec("resizableWidth requires a trusted floating window with chrome none")
 	}
@@ -66,6 +69,8 @@ func Normalize(spec WindowSpec, baseDir string) (WindowSpec, error) {
 			return WindowSpec{}, invalidSpec("invalid trusted HTML")
 		}
 		resizableWidth, cornerRadius := spec.ResizableWidth, spec.CornerRadius
+		allowChrome := spec.AllowChromeChange
+		spec.AllowChromeChange = false
 		spec.Trusted = nil
 		spec.ResizableWidth = false
 		spec.CornerRadius = 0
@@ -77,6 +82,7 @@ func Normalize(spec WindowSpec, baseDir string) (WindowSpec, error) {
 		normalized.Content = ContentSpec{}
 		normalized.Controls = nil
 		normalized.Trusted = fixed
+		normalized.AllowChromeChange = allowChrome
 		normalized.ResizableWidth = resizableWidth
 		normalized.CornerRadius = cornerRadius
 		return normalized, nil

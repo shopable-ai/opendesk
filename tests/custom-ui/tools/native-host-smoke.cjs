@@ -1,6 +1,6 @@
 // Real native host protocol smoke. Not a replacement for Runtime JS or visual acceptance.
 'use strict';
-const {spawn} = require('node:child_process');
+const {execFileSync, spawn} = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -69,6 +69,44 @@ const notice={message:'正在执行 · Native UI smoke',caption:'Task progress a
 (async()=>{
   const helloTimer=setTimeout(()=>helloReject(new Error('host did not send hello '+stderr)),10000);
   const greet=await hello;clearTimeout(helloTimer);assert.equal(greet.version,protocolVersion);
+  if (process.platform === 'win32' && greet.capabilities?.trustedWindow) {
+    assert.equal(greet.capabilities.dynamicChrome, true);
+    // Exercise the actual WinForms host with hidden, synthetic documents. No
+    // recorder identifiers, topmost condition or transport geometry required.
+    const ready = {x:100, y:100, width:700, height:360};
+    const compact = {...ready, width:417, height:63};
+    const spec = {kind:'normal', bounds:ready, trustedContent:{html:'<!doctype html><p>frame</p>'}};
+    await assert.rejects(call('create',{...spec,allowChromeChange:true},'badGrant'),{code:'INVALID_SPEC'});
+    const main = await call('create',{...spec,appOwned:true,allowChromeChange:true},'main');
+    assert.equal(main.chrome,'system');
+    // Check the HWND itself. A rounded HTML border can still leave opaque corners.
+    const checkRegion = state => execFileSync('pwsh', ['-NoProfile', '-NonInteractive',
+      '-File', path.join(__dirname, 'check-window-region.ps1'), String(state.nativeWindowId), state.chrome],
+      {windowsHide:true, timeout:10000});
+    const bar = await call('setBounds',{...compact,chrome:'none'},'main');
+    assert.equal(bar.nativeWindowId,main.nativeWindowId);
+    assert.equal(bar.chrome,'none');
+    assert.equal(bar.alwaysOnTop,false);
+    assert.deepEqual(bar.bounds,compact);
+    checkRegion(bar);
+    await assert.rejects(call('setBounds',{...ready,chrome:'invalid'},'main'),{code:'INVALID_SPEC'});
+    await assert.rejects(call('setBounds',{...ready,width:0,chrome:'system'},'main'),{code:'INVALID_SPEC'});
+    assert.deepEqual((await call('getState',{},'main')).bounds,compact);
+    const resized = await call('setBounds',ready,'main');
+    assert.equal(resized.chrome,'none');
+    checkRegion(resized);
+    const restored = await call('setBounds',{...ready,chrome:'system'},'main');
+    assert.equal(restored.chrome,'system');
+    assert.equal(restored.nativeWindowId,main.nativeWindowId);
+    checkRegion(restored);
+    await call('close',{},'main');
+    await call('create',{...spec,appOwned:true,alwaysOnTop:true},'settings');
+    const small = {...ready,width:304,height:54};
+    assert.equal((await call('setBounds',small,'settings')).chrome,'system');
+    await assert.rejects(call('setBounds',{...compact,chrome:'none'},'settings'),{code:'UNSUPPORTED_CAPABILITY'});
+    assert.equal((await call('getState',{},'settings')).chrome,'system');
+    await call('close',{},'settings');
+  }
   await call('create',{id:'toolbar',kind:'floating',title:'Native UI smoke',bounds:{x:100,y:100,width:376,height:81},alwaysOnTop:true,draggable:true,theme:'dark',toolbar,controls:[{id:'run',type:'button',order:0}]},'toolbar');
   const tools=await call('show',{},'toolbar');assert.equal(tools.visible,true);assert(tools.nativeWindowId>0);
   const text=await call('getToolbarLabelState',{id:'status'},'toolbar');assert.equal(text.renderedText,'Ready');
@@ -104,6 +142,16 @@ const notice={message:'正在执行 · Native UI smoke',caption:'Task progress a
     assert.equal((await call('getControlState',{id:'text'},'web')).text,'Ready');
     assert.equal((await call('updateControl',{id:'text',patch:{text:'Updated from host'}},'web')).text,'Updated from host');
     await call('close',{},'web');
+    if (process.platform === 'win32') {
+      // A fixed-height dialog root hides a scrolling message's natural height.
+      const dialog = {...webspec, id:'dialog', centerOnActiveDisplay:true, bounds:{x:0,y:0,width:440,height:140}, controls:[],
+        content:{basePath:process.cwd(), html:'<main class="dialog" id="dialogRoot"><div id="dialogIcon"></div><div id="dialogMessage">第一行<br>第二行<br>第三行<br>第四行</div><div id="dialogButtons">确认</div></main>',
+          css:'html,body,.dialog{height:100%;margin:0}.dialog{box-sizing:border-box;padding:20px}#dialogMessage{height:24px;line-height:24px;overflow:auto}#dialogButtons{height:40px}'}};
+      await call('create',dialog,'dialog');
+      const dialogState=await call('show',{},'dialog');
+      assert(dialogState.bounds.height>=176,'dialog must include the full multiline message, padding and buttons');
+      await call('close',{},'dialog');
+    }
     const imageName='measurement-pixel.png';
     fs.writeFileSync(path.join(root,imageName),Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+AvzqWQAAAABJRU5ErkJggg==','base64'));
     const measurement={id:'measurement',kind:'measurement',title:'must not render',bounds:{x:160,y:220,width:420,height:260},alwaysOnTop:true,draggable:false,theme:'dark',content:{html:`<main id="root"><img id="preview" src="${imageName}"></main>`,css:'body { margin: 0; } #preview { width: 100%; height: 100%; object-fit: contain; }',basePath:root},measurement:{targetId:'preview'},controls:[{id:'root',type:'container',order:0},{id:'preview',type:'img',order:1}]};

@@ -115,19 +115,19 @@ internal sealed class NotificationSurface : Surface
                 .Where(n=>n!=this&&n.Session==Session&&!n.Closed&&n.slot<slot&&J.S(n.position,"mode","auto")=="auto")
                 .Sum(n=>n.Form.Height+spacing);
         }
-        var frame=new Rectangle(work.Left+(work.Width-size.Width)/2,work.Bottom-size.Height-24-offset,size.Width,size.Height);
+        var frame=new Rectangle(work.Left+(work.Width-size.Width)/2,work.Bottom-size.Height-Native.Distance(24,monitor)-offset,size.Width,size.Height);
         adjustment="";
         if(mode=="absolute"){
-            frame.Location=new Point(J.I(position,"x"),J.I(position,"y"));
+            frame.Location=J.Rect(position).Location;
             var selected=Screen.AllScreens.FirstOrDefault(s=>s.WorkingArea.Contains(frame));
             if(selected==null)throw new HostError("INVALID_SPEC","absolute notification does not fit a display work area");
             monitor=selected;work=monitor.WorkingArea;
         } else if(mode=="anchor"){
-            int margin=J.I(position,"margin",24);string h=J.S(position,"horizontal"),v=J.S(position,"vertical");
+            int margin=Native.Distance(J.I(position,"margin",24),monitor);string h=J.S(position,"horizontal"),v=J.S(position,"vertical");
             frame.X=h=="left"?work.Left+margin:h=="right"?work.Right-size.Width-margin:work.Left+(work.Width-size.Width)/2;
             frame.Y=v=="top"?work.Top+margin:v=="bottom"?work.Bottom-size.Height-margin:work.Top+(work.Height-size.Height)/2;
         } else if(parent!=null){
-            var b=Native.Bounds(parent.Form.Handle);int gap=J.I(position,"gap",8);string align=J.S(position,"align","center"),side=J.S(position,"side","bottom");
+            var b=Native.Bounds(parent.Form.Handle);int gap=Native.Distance(J.I(position,"gap",8),monitor);string align=J.S(position,"align","center"),side=J.S(position,"side","bottom");
             Rectangle PlaceSide(string direction){
                 var r=new Rectangle(b.X+(b.Width-size.Width)/2,b.Y+(b.Height-size.Height)/2,size.Width,size.Height);
                 if(direction is "top" or "bottom"){
@@ -154,7 +154,7 @@ internal sealed class NotificationSurface : Surface
         var group=Host.Windows.Values.OfType<NotificationSurface>()
             .Where(n=>n!=this&&!n.Closed&&n.Session==Session&&n.monitor.DeviceName==monitor.DeviceName&&JsonNode.DeepEquals(n.position,position))
             .Append(this).OrderBy(n=>n.slot).ToArray();
-        var frames=new List<Rectangle>();int offset=0,margin=J.I(position,"margin",24);
+        var frames=new List<Rectangle>();int offset=0,margin=Native.Distance(J.I(position,"margin",24),monitor);
         string horizontal=J.S(position,"horizontal");
         foreach(var member in group){
             var measured=member==this?size:member.Form.Size;

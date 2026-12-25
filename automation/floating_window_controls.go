@@ -2,6 +2,7 @@ package automation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"opendesk/pkg/customui"
 	"opendesk/pkg/customui/toolbar"
@@ -515,6 +516,17 @@ func (f *floatingWindow) startControlSync(control *floatingControl, spec toolbar
 			return
 		}
 		current.syncInFlight = false
+		// A final validation event may race with Cancel. The native window
+		// can already be closed before its close event reaches this loop.
+		select {
+		case <-window.WaitClosed():
+			current.pendingSync = nil
+			var uiErr *customui.Error
+			if errors.As(err, &uiErr) && uiErr.Code == customui.CodeInvalidState {
+				return
+			}
+		default:
+		}
 		if err != nil {
 			f.ui.reportAsyncError(err)
 		}

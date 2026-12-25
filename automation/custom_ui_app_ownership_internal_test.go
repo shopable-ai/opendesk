@@ -2,8 +2,11 @@ package automation
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -119,6 +122,28 @@ func TestCustomUIInternalAppOwnershipAppliesToAuxiliariesWithoutMainClosePolicy(
 			if spec.AppCloseBehavior != wantClose {
 				t.Fatalf("%s close behavior=%q want=%q", id, spec.AppCloseBehavior, wantClose)
 			}
+		}
+	}
+}
+
+func TestPromptShortcutsSecondInstanceLeavesWindowPresentationToScript(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS linked Prompt Shortcuts menu")
+	}
+	for _, source := range []string{"second-instance", "dock-reopen"} {
+		for _, packageID := range []string{"com.opendesk.prompt-shortcuts.dev", "com.example.standard-app"} {
+			t.Run(source+"/"+packageID, func(t *testing.T) {
+				shell, err := appshell.New(appshell.Manifest{SchemaVersion: 1, Version: "1.0.0", ID: packageID, Entry: "main.js", SingleInstance: true, Window: appshell.WindowManifest{MainID: "main", CloseBehavior: "quit"}}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rt := goja.New()
+				bridge := &AppShellRuntime{shell: shell, queue: []appshell.ActionEvent{{ID: appshell.ActionOpen, Source: source}}}
+				bridge.drain(rt)
+				if want := packageID != "com.opendesk.prompt-shortcuts.dev"; bridge.openPending != want {
+					t.Fatalf("automatic main window open pending = %v, want %v", bridge.openPending, want)
+				}
+			})
 		}
 	}
 }
@@ -324,5 +349,40 @@ func TestCustomUIInternalMainWindowCloseUsesGuardAndIgnoresAuxiliary(t *testing.
 				t.Fatal("host closed before the app authorized quit")
 			}
 		})
+	}
+}
+
+func TestRecorderTransportOwnership(t *testing.T) {
+	html, err := os.ReadFile("../apps/screen-recorder/native-console.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(html))
+	for _, id := range []string{"com.opendesk.screen-recorder", "com.opendesk.screen-recorder.review", "com.example.other", ""} {
+		u := &CustomUIRuntime{}
+		if id != "" {
+			shell, err := appshell.New(appshell.Manifest{SchemaVersion: 1, Version: "1.0.0", ID: id, Entry: "native-app.js", SingleInstance: true,
+				Window: appshell.WindowManifest{MainID: "screenRecorder", CloseBehavior: "hide"}}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			u.appShell = &AppShellRuntime{shell: shell}
+		}
+		for _, window := range []string{"screenRecorder", "recorderForm-1"} {
+			for _, hash := range []string{digest, strings.Repeat("0", 64)} {
+				spec := u.appWindowSpec(customui.WindowSpec{ID: window, Kind: "normal", Chrome: "system"})
+				if spec.AllowChromeChange {
+					t.Fatal("ordinary window received a grant")
+				}
+				want := id != "" && id != "com.example.other" && window == "screenRecorder" && hash == digest
+				if got := u.allowTrustedChrome(spec, hash); got != want {
+					t.Fatalf("%s/%s chrome grant = %t, want %t", id, window, got, want)
+				}
+				spec.Kind = "floating"
+				if u.allowTrustedChrome(spec, hash) {
+					t.Fatal("floating window received a grant")
+				}
+			}
+		}
 	}
 }

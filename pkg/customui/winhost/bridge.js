@@ -30,5 +30,7 @@ const dialogFocus=document.querySelector('[data-opendesk-dialog-focus]');if(dial
 document.addEventListener('mousedown',event=>{if(event.button!==0||!config.draggable)return;const el=event.target.closest('[data-clawdesk-drag],[data-opendesk-drag]');if(el&&!event.target.closest('button,input,select'))send({type:'drag'});});
 const setDraggable = enabled => {config.draggable=!!enabled;};
 Object.defineProperty(window,'__opendesk',{value:Object.freeze({state:toolbarState,states,update:toolbarUpdate,setDraggable,dragRects}),configurable:false,writable:false});
-send({type:'ready',dragRects:dragRects(),controls:states(),dialogLayout:dialogLayout()});
+const layout=dialogLayout();
+send({type:'ready',dragRects:dragRects(),controls:states(),dialogLayout:layout});
+return layout;
 })();

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"opendesk/internal/macosbundle"
 	"opendesk/pkg/customui/toolbar"
 	"os"
 	"os/exec"
@@ -80,6 +81,11 @@ type ProcessDriver struct {
 func NewProcessDriver(opts ProcessDriverOptions) *ProcessDriver {
 	if opts.StartupTimeout <= 0 {
 		opts.StartupTimeout = defaultHostStartupTimeout
+		// Cold launches of the self-contained .NET host on Windows can
+		// exceed five seconds before it sends its first protocol frame.
+		if opts.platform() == "windows" {
+			opts.StartupTimeout = 20 * time.Second
+		}
 	}
 	if opts.ShutdownTimeout <= 0 {
 		opts.ShutdownTimeout = defaultHostShutdownTimeout
@@ -118,14 +124,16 @@ func (d *ProcessDriver) Capabilities(context.Context) Capabilities {
 		}
 	}
 	trusted := available && platform == "darwin"
+	dynamicChrome := false
 	if available && platform == "windows" {
 		trusted, _ = d.windowsTrustedCapability()
+		dynamicChrome = trusted && d.supportsDynamicChrome()
 	}
 	return Capabilities{
 		ProtocolVersion: ProtocolVersion, Enabled: true, Available: available,
 		Platform: platform, Driver: "native-process", MaxSessions: 1,
 		Window: map[string]bool{
-			"trustedWindow": trusted, "position": available, "placement": available, "relativePlacement": available, "size": available, "alwaysOnTop": available,
+			"trustedWindow": trusted, "dynamicChrome": dynamicChrome, "position": available, "placement": available, "relativePlacement": available, "size": available, "alwaysOnTop": available,
 			"draggable": available, "chrome": available, "keyEvents": available, "interactionGroup": available, "nativeIdentity": available, "notify": available,
 		},
 		Controls: []string{"button", "text", "img", "switch", "input", "select", "container"},
@@ -198,6 +206,12 @@ func (d *ProcessDriver) resourceCountsLocked(sessionID string) DriverResourceCou
 	return counts
 }
 
+func (d *ProcessDriver) supportsDynamicChrome() bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.platform() == "windows" && d.helloReceived && !d.closed && d.hostCapabilities.TrustedWindow && d.hostCapabilities.DynamicChrome
+}
+
 func (d *ProcessDriver) windowsTrustedCapability() (bool, string) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -249,7 +263,7 @@ func (d *ProcessDriver) Create(ctx context.Context, sessionID string, spec Windo
 		}
 	}
 	key := windowKey(sessionID, spec.ID)
-	window := &processWindow{driver: d, sessionID: sessionID, id: spec.ID, sink: sink, trusted: spec.Trusted != nil, requireCloseProof: platform == "darwin" && spec.Toolbar != nil}
+	window := &processWindow{driver: d, sessionID: sessionID, id: spec.ID, sink: sink, activateHost: platform == "windows" && shouldActivateHost(spec), trusted: spec.Trusted != nil, requireCloseProof: platform == "darwin" && spec.Toolbar != nil}
 	d.mu.Lock()
 	if _, exists := d.sinks[key]; exists {
 		d.mu.Unlock()
@@ -284,7 +298,11 @@ func (d *ProcessDriver) Create(ctx context.Context, sessionID string, spec Windo
 }
 
 func (d *ProcessDriver) platform() string {
-	if platform := strings.TrimSpace(d.opts.Platform); platform != "" {
+	return d.opts.platform()
+}
+
+func (opts ProcessDriverOptions) platform() string {
+	if platform := strings.TrimSpace(opts.Platform); platform != "" {
 		return platform
 	}
 	return runtime.GOOS
@@ -998,6 +1016,9 @@ func usableUIHostFile(info os.FileInfo, platform string) bool {
 }
 
 func uiHostCandidates(executable, platform string) []string {
+	if platform == "darwin" {
+		executable = macosbundle.MainExecutableForLinkedApp(executable)
+	}
 	dir := filepath.Dir(executable)
 	if platform == "windows" {
 		return []string{
@@ -1014,16 +1035,24 @@ func uiHostCandidates(executable, platform string) []string {
 
 func windowKey(sessionID, windowID string) string { return sessionID + "/" + windowID }
 
+func shouldActivateHost(spec WindowSpec) bool {
+	return (spec.Kind == "" || spec.Kind == "normal") && spec.Toolbar == nil && spec.Notification == nil
+}
+
 type processWindow struct {
-	driver            *ProcessDriver
-	sessionID         string
-	id                string
-	sink              func(Event)
-	trusted           bool
-	requireCloseProof bool
-	createRequestID   string // guarded by driver.mu
-	createRejected    atomic.Bool
-	closeObserved     atomic.Bool
+	activateHost         bool
+	showIntentOnce       sync.Once
+	showIntentScope      string
+	showIntentGeneration atomic.Uint64
+	driver               *ProcessDriver
+	sessionID            string
+	id                   string
+	sink                 func(Event)
+	trusted              bool
+	requireCloseProof    bool
+	createRequestID      string // guarded by driver.mu
+	createRejected       atomic.Bool
+	closeObserved        atomic.Bool
 }
 
 func (w *processWindow) stateCall(ctx context.Context, operation string, payload any) (WindowState, error) {
@@ -1035,7 +1064,70 @@ func (w *processWindow) stateCall(ctx context.Context, operation string, payload
 	return state, err
 }
 
+func (w *processWindow) initializeShowIntent() {
+	w.showIntentOnce.Do(func() { w.showIntentScope = strconv.FormatUint(w.driver.nextID.Add(1), 10) })
+}
+
+func (w *processWindow) requireRevocableShow() error {
+	w.driver.mu.RLock()
+	supported := w.driver.platform() == "darwin" && w.driver.hostCapabilities.RevocableShow
+	w.driver.mu.RUnlock()
+	if !supported {
+		return &Error{Code: CodeUnsupportedCapability, Operation: "show", WindowID: w.id, Message: "managed Show requires a UI host with revocableShow"}
+	}
+	return nil
+}
+
+// Reserve before scheduling a worker; a later revocation also fences workers
+// which have not yet entered Window.operation or written their IPC request.
+func (w *processWindow) PrepareRevocableShow() func(context.Context) (WindowState, error) {
+	w.initializeShowIntent()
+	generation := w.showIntentGeneration.Load()
+	return func(ctx context.Context) (WindowState, error) {
+		if err := w.requireRevocableShow(); err != nil {
+			return WindowState{}, err
+		}
+		if generation != w.showIntentGeneration.Load() {
+			return WindowState{}, &Error{Code: CodeCanceled, Operation: "show", WindowID: w.id, Message: "managed Show revoked before dispatch"}
+		}
+		state, err := w.stateCall(ctx, "show", map[string]any{"showIntent": map[string]any{"scope": w.showIntentScope, "generation": generation}})
+		var uiErr *Error
+		if errors.As(err, &uiErr) && uiErr.Code == CodeCanceled && uiErr.Cause != nil {
+			// A timeout is not a native before-commit rejection.
+			return WindowState{}, &Error{Code: CodeDriverFailure, Operation: "show", WindowID: w.id, Message: "managed Show outcome unknown", Cause: err}
+		}
+		return state, err
+	}
+}
+
+func (w *processWindow) RevokePendingShows(ctx context.Context) (ShowRevocation, error) {
+	if err := w.requireRevocableShow(); err != nil {
+		return ShowRevocation{Outcome: "unknown"}, err
+	}
+	w.initializeShowIntent()
+	generation := w.showIntentGeneration.Add(1)
+	var result ShowRevocation
+	err := w.driver.call(ctx, w.sessionID, w.id, "revokeShow", map[string]any{"showIntent": map[string]any{"scope": w.showIntentScope, "generation": generation}}, &result)
+	if err != nil {
+		return ShowRevocation{Outcome: "unknown"}, err
+	}
+	if result.Outcome != "revoked-before-commit" && result.Outcome != "already-committed" {
+		return ShowRevocation{Outcome: "unknown"}, &Error{Code: CodeDriverFailure, Operation: "revokeShow", WindowID: w.id, Message: "native Show revocation was not acknowledged"}
+	}
+	return result, nil
+}
+
 func (w *processWindow) Show(ctx context.Context) (WindowState, error) {
+	// Windows delivers tray clicks to the Runtime, while the window belongs to
+	// its UI child. Pass the user's activation only to this live host.
+	if w.activateHost && ctx.Err() == nil {
+		w.driver.mu.RLock()
+		host, ok := w.driver.process.(interface{ allowForeground() })
+		w.driver.mu.RUnlock()
+		if ok {
+			host.allowForeground()
+		}
+	}
 	return w.stateCall(ctx, "show", nil)
 }
 
@@ -1107,6 +1199,22 @@ func (w *processWindow) retireRejectedCreate() bool {
 
 func (w *processWindow) SetBounds(ctx context.Context, bounds Bounds) (WindowState, error) {
 	return w.stateCall(ctx, "setBounds", bounds)
+}
+
+func (w *processWindow) SetBoundsWithChrome(ctx context.Context, bounds Bounds, chrome string) (WindowState, error) {
+	// A legacy setBounds implementation silently ignores extra fields. Never
+	// send the combined request unless this host negotiated both features.
+	if !w.trusted || !w.driver.supportsDynamicChrome() {
+		return WindowState{}, &Error{Code: CodeUnsupportedCapability, Operation: "setBounds", WindowID: w.id, Capability: "dynamicChrome", Message: "native host does not support dynamic chrome"}
+	}
+	state, err := w.stateCall(ctx, "setBounds", struct {
+		Bounds
+		Chrome string `json:"chrome"`
+	}{bounds, chrome})
+	if err == nil && state.Chrome != chrome {
+		return WindowState{}, &Error{Code: CodeDriverFailure, Operation: "setBounds", WindowID: w.id, Message: "native host did not confirm the requested chrome"}
+	}
+	return state, err
 }
 
 func (w *processWindow) SetPlacement(ctx context.Context, placement WindowPlacement) (WindowState, error) {

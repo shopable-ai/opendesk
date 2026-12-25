@@ -29,6 +29,8 @@ type protocolFrame struct {
 }
 
 type protocolCapabilities struct {
+	RevocableShow       bool   `json:"revocableShow,omitempty"`
+	DynamicChrome       bool   `json:"dynamicChrome,omitempty"`
 	TrustedWindow       bool   `json:"trustedWindow"`
 	TrustedWindowReason string `json:"trustedWindowReason,omitempty"`
 }

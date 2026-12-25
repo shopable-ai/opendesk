@@ -9,6 +9,7 @@
     <AssemblyName>opendesk-ui-host</AssemblyName>
     <RootNamespace>OpenDesk.UIHost</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>../../../public/icons/opendesk.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- The host is already a Runtime-owned sidecar directory. Keep .NET
          self-contained, but publish as an explicit folder so native runtime

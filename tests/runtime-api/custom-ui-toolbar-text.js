@@ -3,6 +3,8 @@
 // Only own native windows; no external app lookup, keyboard or clipboard input.
 // Set OPENDESK_TOOLBAR_TEXT_CAPTURE=1 to also capture the own-window states.
 const root=File.join(File.cwd(),'.runtime/tests/custom-ui-toolbar-text');
+const windows=System.getPlatformInfo().os==='windows';
+const nativeIconKind=windows?'windowsGlyph':'builtIn';
 await File.ensureDir(root);
 function check(value,message){if(!value)throw new Error(message);}
 async function invalid(fn){
@@ -32,7 +34,7 @@ try{
   check(before.tooltip===before.label&&before.accessibilityName===before.label,'Semantic metadata');
   check(before.screenBounds.width===40&&before.screenBounds.height===40,'Compact geometry');
   const old=await toolbar.getButtonState('legacy');
-  check(old.renderedText===''&&old.icon==='message.fill'&&old.iconPresentation.kind==='builtIn','Legacy icon compatibility');
+  check(old.renderedText===''&&old.icon==='message.fill'&&old.iconPresentation.kind===nativeIconKind,'Legacy icon compatibility');
   const next=await toolbar.updateButton('text',{icon:{text:'计划'},label:'Plan semantic',disabled:true});
   check(next.renderedText==='计划'&&next.disabled&&next.label==='Plan semantic','Atomic text/label/state update');
   for(const icon of [{text:'12345'},{text:' '},{text:'x',path:'bad.png'},{text:'x',extra:true}]){
@@ -79,7 +81,7 @@ try{
       check(state[key]===spec[key],'Mixed '+key+' at revision '+state.revision);
     }
     const kind=typeof spec.icon==='string'?'builtIn':spec.icon.text?'text':'image';
-    check(state.iconPresentation.kind===kind,'Mixed icon presentation');
+    check(state.iconPresentation.kind===(kind==='builtIn'?nativeIconKind:kind),'Mixed icon presentation');
     check(state.renderedText===(kind==='text'&&!spec.busy?spec.icon.text:''),'Mixed renderedText');
     if(kind==='builtIn')check(state.icon===spec.icon,'Mixed built-in icon');
     else if(kind==='text')check(state.icon.text===spec.icon.text,'Mixed text icon');
@@ -136,7 +138,12 @@ try{
         'Expanded row was clipped');
       states.push(state);
     }
-    check(shown.bounds.width===60&&shown.bounds.height===472,'Expanded natural native size');
+    if (windows) {
+      // FixedToolWindow adds the OS caption and non-client borders. The 60×440
+      // client area still needs nine full hit targets with an eight-unit gap.
+      check(shown.bounds.width>=60&&shown.bounds.height>=440,'Expanded Win32 frame too small');
+      for(let i=1;i<states.length;i++)check(states[i].screenBounds.y-states[i-1].screenBounds.y===48,'Expanded screen row pitch');
+    } else check(shown.bounds.width===60&&shown.bounds.height===472,'Expanded natural native size');
     await capture('vertical-expanded',expanded);
     result.expanded={shown,states};
   }finally{await expanded.close();}

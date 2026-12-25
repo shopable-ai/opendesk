@@ -25,7 +25,10 @@ internal static class Program
         using var context = new ApplicationContext();
         string? trustedWindowReason = TrustedWebSurface.ProbeUnavailableReason();
         using var host = new Host(trustedWindowReason);
-        var capabilities = new JsonObject { ["trustedWindow"] = trustedWindowReason is null };
+        var capabilities = new JsonObject {
+            ["trustedWindow"] = trustedWindowReason is null,
+            ["dynamicChrome"] = trustedWindowReason is null
+        };
         if (trustedWindowReason is not null) capabilities["trustedWindowReason"] = trustedWindowReason;
         Emit(new JsonObject { ["version"] = Protocol, ["kind"] = "hello", ["capabilities"] = capabilities });
         // One request at a time, all GUI/COM operations on the STA owner. Native
@@ -142,8 +145,13 @@ internal static class J
     internal static JsonObject O(JsonNode? o, string key) => o?[key] as JsonObject ?? new JsonObject();
     internal static JsonArray A(JsonNode? o, string key) => o?[key] as JsonArray ?? new JsonArray();
     internal static JsonObject Copy(JsonObject o) => (JsonObject)o.DeepClone();
-    internal static JsonObject Rect(Rectangle r) => new() { ["x"] = r.X, ["y"] = r.Y, ["width"] = r.Width, ["height"] = r.Height };
-    internal static Rectangle Rect(JsonNode? o) => new(I(o,"x"), I(o,"y"), I(o,"width"), I(o,"height"));
+    // Only desktop rectangles cross this boundary. Local control bounds are already logical.
+    internal static JsonObject Rect(Rectangle pixels)
+    {
+        var r = Native.MapDesktop(pixels, toPixels: false);
+        return new() { ["x"] = r.X, ["y"] = r.Y, ["width"] = r.Width, ["height"] = r.Height };
+    }
+    internal static Rectangle Rect(JsonNode? o) => Native.MapDesktop(new Rectangle(I(o,"x"), I(o,"y"), I(o,"width"), I(o,"height")), toPixels: true);
 }
 
 internal sealed class HostError : Exception

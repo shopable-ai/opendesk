@@ -289,6 +289,39 @@ func (w *Window) Status() WindowStatus {
 	return w.status
 }
 
+// ShowRevocation is a native commit receipt, never proof that a window was
+// hidden. Unknown transport results must not authorize replay or focus repair.
+type ShowRevocation struct {
+	Outcome string `json:"outcome"`
+}
+
+// PrepareRevocableShow is internal to the verified managed prompt helper.
+// Ordinary Window.Show and focused/floating presentation keep their contracts.
+func (w *Window) PrepareRevocableShow() func(context.Context) (WindowState, error) {
+	driver, ok := w.driver.(interface {
+		PrepareRevocableShow() func(context.Context) (WindowState, error)
+	})
+	if !ok {
+		return func(context.Context) (WindowState, error) {
+			return WindowState{}, &Error{Code: CodeUnsupportedCapability, Operation: "show", WindowID: w.ID(), Message: "driver cannot revoke managed Show"}
+		}
+	}
+	show := driver.PrepareRevocableShow()
+	return func(ctx context.Context) (WindowState, error) { return w.showWith(ctx, show) }
+}
+
+// RevokePendingShows intentionally bypasses operation: Show may hold that gate
+// while its native request is queued. Native ingress acknowledges revocation.
+func (w *Window) RevokePendingShows(ctx context.Context) (ShowRevocation, error) {
+	driver, ok := w.driver.(interface {
+		RevokePendingShows(context.Context) (ShowRevocation, error)
+	})
+	if !ok {
+		return ShowRevocation{Outcome: "unknown"}, &Error{Code: CodeUnsupportedCapability, Operation: "revokeShow", WindowID: w.ID(), Message: "driver cannot revoke managed Show"}
+	}
+	return driver.RevokePendingShows(ctx)
+}
+
 func (w *Window) Show(ctx context.Context) (WindowState, error) {
 	if w.spec.Kind == "notification" {
 		captureVisibility.RLock()
@@ -363,7 +396,7 @@ func (w *Window) close(ctx context.Context, observe bool) (WindowState, error) {
 	if w.status == StatusClosed {
 		state := w.state
 		w.mu.Unlock()
-		if w.spec.isHideOnCloseAppMainToolbar() {
+		if w.spec.canRebuildAppWindow() {
 			w.session.removeWindow(w)
 		}
 		return state, nil
@@ -393,13 +426,24 @@ func (w *Window) close(ctx context.Context, observe bool) (WindowState, error) {
 	w.markClosed()
 	// A rejected create never registered a native window. App Mode also
 	// reuses its main ID after terminal close has retired the old event sink.
-	if state.Status == StatusClosed && (state.CreateRejected || w.spec.isHideOnCloseAppMainToolbar()) {
+	if state.Status == StatusClosed && (state.CreateRejected || w.spec.canRebuildAppWindow()) {
 		w.session.removeWindow(w)
 	}
 	return w.cachedState(), nil
 }
 
 func (w *Window) SetBounds(ctx context.Context, bounds Bounds) (WindowState, error) {
+	return w.setBounds(ctx, bounds, "")
+}
+
+func (w *Window) SetBoundsWithChrome(ctx context.Context, bounds Bounds, chrome string) (WindowState, error) {
+	if chrome != "system" && chrome != "none" {
+		return WindowState{}, &Error{Code: CodeInvalidSpec, Operation: "setBounds", WindowID: w.ID(), Message: "chrome must be system or none"}
+	}
+	return w.setBounds(ctx, bounds, chrome)
+}
+
+func (w *Window) setBounds(ctx context.Context, bounds Bounds, chrome string) (WindowState, error) {
 	if err := w.operation.lock(ctx, "setBounds", w.ID()); err != nil {
 		return WindowState{}, err
 	}
@@ -410,7 +454,19 @@ func (w *Window) SetBounds(ctx context.Context, bounds Bounds) (WindowState, err
 	if err := w.requireOpen("setBounds"); err != nil {
 		return WindowState{}, err
 	}
-	state, err := w.driver.SetBounds(ctx, bounds)
+	var state WindowState
+	var err error
+	if chrome == "" {
+		state, err = w.driver.SetBounds(ctx, bounds)
+	} else {
+		driver, ok := w.driver.(interface {
+			SetBoundsWithChrome(context.Context, Bounds, string) (WindowState, error)
+		})
+		if !ok || !w.spec.AllowChromeChange || !w.spec.AppOwned || w.spec.Trusted == nil || w.spec.Kind != "normal" {
+			return WindowState{}, &Error{Code: CodeUnsupportedCapability, Operation: "setBounds", WindowID: w.ID(), Capability: "dynamicChrome", Message: "window is not authorized to change chrome"}
+		}
+		state, err = driver.SetBoundsWithChrome(ctx, bounds, chrome)
+	}
 	if err != nil {
 		return WindowState{}, wrapDriver("setBounds", w.ID(), err)
 	}
@@ -789,6 +845,12 @@ func (w *Window) handleEvent(event Event) {
 		w.observeVisibility(event.Sequence, false, true)
 	}
 	if event.Type == "close" {
+		// A native terminal close retires the driver's sink before delivery.
+		// Release the ID before waitUntilClosed can wake a replacement. A
+		// hide event keeps the original registration and window alive.
+		if event.Reason == "user" && w.spec.Kind == "normal" && w.spec.canRebuildAppWindow() {
+			w.session.removeWindow(w)
+		}
 		w.markClosed()
 	}
 	if w.session.onEvent != nil {
