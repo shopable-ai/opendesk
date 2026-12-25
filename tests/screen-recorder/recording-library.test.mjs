@@ -192,7 +192,7 @@ test('rejects traversal, aliases, and a root or ancestor symlink', async t => {
   const {sandbox, root, write, calls, create, library} = fixture(t);
   const path = write('source.mp4');
   const {entries: [entry]} = await library.list();
-  const id = name => JSON.stringify([name, entry.sizeBytes, entry.modifiedAt]);
+  const id = name => JSON.stringify([name, entry.sizeBytes, entry.modifiedAt, root]);
   for (const name of [path, '../source.mp4', 'dir/source.mp4', 'dir\\source.mp4', '.hidden.mp4', 'notes.txt']) {
     await assert.rejects(library.open(id(name)), {code: 'INVALID_RECORDING_ID'});
     await assert.rejects(library.delete(id(name), {confirmed: true}), {code: 'INVALID_RECORDING_ID'});
@@ -245,4 +245,38 @@ test('coordinates with the capture lease, including during the asynchronous open
   fs.unlinkSync(join(root, '.capture.lock'));
   fs.symlinkSync(path, join(root, '.capture.lock'));
   await assert.rejects(library.list(), {code: 'UNSAFE_RECORDING_LOCK'});
+});
+
+test('a selection cannot follow an identical file into another output folder', async t => {
+  const {root, sandbox, write, create, calls} = fixture(t);
+  write('clip.mp4');
+  let folder = root;
+  const library = create({outputRoot: () => folder});
+  const {entries: [entry]} = await library.list();
+  folder = join(sandbox, 'second');
+  fs.mkdirSync(folder);
+  const replacement = join(folder, entry.name);
+  fs.writeFileSync(replacement, 'clip');
+  fs.utimesSync(replacement, 0, new Date(timestamp));
+  await assert.rejects(library.open(entry.id), {code: 'RECORDING_CHANGED'});
+  await assert.rejects(library.rename(entry.id, 'other'), {code: 'RECORDING_CHANGED'});
+  await assert.rejects(library.delete(entry.id, {confirmed: true}), {code: 'RECORDING_CHANGED'});
+  assert.equal(fs.readFileSync(replacement, 'utf8'), 'clip');
+  assert.deepEqual(calls.opened, []);
+});
+
+test('only a selected recording is probed, and replacement during metadata lookup fails closed', async t => {
+  const {write, create} = fixture(t);
+  const path = write('test.mp4');
+  write('other.mp4');
+  const probes = [];
+  const library = create({durationMs: async file => {probes.push(file); return 7434;}});
+  const {entries: [entry]} = await library.list({query: 'test'});
+  assert.deepEqual(probes, []);
+  assert.deepEqual(await library.details(entry.id), {path, durationMs: 7434});
+  assert.deepEqual(probes, [path]);
+  const failed = create({durationMs: async () => {throw new Error('unreadable');}});
+  assert.deepEqual(await failed.details(entry.id), {path, durationMs: null});
+  const replaced = create({durationMs: async () => {write('test.mp4', 'changed'); return 1000;}});
+  await assert.rejects(replaced.details(entry.id), {code: 'RECORDING_CHANGED'});
 });

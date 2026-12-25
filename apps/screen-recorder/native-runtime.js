@@ -1,4 +1,4 @@
-const {makeNativeRecorder, validateStart} = require('./native-core.js');
+const {makeNativeRecorder, validateStart, recordingPath} = require('./native-core.js');
 const {makeOpenScreenBackend} = require('./openscreen-runtime.js');
 
 
@@ -21,7 +21,7 @@ function validateRecordingProfile(value) {
   const {audioMode, microphoneId, microphoneGain, fps, maxHeight, filePrefix, countdown, folder, format, globalShortcuts} = value;
   if (Object.keys(value).length !== 3 + Object.keys(PROFILE_OPTIONS).length ||
       ![0, 3, 5, 10].includes(countdown) || !['mp4', 'mov'].includes(format) || typeof globalShortcuts !== 'boolean' ||
-      typeof folder !== 'string' || (folder && !folder.startsWith('/')) || folder.includes('\0') || folder.length > 1024 ||
+      typeof folder !== 'string' || (folder && !recordingPath(folder)) || folder.includes('\0') || folder.length > 1024 ||
       [audioMode, microphoneId, microphoneGain, fps, maxHeight, filePrefix].includes(undefined)) {
     throw new Error('INVALID_RECORDING_PROFILE');
   }
@@ -31,11 +31,12 @@ function validateRecordingProfile(value) {
 }
 
 function createRecorderJSONStore(fileName, {
-  platform = System.getPlatformInfo().os, home = System.getEnv('HOME', ''), fs = File,
+  platform = System.getPlatformInfo().os, home = System.getEnv(platform === 'windows' ? 'USERPROFILE' : 'HOME', ''), fs = File,
 } = {}, maxBytes = PROFILE_LIMIT) {
-  const available = platform === 'darwin' && typeof home === 'string' && home.startsWith('/') &&
+  const windows = platform === 'windows';
+  const available = typeof home === 'string' && (windows ? /^[A-Za-z]:\\/.test(home) : platform === 'darwin' && home.startsWith('/')) &&
     typeof fs.readJSON === 'function' && typeof fs.writeJSON === 'function';
-  const support = available ? fs.join(home, 'Library', 'Application Support') : null;
+  const support = !available ? null : windows ? fs.join(home, 'AppData', 'Local') : fs.join(home, 'Library', 'Application Support');
   const folderName = 'com.opendesk.screen-recorder';
   const folder = available ? fs.join(support, folderName) : null;
   const path = available ? fs.join(folder, fileName) : null;
@@ -81,13 +82,23 @@ function createRecordingWatermarkStore(options) {
   return createRecorderJSONStore('watermark.json', options);
 }
 
+function windowsBackend() {
+  const command = Command.getCapabilities();
+  const executable = File.join(Execution.scriptDir, 'bin', 'windows', 'recorder.exe');
+  return require('./windows-runtime.js').makeWindowsBackend({
+    executable, enabled:command.enabled && command.supported && File.stat(executable)?.type === 'file',
+    fs:File, run:(...args) => Command.run(...args), delay:ms => sleep(ms), displays:() => Screen.getDisplays(),
+  });
+}
+
 function createNativeRecorder(visible, {engine = 'openscreen', onAutoStop} = {}) {
   if (typeof visible !== 'function') throw new Error('VISIBLE_INDICATOR_CALLBACK_REQUIRED');
   let selectedEngine = engine;
   let selectedFolder = '';
   let sequence = 0;
   const platform = System.getPlatformInfo().os;
-  const openScreen = makeOpenScreenBackend({
+  const windows = platform === 'windows' ? windowsBackend() : null;
+  const openScreen = windows || makeOpenScreenBackend({
     directory: File.join(Execution.scriptDir, 'bin', 'macos'),
     stat: path => File.stat(path),
     stageWatermark: (path, bytes) => {
@@ -103,7 +114,11 @@ function createNativeRecorder(visible, {engine = 'openscreen', onAutoStop} = {})
   });
 
   function defaultOutputRoot() {
-    const home = System.getEnv('HOME', '');
+    const home = System.getEnv(platform === 'windows' ? 'USERPROFILE' : 'HOME', '');
+    if (windows) {
+      if (!recordingPath(home)) throw new Error('RECORDING_OUTPUT_FOLDER_UNAVAILABLE');
+      return File.join(File.realPath(home), 'Videos', 'OpenDesk Screen Recorder');
+    }
     if (platform !== 'darwin' || typeof home !== 'string' || !home.startsWith('/')) {
       throw new Error('NATIVE_MACOS_OUTPUT_ROOT_UNAVAILABLE');
     }
@@ -112,12 +127,16 @@ function createNativeRecorder(visible, {engine = 'openscreen', onAutoStop} = {})
   const outputRoot = () => selectedFolder || defaultOutputRoot();
   function setOutputFolder(path) {
     if (recorder.status().busy) throw new Error('RECORDING_BUSY');
-    if (path && (!path.startsWith('/') || File.stat(path)?.type !== 'directory' || File.realPath(path) !== path)) {
+    if (path && (!recordingPath(path) || File.stat(path)?.type !== 'directory' || File.realPath(path) !== path)) {
       throw new Error('RECORDING_OUTPUT_FOLDER_UNAVAILABLE');
     }
     selectedFolder = path;
   }
   async function checkPermission() {
+    if (windows) {
+      if (!windows.recordingCapabilities().supported) throw new Error('NATIVE_RECORDING_UNSUPPORTED');
+      return;
+    }
     if (selectedEngine === 'opendesk-native') {
       // A successful screenshot can omit other apps on Monterey. The MOV
       // recorder needs the native screen-capture grant of its Runtime host.
@@ -135,6 +154,8 @@ function createNativeRecorder(visible, {engine = 'openscreen', onAutoStop} = {})
   function capabilities() {
     const native = Screen.getCaptureCapabilities();
     const recording = openScreen.recordingCapabilities();
+    if (windows) return {...native, engine:'windows-mf', selector:{supported:recording.targets.region}, recording,
+      regionAvailable:recording.targets.region, windowAvailable:recording.targets.window, openScreenAvailable:false, nativeAvailable:false};
     const command = Command.getCapabilities();
     const supportsCommand = platform === 'darwin' && command.enabled && command.supported;
     const openScreenAvailable = Boolean(supportsCommand && recording.supported);
@@ -155,7 +176,7 @@ function createNativeRecorder(visible, {engine = 'openscreen', onAutoStop} = {})
     capabilities,
     displays: () => Screen.getDisplays(),
     checkPermission,
-    selectRegion: opts => Screen.selectRegion(opts),
+    selectRegion: opts => windows ? windows.selectRegion(opts) : Screen.selectRegion(opts),
     selectWindow: (indicatorWindowId, signal) => openScreen.pickWindow(indicatorWindowId, signal),
     start: ({indicatorWindowId, displayGeometry, ...opts}) => selectedEngine === 'openscreen'
       ? openScreen.start({...opts, indicatorWindowId, displayGeometry})
@@ -189,21 +210,25 @@ function createNativeRecorder(visible, {engine = 'openscreen', onAutoStop} = {})
       String(Execution.id).replace(/[^A-Za-z0-9_-]/g, '_') + '-' + (++sequence) + extension),
   });
   function setEngine(value) {
-    if (value !== 'openscreen' && value !== 'opendesk-native') throw new Error('UNKNOWN_RECORDING_ENGINE');
+    if ((windows && value !== 'openscreen') || (value !== 'openscreen' && value !== 'opendesk-native')) throw new Error('UNKNOWN_RECORDING_ENGINE');
     if (recorder.status().busy) throw new Error('RECORDING_BUSY');
     selectedEngine = value;
   }
   setEngine(engine);
   return {...recorder, outputRoot, checkPermission, setEngine, setOutputFolder, discover: openScreen.discover,
+    recordingDuration: windows?.durationMs,
+    windowsScreenshot: windows && {capture:windows.captureScreenshot, checkPermission,
+      selectRegion:() => windows.selectRegion({screenshot:true})},
     microphones: openScreen.microphones, windows: openScreen.windows, cameraPiPStatus: openScreen.cameraPiPStatus,
     keyDisplayStatus: openScreen.keyDisplayStatus};
 }
 
 async function openLocalRecordingPath(path, {reveal = false} = {}) {
-  const entry = typeof path === 'string' && path.startsWith('/') && File.stat(path);
+  const entry = recordingPath(path) && File.stat(path);
   if (!entry || (reveal && entry.type !== 'file')) throw new Error('OUTPUT_NOT_FOUND');
   const c = Command.getCapabilities();
   if (!c.enabled || !c.supported) throw new Error('OPEN_FILE_COMMAND_UNAVAILABLE');
+  if (System.getPlatformInfo().os === 'windows') return windowsBackend().open(path, reveal);
   const r = await Command.run('/usr/bin/open', reveal ? ['-R', path] : [path],
     {timeout: 15000, emitOutput: false, maxOutputBytes: 65536});
   if (r.exitCode !== 0) throw new Error('OPEN_FILE_FAILED');

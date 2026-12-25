@@ -26,17 +26,17 @@ function foldName(name) {
 }
 
 function nameFromId(id) {
-  if (typeof id === 'string' && id.length <= MAX_NAME_LENGTH * 6 + 100) {
+  if (typeof id === 'string' && id.length <= (MAX_NAME_LENGTH + 4096) * 6 + 100) {
     let fields;
     try { fields = JSON.parse(id); } catch { /* An ID is issued by the library. */ }
-    if (Array.isArray(fields) && fields.length === 3 && recordingExtension(fields[0])) return fields[0];
+    if (Array.isArray(fields) && fields.length === 4 && recordingExtension(fields[0])) return fields[0];
   }
   throw libraryError('INVALID_RECORDING_ID');
 }
 
 // App Mode supplies File and loads this module with its package-owned loader.
 // outputRoot is a trusted host callback, never a value from a library action.
-function createRecordingLibrary({outputRoot, openPath, fs = File}) {
+function createRecordingLibrary({outputRoot, openPath, durationMs, fs = File}) {
   function inspect(root, name, extension) {
     const path = fs.join(root, name);
     try {
@@ -49,15 +49,16 @@ function createRecordingLibrary({outputRoot, openPath, fs = File}) {
     if (info?.type !== 'file' || !Number.isSafeInteger(info.size) || info.size <= 0 ||
         typeof info.modifiedAt !== 'string' || !Number.isFinite(Date.parse(info.modifiedAt))) return null;
     return {
-      id: JSON.stringify([name, info.size, info.modifiedAt]), name, extension,
+      id: JSON.stringify([name, info.size, info.modifiedAt, root]), name, extension,
       sizeBytes: info.size, modifiedAt: info.modifiedAt,
     };
   }
 
   async function withRoot(missing, action) {
     const root = outputRoot();
-    if (typeof root !== 'string' || !root.startsWith('/') || root.includes('\0') ||
-        root.slice(1).split('/').some(part => !part || part === '.' || part === '..')) {
+    const windows = typeof root === 'string' && /^[A-Za-z]:\\/.test(root);
+    if (typeof root !== 'string' || (!windows && !root.startsWith('/')) || root.includes('\0') ||
+        root.slice(windows ? 3 : 1).split(windows ? '\\' : '/').some(part => !part || part === '.' || part === '..' || (windows && /[\/:]/.test(part)))) {
       throw libraryError('INVALID_RECORDING_ROOT');
     }
     const info = fs.stat(root);
@@ -131,6 +132,16 @@ function createRecordingLibrary({outputRoot, openPath, fs = File}) {
       });
     },
 
+    // Only probe a user-selected video. A directory scan never reads media contents.
+    details: typeof durationMs === 'function' ? id => withRecording(id, async (root, path, entry) => {
+      let measured = null;
+      try { measured = await durationMs(path); } catch { /* An unreadable duration still permits opening. */ }
+      if (outputRoot() !== root || inspect(root, entry.name, entry.extension)?.id !== id) {
+        throw libraryError('RECORDING_CHANGED');
+      }
+      return {path, durationMs: measured};
+    }) : undefined,
+
     async open(id) {
       await withRecording(id, (_root, path) => openPath(path));
     },
@@ -151,7 +162,7 @@ function createRecordingLibrary({outputRoot, openPath, fs = File}) {
         // File.rename has no exclusive variant. Keep the check and rename
         // synchronous under the same advisory lease used by the recorder.
         fs.rename(path, name);
-        return {...entry, id: JSON.stringify([name, entry.sizeBytes, entry.modifiedAt]), name};
+        return {...entry, id: JSON.stringify([name, entry.sizeBytes, entry.modifiedAt, root]), name};
       });
     },
 

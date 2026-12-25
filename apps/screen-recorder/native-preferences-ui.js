@@ -61,7 +61,7 @@ function checkbox(id, label) {
     <input id="${id}" type="checkbox" aria-label="${label}"></label>`;
 }
 
-function windowSpec(initialTab, canConfigureVideo, canSelectFormat, shortcutsAvailable) {
+function windowSpec(initialTab, canConfigureVideo, canSelectFormat, shortcutsAvailable, windowsOS) {
   const tabs = TABS.map(([id, label]) => `<button id="tab-${id}" type="button" aria-controls="page-${id}"
     aria-pressed="${id === initialTab}">${label}</button>`).join('');
   const page = (id, content) => `<section id="page-${id}" role="region" aria-labelledby="tab-${id}"
@@ -69,7 +69,7 @@ function windowSpec(initialTab, canConfigureVideo, canSelectFormat, shortcutsAva
   return {
     id: 'recorder-preferences-' + ++windowSequence,
     title: TITLE, kind: 'normal', theme: 'dark', keyEvents: true,
-    position: {mode: 'anchor', size: {width: WIDTH, height: FRAME_HEIGHT[initialTab]}, horizontal: 'center', vertical: 'center', display: 'active'},
+    position: {mode: 'anchor', size: {width: WIDTH, height: FRAME_HEIGHT[initialTab] + (windowsOS && initialTab === 'storage' ? 90 : 0)}, horizontal: 'center', vertical: 'center', display: 'active'},
     content: {css: CSS, html: `<main lang="zh-CN">
       <header><strong>${TITLE}</strong><button id="dismiss" type="button" aria-label="关闭设置">×</button></header>
       <div class="pages">
@@ -88,14 +88,14 @@ function windowSpec(initialTab, canConfigureVideo, canSelectFormat, shortcutsAva
             : '当前可用的录制引擎决定保存格式。'}本次格式见控制台来源摘要。</p>
           <label class="field full-width" for="folder"><span>保存目录</span>
             <input id="folder" type="text" aria-label="保存目录" maxlength="1024"
-              placeholder="默认：影片 / OpenDesk Screen Recorder"></label>
+              placeholder="默认：${windowsOS ? '视频' : '影片'} / OpenDesk Screen Recorder"></label>
           <label class="field full-width" for="filePrefix"><span>文件名前缀</span>
             <input id="filePrefix" type="text" aria-label="文件名前缀" maxlength="40"></label>`)}
         ${page('shortcuts', `
           <p class="note">${shortcutsAvailable ? '启用后，可在其他窗口中使用下列组合键。' : '当前 Runtime 无法注册系统全局快捷键。'}</p>
           ${checkbox('globalShortcuts', '启用系统全局快捷键')}
-          <div class="field shortcut"><strong>开始 / 停止</strong><span class="key">⌘⇧⌥R</span></div>
-          <div class="field shortcut"><strong>暂停 / 继续</strong><span class="key">⌘⇧⌥P</span></div>
+          <div class="field shortcut"><strong>开始 / 停止</strong><span class="key">${windowsOS ? '暂不支持' : '⌘⇧⌥R'}</span></div>
+          <div class="field shortcut"><strong>暂停 / 继续</strong><span class="key">${windowsOS ? '暂不支持' : '⌘⇧⌥P'}</span></div>
           <p class="note">窗口内可用 Tab 切换控件，按回车执行。</p>`)}
       </div>
       <p id="settingsError" role="alert"></p>
@@ -125,7 +125,7 @@ function applyError(error) {
 // onApply resolves true after committing the patch, or throws on failure.
 async function openNativePreferences({
   profile, initialTab = 'recording', canConfigureVideo = false, canSelectFormat = false,
-  shortcutsAvailable = false, onApply, onClose, uiApi = ui,
+  windowsOS = false, shortcutsAvailable = false, onApply, onClose, uiApi = ui,
 }) {
   if (!profile || typeof onApply !== 'function') throw new TypeError('A recording profile and onApply are required');
   let activeTab = TABS.some(([id]) => id === initialTab) ? initialTab : 'recording';
@@ -145,7 +145,7 @@ async function openNativePreferences({
     storage: ['format', 'folder', 'filePrefix'],
     shortcuts: ['globalShortcuts'],
   };
-  const window = await uiApi.createWindow(windowSpec(activeTab, canConfigureVideo, canSelectFormat, shortcutsAvailable));
+  const window = await uiApi.createWindow(windowSpec(activeTab, canConfigureVideo, canSelectFormat, shortcutsAvailable, windowsOS));
   let closed = false;
   let applying = false;
   let changingTab = false;
@@ -163,7 +163,7 @@ async function openNativePreferences({
       await update('tab-' + id, {active: true});
       activeTab = id;
       const bounds = (await window.getState()).bounds;
-      if (bounds) await window.setSize(bounds.width, FRAME_HEIGHT[id]);
+      if (bounds) await window.setSize(bounds.width, FRAME_HEIGHT[id] + (windowsOS && id === 'storage' ? 90 : 0));
       // The host also refreshes the individual accessibility peers on a control read.
       await Promise.all([...pageFields[previous], ...pageFields[id], ...TABS.map(([tab]) => 'tab-' + tab), 'cancel', 'apply']
         .map(controlId => window.control(controlId).getState()));

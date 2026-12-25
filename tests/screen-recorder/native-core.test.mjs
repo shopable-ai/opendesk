@@ -287,3 +287,17 @@ test('paused recordings finalize through the ordinary quit path', async () => {
   const [a, b] = await Promise.all([f.recorder.shutdown(), f.recorder.stop()]);
   check(a.output === b.output && f.counts().stopCount === 1 && f.counts().releaseCount === 1);
 });
+
+test('unexpected exit exposes the validated partial video, never a saved receipt', async () => {
+  const completion = Promise.withResolvers();
+  const f = fixture({completion:completion.promise});
+  await f.recorder.start({confirmed:true, target:f.target});
+  const recovery = {path:'/safe/partial.mov',sizeBytes:1240};
+  f.stats.set(recovery.path, {type:'file',size:1240});
+  completion.resolve(Object.assign(new Error('WINDOW_MINIMIZED'), {recovery}));
+  await completion.promise;
+  check(f.recorder.status().phase === 'failed' && !f.recorder.result());
+  check(f.recorder.recovery()?.path === recovery.path);
+  f.stats.delete(recovery.path);
+  check(!f.recorder.recovery());
+});

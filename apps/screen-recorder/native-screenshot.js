@@ -102,28 +102,31 @@ function createNativeScreenshot({
   fs = File,
   executionId = () => Execution.id,
   now = Date.now,
-  captureWindow,
+  captureWindow, windowsScreenshot,
 } = {}) {
   let busy = false;
   const macOS = platform === 'darwin';
+  const windows = platform === 'windows' && typeof windowsScreenshot?.capture === 'function' &&
+    typeof windowsScreenshot?.checkPermission === 'function';
   const canCheckPermission = macOS && typeof pageApi?.checkPermissions === 'function';
   const canReadDisplays = typeof screen?.getDisplays === 'function';
-  const canCapture = canCheckPermission && typeof pageApi.screenshot === 'function' &&
+  const canCapture = (windows || (canCheckPermission && typeof pageApi.screenshot === 'function')) &&
     typeof outputRoot === 'function' && ['ensureDir', 'join', 'writeNew', 'stat', 'realPath', 'readBytes', 'remove']
       .every(method => typeof fs?.[method] === 'function');
-  const canSelectRegion = () => canCheckPermission && canReadDisplays && typeof screen.selectRegion === 'function' &&
+  const canSelectRegion = () => windows ? canReadDisplays && typeof windowsScreenshot.selectRegion === 'function' : canCheckPermission && canReadDisplays && typeof screen.selectRegion === 'function' &&
     screen.getCaptureCapabilities?.()?.selector?.supported === true;
 
   function capabilities() {
     return {
       supported: canCapture,
-      targets: {display: canCapture && canReadDisplays, region: canCapture && canReadDisplays, activeWindow: canCapture,
-        window: canCapture && typeof captureWindow === 'function'},
+      targets: {display: canCapture && canReadDisplays, region: canCapture && canReadDisplays, activeWindow: canCapture && !windows,
+        window: canCapture && (windows || typeof captureWindow === 'function')},
       regionSelection: canSelectRegion(),
     };
   }
 
   async function checkPermission() {
+    if (windows) return windowsScreenshot.checkPermission();
     const report = await pageApi.checkPermissions({capabilities: ['screenCapture']});
     if (report?.ok !== true) throw failure('SCREEN_RECORDING_PERMISSION_REQUIRED');
   }
@@ -134,7 +137,7 @@ function createNativeScreenshot({
     busy = true;
     try {
       await checkPermission();
-      const selection = await screen.selectRegion({dimOutside: true, movable: true, resizable: true});
+      const selection = windows ? await windowsScreenshot.selectRegion() : await screen.selectRegion({dimOutside: true, movable: true, resizable: true});
       const {displayId, displayIndex, x, y, width, height} = selection || {};
       const target = normalizeTarget({type: 'region', displayId, displayIndex, x, y, width, height});
       regionClip(target, resolveDisplay(screen, target));
@@ -153,7 +156,8 @@ function createNativeScreenshot({
     const target = normalizeTarget(input.target);
     const activeWindow = target.type === 'activeWindow';
     const specificWindow = target.type === 'window';
-    if (specificWindow && typeof captureWindow !== 'function') throw failure('SCREENSHOT_WINDOW_TARGET_UNSUPPORTED');
+    if (windows && activeWindow) throw failure('INVALID_SCREENSHOT_TARGET');
+    if (!windows && specificWindow && typeof captureWindow !== 'function') throw failure('SCREENSHOT_WINDOW_TARGET_UNSUPPORTED');
     if (!activeWindow && !specificWindow && !canReadDisplays) throw failure('NATIVE_SCREENSHOT_UNSUPPORTED');
     busy = true;
     let ownedOutput;
@@ -166,7 +170,7 @@ function createNativeScreenshot({
       const dimensions = clip || (display && {width: display.pixelWidth, height: display.pixelHeight});
 
       const directory = outputRoot();
-      if (typeof directory !== 'string' || !directory.startsWith('/') || directory.includes('\0')) {
+      if (typeof directory !== 'string' || (windows ? !/^[A-Za-z]:\\/.test(directory) : !directory.startsWith('/')) || directory.includes('\0')) {
         throw failure('SCREENSHOT_OUTPUT_ROOT_UNAVAILABLE');
       }
       root = fs.join(directory);
@@ -174,6 +178,19 @@ function createNativeScreenshot({
       if (typeof id !== 'string' || !id.trim()) throw failure('SCREENSHOT_EXECUTION_ID_UNAVAILABLE');
       fs.ensureDir(root);
       const output = fs.join(root, 'screenshot-' + now() + '-' + id.replace(/[^A-Za-z0-9_-]/g, '_') + '-' + (++sequence) + '.png');
+      if (windows) {
+        // The helper publishes with no replacement. Never delete a file if
+        // publication was refused because another process owns the path.
+        if (fs.stat(output)) throw failure('INVALID_OR_EXISTING_OUTPUT');
+        const result = await windowsScreenshot.capture(target, output);
+        if (result?.path !== output) throw failure('INVALID_SCREENSHOT_RESULT');
+        ownedOutput = output;
+        if (display) {
+          const current = resolveDisplay(screen, target);
+          if (DISPLAY_GEOMETRY.some(key => current[key] !== display[key])) throw failure('TARGET_UNAVAILABLE');
+        }
+        return verifyPNG(fs, output, result, source, dimensions);
+      }
       // Reserve the path exclusively before handing it to the screenshot API, which overwrites its destination.
       fs.writeNew(output, '');
       ownedOutput = output;

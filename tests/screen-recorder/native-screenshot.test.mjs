@@ -34,7 +34,7 @@ function png(width, height) {
 }
 
 function fixture({platform = 'darwin', permission = true, selector = true, select, capture, captureWindow,
-  file, directory = root, partialScreen = false} = {}) {
+  file, windowsCapture, directory = root, partialScreen = false} = {}) {
   const calls = [];
   const files = new Map();
   const displays = [
@@ -80,6 +80,10 @@ function fixture({platform = 'darwin', permission = true, selector = true, selec
   Object.assign(fs, file?.({fs: {...fs}, files}));
   const service = screenshot.createNativeScreenshot({
     platform, screen, pageApi, fs, outputRoot: () => directory, executionId: () => 'execution/123', now: () => 1000,
+    windowsScreenshot: windowsCapture && {
+      checkPermission: async () => calls.push(['permission']),
+      capture: (target,output) => windowsCapture({target,output,files,calls}),
+    },
     captureWindow: captureWindow && ((target, output) => captureWindow({target, output, files, calls})),
   });
   return {service, files, calls, displays};
@@ -293,4 +297,34 @@ test('propagates native failure and reports cleanup failure with both underlying
   await assert.rejects(dirty.service.capture({target: activeWindow}), error =>
     error.code === 'SCREENSHOT_CLEANUP_FAILED' && error.cause === nativeError &&
     error.cleanupError === cleanupError && dirty.files.has(error.output));
+});
+
+test('Windows WIC captures a verified PNG and removes only files it published', async () => {
+  const target = {type:'window',windowId:50,windowOwnerPid:80};
+  for (const outcome of ['ok','damaged','occupied']) {
+    const {service,files,calls} = fixture({platform:'windows', directory:'D:\\Clips',
+      windowsCapture({target:actual,output,files}) {
+        assert.deepEqual(actual,target);
+        assert.equal(files.has(output),false);
+        if (outcome === 'occupied') {
+          files.set(output,'keep'); throw new Error('OUTPUT_EXISTS');
+        }
+        const bytes = png(20,10);
+        if (outcome === 'damaged') bytes[0] = 0;
+        files.set(output,bytes);
+        return {path:output,mimeType:'image/png',width:20,height:10,sizeBytes:bytes.length,backend:'windows-wic',source:'window'};
+      }});
+    assert.equal(service.capabilities().targets.activeWindow,false);
+    if (outcome === 'occupied') {
+      await assert.rejects(service.capture({target}),/OUTPUT_EXISTS/);
+      assert.deepEqual([...files.values()],['keep']);
+    } else if (outcome === 'damaged') {
+      await assert.rejects(service.capture({target}),/INVALID_SCREENSHOT_FILE/);
+      assert.equal(files.size,0);
+    } else {
+      const result = await service.capture({target});
+      assert.equal(result.backend,'windows-wic'); assert.deepEqual(files.get(result.output),png(20,10));
+    }
+    assert.ok(!calls.some(([name]) => name === 'writeNew'));
+  }
 });

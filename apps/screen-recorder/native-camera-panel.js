@@ -13,7 +13,7 @@ async function createWindow() {
     try {
       return await ui.createTrustedWindow({id, title: '摄像头', kind: 'normal',
         position: {mode: 'anchor', size: {width, height}, horizontal: 'center', vertical: 'center', display: 'active'},
-        content: {file: 'native-camera.html', sha256: '7ebadb663da369863cbe514def29277cb4e5fefa84652aa8e8adc84fc99ca07f'}});
+        content: {file: 'native-camera.html', sha256: 'e668f0a226493d4cff01628625fb163ca64050de048d7f896f548c0bac2da5f0'}});
     } catch (error) {
       if (width === 360 || error?.code !== 'INVALID_SPEC' ||
           !String(error.message).includes('do not fit the selected display work area')) throw error;
@@ -41,7 +41,7 @@ async function openCameraPanel({settings, supported, board, cameraPiPStatus, onO
         (!status.cameraShapes?.length ? '当前录屏组件不支持镜头形状设置。请更新录屏组件。' : '');
     } catch (_) {
       status = {authorization: '', devices: []};
-      reason = requestAccess ? '无法完成摄像头授权。请重新检测权限。' : '无法检测摄像头，请检查 OpenScreen Helper。';
+      reason = requestAccess ? '无法完成摄像头授权。请重新检测权限。' : '无法检测摄像头，请检查录屏组件和设备。';
     }
   }
 

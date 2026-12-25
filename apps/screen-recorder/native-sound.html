@@ -105,6 +105,11 @@ document.addEventListener('keydown', event => {
 });
 bridge.onMessage(async message => {
   if (message.type === 'initialize' && !initialized) {
+    if (message.windowsOS) {
+      document.querySelector('.note').textContent = '系统声音将录制默认输出设备上所有应用的声音。';
+      document.querySelector('[aria-label="系统声音设备"]').options[0].textContent = '默认输出';
+      document.querySelector('#system-sound-title').parentElement.querySelector('div.field span:last-child').textContent = '由 Windows 控制';
+    }
     system.checked = ['mixed','system'].includes(message.audioMode);
     microphone.checked = ['mixed','microphone'].includes(message.audioMode);
     system.disabled = !message.modes.includes('system');
@@ -119,7 +124,9 @@ bridge.onMessage(async message => {
     note.textContent = message.note;
     note.hidden = !message.note;
     let linked = false;
-    try { linked = await bridge.linkFocusOwner(message.owner); } catch { /* The owner can lose focus during launch. */ }
+    if (!message.windowsOS) {
+      try { linked = await bridge.linkFocusOwner(message.owner); } catch { /* The owner can lose focus during launch. */ }
+    }
     initialized = true;
     apply.disabled = false;
     send('initialized', {linked, ...measure()});

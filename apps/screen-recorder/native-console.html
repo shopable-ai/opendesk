@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>录屏控制台</title>
 <style>
-:root{color-scheme:dark;font:14px -apple-system,BlinkMacSystemFont,sans-serif;color:#f1f1f2;background:#242629;--line:#41444c;--secondary:#bdc1c9;--on:#9ce4cf}
+:root{color-scheme:dark;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI",sans-serif;color:#f1f1f2;background:#242629;--line:#41444c;--secondary:#bdc1c9;--on:#9ce4cf}
 *{box-sizing:border-box}body{margin:0}#console{border:1px solid #424449;border-radius:13px;overflow:hidden}[hidden]{display:none!important}
 button,select,input{font:inherit;color:inherit}button{border:0;border-radius:7px;background:transparent;min-height:36px;padding:8px 12px;cursor:default}button:hover:not(:disabled){background:#41444d}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--on);outline-offset:-2px}
 /* The panel navigates controls with programmatic focus after each Tab. */
@@ -63,6 +63,7 @@ dialog{color:inherit;width:min(470px,calc(100% - 24px));max-height:calc(100% - 2
 .live{display:grid;grid-template-columns:auto minmax(0,1fr) 16px auto;grid-template-areas:"controls time grip tools";align-items:center;gap:8px;height:54px;padding:0 8px;border:1px solid #4b4e55;border-radius:13px;background:#242629}
 .live:is([data-phase=recording],[data-phase=paused]){column-gap:6px}
 .live-grip{grid-area:grip;display:grid;place-items:center;align-self:stretch;color:#9b9fa8}
+#live:not([data-fixed=true]) .live-grip{-webkit-app-region:drag;app-region:drag}
 .live-grip:hover{color:#f1f1f2}.live-grip svg{width:12px;height:18px}
 #live[data-fixed=true] .live-grip{visibility:hidden}
 .live-time{grid-area:time;display:flex;align-items:center;gap:7px;min-width:0;position:relative}
@@ -152,7 +153,7 @@ dialog>:is(.dialog-body,.dialog-scroll){min-height:0;overflow:auto;overscroll-be
     <div class="transport"><button id="start" class="record" data-action="start" data-icon="record" disabled>开始录制</button><span id="countdown" class="hint"></span></div>
   </div>
   <footer><button id="auto" data-action="auto"><span data-icon="timer"></span><span id="auto-label">自动停止：关</span></button><div class="inline actions"><button data-action="screenshot" data-icon="shot" aria-label="快速截图">截图</button><button id="expand" data-icon="tools" aria-expanded="false" aria-controls="advanced"><span id="expand-text">更多工具</span></button><button id="library" data-action="library" data-icon="library">视频列表</button></div></footer>
-  <section id="advanced" class="advanced" hidden><h2>工具箱</h2><div class="grid" id="tools"></div>
+  <section id="advanced" class="advanced" hidden><h2>工具箱 <span hidden id="tool-support" style="font-weight:400;color:#bdc1c9">　灰色工具暂不支持 Windows</span></h2><div class="grid" id="tools"></div>
     <div class="quick-settings"><label>帧率 <select id="fps"><option value="24">24</option><option value="30" selected>30</option><option value="60">60</option></select> FPS</label><label>画质 <select id="quality"><option value="720">标准</option><option value="1080">高清</option><option value="2160">超高清</option></select></label></div>
   </section>
   <section id="result" class="result inline" hidden><strong id="result-text" role="status"></strong><button data-action="video">打开视频</button><button data-action="folder">打开目录</button><button id="dismiss">关闭提示</button></section>
@@ -176,6 +177,14 @@ dialog>:is(.dialog-body,.dialog-scroll){min-height:0;overflow:auto;overscroll-be
     <button id="close-transport" data-action="hideConsole" data-icon="minimizeToMenuBar" title="收起录制浮窗，可从菜单栏的录屏菜单重新打开" aria-label="收起录制浮窗"></button>
   </div>
 </section>
+<dialog id="windows-menu" aria-label="录屏菜单" style="width:220px">
+  <div style="display:grid;gap:5px">
+    <button data-action="schedule">定时录制…</button>
+    <button data-action="preferences">录制设置…</button>
+    <button data-action="quit">退出录屏器</button>
+    <button data-close="windows-menu">取消</button>
+  </div>
+</dialog>
 <dialog id="source-dialog" aria-labelledby="source-title">
   <div class="dialog-head"><h2 id="source-title">录制来源</h2><button data-close="source-dialog" aria-label="关闭录制来源">×</button></div>
   <div class="dialog-body">
@@ -295,7 +304,7 @@ const autoDialog = $('auto-dialog');
 const screenshotDialog = $('screenshot-dialog');
 const exclusionDialog = $('exclusion-dialog');
 const scheduleDialog = $('schedule-dialog');
-const dialogs = [sourceDialog, autoDialog, screenshotDialog, exclusionDialog, scheduleDialog];
+const dialogs = [$('windows-menu'), sourceDialog, autoDialog, screenshotDialog, exclusionDialog, scheduleDialog];
 let scheduleData, scheduleEditing = false, scheduleBusy = false, scheduleEditId;
 function publishConsoleEditing() {
   send('consoleEditing', {scheduleVisible: scheduleDialog.open,
@@ -306,7 +315,10 @@ function showConsoleDialog(dialog) {
   dialog.showModal();
   scroller.scrollTop = 0;
   if (formWindow) {
-    formLayout = new ResizeObserver(() => send('formHeight', Math.ceil(dialog.getBoundingClientRect().height)));
+    // Hidden WebView2 pages can defer ResizeObserver until after show().
+    const measure = () => send('formHeight', Math.ceil(dialog.getBoundingClientRect().height));
+    measure();
+    formLayout = new ResizeObserver(measure);
     formLayout.observe(dialog);
   }
   publishConsoleEditing();
@@ -441,7 +453,7 @@ function updateSources() {
   const pickingRegion = sourceMode === 'region';
   const needsPermission = (pickingWindow || pickingRegion) && !sourceData.permissionOK;
   const available = pickingWindow ? sourceData.windowAvailable : sourceData.region;
-  const windowScope = '仅录制选中的窗口，其他窗口遮挡时仍可录制。';
+  const windowScope = sourceData.windowsOS ? '只录所选窗口。最小化或受保护的窗口可能无法录制。' : '仅录制选中的窗口，其他窗口遮挡时仍可录制。';
   $('source-note').textContent = needsPermission ? '在系统设置中允许屏幕录制，返回控制台后点「重新检查」。' :
     pickingRegion && available ? '录制框内的桌面画面，其他窗口移入框内也会入镜。本次格式 ' + sourceData.regionFormat + '。' +
       (sourceData.regionFormat === 'MOV' ? '请在选区外为停止栏留出空间。录制时停止栏固定。' : '') :
@@ -606,6 +618,7 @@ for (const dialog of dialogs) dialog.onclose = () => {
 };
 async function openSoundMenu() {
   if (!state || audio.disabled || menuOpen) return;
+  if (state.windowsOS) { lastFocus = audio; send('soundSettings'); return; }
   audio.focus({preventScroll:true});
   if (document.activeElement !== audio || !document.hasFocus()) return;
   const items = [['mixed','系统声音和麦克风'], ['system','系统声音'], ['microphone','麦克风'], ['none','不录制声音']]
@@ -631,6 +644,10 @@ async function openSoundMenu() {
   }
 }
 async function openConsoleMenu() {
+  if (state?.windowsOS) {
+    if (!consoleMenu.disabled) $('windows-menu').showModal();
+    return;
+  }
   if (consoleMenu.disabled || menuOpen) return;
   consoleMenu.focus({preventScroll:true});
   if (document.activeElement !== consoleMenu || !document.hasFocus()) return;
@@ -678,6 +695,7 @@ $('quality').onchange = event => send('quality', event.target.value);
 document.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
   if (!button) return;
+  if (button.closest('#windows-menu')) $('windows-menu').close();
   lastFocus = button.dataset.action === 'hideConsole' ? $(button.id === 'close-console' ? 'preferences' : 'live-stop') : button;
   send(button.dataset.action);
 });
@@ -910,7 +928,7 @@ bridge.onMessage(message => {
   audio.setAttribute('aria-label', '声音：' + audioDescription);
   $('audio-description').classList.toggle('on', state.audioMode !== 'none');
   $('camera-description').textContent = state.cameraStatus;
-  const readyText = state.status.inHeader ? state.status.text : state.canStart ? '准备就绪' : '';
+  const readyText = state.status.inHeader ? state.status.text : state.canStart && state.status.tone !== 'error' ? '准备就绪' : '';
   if ($('ready').textContent !== readyText) $('ready').textContent = readyText;
   $('ready').dataset.tone = state.status.inHeader ? state.status.tone : '';
   renderFeedback(state);
@@ -919,12 +937,27 @@ bridge.onMessage(message => {
   $('start').disabled = !state.canStart;
   $('region').disabled = !state.canSelectRegion;
   audio.disabled = consoleMenu.disabled = !state.canEdit;
+  if (state.windowsOS) {
+    consoleMenu.setAttribute('aria-haspopup','dialog');
+    document.querySelector('[data-action=permission]').hidden = true;
+    $('tool-support').hidden = false;
+    audio.setAttribute('aria-haspopup','dialog');
+    audio.title = state.audioModes.length > 1 ? '声音设置' : '未检测到可用的录制音源，请检查音频设备和媒体组件';
+    $('close-transport').title = '收起录制浮窗，可从任务栏托盘重新打开';
+    $('recovery').querySelector('button').textContent = '在文件资源管理器中定位';
+  }
   restoreSoundFocus();
   $('fps').disabled = $('quality').disabled = !state.videoOptions;
   $('fps').value = state.fps;
   $('quality').value = state.quality;
   for (const button of document.querySelectorAll('[data-action]')) {
     if (!button.closest('#live') && !['start','region','library','video','folder'].includes(button.dataset.action)) button.disabled = !state.canEdit;
+    if (state.windowsOS && (['spotlight','drawing','exclude','watermark','prompt','keys'].includes(button.dataset.action) ||
+        (button.dataset.action === 'camera' && !state.cameraAvailable) ||
+        (button.dataset.action === 'screenshot' && !state.screenshotAvailable))) {
+      button.disabled = true;
+      button.title = 'Windows 录制引擎暂不支持此功能';
+    }
   }
 });
 </script>

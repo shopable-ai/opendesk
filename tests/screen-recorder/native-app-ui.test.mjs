@@ -66,6 +66,7 @@ async function launch({permission = true, displays = [primary], confirm = () => 
     dismiss() { this.visible = false; this.closeHandler(); }
   }
 
+  const windowsConsole = platform === 'windows' && !!trustedWindowApi;
   const recorder = {
     displays: () => fixture.displays,
     status: () => ({...state}),
@@ -77,7 +78,8 @@ async function launch({permission = true, displays = [primary], confirm = () => 
     capabilities: () => ({engine, regionAvailable: platform === 'darwin' && regionAvailable,
       openScreenAvailable: platform === 'darwin' && openScreenAvailable, nativeAvailable: platform === 'darwin',
       windowAvailable: platform === 'darwin' && openScreenAvailable,
-      recording: {drawing, supported: platform === 'darwin' && (engine === 'opendesk-native' || openScreenAvailable), spotlight, videoOptions,
+      recording: {drawing, pause: windowsConsole, spotlight, videoOptions,
+        supported: windowsConsole || (platform === 'darwin' && (engine === 'opendesk-native' || openScreenAvailable)),
         targets: {display: true, window: engine === 'openscreen', region: true}}}),
     async checkPermission() {
       calls.permissionChecks++;
@@ -105,6 +107,8 @@ async function launch({permission = true, displays = [primary], confirm = () => 
         throw error;
       }
     },
+    async pause() { state.phase = 'paused'; },
+    async resume() { state.phase = 'recording'; },
     async shutdown() {
       calls.shutdown++;
       return state.busy ? this.stop() : published;
@@ -127,6 +131,7 @@ async function launch({permission = true, displays = [primary], confirm = () => 
   const modules = new Map([
     ['native-core.js', readFileSync(new URL('native-core.js', entry), 'utf8')],
     ['openscreen-runtime.js', ''],
+    ['windows-runtime.js', ''],
     ['native-runtime.js', 'module.exports = recorderRuntime;'],
     ['native-preferences-ui.js', readFileSync(new URL('native-preferences-ui.js', entry), 'utf8')],
     ['native-camera-panel.js', readFileSync(new URL('native-camera-panel.js', entry), 'utf8')],
@@ -449,7 +454,7 @@ test('trusted sound menu keeps disabled rows visible and only dispatches availab
 test('trusted console menu dispatches only offered actions while the console is editable', async () => {
   const definition = consoleHtml.match(/^async function openConsoleMenu\(\) \{[\s\S]*?^\}/m)[0];
   const open = new Function('consoleMenu', 'document', 'bridge', 'send',
-    'let lastFocus, menuOpen = false; ' + definition + '\nreturn openConsoleMenu;');
+    'let lastFocus, menuOpen = false, state = {}; ' + definition + '\nreturn openConsoleMenu;');
   const attributes = new Map();
   const document = {hasFocus: () => true};
   const button = {disabled: false, setAttribute: (key, value) => attributes.set(key, value),
@@ -597,6 +602,7 @@ async function launchSchedule(options = {}) {
         return window;
       }
       if (spec.id !== 'screenRecorder') return options.createToolWindow(spec);
+      options.checkConsole?.(spec);
       const state = () => ({nativeWindowId: 75, visible, bounds});
       return {
         async show() { visible = true; return state(); },
@@ -608,8 +614,11 @@ async function launchSchedule(options = {}) {
           messages.push(message);
           return Promise.resolve();
         },
-        async setBounds(next) { bounds = next; },
-        async setAlwaysOnTop() {},
+        async setBounds({chrome, ...next}) {
+          options.checkBounds?.(next, chrome);
+          bounds = next;
+        },
+        async setAlwaysOnTop(enabled) { options.checkTopmost?.(enabled); },
         async setDraggable(enabled) { draggable.push(enabled); },
       };
     },
@@ -635,6 +644,71 @@ async function launchSchedule(options = {}) {
   return Object.assign(app, {messages, drawingWindows, forms, scheduleDisk, send, sendToConsole, setEditing, arm, input,
     bounds: () => bounds, visible: () => visible, draggable});
 }
+
+test('Windows uses the same system-framed console and a 304 × 54 transport through pause and reopen', async () => {
+  const topmost = [], consoles = [], chrome = [];
+  const app = await launchSchedule({platform: 'windows', checkConsole: spec => consoles.push(spec),
+    checkBounds: (_, mode) => chrome.push(mode), checkTopmost: enabled => topmost.push(enabled)});
+  const ready = app.bounds();
+  assert.equal(consoles[0].chrome, 'system');
+  assert.deepEqual(consoles[0].position.size, {width: 876, height: 283});
+  const start = app.send('start');
+  app.startPending.resolve();
+  await start;
+  const bar = {x: 478, y: 620, width: 304, height: 54};
+  assert.deepEqual(app.bounds(), bar);
+  assert.equal(app.messages.at(-1).live.phase, 'recording');
+  for (const phase of ['paused', 'recording']) {
+    assert.equal(app.messages.at(-1).live.canPause, true);
+    await app.send('pause');
+    assert.equal(app.messages.at(-1).live.phase, phase);
+    assert.deepEqual(app.bounds(), bar);
+  }
+  await app.send('hideConsole');
+  assert.equal(app.visible(), false);
+  await app.openFromShell();
+  assert.equal(app.visible(), true);
+  assert.deepEqual(app.bounds(), bar);
+  const stop = app.send('stop');
+  app.stopPending.resolve(receipt);
+  await stop;
+  assert.deepEqual(topmost, [true, false]);
+  assert.deepEqual(chrome, ['none', 'system']);
+  assert.deepEqual(app.bounds(), ready);
+  assert.equal(app.messages.at(-1).live, null);
+  assert.equal(consoles.length, 1);
+});
+
+test('Windows rejects an unavailable chrome change before recording and clears topmost', async () => {
+  const topmost = [];
+  const app = await launchSchedule({platform: 'windows', storedProfile: {version: 2, countdown: 3},
+    checkTopmost: enabled => topmost.push(enabled), checkBounds: (_, chrome) => {
+      if (chrome === 'none') throw Object.assign(new Error('denied'), {code:'UNSUPPORTED_CAPABILITY'});
+    }});
+  const ready = app.bounds();
+  await app.send('start');
+  assert.deepEqual(topmost, [true, false]);
+  assert.deepEqual(app.bounds(), ready);
+  assert.equal(app.calls.start.length, 0);
+  assert.equal(app.messages.at(-1).live, null);
+  assert.match(app.messages.at(-1).status.text, /更新完整录屏器包/);
+});
+
+test('Windows countdown uses compact bounds and cancel restores the original console', async () => {
+  const chrome = [];
+  const app = await launchSchedule({platform: 'windows', storedProfile: {version: 2, countdown: 3},
+    checkBounds: (_, mode) => chrome.push(mode)});
+  const ready = app.bounds();
+  const starting = app.send('start');
+  await flushActions();
+  assert.equal(app.messages.at(-1).live.counting, true);
+  assert.deepEqual(app.bounds(), {x: 512, y: 620, width: 236, height: 54});
+  await app.send('cancelCountdown');
+  await starting;
+  assert.equal(app.calls.start.length, 0);
+  assert.deepEqual(chrome, ['none', 'system']);
+  assert.deepEqual(app.bounds(), ready);
+});
 
 test('App Mode starts immediately and waits for a manual stop with missing, legacy or unreadable settings', async () => {
   for (const options of [{storedProfile: undefined},

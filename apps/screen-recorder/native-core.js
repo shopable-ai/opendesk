@@ -1,5 +1,10 @@
 const MAX_AUTO_STOP_SECONDS = 86400;
 
+function recordingPath(path) {
+  return typeof path === 'string' && !path.includes('\0') && (path.startsWith('/') ||
+    (/^[A-Za-z]:\\/.test(path) && path.slice(3).split('\\').every(part => part && part !== '.' && part !== '..' && !/[\/:]/.test(part))));
+}
+
 function validateAutoStopSeconds(value) {
   if (!Number.isInteger(value) || value < 0 || value > MAX_AUTO_STOP_SECONDS) throw new Error('INVALID_AUTO_STOP_SECONDS');
   return value;
@@ -157,6 +162,13 @@ function makeNativeRecorder(deps) {
   }
   const status=()=>({phase,busy:busy()||blocked,blocked,error,target:copy(target),elapsedMs:busy()?elapsedMs():receipt?.durationMs||0});
   const result=()=>copy(receipt);
+  function retainPartial(candidate) {
+    if (recordingPath(candidate?.path) &&
+        candidate.path.endsWith(expectedFormat.extension) && candidate.path !== expectedOutput &&
+        Number.isSafeInteger(candidate.sizeBytes) && candidate.sizeBytes > 0) {
+      retainedRecording = {path: candidate.path, sizeBytes: candidate.sizeBytes};
+    }
+  }
   function recovery() {
     if (!retainedRecording) return null;
     const file = deps.stat(retainedRecording.path);
@@ -256,7 +268,9 @@ function makeNativeRecorder(deps) {
       try{
         const c=checkCapability('recording');
         if(c.recording.targets?.[target.type]!==true)throw new Error('UNSUPPORTED_TARGET');
-        if (opts.cameraPiP && c.engine !== 'openscreen') throw new Error('CAMERA_PIP_REQUIRES_MP4');
+        if (opts.cameraPiP && c.engine !== 'openscreen' && !(c.engine === 'windows-mf' && c.recording.cameraPiP === true)) {
+          throw new Error('CAMERA_PIP_REQUIRES_MP4');
+        }
         if (opts.watermark && (c.engine !== 'openscreen' || c.recording.watermark !== true || c.recording.format?.extension !== '.mp4')) {
           throw new Error('OPENSCREEN_WATERMARK_HELPER_UNAVAILABLE');
         }
@@ -282,7 +296,7 @@ function makeNativeRecorder(deps) {
         expectedFormat=c.recording.format || NATIVE_FORMAT;
         expectedFps = opts.fps;
         const output=deps.newOutput(expectedFormat.extension, opts.filePrefix);
-        if(typeof output!=='string'||!output.startsWith('/')||!output.endsWith(expectedFormat.extension)||deps.stat(output))throw new Error('INVALID_OR_EXISTING_OUTPUT');
+        if(!recordingPath(output)||!output.endsWith(expectedFormat.extension)||deps.stat(output))throw new Error('INVALID_OR_EXISTING_OUTPUT');
         expectedOutput=output;
         const indicator=await deps.visible();
         if(indicator!==true&&indicator?.visible!==true)throw new Error('VISIBLE_RECORDING_INDICATOR_REQUIRED');
@@ -312,6 +326,7 @@ function makeNativeRecorder(deps) {
           }
           clearAutoStop();
           handle=null;
+          retainPartial(err?.recovery);
           fail(err||new Error('RECORDER_EXITED_WITHOUT_STOP'));
           try{release();}catch(e){fail(e);}
         });
@@ -382,12 +397,7 @@ function makeNativeRecorder(deps) {
         if (e?.captureEnded === true) {
           nativeStopped = true;
           handle = null;
-          const candidate = e.recovery;
-          if (typeof candidate?.path === 'string' && candidate.path.startsWith('/') &&
-              candidate.path.endsWith(expectedFormat.extension) && candidate.path !== expectedOutput &&
-              Number.isSafeInteger(candidate.sizeBytes) && candidate.sizeBytes > 0) {
-            retainedRecording = {path: candidate.path, sizeBytes: candidate.sizeBytes};
-          }
+          retainPartial(e.recovery);
         }
         // An uncertain stop must not release the cross-execution lease or permit a new capture.
         if(!nativeStopped)blocked=true;
@@ -407,4 +417,4 @@ function makeNativeRecorder(deps) {
     pause: () => setPaused(true), resume: () => setPaused(false)};
 }
 
-module.exports = {makeNativeRecorder, normalizeTarget, validateStart, validateSpotlight, validateKeyDisplay, validateCameraPiP, AUDIO_MODES};
+module.exports = {recordingPath, makeNativeRecorder, normalizeTarget, validateStart, validateSpotlight, validateKeyDisplay, validateCameraPiP, AUDIO_MODES};

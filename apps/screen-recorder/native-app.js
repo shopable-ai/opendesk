@@ -11,9 +11,11 @@ function loadRecordingModule(name, dependencies = {}) {
   eval(File.read(path) + '\n//# sourceURL=' + path);
   return module.exports;
 }
+const windowsOS = System.getPlatformInfo().os === 'windows';
 const nativeCore = loadRecordingModule('native-core.js');
 const {createNativeRecorder, openLocalRecordingPath, createRecordingProfileStore, createRecordingScheduleStore, createRecordingWatermarkStore, PROFILE_OPTIONS} = loadRecordingModule('native-runtime.js', {
   './native-core.js': nativeCore,
+  ...(windowsOS ? {'./windows-runtime.js': loadRecordingModule('windows-runtime.js')} : {}),
   './openscreen-runtime.js': loadRecordingModule('openscreen-runtime.js'),
 });
 
@@ -21,7 +23,11 @@ const TITLE = 'OpenDesk Screen Recorder';
 const shell = automation.app.getCapabilities();
 if (!shell.enabled || !shell.available) throw new Error('APP_MODE_UNAVAILABLE');
 const macOS = System.getPlatformInfo().os === 'darwin';
-const presentation = macOS && typeof ui !== 'undefined' && typeof ui.createTrustedWindow === 'function';
+const presentation = (macOS || windowsOS) && typeof ui !== 'undefined' && typeof ui.createTrustedWindow === 'function';
+// Only the Windows setup console and its forms include the system frame.
+// The topmost transport uses the HTML dimensions on both platforms.
+const frame = windowsOS ? {width:16, height:39} : {width:0, height:0};
+const consoleStyle = windowsOS ? {kind:'normal', chrome:'system', theme:'dark'} : {kind:'floating', chrome:'none'};
 const placement = {mode: 'anchor', horizontal: 'center', vertical: 'bottom', margin: 16, display: 'active'};
 const toolbar = new FloatingWindow({
   id: presentation ? 'recorderTransport' : 'screenRecorder', title: TITLE, theme: 'dark', alwaysOnTop: true, draggable: true,
@@ -72,6 +78,7 @@ let renderTail = Promise.resolve();
 let consoleResizeTail = Promise.resolve();
 let consoleWindow, consoleVisible = false, consoleHidden = false, transportVisible = false;
 let transportDragLocked = false;
+let transportChromeUnavailable = false;
 let consoleStateKey, consoleContentHeight, consoleReadyBounds, transportWidth, consoleReopenGeneration = 0;
 let consoleForm, consoleFormSequence = 0;
 let soundPanel, soundOpening, soundPanelSequence = 0;
@@ -113,7 +120,7 @@ function pickDisplay(advance = false) {
 async function refreshPermissions() {
   capabilities = recorder.capabilities();
   permissionOK = false;
-  if (!macOS) return;
+  if (!macOS && !(windowsOS && capabilities.recording.supported)) return;
   try { await recorder.checkPermission(); permissionOK = true; }
   catch (error) {
     if (errorMessage(error) !== 'SCREEN_RECORDING_PERMISSION_REQUIRED') throw error;
@@ -122,6 +129,23 @@ async function refreshPermissions() {
 
 function canSwitchFormat() {
   return capabilities?.openScreenAvailable === true && capabilities?.nativeAvailable === true;
+}
+
+function windowsError(code) {
+  switch (code) {
+  case 'WINDOW_MINIMIZED': return '请还原录制窗口后重试';
+  case 'WINDOW_HUNG': case 'PRINT_WINDOW_FAILED': case 'WINDOW_FRAME_EMPTY': return '窗口无法捕获，请重选窗口或区域';
+  case 'H264_ENCODER_UNAVAILABLE': return 'H.264 编码不可用，请检查媒体功能';
+  case 'AUDIO_MODE_UNSUPPORTED': case 'AUDIO_DEVICE_LOST': return '音源不可用，请检查连接并重新选择声音';
+  case 'MICROPHONE_ACCESS_DENIED': return '请在 Windows 隐私和安全性设置中允许桌面应用访问麦克风';
+  case 'MICROPHONE_UNAVAILABLE': case 'MICROPHONE_NO_DATA': case 'INVALID_MICROPHONE': return '麦克风无法采集，请在声音设置中重新选择设备';
+  case 'SYSTEM_AUDIO_ACCESS_DENIED': case 'SYSTEM_AUDIO_UNAVAILABLE': return '无法采集系统声音，请检查默认输出设备';
+  case 'AUDIO_ENCODE_FAILED': case 'AUDIO_DURATION_MISMATCH': return '保存声音失败，请检查媒体组件和音频设备';
+  case 'OUTPUT_CREATE_FAILED': return '无法写入视频，请检查保存目录和剩余空间';
+  case 'WINDOWS_CHROME_UNAVAILABLE': return '无法切换录制控制条，请更新完整录屏器包';
+  case 'WINDOWS_ENGINE_TIMEOUT': return '录制引擎响应超时，请重试';
+  case 'RECORDING_OUTPUT_FOLDER_UNAVAILABLE': return '保存目录不可用，请在录制设置中重选';
+  }
 }
 
 function statusLabel(state, native, available) {
@@ -134,7 +158,7 @@ function statusLabel(state, native, available) {
   }
   if (state.blocked) return {text: '录制状态不明，请退出', tone: 'error'};
   if (shell.guardQuit !== true) return {text: '请更新 OpenDesk 宿主', tone: 'error'};
-  if (!available) return {text: '录制不可用 · 检查引擎', tone: 'error'};
+  if (!available) return {text: windowsOS && presentation ? '录制引擎不可用，请检查组件或重新检查' : '录制不可用 · 检查引擎', tone:'error'};
   if (!permissionOK) return feedback?.permissionRefresh ? feedback : {text: '请开启屏幕录制权限', tone: 'warning'};
   if (folderInvalid) return {text: '保存目录不可用，请重选', tone: 'error'};
   if (feedback) return feedback;
@@ -143,7 +167,7 @@ function statusLabel(state, native, available) {
   if (state.phase === 'failed' && state.error === 'DRAWING_OVERLAY_LOST') {
     return {text: '涂鸦覆盖层已丢失，录制中断 · 请重选来源', tone: 'error'};
   }
-  if (state.phase === 'failed') return {text: cameraCaptureError(String(state.error || '')) || '录制已中断，可重试', tone: 'error'};
+  if (state.phase === 'failed') return {text: (windowsOS && windowsError(state.error)) || cameraCaptureError(String(state.error || '')) || '录制已中断，可重试', tone: 'error'};
   if (state.phase === 'saved') {
     return {text: '已保存 · ' + clock(state.elapsedMs), tone: 'success', ...(presentation && {inResult: true})};
   }
@@ -234,6 +258,10 @@ function render() {
         if (consoleHidden) await closeConsoleForm(consoleForm, {restore: false});
       }
       if (showTransport) {
+        if (transportChromeUnavailable) {
+          cancelCountdown?.();
+          throw new Error('WINDOWS_CHROME_UNAVAILABLE');
+        }
         const width = countdownTime ? 236 : 304;
         if (width !== transportWidth) {
           if (!transportVisible) await consoleResizeTail;
@@ -254,12 +282,26 @@ function render() {
             await consoleWindow.setDraggable(false);
             transportDragLocked = true;
           }
-          await consoleWindow.setBounds({x, y: bounds.y + bounds.height - height, width, height});
+          try {
+            await consoleWindow.setBounds({x, y: bounds.y + bounds.height - height, width, height,
+              ...(windowsOS ? {chrome: 'none'} : {})});
+          } catch (error) {
+            cancelCountdown?.();
+            // A rejected first transition left the setup frame intact. Do not
+            // repeat the same unsupported request when rendering the error.
+            if (windowsOS && transportWidth === undefined && error.code === 'UNSUPPORTED_CAPABILITY') {
+              transportChromeUnavailable = true;
+              await consoleWindow.setAlwaysOnTop(false);
+              transportVisible = false;
+              throw new Error('WINDOWS_CHROME_UNAVAILABLE');
+            }
+            throw error;
+          }
           transportWidth = width;
         }
       } else if (transportVisible) {
         await consoleWindow.setAlwaysOnTop(false);
-        await consoleWindow.setBounds(consoleReadyBounds);
+        await consoleWindow.setBounds(windowsOS ? {...consoleReadyBounds, chrome: 'system'} : consoleReadyBounds);
         if (transportDragLocked) {
           await consoleWindow.setDraggable(true);
           transportDragLocked = false;
@@ -267,20 +309,22 @@ function render() {
         transportWidth = undefined;
         transportVisible = false;
       }
-      await publishConsole({type: 'state', status, canEdit: canEdit && !compact, permissionOK,
+      await publishConsole({type: 'state', windowsOS, status, canEdit: canEdit && !compact, permissionOK,
         live: showTransport ? {counting: !!countdownTime, phase: starting ? 'starting' : state.phase, text: status.text,
           time: countdownTime || clock(state.elapsedMs),
           fixed: transportDragLocked,
           canPause: !buttons.transport.disabled, canStop: !buttons.record.disabled || !!countdownTime,
-          canScreenshot: capturing && !operation, canHide: capturing && !operation} : null,
+          canScreenshot: (!windowsOS || !!capabilities?.recording?.screenshot) && capturing && !operation, canHide: capturing && !operation} : null,
         canStart: !buttons.record.disabled && !compact && !state.blocked,
         canSelectRegion: !buttons.region.disabled && !compact,
+        screenshotAvailable: !windowsOS || !!capabilities?.recording?.screenshot,
         sourceMode: selected?.type === 'window' ? '窗口' : selected?.type === 'region' ? '区域' : selected ? '全屏' : '',
         sourceDescription: source, sourceFormat: selected ? format : '',
         sourceWindowTitle: windowName?.title ? displayWindowLabel(windowName.title) : '',
         region: selected?.type === 'region' ? selected.width + ' × ' + selected.height : '',
         audioMode: usableAudioMode(), audioModes: capabilities?.recording?.audioModes || [],
-        cameraStatus: cameraBlocked ? '需要 MP4' : cameraSettings.enabled ? '已开启' : '关闭',
+        cameraAvailable: !windowsOS || capabilities?.recording?.cameraPiP === true,
+        cameraStatus: windowsOS && !capabilities?.recording?.cameraPiP ? '暂不支持' : cameraBlocked ? '需要 MP4' : cameraSettings.enabled ? '已开启' : '关闭',
         autoStop: autoStopSeconds || 0, countdown: profile.countdown || 0,
         videoOptions: canEdit && capabilities?.recording?.videoOptions === true,
         result: result?.output || null, duration: result ? clock(result.durationMs) : '',
@@ -341,6 +385,8 @@ function run(task, failure, {canceled = '选区已取消', invalidateSource = fa
           tone: 'secondary', ...(selection && {inHeader: true})};
         return;
       }
+      const hint = windowsOS && windowsError(code);
+      if (hint) { feedback = {text:hint, tone:'error'}; return; }
       if (code === 'NO_RECORDING_WINDOWS') {
         feedback = {text: '没有可录制的窗口', tone: 'warning', ...(selection && {inHeader: true})};
         return;
@@ -349,7 +395,7 @@ function run(task, failure, {canceled = '选区已取消', invalidateSource = fa
         feedback = {text: '窗口可见区域不足，请重选窗口或手动框选', tone: 'warning', inHeader: true};
         return;
       }
-      if (code === 'TARGET_UNAVAILABLE' || code === 'REGION_OUTSIDE_DISPLAY' || code === 'REGION_DISPLAY_CHANGED') {
+      if (code === 'WINDOW_UNAVAILABLE' || code === 'TARGET_UNAVAILABLE' || code === 'REGION_OUTSIDE_DISPLAY' || code === 'REGION_DISPLAY_CHANGED') {
         if (invalidateSource) selected = null;
         feedback = {text: '来源已变化，请重选', tone: 'warning'};
         return;
@@ -429,6 +475,7 @@ function logResult(result) {
 
 function openSavedRecordingFolder() {
   const output = recorder.result()?.output;
+  if (windowsOS && output) return openLocalRecordingPath(output, {reveal:true});
   if (!output?.startsWith('/')) throw new Error('OUTPUT_NOT_FOUND');
   return openLocalRecordingPath(output.slice(0, output.lastIndexOf('/')) || '/');
 }
@@ -474,8 +521,8 @@ function requestExit() {
       const retained = recorder.recovery();
       if (retained && error?.recovery?.path === retained.path) {
         const reveal = await Dialog.confirm({title: '保存失败，视频已暂存',
-          message: '在访达中定位暂存视频后，可以将它移到所需目录。\n\n' + retained.path,
-          confirmText: '在访达中定位', cancelText: '退出', level: 'warning'});
+          message: '定位暂存视频后，可以将它移到所需目录。\n\n' + retained.path,
+          confirmText: windowsOS ? '在文件资源管理器中定位' : '在访达中定位', cancelText: '退出', level: 'warning'});
         if (reveal) await revealRetainedRecording();
       } else {
         await Dialog.alert({title: '退出前未能确认保存', message: '请检查保存目录。若没有这次的成片，请重新录制。\n\n' + message, level: 'error'});
@@ -523,7 +570,7 @@ function hideConsole() {
 
 async function focusConsole({restoreControl = false} = {}) {
   if (!consoleWindow || !consoleVisible || consoleHidden || suppressSetup || closed || quitting) return;
-  try { await consoleWindow.show({focus: true}); }
+  try { await consoleWindow.show(windowsOS ? {} : {focus:true}); }
   catch (error) { console.log('SCREEN_RECORDER_UI_FOCUS_ERROR=' + errorMessage(error)); }
   if (restoreControl && consoleVisible && !consoleHidden && !closed && !quitting) {
     await consoleWindow.postMessage({type: 'focus'}).catch(() => {});
@@ -588,7 +635,7 @@ async function startCapture(target, job, editGeneration, stillDue) {
       let cameraStatus;
       try { cameraStatus = await recorder.cameraPiPStatus({requestAccess: false}); }
       catch (error) { throw new Error('CAMERA_PIP_HELPER_UNAVAILABLE: ' + errorMessage(error)); }
-      if (cameraStatus.authorization !== 'authorized') throw new Error('CAMERA_PERMISSION_REQUIRED');
+      if (cameraStatus.authorization !== 'authorized' && !(windowsOS && cameraStatus.authorization === 'on-start')) throw new Error('CAMERA_PERMISSION_REQUIRED');
       if (!cameraStatus.devices.some(device => device.id === cameraPiP.deviceId)) throw new Error('CAMERA_DEVICE_UNAVAILABLE');
       if (!cameraStatus.cameraShapes?.includes(cameraPiP.shape)) throw new Error('CAMERA_SHAPE_UNAVAILABLE');
       if (closed || quitting) return false;
@@ -610,7 +657,7 @@ async function startCapture(target, job, editGeneration, stillDue) {
     if (prompt?.captureBlocked) throw new Error('TELEPROMPTER_EDITOR_ACTIVE');
     if (prompt?.visible && capabilities.engine !== 'openscreen') await teleprompter.close();
     if (libraryWindow) { await libraryWindow.close(); libraryWindow = null; }
-    if (presentation && target.type === 'region' && capabilities.engine === 'opendesk-native') {
+    if (presentation && target.type === 'region' && (windowsOS || capabilities.engine === 'opendesk-native')) {
       await positionRegionTransport(target);
     }
     const params = PROFILE_OPTIONS ? {
@@ -679,7 +726,15 @@ function waitCountdown(seconds) {
 function transportAction() {
   const phase = recorder.status().phase;
   if (!capabilities?.recording?.pause || !['recording', 'paused'].includes(phase)) return;
-  return run(() => phase === 'paused' ? recorder.resume() : recorder.pause(), '操作失败，请停止并保存录像');
+  return run(async () => {
+    try { await (phase === 'paused' ? recorder.resume() : recorder.pause()); }
+    catch (error) {
+      if (!windowsOS || errorMessage(error) !== 'WINDOWS_ENGINE_TIMEOUT') throw error;
+      // A late acknowledgement can leave the UI and encoder in opposite states.
+      await recorder.stop();
+      feedback = {text:'暂停或继续超时，已停止并保存', tone:'warning'};
+    }
+  }, '操作失败，请停止并保存录像');
 }
 
 if (!presentation) {
@@ -876,7 +931,7 @@ async function openPreferences() {
     profile: canSwitchFormat() ? profile : {...profile, format: capabilities.engine === 'opendesk-native' ? 'mov' : 'mp4'},
     canConfigureVideo: capabilities?.recording?.videoOptions === true,
     canSelectFormat: canSwitchFormat(),
-    shortcutsAvailable: typeof globalShortcut !== 'undefined',
+    windowsOS, shortcutsAvailable: !windowsOS && typeof globalShortcut !== 'undefined',
     async onApply(patch) {
       if (closed || quitting || recorder.status().busy || operation) throw new Error('RECORDING_BUSY');
       const commit = Promise.resolve().then(async () => {
@@ -1081,7 +1136,8 @@ async function openCameraSettings() {
   await closeAuxiliary();
   if (closed || quitting || startingCapture || recorder.status().busy) return;
   const settings = {...cameraSettings};
-  const supported = capabilities?.engine === 'openscreen' && capabilities?.recording?.supported === true;
+  const supported = capabilities?.recording?.supported === true &&
+    (capabilities.engine === 'openscreen' || (windowsOS && capabilities.recording.cameraPiP === true));
   const panel = cameraPanelModule ??= loadRecordingModule('native-camera-panel.js');
   await panel.openCameraPanel({settings, supported, board: recordingPreviewBoard(), cameraPiPStatus: recorder.cameraPiPStatus,
     onOpen(window) {
@@ -1090,7 +1146,7 @@ async function openCameraSettings() {
       return true;
     },
     onApply(next) {
-      if (closed || quitting || startingCapture || recorder.status().busy || (next.enabled && capabilities?.engine !== 'openscreen')) return false;
+      if (closed || quitting || startingCapture || recorder.status().busy || (next.enabled && !supported)) return false;
       const {enabled, ...pip} = next;
       if (enabled) nativeCore.validateCameraPiP(pip);
       cameraSettings = enabled ? next : {...settings, enabled: false};
@@ -1133,7 +1189,7 @@ async function screenshotTarget(type, currentTarget, {live = false, review = fal
   await closeAuxiliary();
   if (!screenshots) {
     const {createNativeScreenshot} = loadRecordingModule('native-screenshot.js');
-    screenshots = createNativeScreenshot({outputRoot: recorder.outputRoot, captureWindow: async (target, path) => {
+    screenshots = createNativeScreenshot({outputRoot: recorder.outputRoot, windowsScreenshot: recorder.windowsScreenshot, captureWindow: async (target, path) => {
       const alive = async () => (await recorder.windows()).some(window => window.windowId === target.windowId &&
         window.windowOwnerPid === target.windowOwnerPid);
       if (!await alive()) throw new Error('TARGET_UNAVAILABLE');
@@ -1194,7 +1250,7 @@ async function openScreenshot() {
         : type === 'region' ? {type, displayId, displayIndex, x, y, width, height} : {type, displayId, displayIndex});
     }
     if (display) choices.set('display', {type: 'display', displayId: display.id, displayIndex: display.index});
-    if (Screen.getCaptureCapabilities?.()?.selector?.supported === true) choices.set('region', {type: 'region'});
+    if (windowsOS ? capabilities?.regionAvailable : Screen.getCaptureCapabilities?.()?.selector?.supported === true) choices.set('region', {type: 'region'});
     let windows = [];
     if (permissionOK) {
       const ownId = (await consoleWindow.getState()).nativeWindowId;
@@ -1243,7 +1299,7 @@ async function applyScreenshot(choice) {
     form.capturingScreenshot = false;
     if (consoleForm === form && !form.closing && !quitting && !closed) {
       await render();
-      await form.window.show({focus: true});
+      await form.window.show(windowsOS ? {} : {focus: true});
     }
   }
 }
@@ -1251,7 +1307,8 @@ async function applyScreenshot(choice) {
 async function openLibrary() {
   if (!library) {
     const {createRecordingLibrary} = loadRecordingModule('recording-library.js');
-    library = createRecordingLibrary({outputRoot: recorder.outputRoot, openPath: openLocalRecordingPath});
+    library = createRecordingLibrary({outputRoot: recorder.outputRoot, openPath: openLocalRecordingPath,
+      durationMs: recorder.recordingDuration});
     const {createRecordingLibraryWindow} = loadRecordingModule('recording-library-ui.js');
     openLibraryWindow = createRecordingLibraryWindow({library, onError: error => console.log('SCREEN_RECORDER_LIBRARY_ERROR=' + errorMessage(error))});
   }
@@ -1359,7 +1416,7 @@ async function chooseWindow({asRegion = false} = {}) {
       return;
     }
     const {target, label, title} = choice;
-    recorder.setEngine('openscreen');
+    if (!windowsOS) recorder.setEngine('openscreen');
     capabilities = recorder.capabilities();
     selected = target;
     namedWindow = label ? {target, label, title: typeof title === 'string' ? title : ''} : undefined;
@@ -1373,6 +1430,7 @@ async function chooseWindow({asRegion = false} = {}) {
 }
 
 async function requestScreenPermission() {
+  if (windowsOS) { await recorder.discover(); return refreshPermissions(); }
   await refreshPermissions();
   if (!permissionOK) {
     await page.requestPermissions({capabilities: ['screenCapture'], openSettings: true, forceOpenSettings: true});
@@ -1398,7 +1456,7 @@ async function openSource() {
   sourceChoices = choices;
   const mode = selected?.type || 'display';
   const current = (selected?.displayIndex ? 'display:' + selected.displayIndex : display[0]?.id) || null;
-  await openConsoleForm({type: 'source', mode, selected: current, display, permissionOK, displayTab: sourceDisplayTab,
+  await openConsoleForm({type: 'source', windowsOS, mode, selected: current, display, permissionOK, displayTab: sourceDisplayTab,
     regionFormat: capabilities.engine === 'opendesk-native' ? 'MOV' : 'MP4',
     windowAvailable: capabilities.windowAvailable === true,
     region: permissionOK && capabilities.regionAvailable === true});
@@ -1416,7 +1474,7 @@ async function applySource(choice) {
     throw new Error('TARGET_UNAVAILABLE');
   }
   if (capabilities.engine !== 'openscreen' && capabilities.openScreenAvailable) {
-    recorder.setEngine('openscreen');
+    if (!windowsOS) recorder.setEngine('openscreen');
     capabilities = recorder.capabilities();
   }
   selected = candidate;
@@ -1430,7 +1488,7 @@ async function applyAutoStop(seconds) {
   await consoleForm.window.postMessage({type: 'autoResult', ok: true});
 }
 
-const soundContent = {file: 'native-sound.html', sha256: '13623a0bfae80409c97c19afba992c1ecfb35f844429b11a897802a873360e92'};
+const soundContent = {file: 'native-sound.html', sha256: 'e87ef1b4a1238e06a8d1a5c72b850f424f6eb1a1c0c312cb4fbee4c4d0c335d3'};
 function soundSurfaceEvent(type, details) {
   console.log('SCREEN_RECORDER_SOUND_SURFACE=' + JSON.stringify({type, ...details}));
 }
@@ -1474,7 +1532,7 @@ async function showConsoleSoundSettings(request) {
   }
   const index = ++soundPanelSequence;
   const window = await ui.createTrustedWindow({id: 'recorderSound-' + index,
-    title: '声音设置', kind: 'floating', chrome: 'system',
+    title: '声音设置', ...(windowsOS ? consoleStyle : {kind: 'floating', chrome: 'system'}),
     position: {mode: 'anchor', horizontal: 'center', vertical: 'center', display: 'active', size: {width: 460, height: 400}},
     content: soundContent});
   if (request.cancelled) return window.close();
@@ -1504,11 +1562,11 @@ async function showConsoleSoundSettings(request) {
     if (value.type === 'soundApply') return applyConsoleSound(panel, value.value);
   });
   try {
-    await window.postMessage({type: 'initialize', owner: main.id, modes, audioMode: usableAudioMode(),
+    await window.postMessage({type: 'initialize', owner: main.id, windowsOS, modes, audioMode: usableAudioMode(),
       devices: (devices || []).map(device => device.label), deviceEditable: !!devices,
       selected: selectedDevice, gain: profile.microphoneGain, note});
     const layout = await Promise.race([ready, new Promise(resolve => { timeout = setTimeout(resolve, 1500); })]);
-    if (!layout?.linked || !Number.isInteger(layout.naturalHeight) || !Number.isInteger(layout.viewportHeight)) {
+    if (!layout || (!windowsOS && !layout.linked) || !Number.isInteger(layout.naturalHeight) || !Number.isInteger(layout.viewportHeight)) {
       throw new Error('SOUND_SETTINGS_OWNER_UNAVAILABLE');
     }
     if (request.cancelled || soundPanel !== panel || auxiliary !== window || closed || quitting || consoleHidden || operation || startingCapture) {
@@ -1520,11 +1578,11 @@ async function showConsoleSoundSettings(request) {
     const sides = {preferredSides: ['below', 'above', 'left', 'right'], align: 'center', gap: 10};
     try {
       await window.setSize(bounds.width, height);
-      await window.setRelativeTo(anchor, sides);
+      if (!windowsOS) await window.setRelativeTo(anchor, sides);
     } catch (error) {
       if (error?.code !== 'INVALID_SPEC') throw error;
       await window.setSize(bounds.width, bounds.height);
-      await window.setRelativeTo(anchor, sides);
+      if (!windowsOS) await window.setRelativeTo(anchor, sides);
     }
     if (request.cancelled) return window.close();
     const shown = await window.show();
@@ -1670,6 +1728,7 @@ async function pollSchedule() {
 
 const consoleActions = {
   start: startAction,
+  quit: requestExit,
   stop: stopAction,
   cancelCountdown: () => cancelCountdown?.(),
   hideConsole,
@@ -1716,7 +1775,7 @@ const consoleActions = {
   folder: () => run(openSavedRecordingFolder, '无法打开录屏目录'),
   recovery: () => run(revealRetainedRecording, '无法定位暂存视频'),
   permission: () => run(requestScreenPermission, '无法检查录制权限'),
-  permissionCheck: () => run(refreshPermissions, '无法检查录制权限'),
+  permissionCheck: () => run(windowsOS ? requestScreenPermission : refreshPermissions, '无法检查录制权限'),
   soundSettings: openConsoleSoundSettings,
   soundMenuFailed: reason => {
     console.log('SCREEN_RECORDER_SOUND_MENU_ERROR=' + reason);
@@ -1753,7 +1812,7 @@ for (const [id, title] of [['watermark', '水印']]) {
   consoleActions[id] = () => run(() => openToolPanel(id), '无法打开' + title);
 }
 
-const consoleContent = {file: 'native-console.html', sha256: 'e1ca2b967e515ae9137fc3ca9c7fdd108c6b9063c9f64e1d9fa518c4d536a1be'};
+const consoleContent = {file: 'native-console.html', sha256: '4ccfd3d98e940ce0a113ac7e96725ee3da1032edbc09bd0f073eb16bfcea8976'};
 const consoleForms = {
   source: {title: '录制来源', width: 470, actions: ['sourceApply', 'pickWindow', 'pickWindowRegion', 'permission']},
   auto: {title: '自动停止', width: 360, actions: ['autoApply']},
@@ -1780,7 +1839,7 @@ async function layoutConsoleForm(form) {
   if (form.closing || consoleForm !== form || form.height === form.appliedHeight) return;
   const {height, width, window} = form;
   const {bounds} = await consoleWindow.getState();
-  await window.setSize(width, height);
+  await window.setSize(width + frame.width, height + frame.height);
   await window.setRelativeTo(bounds, {preferredSides: ['above', 'below', 'right', 'left'], gap: 8});
   form.appliedHeight = height;
 }
@@ -1801,8 +1860,8 @@ async function openConsoleForm(message) {
   consoleEditing = true;
   try {
     await consoleWindow.postMessage({type: 'formActive', active: true});
-    const window = await ui.createTrustedWindow({id: 'recorderForm-' + ++consoleFormSequence, title, kind: 'floating', chrome: 'none',
-      position: {mode: 'absolute', bounds: {x: bounds.x, y: bounds.y, width, height: Math.min(320, maxHeight)}}, content: consoleContent});
+    const window = await ui.createTrustedWindow({id: 'recorderForm-' + ++consoleFormSequence, title, ...consoleStyle,
+      position: {mode: 'absolute', bounds: {x: bounds.x, y: bounds.y, width:width + frame.width, height: Math.min(320, maxHeight)}}, content: consoleContent});
     if (consoleForm !== form || form.closing) { await window.close(); return; }
     form.window = window;
     window.on('close', () => closeConsoleForm(form, {alreadyClosed: true}));
@@ -1838,7 +1897,7 @@ async function openConsoleForm(message) {
     }
     await layoutConsoleForm(form);
     if (form.closing || consoleForm !== form) return;
-    await window.show({focus: true});
+    await window.show(windowsOS ? {} : {focus:true});
     form.shown = true;
     await layoutConsoleForm(form);
   } catch (error) {
@@ -1852,9 +1911,9 @@ async function openConsoleForm(message) {
 async function createConsole() {
   // Keep the controls nonactivating: ScreenCaptureKit can omit the foreground
   // application's menu when its only visible window is excluded from capture.
-  const window = await ui.createTrustedWindow({id: 'screenRecorder', title: '录屏控制台', kind: 'floating',
-    chrome: 'none', draggable: true, resizableWidth: false, cornerRadius: 13,
-    position: {...placement, size: {width: 860, height: 244}},
+  const window = await ui.createTrustedWindow({id: 'screenRecorder', title: '录屏控制台', ...consoleStyle,
+    ...(macOS ? {draggable:true, resizableWidth:false, cornerRadius:13} : {}),
+    position: {...placement, ...(windowsOS ? {vertical:'center'} : {}), size:{width:860 + frame.width, height:244 + frame.height}},
     content: consoleContent});
   consoleWindow = window;
   window.on('message', event => {
@@ -1871,7 +1930,7 @@ async function createConsole() {
         const centerY = bounds.y + bounds.height / 2;
         const display = displays.find(d => centerX >= d.x && centerX < d.x + d.width &&
           centerY >= d.y && centerY < d.y + d.height);
-        const targetHeight = display ? Math.min(value, display.height - 64) : value;
+        const targetHeight = display ? Math.min(value + frame.height, display.height - 64) : value + frame.height;
         if (bounds.height === targetHeight) return;
         const top = bounds.y + bounds.height - targetHeight;
         const y = display ? Math.max(display.y + 36, Math.min(top, display.y + display.height - targetHeight - 28)) : top;

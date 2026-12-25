@@ -5,12 +5,13 @@ import uiModule from '../../apps/screen-recorder/recording-library-ui.js';
 const {createRecordingLibraryWindow} = uiModule;
 const entry = (id, name) => ({id, name, extension: '.mp4', modifiedAt: '2026-12-02T10:00:00Z', sizeBytes: 2048});
 
-function fixture(initialEntries = []) {
+function fixture(initialEntries = [], details) {
   const windows = [];
   const errors = [];
   const calls = {list: [], open: [], rename: [], delete: [], prompt: [], confirm: []};
   const settings = {entries: initialEntries, truncated: false, prompt: () => null, confirm: () => false, onError: error => errors.push(error)};
   const library = {
+    details,
     async list(options) {
       calls.list.push(options);
       if (settings.list) return settings.list(options);
@@ -310,4 +311,17 @@ test('coalesces opens, reuses live windows, and invalidates consent when a windo
   confirmation.resolve(true);
   await pending;
   assert.deepEqual(calls.delete, []);
+});
+
+test('details show the selected path and measured duration without stale values on lookup failure', async () => {
+  const rows = [entry('a','a.mp4'), entry('b','b.mp4')];
+  const panel = fixture(rows, async id => ({path: 'D:\\QA\\' + id + '.mp4', durationMs: id === 'a' ? 7434 : null}));
+  const window = await panel.open();
+  await window.click('details0');
+  assert.equal(window.state('detailPath').text, 'D:\\QA\\a.mp4');
+  assert.equal(window.state('detailDuration').text, '00:00:07.434');
+  await window.click('back');
+  await window.click('details1');
+  assert.equal(window.state('detailDuration').text, '无法读取');
+  assert.equal(window.state('detailPath').text, 'D:\\QA\\b.mp4');
 });

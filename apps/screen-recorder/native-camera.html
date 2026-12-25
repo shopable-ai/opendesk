@@ -69,7 +69,7 @@ function renderPreview(visible) {
   pip.style[position.value.endsWith('left') ? 'left' : 'right'] = (100 * margin / frameWidth) + '%';
 }
 function render() {
-  const ready = enabled.checked && device.value !== '' && state?.authorization === 'authorized' && !state?.unsupported;
+  const ready = enabled.checked && device.value !== '' && ['authorized','on-start'].includes(state?.authorization) && !state?.unsupported;
   const canChoose = !state?.unsupported && state?.devices.length > 0;
   const shapes = state?.cameraShapes || [];
   const shapeAvailable = shapes.includes(shape.value);
@@ -86,7 +86,8 @@ function render() {
   width.setAttribute('aria-valuetext', width.value + '%');
   renderPreview(ready && shapeAvailable);
   $('notice').textContent = state?.reason || (enabled.checked && !device.value ? '请选择仍可用的摄像头。' :
-    ready && !shapeAvailable ? '当前录屏组件不支持所选镜头形状。' : '');
+    ready && !shapeAvailable ? '当前录屏组件不支持所选镜头形状。' :
+    state?.authorization === 'on-start' ? '开始录制时，Windows 将检查摄像头权限。' : '');
 }
 function selectDevices(devices, selected) {
   device.replaceChildren(new Option(devices.length ? '选择摄像头' : '无可用摄像头', ''),

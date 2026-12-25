@@ -54,6 +54,8 @@ const HTML = `<main>
       <div><span>格式</span><span id="detailFormat"></span></div>
       <div><span>修改时间</span><span id="detailTime"></span></div>
       <div><span>大小</span><span id="detailSize"></span></div>
+      <div id="durationRow" hidden><span>时长</span><span id="detailDuration"></span></div>
+      <div id="pathRow" hidden><span>文件路径</span><span id="detailPath" dir="auto"></span></div>
     </div>
     <div class="actions">
       <button id="back" type="button">返回视频列表</button>
@@ -84,6 +86,8 @@ const CSS = `
   .metadata span + span::before{content:"·";margin-right:6px}
   .detail-fields{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--field)}
   .detail-fields div{display:grid;grid-template-columns:5em minmax(0,1fr);gap:8px}
+  #detailPath{overflow-wrap:anywhere;user-select:text;max-height:9em;overflow:auto}
+  #detailDuration{font-variant-numeric:tabular-nums}
   .detail-fields span:first-child{color:var(--muted)}
   input,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:7px;min-height:32px}
   input{width:100%;min-width:0;background:var(--field);border-color:#656974;padding:9px 10px}
@@ -114,6 +118,12 @@ function formatSize(bytes) {
   const unit = Math.min(Math.floor(Math.log2(bytes) / 10), units.length - 1);
   const value = bytes / 1024 ** unit;
   return `${value.toFixed(unit > 0 && value < 10 ? 1 : 0)} ${units[unit]}`;
+}
+
+function formatDuration(ms) {
+  if (!Number.isSafeInteger(ms) || ms <= 0) return '无法读取';
+  const parts = [Math.floor(ms / 3600000), Math.floor(ms / 60000) % 60, Math.floor(ms / 1000) % 60];
+  return parts.map(n => String(n).padStart(2, '0')).join(':') + '.' + String(ms % 1000).padStart(3, '0');
 }
 
 function formatKind(entry) {
@@ -178,6 +188,11 @@ function createRecordingLibraryWindow({library, onError = () => {}, ui: runtimeU
         update('detailFormat', {text: formatKind(detail)}),
         update('detailTime', {text: formatTime(detail.modifiedAt)}),
         update('detailSize', {text: formatSize(detail.sizeBytes)}),
+      );
+      if (view.metadata) updates.push(
+        update('durationRow', {visible: true}), update('pathRow', {visible: true}),
+        update('detailDuration', {text: formatDuration(view.metadata.durationMs)}),
+        update('detailPath', {text: view.metadata.path}),
       );
     }
     for (let i = 0; i < PAGE_SIZE; i++) {
@@ -293,9 +308,9 @@ function createRecordingLibraryWindow({library, onError = () => {}, ui: runtimeU
     window.control('previous').on('click', () => run(view, () => { view.page = Math.max(0, view.page - 1); }));
     window.control('next').on('click', () => run(view, () => { view.page++; }));
     for (let i = 0; i < PAGE_SIZE; i++) {
-      window.control('details' + i).on('click', () => {
-        const entry = view.rows[i];
-        if (entry) return run(view, () => { view.detailId = entry.id; });
+      bindRowAction(view, i, 'details', '无法读取视频详情。', async entry => {
+        view.metadata = await library.details?.(entry.id);
+        view.detailId = entry.id;
       });
       bindRowAction(view, i, 'open', '无法打开视频。', openEntry);
       bindRowAction(view, i, 'rename', '无法重命名视频。', async entry => {
