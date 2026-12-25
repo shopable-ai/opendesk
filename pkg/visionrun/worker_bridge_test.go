@@ -1,6 +1,7 @@
 package visionrun
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -32,8 +33,12 @@ func TestRunWorkerBridgeAcceptsAgentProbeReport(t *testing.T) {
 		t.Fatalf("InitBundle failed: %v", err)
 	}
 
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	result, err := RunWorkerBridge(bundle, WorkerBridgeOptions{
-		Command:    []string{"/usr/bin/true"},
+		Command:    []string{executable, "-test.run=^$"},
 		ReportPath: reportPath,
 	})
 	if err != nil {

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"clawdesk/pkg/visionrun"
+	"opendesk/pkg/visionrun"
 )
 
 func main() {

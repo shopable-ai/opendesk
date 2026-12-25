@@ -6,7 +6,7 @@ import (
 	"image/png"
 	"os"
 
-	"clawdesk/automation"
+	"opendesk/automation"
 )
 
 func main() {

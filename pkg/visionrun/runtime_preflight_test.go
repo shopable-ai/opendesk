@@ -23,7 +23,7 @@ type fakeRuntimeWindowManager struct {
 	listErr error
 }
 
-func (f *fakeRuntimeWindowManager) List() ([]map[string]interface{}, error) {
+func (f *fakeRuntimeWindowManager) List(...map[string]interface{}) ([]map[string]interface{}, error) {
 	return f.windows, f.listErr
 }
 

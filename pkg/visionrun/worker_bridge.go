@@ -38,6 +38,10 @@ func RunWorkerBridge(bundle *Bundle, opts WorkerBridgeOptions) (*WorkerBridgeRes
 	if err != nil {
 		return nil, fmt.Errorf("worker bridge command failed: %w (output=%s)", err, strings.TrimSpace(string(output)))
 	}
+	return readWorkerBridgeReport(bundle, opts)
+}
+
+func readWorkerBridgeReport(bundle *Bundle, opts WorkerBridgeOptions) (*WorkerBridgeResult, error) {
 	reportPath := strings.TrimSpace(opts.ReportPath)
 	if reportPath == "" {
 		return nil, fmt.Errorf("worker bridge report path is required")

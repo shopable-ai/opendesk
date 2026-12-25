@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"clawdesk/pkg/operator"
+	"opendesk/pkg/operator"
 )
 
 func main() {

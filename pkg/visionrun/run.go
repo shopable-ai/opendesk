@@ -487,8 +487,7 @@ func runRealValidationFlow(bundle *Bundle, opts *RunOptions, mode RunMode) (bool
 	startedRealCapture := time.Now().Format(time.RFC3339)
 	var workerBridgeResult *WorkerBridgeResult
 	if strings.TrimSpace(opts.RealReportPath) != "" {
-		bridge, err := RunWorkerBridge(bundle, WorkerBridgeOptions{
-			Command:    []string{"/usr/bin/true"},
+		bridge, err := readWorkerBridgeReport(bundle, WorkerBridgeOptions{
 			ReportPath: opts.RealReportPath,
 			StageLabel: string(StageCaptureRealAppScreenshot),
 		})

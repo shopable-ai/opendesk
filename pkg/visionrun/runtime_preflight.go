@@ -28,7 +28,7 @@ type runtimePage interface {
 }
 
 type runtimeWindowManager interface {
-	List() ([]map[string]interface{}, error)
+	List(...map[string]interface{}) ([]map[string]interface{}, error)
 	GetActiveWindow() (*automation.WindowInfo, error)
 }
 

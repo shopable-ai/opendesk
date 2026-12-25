@@ -1,7 +1,7 @@
 package main
 
 /*
-#cgo CFLAGS: -std=c11 -Wall -Wextra -Werror
+#cgo CFLAGS: -std=c11 -Wall -Wextra -Werror -I${SRCDIR}/../../../internal/esp32usbhid/codec
 #cgo LDFLAGS: -lwinusb -lsetupapi -lole32 -loleaut32 -ladvapi32 -lshell32 -luser32 -luuid
 #include "hid_windows.h"
 */
