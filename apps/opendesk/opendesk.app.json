@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "com.opendesk.desktop",
   "name": "OpenDesk",
-  "version": "2.20.0",
+  "version": "2.25.6",
   "entry": "main.js",
   "singleInstance": true,
   "window": {
