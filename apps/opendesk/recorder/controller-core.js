@@ -28,6 +28,15 @@
       : DEFAULT_WINDOW_TITLE;
   }
 
+  function platformName(system) {
+    try {
+      const info = system && typeof system.getPlatformInfo === 'function' ? system.getPlatformInfo() : null;
+      return info && info.os ? String(info.os) : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   function resolveProductWebsite(system) {
     const website = system && system.product && typeof system.product.website === 'string'
       ? system.product.website.trim()
@@ -259,8 +268,20 @@
       captureUnavailableDetail = captureCheckError;
     }
 
+    const isWindows = (settings.platform || platformName(system)) === 'windows';
     const openDeskBinary = settings.openDeskBinary
-      || file.join(execution.workdir, 'dist', 'opendesk');
+      || file.join(execution.workdir, 'dist', isWindows ? 'opendesk.exe' : 'opendesk');
+    const fileManager = isWindows ? {
+      command: 'explorer.exe', select: '/select,',
+      openDirectory: '在文件资源管理器中打开录制目录', revealScript: '在文件资源管理器中显示生成脚本',
+      openedDirectory: '已在文件资源管理器中打开录制目录。', revealedFile: '已在文件资源管理器中显示生成文件。',
+      failed: '无法打开文件资源管理器',
+    } : {
+      command: '/usr/bin/open', select: '-R',
+      openDirectory: '在 Finder 打开录制目录', revealScript: '在 Finder 显示生成脚本',
+      openedDirectory: '已在 Finder 打开录制目录。', revealedFile: '已在 Finder 显示生成文件。',
+      failed: 'Finder 打开失败',
+    };
     const runTimeoutMs = Number.isFinite(settings.runTimeoutMs)
       ? Math.max(1000, Math.trunc(settings.runTimeoutMs)) : 15 * 60 * 1000;
 
@@ -357,7 +378,7 @@
         && !runPromise && !generatePromise && !stopPromise && !startPromise && !taskPromise
         && phase !== 'run-countdown' && phase !== 'running'
         && !ACTIVE_CAPTURE_PHASES.has(phase);
-      const terminalArtifact = !!artifact();
+      const terminalArtifact = artifact();
       return {
         capture: {
           icon: countingDown ? BUILT_IN_ICONS.countdown
@@ -415,7 +436,7 @@
         },
         finder: {
           icon: BUILT_IN_ICONS.finder,
-          label: terminalArtifact && artifact().directory ? '在 Finder 打开录制目录' : '在 Finder 显示生成脚本',
+          label: terminalArtifact && terminalArtifact.directory ? fileManager.openDirectory : fileManager.revealScript,
           active: false,
           disabled: !terminalArtifact,
         },
@@ -1116,16 +1137,17 @@
       const selected = artifact();
       if (!selected) return snapshot();
       try {
-        await command.run('/usr/bin/open', selected.directory ? [selected.path] : ['-R', selected.path], {
+        const args = selected.directory ? [selected.path] : [fileManager.select, selected.path];
+        await command.run(fileManager.command, args, {
           cwd: execution.workdir,
           timeout: 10000,
           maxOutputBytes: 1024 * 1024,
           hideWindow: true,
         });
-        state.detail = selected.directory ? '已在 Finder 打开录制目录。' : '已在 Finder 显示生成文件。';
+        state.detail = selected.directory ? fileManager.openedDirectory : fileManager.revealedFile;
         await syncButtons();
       } catch (error) {
-        await fail(error, 'finder', state.phase, 'Finder 打开失败');
+        await fail(error, 'finder', state.phase, fileManager.failed);
       }
       return snapshot();
     }
@@ -1210,7 +1232,7 @@
     toolbar.addButton('task', '完整任务与成功条件', BUILT_IN_ICONS.task, editTask);
     toolbar.addSeparator('output-info-separator');
     toolbar.addButton('details', '查看详情', BUILT_IN_ICONS.details, showDetails);
-    toolbar.addButton('finder', '在 Finder 显示生成脚本', BUILT_IN_ICONS.finder, reveal);
+    toolbar.addButton('finder', fileManager.revealScript, BUILT_IN_ICONS.finder, reveal);
     toolbar.onError(error => {
       logger.error('RECORDING_CONSOLE_SIMPLE_UI_ERROR=' + JSON.stringify(normalizeError(error, 'FloatingWindow.callback')));
     });

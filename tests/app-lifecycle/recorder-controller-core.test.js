@@ -106,8 +106,9 @@ function fixture(initialCapability = capability(true), options = {}) {
       if (nextCapability instanceof Error) throw nextCapability;
       return nextCapability;
     },
-    async start() {
+    async start(options) {
       calls.start++;
+      calls.startOptions = options;
 	  let captureState = 'recording';
       return {
 		status() { return {captureState, counts: {observed: 0}}; },
@@ -142,8 +143,9 @@ function fixture(initialCapability = capability(true), options = {}) {
       return {pid: 912, title: 'Recorder Test Target'};
     },
     dialog: {async alert(input) { alerts.push(input); }},
-    command: {async run() {
+    command: {async run(executable, args, options) {
       calls.command++;
+      calls.lastCommand = {executable, args, options};
       return {exitCode: 0, stdout: 'fixture run', stderr: ''};
     }},
     file: {
@@ -304,6 +306,109 @@ test('manual start runs countdown, capture, pause, resume, stop, save, build, an
   assert.deepEqual(finished.actions, f.actions);
   assert.equal(finished.generated.scriptFile, f.generated.scriptFile);
   assert.equal(finished.generated.candidateFile, f.generated.candidateFile);
+});
+
+const windowsRoot = 'C:\\OpenDesk 测试';
+function windowsFixture(options = {}) {
+  const f = fixture(capability(true), {
+    system: {product: {website: 'https://opendesk.example'}, getPlatformInfo: () => ({os: 'windows'})},
+    execution: {workdir: windowsRoot, scriptDir: path.win32.join(windowsRoot, 'recorder')},
+    file: {join: path.win32.join, ensureDir() {}, read: () => '// generated fixture'},
+    ...options,
+  });
+  f.saved.recordingDir = path.win32.join(windowsRoot, '.runtime', 'recordings', 'rec-test');
+  f.generated.scriptFile = path.win32.join(f.saved.recordingDir, 'basic.recipe.js');
+  return f;
+}
+
+test('Windows selects the generated script in File Explorer without executing it', async () => {
+  const f = windowsFixture();
+  await f.app.show();
+  const button = f.toolbar().buttons.get('finder');
+  await f.app.start();
+  await f.app.stop();
+  await button.handler();
+  assert.equal(f.calls.lastCommand.executable, 'explorer.exe');
+  assert.deepEqual(f.calls.lastCommand.args, ['/select,', f.generated.scriptFile]);
+  assert.equal(f.calls.lastCommand.options.cwd, windowsRoot);
+  assert.equal(button.label, '在文件资源管理器中显示生成脚本');
+  assert.equal(button.patch.label, button.label);
+  assert.equal(f.app.state().detail, '已在文件资源管理器中显示生成文件。');
+});
+
+test('Windows opens the recording directory when generation is blocked', async () => {
+  const f = windowsFixture();
+  f.actions.readiness = 'blocked';
+  await f.app.start();
+  await f.app.stop();
+  const button = f.toolbar().buttons.get('finder');
+  await button.handler();
+  assert.equal(f.calls.lastCommand.executable, 'explorer.exe');
+  assert.deepEqual(f.calls.lastCommand.args, [f.saved.recordingDir]);
+  assert.equal(button.patch.label, '在文件资源管理器中打开录制目录');
+  assert.equal(f.app.state().detail, '已在文件资源管理器中打开录制目录。');
+});
+
+test('Windows starts native capture on the active window and replays only on request with opendesk.exe', async () => {
+  const f = windowsFixture();
+  await f.app.start();
+  assert.deepEqual(f.calls.startOptions.within, {processId: 912, title: 'Recorder Test Target'});
+  await f.app.stop();
+  assert.equal(f.calls.command, 0);
+  await f.app.runGenerated();
+  assert.equal(f.calls.lastCommand.executable, path.win32.join(windowsRoot, 'dist', 'opendesk.exe'));
+  assert.deepEqual(f.calls.lastCommand.args.slice(0, 2), ['-script', f.generated.scriptFile]);
+});
+
+test('Windows respects the supplied OpenDesk executable', async () => {
+  const openDeskBinary = 'D:\\Portable\\OpenDesk.exe';
+  const f = windowsFixture({openDeskBinary});
+  await f.app.start();
+  await f.app.stop();
+  await f.app.runGenerated();
+  assert.equal(f.calls.lastCommand.executable, openDeskBinary);
+});
+
+test('Windows platform override reports File Explorer failure without losing the generated script', async () => {
+  const command = {async run() { throw new Error('denied'); }};
+  const f = fixture(capability(true), {platform: 'windows', command});
+  await f.app.start();
+  await f.app.stop();
+  await f.app.reveal();
+  assert.equal(f.app.state().detail, '无法打开文件资源管理器：denied');
+  assert.equal(f.app.state().phase, 'generated');
+});
+
+test('macOS keeps Finder selection, directory opening and the extensionless replay binary', async () => {
+  const f = fixture(capability(true), {platform: 'darwin'});
+  await f.app.start();
+  await f.app.stop();
+  await f.app.reveal();
+  assert.equal(f.calls.lastCommand.executable, '/usr/bin/open');
+  assert.deepEqual(f.calls.lastCommand.args, ['-R', f.generated.scriptFile]);
+  assert.equal(f.toolbar().buttons.get('finder').patch.label, '在 Finder 显示生成脚本');
+  await f.app.runGenerated();
+  assert.equal(f.calls.lastCommand.executable, '/repo/dist/opendesk');
+  f.actions.readiness = 'blocked';
+  await f.app.start();
+  await f.app.stop();
+  await f.app.reveal();
+  assert.equal(f.calls.lastCommand.executable, '/usr/bin/open');
+  assert.deepEqual(f.calls.lastCommand.args, [f.saved.recordingDir]);
+  assert.equal(f.app.state().detail, '已在 Finder 打开录制目录。');
+});
+
+test('Recorder localizes Windows labels, status and failures through the product adapter', () => {
+  const root = path.join(repo, 'apps', 'opendesk');
+  const en = JSON.parse(fs.readFileSync(path.join(root, 'locales', 'en-US.json'), 'utf8'));
+  const context = {System: {product: {locale: {translate: (key, fallback) => en[key] || fallback}}}};
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'localization.js'), 'utf8'), context);
+  const {text} = context.OpenDeskProductI18n;
+  assert.equal(text('在文件资源管理器中打开录制目录'), 'Open recording folder in File Explorer');
+  assert.equal(text('在文件资源管理器中显示生成脚本'), 'Show generated script in File Explorer');
+  assert.equal(text('已在文件资源管理器中打开录制目录。'), 'Opened recording folder in File Explorer.');
+  assert.equal(text('已在文件资源管理器中显示生成文件。'), 'Revealed generated file in File Explorer.');
+  assert.equal(text('无法打开文件资源管理器'), 'Could not open File Explorer');
 });
 
 for (const [name, invalidCapability] of [

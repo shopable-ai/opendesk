@@ -133,7 +133,7 @@
     html,body{margin:0;padding:0;background:#171717;color:#f4f4f4;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
     *{box-sizing:border-box} main{position:relative;height:100vh;padding:8px;overflow:hidden}
     .list{height:100%;min-height:0;overflow:hidden;border:1px solid #333;border-radius:9px;background:#1d1d1d}
-    .entry-list{width:100%;height:100%;min-height:0;overflow:auto;padding:4px 42px 4px 4px}.entry-row{width:100%;min-height:34px;border:0;border-radius:6px;background:transparent;color:#f4f4f4;padding:7px 8px;display:flex;align-items:center;gap:7px;text-align:left;font:inherit}.entry-row:not(:disabled){cursor:pointer}.entry-row:hover:not(:disabled){background:#292929}.entry-row.highlight{background:#2d3b52;color:#fff}.entry-row.current .marker{color:#8db7ff}.entry-row.current .marker::before{content:'✓'}.entry-row:disabled{opacity:.68}.marker{flex:0 0 15px;width:15px;text-align:center;color:transparent}.entry-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.empty{margin:0;padding:24px 12px;text-align:center;color:#999}
+    .entry-list{width:100%;height:100%;min-height:0;overflow:auto;padding:4px 42px 4px 4px}.entry-row{width:100%;min-height:34px;border:0;border-radius:6px;background:transparent;color:#f4f4f4;padding:7px 8px;display:flex;align-items:center;gap:7px;text-align:left;font:inherit}.entry-row:not(:disabled){cursor:pointer}.entry-row:hover:not(:disabled){background:#292929}.entry-row.highlight{background:#2d3b52;color:#fff}.entry-row.current .marker{color:#8db7ff}.entry-row.current .marker::before{content:'✓'}.entry-row:disabled{opacity:.68}.marker{flex:0 0 15px;width:15px;text-align:center;color:transparent}.entry-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.empty{margin:0;padding:0 46px 0 8px;height:100%;display:flex;align-items:center;justify-content:center;color:#999}
     .manage-button{position:absolute;top:12px;right:12px;width:30px;height:30px;padding:0;border:1px solid #505050;border-radius:7px;background:#303030;color:#f4f4f4;font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;line-height:1}.manage-button:not(:disabled){cursor:pointer}.manage-button:hover:not(:disabled){background:#3b3b3b}
   `;
 
@@ -207,9 +207,11 @@
     delete baseOptions.nextIcon;
     base = BaseController.createApp(baseOptions);
 
+    // The topmost player must leave Windows' notification overflow clickable.
+    const windows = settings.system?.getPlatformInfo?.().os === 'windows';
     const toolbar = new Floating({
       id: settings.toolbarId,
-      position: {mode: 'anchor', horizontal: 'right', vertical: 'bottom', margin: 16, display: 'active'},
+      position: {mode: 'anchor', horizontal: windows ? 'center' : 'right', vertical: windows ? 'top' : 'bottom', margin: 16, display: 'active'},
       title: 'OpenDesk — 自动化',
       theme: 'dark',
       alwaysOnTop: true,
@@ -371,7 +373,7 @@
         // focused button with a synthetic click.
         if (panelCommitPending) return false;
         await hidePanel();
-        return base.openList('player-manage');
+        return base.openList();
       });
       window.on('key', event => panelKey(event && event.fields && event.fields.key));
       window.on('interactionOutside', () => hidePanel());

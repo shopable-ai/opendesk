@@ -585,7 +585,9 @@ test('product toolbar logo is a bounded packaged PNG derived for native icon use
   const macHost = fs.readFileSync(path.join(repo, 'pkg', 'customui', 'machost', 'floating_toolbar_darwin.m'), 'utf8');
   const windowsHost = fs.readFileSync(path.join(repo, 'pkg', 'customui', 'winhost', 'ToolbarSurface.cs'), 'utf8');
   assert.match(macHost, /CDToolbarOriginalImageSize\s*=\s*CDToolbarButtonSize/);
-  assert.match(windowsHost, /OriginalIconSize\s*=\s*40/);
+  assert.match(windowsHost, /OriginalIconSize\s*=\s*ButtonSize/);
+  const shared = fs.readFileSync(path.join(repo, 'pkg', 'customui', 'winhost', 'ToolbarStyle.g.cs'), 'utf8');
+  assert.match(shared, /ButtonSize\s*=\s*40/);
 });
 
 test('generic example remains independent of Official Shell product actions', () => {
@@ -616,4 +618,20 @@ test('App Mode composition has no Demo panel and leaves OpenDesk opening to the 
   assert.match(productMenuSource, /ActionOpen, Label: translatedProductLabel\("menu\.open", "显示主窗口"\)/);
   assert.match(productMenuSource, /translatedProductLabel\("menu\.developer", "开发者"\)/);
   assert.match(productMenuSource, /translatedProductLabel\("menu\.helpAndSupport", "帮助与服务"\)/);
+});
+
+test('Windows desktop launch and tray activation reveal one manager even when the floating toolbar was hidden', async () => {
+  const harness = createHarness();
+  harness.System.getPlatformInfo = () => ({os: 'windows'});
+  const runner = loadProductRunner(harness).api.create({officialShell: harness.officialShell, showToolbarOnStart: false});
+  await runner.launch();
+  assert.equal(harness.windows[0].showCount, 1);
+  await runner.open('second-instance');
+  await runner.open('tray');
+  assert.equal(harness.windows.length, 1);
+  assert.equal(harness.windows[0].showCount, 3);
+  await runner.open('flow-file-drop');
+  assert.equal(harness.rescanCount, 1);
+  assert.equal(harness.windows[0].showCount, 3);
+  assert.equal(harness.createAppCount, 1);
 });

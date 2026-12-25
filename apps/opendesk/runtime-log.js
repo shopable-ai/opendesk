@@ -132,8 +132,9 @@
   }
 
   function buildHTML() {
+    const windows = system?.getPlatformInfo?.().os === 'windows';
     return `<!doctype html><html><head><meta charset="utf-8"></head><body><main>
-      <header><div><strong>运行日志</strong><p id="location" class="subtle">正在定位最近一次自动化…</p></div><div class="actions"><button id="refresh">刷新</button><div class="view"><label for="logView">日志视图</label><select id="logView" aria-label="日志视图"><option value="normal">普通</option><option value="detailed">详细</option></select></div><button id="autoScroll" aria-pressed="true">自动滚动：开</button><button id="openDirectory">打开运行日志根目录</button><button id="close">关闭</button></div></header>
+      <header><div>${windows ? '' : '<strong>运行日志</strong>'}<p id="location" class="subtle">正在定位最近一次自动化…</p></div><div class="actions"><button id="refresh">刷新</button><div class="view"><label for="logView">日志视图</label><select id="logView" aria-label="日志视图"><option value="normal">普通</option><option value="detailed">详细</option></select></div><button id="autoScroll" aria-pressed="true">自动滚动：开</button><button id="openDirectory">打开运行日志根目录</button><button id="close">关闭</button></div></header>
       <section id="executionDetails" aria-label="当前显示的执行" hidden><strong>当前显示的执行</strong><div class="facts"><div><span>自动化</span><strong id="automation">—</strong></div><div><span>Execution ID</span><strong id="executionId">—</strong></div><div><span>状态</span><strong id="runStatus">—</strong></div><div><span>开始</span><strong id="startedAt">—</strong></div><div><span>结束 / 结果</span><strong id="finishedAt">—</strong></div></div></section>
       <p id="notice" class="notice" role="status">尚未加载运行日志。</p>
       <button id="tryRootDirectory" hidden>打开运行日志根目录</button>
@@ -149,6 +150,7 @@
     html,body{margin:0;padding:0;background:#171717;color:#f4f4f4;font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
     *{box-sizing:border-box}[hidden]{display:none!important}main{height:100vh;padding:18px;display:flex;flex-direction:column;gap:12px;overflow:auto}
     header{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap}header strong{font-size:22px}.subtle{margin:5px 0 0;color:#aaa;font-size:12px;overflow-wrap:anywhere}
+    header #location:only-child{margin:0;line-height:34px}
     .actions,.view{display:flex;gap:8px;flex-wrap:wrap;align-items:center}button,select{border:1px solid #505050;border-radius:7px;background:#303030;color:#f4f4f4;padding:7px 10px;font:inherit}button:hover{background:#3b3b3b;cursor:pointer}
     :focus-visible{outline:2px solid #8eb9ff;outline-offset:2px}.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9em),1fr));gap:8px;margin-top:6px}.facts div{min-width:0;border:1px solid #343434;border-radius:8px;background:#202020;padding:8px 10px}.facts span{display:block;color:#aaa;font-size:11px;margin-bottom:4px}.facts strong{display:block;overflow-wrap:anywhere}
     .notice{margin:0;padding:8px 10px;border:1px solid #393939;border-radius:7px;background:#202020;color:#cfcfcf;overflow-wrap:anywhere;white-space:pre-wrap}#tryRootDirectory{align-self:flex-start}

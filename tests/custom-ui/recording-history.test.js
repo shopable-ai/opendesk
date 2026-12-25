@@ -279,7 +279,7 @@ async function main() {
     vm.createContext(context);
     vm.runInContext(wrapperSource, context, {filename: 'controller.js'});
     const app = context.OpenDeskSimpleRecordingConsole.createApp({historyCountdownStepMs: 0});
-    assert.strictEqual(constructedOptions.toolbar.maxColumns, 10);
+    assert.strictEqual(constructedOptions.toolbar.maxColumns, 11);
     assert.ok(innerToolbar.buttons.has('history'));
     const runPromise = app.history().runRecording('rec-old');
     for (let i = 0; i < 20 && pendingCommands.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 0));

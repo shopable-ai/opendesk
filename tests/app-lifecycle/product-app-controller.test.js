@@ -507,6 +507,14 @@ test('Runtime Log reads canonical artifacts, tails detailed events, and rebuilds
     assert.equal(controls.get('openDirectory').updates.at(-1).text, '打开运行日志根目录');
     await windows[1].close();
     assert.equal(restores, 1);
+    assert.ok(windowSpecs[1].content.html.includes('<strong>运行日志</strong>'));
+
+    globalThis.System.getPlatformInfo = () => ({os: 'windows'});
+    await runtimeLog.open('main-window');
+    assert.equal(windowSpecs[2].title, '运行日志');
+    assert.ok(!windowSpecs[2].content.html.includes('<strong>运行日志</strong>'));
+    assert.ok(windowSpecs[2].content.html.includes('id="location"'));
+    await windows[2].close();
   } finally {
     for (const [key, value] of Object.entries(originals)) {
       if (value === undefined) delete globalThis[key]; else globalThis[key] = value;

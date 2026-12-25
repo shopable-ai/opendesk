@@ -153,7 +153,7 @@ function harness(names = ['a.js', 'b.js', 'c.js'], options = {}) {
     BaseController: BaseController(names, holder), playerUI: ui, ui, FloatingWindow: capture.Toolbar,
     file: {}, command: {async run() { return {exitCode: 0}; }}, execution: {workdir: '/tmp'},
     showToolbarOnStart: options.showToolbarOnStart,
-    system: {getPlatformInfo: () => ({os: 'darwin'})}, runnableRoot: '/recipes', AbortController,
+    system: {getPlatformInfo: () => ({os: options.os || 'darwin'})}, runnableRoot: '/recipes', AbortController,
     Screen: {getDisplays: () => [{x: -1200, y: 0, width: 1200, height: 900}, {x: 0, y: 0, width: 1440, height: 900}]},
   });
   return {app, ui, toolbar: capture.current(), holder};
@@ -412,4 +412,13 @@ test('official OpenDesk main decorates the base controller before product runner
   );
   assert.doesNotMatch(mainSource, /OpenDeskScriptRunnerSimple/);
   assert.match(mainSource, /playerUI:\s*OpenDeskPromotionsIntegration\.createPlayerUI\(ui/);
+});
+
+test('the Windows player leaves the notification overflow clear without changing the Mac anchor', () => {
+  const windows = harness([], {os: 'windows'}).toolbar.spec.position;
+  assert.equal(windows.horizontal, 'center');
+  assert.equal(windows.vertical, 'top');
+  const mac = harness([]).toolbar.spec.position;
+  assert.equal(mac.horizontal, 'right');
+  assert.equal(mac.vertical, 'bottom');
 });

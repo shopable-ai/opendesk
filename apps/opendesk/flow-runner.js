@@ -199,6 +199,7 @@
   function createProductFlowRunner(options) {
     const settings = options || {};
     const windowTitle = resolveWindowTitle(settings);
+    const windowsDesktop = system.getPlatformInfo?.().os === 'windows';
     const officialShell = settings.officialShell;
     if (!officialShell
       || typeof officialShell.getAction !== 'function'
@@ -516,7 +517,9 @@
     async function launch() {
       lastError = null;
       const current = start();
-      await current.prepareList();
+      // An Explorer launch must still be visible after the floating toolbar was hidden.
+      if (windowsDesktop) await current.openList();
+      else await current.prepareList();
       return state();
     }
 
@@ -529,6 +532,8 @@
         if (typeof current.showToolbar === 'function') await current.showToolbar();
         if (String(source || '').startsWith('flow-') && typeof current.rescan === 'function') {
           await current.rescan();
+        } else if (windowsDesktop) {
+          await current.openList();
         }
         return state();
       })();
@@ -561,11 +566,11 @@
     }
 
     function currentAsset() {
-      if (!app || typeof app.state !== 'function' || typeof app.scripts !== 'function') return null;
+      if (!app || typeof app.state !== 'function' || typeof app.entries !== 'function') return null;
       const snapshot = app.state();
-      const selectedName = snapshot && snapshot.selectedScriptName ? String(snapshot.selectedScriptName) : '';
+      const selectedName = snapshot && snapshot.selectedEntryKey ? String(snapshot.selectedEntryKey) : '';
       if (!selectedName) return null;
-      const entry = app.scripts().find(item => item && item.name === selectedName);
+      const entry = app.entries().find(item => item && item.name === selectedName);
       if (!entry) return null;
       if (entry.kind === 'flow') {
         return Object.freeze({

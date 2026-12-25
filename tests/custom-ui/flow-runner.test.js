@@ -156,7 +156,7 @@ async function fixture(options = {}) {
     file: options.file || FileAPI(),
     command,
     execution: {workdir: temp},
-    system: {getExecutablePath: () => '/fake/opendesk', getPlatformInfo: () => ({os: 'darwin'})},
+    system: {getExecutablePath: () => '/fake/opendesk', getPlatformInfo: () => ({os: options.os || 'darwin'})},
     ui,
     dialog: options.dialog || {
       async confirm(spec) {
@@ -338,7 +338,7 @@ test('automation manager keeps every row and delete action in fixed grid cells w
     assert.match(html, /<div id="listHeader" class="list-header">/);
     assert.match(html, /<div id="row0" class="list-row">[\s\S]*id="select0"[\s\S]*id="delete0"[\s\S]*<\/div>/);
     assert.match(html, /<div id="row1" class="list-row">[\s\S]*id="select1"[\s\S]*id="delete1"[\s\S]*<\/div>/);
-    assert.match(css, /\.list-header,\.list-row\{display:grid;grid-template-columns:34px 36px minmax\(0,1fr\) 40px 34px 34px 34px/);
+    assert.match(css, /\.list-header,\.list-row\{display:grid;grid-template-columns:26px 34px minmax\(0,1fr\) 34px 34px 34px 34px/);
     assert.match(css, /\.select\{grid-column:1/);
     assert.match(css, /\.index\{grid-column:2/);
     assert.match(css, /\.name\{grid-column:3/);
@@ -370,8 +370,14 @@ test('automation list keeps Runtime-hidden icon and grid controls out of layout'
   try {
     const window = f.ui.windows[0];
     assert.match(window.spec.content.css, /\[hidden\]\{display:none!important\}/);
-    for (const id of ['emptyOpenDirectory', 'emptyRefresh', 'errorRefresh', 'name1', 'run1', 'up1', 'down1', 'delete1']) {
+    for (const id of ['emptyState', 'emptyOpenDirectory', 'emptyRefresh', 'errorRefresh']) {
       assert.equal(window.control(id).state.visible, false, `${id} must stay hidden in the ready layout`);
+    }
+    // Neither bridge needs a patch for an unused slot that starts hidden.
+    assert.match(window.spec.content.css, /\.is-hidden,\[hidden\]\{display:none!important\}/);
+    for (const id of ['row1', 'select1', 'index1', 'name1', 'run1', 'up1', 'down1', 'delete1']) {
+      assert.match(window.spec.content.html, new RegExp('id="' + id + '" class="[^"]* is-hidden"'));
+      assert.equal(window.control(id).state.visible, undefined, id);
     }
   } finally {
     await f.cleanup();
@@ -432,6 +438,23 @@ test('App Mode list close hides and reopens the same main window', async () => {
     assert.equal(f.ui.windows[0], window);
     assert.equal(window.shown, true);
     assert.equal(window.hidden, false);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test('App Mode recreates a list destroyed by the native host even when the footer normally hides it', async () => {
+  const f = await fixture({hideListOnClose: true});
+  try {
+    const original = f.ui.windows[0];
+    await original.close();
+    const replacement = await f.app.openList();
+    assert.notEqual(replacement, original);
+    assert.equal(f.ui.windows.length, 2);
+    assert.equal(replacement.shown, true);
+    await click(replacement, 'closeList');
+    assert.equal(replacement.hidden, true);
+    assert.equal(await f.app.openList(), replacement);
   } finally {
     await f.cleanup();
   }
@@ -986,4 +1009,187 @@ test('script-list toolbar button toggles only the compact selector', async () =>
   } finally {
     await f.cleanup();
   }
+});
+
+test('Windows and Darwin share the native caption, layout and initial control states', async () => {
+  for (const scriptNames of [[], ['报表 & 汇总.js']]) {
+    const outputs = [];
+    for (const os of ['windows', 'darwin']) {
+      const f = await fixture({os, scriptNames, openRuntimeLog() {}, openPermissions() {}});
+      try {
+        const win = f.ui.windows[0];
+        const {title, content: {html, css}} = win.spec;
+        assert.equal(title, 'OpenDesk — 自动化');
+        assert.doesNotMatch(html, />自动化<\/strong>/);
+        assert.match(html, /<header>[\s\S]*id="rootStatus"[\s\S]*id="entryCount"[\s\S]*id="openRuntimeLog"[\s\S]*<\/header>/);
+        assert.equal(win.control('rootStatus').state.text, '自动化目录：' + f.runnableRoot);
+        assert.equal(win.control('flowRunnerStatus').state.text, scriptNames.length ? '当前流程：报表 & 汇总.js' : '');
+        const states = Array.from(win.controls, ([id, control]) => [id, control.state]);
+        outputs.push({html: html.replaceAll(f.runnableRoot, '<root>'), css, states: states.filter(([id]) => id !== 'rootStatus')});
+      } finally { await f.cleanup(); }
+    }
+    assert.deepEqual(outputs[0], outputs[1]);
+  }
+});
+
+function desktopTest(name, check) {
+  for (const os of ['windows', 'darwin']) test(os + ' ' + name, () => check(os));
+}
+
+desktopTest('shows one empty guide and moves directory and refresh actions on rescan', async os => {
+  let logs = 0;
+  const f = await fixture({os, scriptNames: [], openRuntimeLog() { logs++; }});
+  try {
+    const win = f.ui.windows[0];
+    const {html, css} = win.spec.content;
+    const state = id => win.control(id).state;
+    assert.equal(html.split('暂无可运行的流程').length - 1, 1);
+    assert.match(html, /class="empty-actions">\s*<button id="emptyOpenDirectory"[^>]*>打开目录<\/button>\s*<button id="emptyRefresh"[^>]*>刷新<\/button>/);
+    assert.match(css, /\.empty-actions\s*\{[^}]*display:flex/);
+    assert.match(css, /\.state-action[^{}]*\{[^}]*font-size:1\dpx/);
+    assert.ok(state('rootStatus').text.includes(f.runnableRoot));
+    assert.equal(state('entryCount').text, '0 个流程');
+    assert.doesNotMatch(state('flowRunnerStatus').text, /暂无|JavaScript/);
+    assert.equal(state('openDirectory').visible, false);
+    assert.equal(state('refresh').visible, false);
+    await click(win, 'openRuntimeLog');
+    assert.equal(logs, 1);
+    await click(win, 'emptyOpenDirectory');
+    assert.equal(f.calls[0].executable, os === 'windows' ? 'explorer.exe' : '/usr/bin/open');
+    assert.deepEqual(f.calls[0].args, [f.runnableRoot]);
+    const script = path.join(f.runnableRoot, '报表.js');
+    fs.writeFileSync(script, '');
+    await click(win, 'emptyRefresh');
+    assert.equal(state('emptyTitle').visible, false);
+    assert.equal(state('emptyState').visible, false);
+    assert.equal(state('emptyOpenDirectory').visible, false);
+    assert.equal(state('openDirectory').visible, true);
+    assert.equal(state('refresh').visible, true);
+    assert.deepEqual(state('row0').classes, ['list-row']);
+    assert.deepEqual(state('run0').classes, ['run', 'icon-button']);
+    assert.equal(state('run0').text, '运行 报表.js');
+    assert.equal(state('entryCount').text, '1 个流程');
+    assert.match(state('flowRunnerStatus').text, /报表\.js/);
+    fs.unlinkSync(script);
+    await click(win, 'refresh');
+    assert.equal(f.ui.windows.length, 1);
+    assert.equal(state('row0').visible, false);
+    assert.equal(state('name0').text, '');
+    assert.equal(state('delete0').visible, false);
+    assert.equal(state('emptyState').visible, true);
+    assert.equal(state('emptyRefresh').visible, true);
+    assert.equal(state('refresh').visible, false);
+    assert.doesNotMatch(state('flowRunnerStatus').text, /暂无|JavaScript/);
+  } finally { await f.cleanup(); }
+});
+
+desktopTest('keeps the directory and rows visible while an invalid order blocks running', async os => {
+  const f = await fixture({os, order: ['a.js', 'a.js']});
+  try {
+    const win = f.ui.windows[0];
+    const state = id => win.control(id).state;
+    assert.equal(state('rootStatus').text, '自动化目录：' + f.runnableRoot);
+    assert.match(state('flowRunnerStatus').text, /排序配置无效/);
+    assert.equal(state('emptyState').visible, false);
+    assert.equal(state('errorTitle').visible, true);
+    assert.equal(state('row0').visible, true);
+    assert.equal(state('run0').disabled, true);
+    assert.equal(state('restoreOrder').visible, true);
+    assert.equal(await click(win, 'restoreOrder'), true);
+    assert.equal(state('errorTitle').visible, false);
+    assert.equal(state('restoreOrder').visible, false);
+    assert.equal(state('run0').disabled, false);
+    assert.equal(f.calls.length, 0);
+  } finally { await f.cleanup(); }
+});
+
+desktopTest('keeps long names inside a scrollable aligned grid and labels the footer', async os => {
+  const name = '每日订单核对'.repeat(10) + '&汇总.js';
+  const f = await fixture({os, scriptNames: [name, ...Array.from({length: 34}, (_, i) => i + '.js')]});
+  try {
+    const win = f.ui.windows[0];
+    const {html, css} = win.spec.content;
+    assert.match(html, /&amp;汇总\.js/);
+    assert.equal(win.control('row34').state.visible, true);
+    assert.match(css, /\.list-grid\s*\{[^}]*overflow:auto/);
+    assert.match(css, /\.list-header,\s*\.list-row\s*\{[^}]*grid-template-columns:[^}]*min-width:[1-9]\d\dpx/);
+    assert.match(css, /\.name\s*\{[^}]*display:block[^}]*text-overflow:ellipsis/);
+    assert.match(css, /footer\s*\{[^}]*flex-wrap:wrap/);
+    assert.match(css, /#stopRun:not\(:disabled\)\s*\{[^}]*background:/);
+    assert.match(css, /button:focus-visible/);
+    assert.doesNotMatch(css, /\\|<\/style|@\s*import|url\s*\(|image-set\s*\(/i);
+    for (const [id, label] of [['colRun', '运行'], ['colUp', '上移'], ['colDown', '下移'], ['colDelete', '删除']]) {
+      assert.match(html, new RegExp('id="' + id + '"[^>]*>' + label + '</p>'), id);
+    }
+    for (const [id, label] of [['runSelected', '运行所选'], ['stopRun', '停止'], ['openDirectory', '打开目录'], ['refresh', '刷新'], ['closeList', '关闭']]) {
+      assert.match(html, new RegExp('id="' + id + '"[^>]*>' + label + '</button>'), id);
+    }
+  } finally { await f.cleanup(); }
+});
+
+desktopTest('updates Run and Stop before the rows, cancels the queue and allows a retry', async os => {
+  let starts = 0;
+  const f = await fixture({os, scriptNames: ['a.js', 'b.js'], command: {
+    async run(executable, args, {signal}) {
+      if (++starts > 1) return {exitCode: 0};
+      return new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('stopped')), {once: true});
+      });
+    },
+  }});
+  try {
+    const win = f.ui.windows[0];
+    const updates = [];
+    for (const id of ['runSelected', 'stopRun', 'row0', 'row31']) {
+      const control = win.control(id);
+      const update = control.update.bind(control);
+      control.update = patch => { updates.push(id); return update(patch); };
+    }
+    win.control('select0').state.checked = true;
+    win.control('select1').state.checked = true;
+    const pending = click(win, 'runSelected');
+    await waitFor(() => starts === 1, 'first command');
+    assert.deepEqual(updates.slice(0, 2).sort(), ['runSelected', 'stopRun']);
+    assert.ok(!updates.includes('row31'), 'unused placeholder rows should not delay Run');
+    assert.equal(win.control('runSelected').state.disabled, true);
+    assert.equal(win.control('stopRun').state.disabled, false);
+    assert.equal(win.control('select1').state.disabled, true);
+    assert.equal(await f.app.selectEntry('b.js'), false);
+    assert.match(win.control('flowRunnerStatus').state.text, /正在运行 1\/2：a\.js/);
+    updates.length = 0;
+    assert.equal(await click(win, 'stopRun'), true);
+    assert.deepEqual(await pending, {status: 'canceled', completed: 0, total: 2});
+    assert.deepEqual(updates.slice(0, 2).sort(), ['runSelected', 'stopRun']);
+    assert.equal(starts, 1);
+    assert.equal(win.control('stopRun').state.disabled, true);
+    assert.equal(win.control('runSelected').state.disabled, false);
+    assert.match(win.control('flowRunnerStatus').state.text, /已停止/);
+    assert.equal((await click(win, 'run1')).status, 'succeeded');
+    assert.equal(starts, 2);
+  } finally { await f.cleanup(); }
+});
+
+desktopTest('selection does not run and Stop during the status update prevents launch', async os => {
+  const f = await fixture({os, scriptNames: ['a.js', 'b.js']});
+  try {
+    const win = f.ui.windows[0];
+    const status = win.control('flowRunnerStatus');
+    assert.equal(await f.app.selectEntry('b.js'), true);
+    assert.match(status.state.text, /当前流程：b\.js/);
+    const select = win.control('select1');
+    select.state.checked = true;
+    await select.handlers.change();
+    assert.equal(win.control('runSelected').state.disabled, false);
+    assert.equal(f.calls.length, 0);
+    const update = status.update.bind(status);
+    let stopping;
+    status.update = patch => {
+      if (patch.text.startsWith('正在运行')) stopping = click(win, 'stopRun');
+      return update(patch);
+    };
+    assert.equal((await click(win, 'runSelected')).status, 'canceled');
+    assert.equal(await stopping, true);
+    assert.equal(f.calls.length, 0);
+    assert.equal(win.control('stopRun').state.disabled, true);
+  } finally { await f.cleanup(); }
 });

@@ -174,17 +174,37 @@
     footer{padding-top:8px;border-top:1px solid #343434}.manage{width:100%;height:34px;border:1px solid #505050;border-radius:7px;background:#303030;color:#f4f4f4;font:inherit}.manage:hover{background:#3b3b3b;border-color:#666;cursor:pointer}
   `;
 
+  function listStatusText(entries, state) {
+    if (state.statusMessage) return state.statusMessage;
+    if (state.loading) return '正在读取自动化目录…';
+    if (state.loadError) return `无法读取自动化目录：${state.loadError.message || state.loadError}`;
+    if (state.flowCatalogError) return `已加载自动化目录，但 Flow Catalog 不可用：${state.flowCatalogError.message}`;
+    if (!state.configValid) return `排序配置无效：${state.configError || '请恢复默认排序'}`;
+    if (!entries.length) return '';
+    if (state.currentRunEntry) return `正在运行：${entryDisplayName(state.currentRunEntry)}`;
+    const current = entries.find(entry => entry.name === state.selectedEntryKey) || entries[0];
+    return `当前流程：${entryDisplayName(current)}`;
+  }
+
+  function listPresentation(entries, state) {
+    const view = state.viewState || deriveViewState(state, entries.length);
+    return {
+      listVisible: view === 'ready' || view === 'running' || (view === 'error' && !state.loadError && entries.length > 0),
+      emptyVisible: view === 'empty',
+      errorVisible: view === 'error',
+      loadingVisible: view === 'loading',
+      rootText: `自动化目录：${state.runnableRoot}`,
+      statusText: listStatusText(entries, state),
+    };
+  }
+
   function buildListHTML(entries, state) {
     const rowCapacity = Math.max(
       Number.isInteger(state.rowCapacity) ? state.rowCapacity : 0,
       entries.length,
       MIN_LIST_ROW_CAPACITY,
     );
-    const viewState = state.viewState || deriveViewState(state, entries.length);
-    const listVisible = viewState === 'ready' || viewState === 'running' || (!state.loadError && entries.length > 0);
-    const emptyVisible = viewState === 'empty';
-    const errorVisible = viewState === 'error';
-    const loadingVisible = viewState === 'loading';
+    const {listVisible, emptyVisible, errorVisible, loadingVisible, rootText, statusText} = listPresentation(entries, state);
     const rowParts = [];
 
     for (let index = 0; index < rowCapacity; index++) {
@@ -211,82 +231,127 @@
       </div>`);
     }
 
-    const configText = state.loadError
-      ? `自动化目录不可用：${state.loadError.message || state.loadError}`
-      : state.configValid
-        ? `自动化目录：${state.runnableRoot}`
-        : `排序配置无效：${state.configError || '请恢复默认排序后再运行'}`;
-    const defaultStatus = loadingVisible
-      ? '正在读取自动化目录…'
-      : errorVisible
-        ? (state.loadError ? `无法读取自动化目录：${state.loadError.message || state.loadError}` : `排序配置无效：${state.configError || '请恢复默认排序'}`)
-        : emptyVisible
-          ? '暂无可运行的流程。'
-          : `主工具条当前流程：${state.selectedEntryKey || '暂无流程'}`;
+    const logButton = state.runtimeLogAvailable ? '<button id="openRuntimeLog" data-opendesk-dialog-focus>运行日志</button>' : '';
+    const hideDirectoryActions = emptyVisible ? ' hidden' : '';
 
-    return `<!doctype html><html><head><meta charset="utf-8"></head><body>
+    return `<!doctype html><html><head><meta charset="utf-8"><title class="title">自动化</title></head><body>
       <main>
         <header>
-          <div>
-            <strong class="title">自动化</strong>
-            <p id="rootStatus" class="subtle">${escapeHTML(configText)}</p>
-          </div>
+          <p id="rootStatus" class="subtle" title="${escapeHTML(state.runnableRoot)}">${escapeHTML(rootText)}</p>
           <p id="entryCount" class="count">${entries.length} 个流程</p>
+          ${logButton}
         </header>
         <div class="status-area">
-          <p id="flowRunnerStatus" class="status" role="status">${escapeHTML(state.statusMessage || defaultStatus)}</p>
-          ${state.runtimeLogAvailable ? '<button id="openRuntimeLog" data-opendesk-dialog-focus>运行日志</button>' : ''}
+          <p id="flowRunnerStatus" class="status" role="status">${escapeHTML(statusText)}</p>
           ${state.permissionsAvailable ? '<button id="openSystemPermissions" hidden>打开系统权限</button>' : ''}
         </div>
 
-        <p id="loadingTitle" class="state-title${loadingVisible ? '' : ' is-hidden'}">正在加载流程…</p>
-        <p id="loadingHelp" class="state-help${loadingVisible ? '' : ' is-hidden'}">正在读取自动化目录，请稍候。</p>
-
-        <p id="emptyTitle" class="state-title${emptyVisible ? '' : ' is-hidden'}">暂无可运行的流程</p>
-        <p id="emptyHelp" class="state-help${emptyVisible ? '' : ' is-hidden'}">将 JavaScript、Protected Package 或安装的 Flow 添加到自动化目录后，可以在这里直接运行。</p>
-        <button id="emptyOpenDirectory" class="state-action icon-button${emptyVisible ? '' : ' is-hidden'}" data-icon="${BUTTON_ICONS.openDirectory}" title="打开自动化目录" aria-label="打开自动化目录">打开自动化目录</button>
-        <button id="emptyRefresh" class="state-action icon-button${emptyVisible ? '' : ' is-hidden'}" data-icon="${BUTTON_ICONS.refresh}" title="刷新自动化列表" aria-label="空列表时刷新自动化列表">刷新自动化列表</button>
-
-        <p id="errorTitle" class="state-title error-title${errorVisible ? '' : ' is-hidden'}">流程列表加载失败</p>
-        <p id="errorMessage" class="state-help error-message${errorVisible ? '' : ' is-hidden'}">${escapeHTML(state.loadError ? (state.loadError.message || state.loadError) : state.configError || '未知错误')}</p>
-        <button id="errorRefresh" class="state-action icon-button${errorVisible ? '' : ' is-hidden'}" data-icon="${BUTTON_ICONS.refresh}" title="重新扫描自动化目录" aria-label="加载失败后重新扫描自动化目录">重新扫描自动化目录</button>
-
         <div class="list-grid">
+          <p id="loadingTitle" class="state-title${loadingVisible ? '' : ' is-hidden'}">正在加载流程…</p>
+          <p id="loadingHelp" class="state-help${loadingVisible ? '' : ' is-hidden'}">正在读取自动化目录，请稍候。</p>
+
+          <div id="emptyState"${emptyVisible ? '' : ' hidden'}>
+            <p id="emptyTitle" class="state-title${emptyVisible ? '' : ' is-hidden'}">暂无可运行的流程</p>
+            <p id="emptyHelp" class="state-help${emptyVisible ? '' : ' is-hidden'}">将 JavaScript 脚本或受保护包放入自动化目录，或安装 Flow，然后点击“刷新”。</p>
+            <div class="empty-actions">
+              <button id="emptyOpenDirectory" class="state-action icon-button${emptyVisible ? '' : ' is-hidden'}" data-icon="${BUTTON_ICONS.openDirectory}" title="打开自动化目录" aria-label="打开自动化目录">打开目录</button>
+              <button id="emptyRefresh" class="state-action icon-button${emptyVisible ? '' : ' is-hidden'}" data-icon="${BUTTON_ICONS.refresh}" title="刷新自动化列表" aria-label="空列表时刷新自动化列表">刷新</button>
+            </div>
+          </div>
+
+          <p id="errorTitle" class="state-title error-title${errorVisible ? '' : ' is-hidden'}">流程列表加载失败</p>
+          <p id="errorMessage" class="state-help error-message${errorVisible ? '' : ' is-hidden'}">${escapeHTML(state.loadError ? (state.loadError.message || state.loadError) : state.configError || '未知错误')}</p>
+          <button id="errorRefresh" class="state-action icon-button${errorVisible ? '' : ' is-hidden'}" data-icon="${BUTTON_ICONS.refresh}" title="重新扫描自动化目录" aria-label="加载失败后重新扫描自动化目录">重新扫描自动化目录</button>
+
           <div id="listHeader" class="list-header${listVisible ? '' : ' is-hidden'}">
-          <p id="colSelect" class="column-head${listVisible ? '' : ' is-hidden'}"></p>
-          <p id="colIndex" class="column-head${listVisible ? '' : ' is-hidden'}">#</p>
-          <p id="colName" class="column-head${listVisible ? '' : ' is-hidden'}">流程</p>
-          <p id="colRun" class="column-head${listVisible ? '' : ' is-hidden'}">操作</p>
-          <p id="colUp" class="column-head${listVisible ? '' : ' is-hidden'}">排序</p>
-          <p id="colDown" class="column-head${listVisible ? '' : ' is-hidden'}"></p>
-          <p id="colDelete" class="column-head${listVisible ? '' : ' is-hidden'}">删除</p>
+            <p id="colSelect" class="column-head${listVisible ? '' : ' is-hidden'}"></p>
+            <p id="colIndex" class="column-head${listVisible ? '' : ' is-hidden'}">#</p>
+            <p id="colName" class="column-head${listVisible ? '' : ' is-hidden'}">流程</p>
+            <p id="colRun" class="column-head${listVisible ? '' : ' is-hidden'}">运行</p>
+            <p id="colUp" class="column-head${listVisible ? '' : ' is-hidden'}">上移</p>
+            <p id="colDown" class="column-head${listVisible ? '' : ' is-hidden'}">下移</p>
+            <p id="colDelete" class="column-head${listVisible ? '' : ' is-hidden'}">删除</p>
           </div>
           ${rowParts.join('\n')}
         </div>
 
         <footer>
-          <button id="runSelected" class="icon-button primary" data-icon="${BUTTON_ICONS.run}" title="运行选中的自动化" aria-label="运行选中的自动化">运行选中的自动化</button>
-          <button id="stopRun" class="icon-button" data-icon="${BUTTON_ICONS.stop}" title="停止运行" aria-label="停止运行"${state.running ? '' : ' disabled'}>停止运行</button>
-          <button id="openDirectory" class="icon-button" data-icon="${BUTTON_ICONS.openDirectory}" title="打开自动化目录" aria-label="打开自动化目录">打开自动化目录</button>
-          <button id="refresh" class="icon-button" data-icon="${BUTTON_ICONS.refresh}" title="刷新自动化列表" aria-label="刷新自动化列表">刷新自动化列表</button>
+          <button id="runSelected" class="icon-button primary" data-icon="${BUTTON_ICONS.run}" title="运行选中的自动化" aria-label="运行选中的自动化" disabled>运行所选</button>
+          <button id="stopRun" class="icon-button" data-icon="${BUTTON_ICONS.stop}" title="停止运行" aria-label="停止运行"${state.running ? '' : ' disabled'}>停止</button>
+          <button id="openDirectory" class="icon-button" data-icon="${BUTTON_ICONS.openDirectory}" title="打开自动化目录" aria-label="打开自动化目录"${hideDirectoryActions}>打开目录</button>
+          <button id="refresh" class="icon-button" data-icon="${BUTTON_ICONS.refresh}" title="刷新自动化列表" aria-label="刷新自动化列表"${hideDirectoryActions}>刷新</button>
           <button id="restoreOrder" class="icon-button${state.configValid ? ' is-hidden' : ''}" data-icon="${BUTTON_ICONS.restoreOrder}" title="恢复默认排序" aria-label="恢复默认排序">恢复默认排序</button>
-          <button id="closeList" class="icon-button" data-icon="${BUTTON_ICONS.close}" title="关闭自动化列表" aria-label="关闭自动化列表">关闭自动化列表</button>
+          <button id="closeList" class="icon-button" data-icon="${BUTTON_ICONS.close}" title="关闭自动化列表" aria-label="关闭自动化列表">关闭</button>
         </footer>
       </main>
     </body></html>`;
   }
 
   const LIST_CSS = `
-    html,body{margin:0;padding:0;background:#171717;color:#f4f4f4;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-    [hidden]{display:none!important}
-    *{box-sizing:border-box} main{height:100vh;padding:18px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
-    header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px} .title{display:block;font-size:20px;margin:0 0 5px}.subtle{margin:0;color:#a8a8a8;font-size:12px;max-width:620px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.count{margin:0;color:#b9b9b9;white-space:nowrap}
-    .status{margin:0;padding:9px 10px;border:1px solid #3a3a3a;border-radius:7px;background:#202020;color:#d7d7d7;font-size:12px;min-height:36px}
-    .status-area{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.status-area .status{flex:1 1 18em;overflow-wrap:anywhere}.status-area button:focus-visible{outline:2px solid #8eb9ff;outline-offset:2px}
-    .state-title{margin:54px 0 0;text-align:center;font-size:18px;font-weight:700}.state-help{margin:0 auto;text-align:center;color:#aaa;max-width:520px;line-height:1.5}.state-action{align-self:center}.error-title{color:#ffb7b7}.error-message{color:#d9a2a2}
-    .list-grid{flex:1;min-height:0;overflow-y:auto}.list-header,.list-row{display:grid;grid-template-columns:34px 36px minmax(0,1fr) 40px 34px 34px 34px;gap:0 8px;align-items:center;min-width:0}.list-header{position:sticky;top:0;z-index:1;background:#171717}.list-row{min-height:48px}.column-head{margin:0;padding:0 0 6px;color:#8e8e8e;font-size:11px;border-bottom:1px solid #373737}.select{grid-column:1;width:16px;height:16px;margin:0 0 0 8px}.index{grid-column:2}.name{grid-column:3}.run{grid-column:4}.up{grid-column:5}.down{grid-column:6}.delete{grid-column:7}.index,.name{margin:0;min-height:48px;display:flex;align-items:center;border-bottom:1px solid #303030}.index{color:#aaa}.name{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.name[data-icon="doc.text.fill"]::before{content:"";flex:0 0 auto;width:14px;height:17px;margin-right:8px;border:1.5px solid #aab2bd;border-radius:2px;background:linear-gradient(#aab2bd,#aab2bd) 3px 5px/7px 1px no-repeat,linear-gradient(#aab2bd,#aab2bd) 3px 9px/7px 1px no-repeat,linear-gradient(#aab2bd,#aab2bd) 3px 13px/5px 1px no-repeat}.run,.order,.delete{margin:7px 0}.order,.delete{width:34px;padding:0}.delete:hover:not(:disabled){background:#482a2a;border-color:#815050;color:#ffd7d7}
-    button{border:1px solid #505050;border-radius:7px;background:#303030;color:#f4f4f4;padding:7px 10px;font:inherit}button:not(:disabled){cursor:pointer}button:hover:not(:disabled){background:#3b3b3b;border-color:#666}button:disabled{opacity:.38}.icon-button{position:relative;box-sizing:border-box;width:34px;height:34px;min-width:34px;min-height:34px;padding:0;display:inline-flex;align-items:center;justify-content:center;font-size:0}.icon-button::before{font-size:16px;line-height:1}.icon-button[data-icon="play.fill"]::before{content:"▶";transform:translateX(1px)}.icon-button[data-icon="stop.fill"]::before{content:"■";font-size:14px}.icon-button[data-icon="arrow.clockwise"]::before{content:"↻"}.icon-button[data-icon="arrow.counterclockwise"]::before{content:"↺"}.icon-button[data-icon="xmark"]::before{content:"×";font-size:20px}.icon-button[data-icon="square.and.arrow.up"]::before{content:"↑"}.icon-button[data-icon="square.and.arrow.down"]::before{content:"↓"}.icon-button[data-icon="folder.fill"]::before{content:"";width:18px;height:13px;border-radius:2px;background:currentColor;clip-path:polygon(0 18%,34% 18%,43% 0,100% 0,100% 100%,0 100%)}.icon-button[data-icon="trash.fill"]::before{content:"";width:11px;height:12px;margin-top:3px;border:1.5px solid currentColor;border-top:0;border-radius:0 0 2px 2px}.icon-button[data-icon="trash.fill"]::after{content:"";position:absolute;left:10px;top:9px;width:14px;height:5px;background:linear-gradient(currentColor,currentColor) center top/6px 1.5px no-repeat,linear-gradient(currentColor,currentColor) center 3px/14px 1.5px no-repeat}.primary{background:#245fbe;border-color:#3474d6}.is-hidden{display:none!important}
-    footer{display:flex;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px solid #343434}footer button{min-height:34px}
+    :root{color-scheme:dark;--accent:#99caff;--line:#393d43}
+    html,body{margin:0;padding:0;background:#191b1e;color:#f4f4f4;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI",sans-serif}
+    *{box-sizing:border-box}
+    .is-hidden,[hidden]{display:none!important}
+    main{height:100vh;padding:14px 16px 12px;display:flex;flex-direction:column;overflow:auto}
+    header{display:flex;flex:none;align-items:center;gap:12px;margin-bottom:10px}
+    .subtle{flex:1;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;color:#c2c8d0}
+    .count{margin:0;white-space:nowrap;padding:3px 9px;border-radius:12px;background:#24364b;color:#bedcff;font-size:12px;font-weight:600}
+    .status-area{display:flex;flex:none;align-items:center;flex-wrap:wrap;gap:0 8px}
+    .status{flex:1 1 18em;min-width:0;max-height:5.5em;overflow:auto;overflow-wrap:anywhere;margin:0 0 10px;padding:7px 10px;background:#22272d;border-left:3px solid var(--accent);border-radius:4px;color:#e5edf6;font-size:13px}
+    .status:empty{display:none}#openSystemPermissions{margin-bottom:10px}
+
+    .list-grid{flex:1;min-width:0;min-height:96px;overflow:auto;background:#202225;border:1px solid var(--line);border-radius:7px}
+    #emptyState{min-height:100%;padding:20px 16px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px}
+    .state-title{margin:20px 0 8px;text-align:center;font-size:18px;font-weight:700}#emptyTitle{margin:0}
+    .state-help{margin:0 auto;padding:0 10px;text-align:center;overflow-wrap:anywhere;color:#bbc2cb;font-size:13px;max-width:410px;line-height:1.65}
+    .empty-actions{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+    .error-title{color:#ffb7b7}.error-message{max-width:520px;color:#d9a2a2}
+    #errorRefresh{display:flex;width:fit-content;margin:14px auto}
+
+    .list-header,.list-row{display:grid;grid-template-columns:26px 34px minmax(0,1fr) 34px 34px 34px 34px;min-width:408px;align-items:center;gap:8px;padding:0 10px;border-bottom:1px solid var(--line)}
+    .list-header{position:sticky;top:0;z-index:1;height:32px;background:#292c31}
+    .column-head{margin:0;text-align:center;color:#c2c9d1;font-size:12px;font-weight:600}
+    #colName{text-align:left;padding-left:24px}
+    .list-row{min-height:44px}.list-row:hover{background:#282c31}.list-row:focus-within{background:#293442}
+    .select{grid-column:1;width:16px;height:16px;margin:0;justify-self:center;accent-color:var(--accent)}
+    .index{grid-column:2;margin:0;text-align:center;font-size:13px;font-variant-numeric:tabular-nums;color:#b7bdc6}
+    .name{grid-column:3;margin:0;min-width:0;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+    .name[data-icon="doc.text.fill"]::before{content:"";display:inline-block;vertical-align:-3px;box-sizing:border-box;width:16px;height:19px;margin-right:8px;border:1.5px solid #aab2bd;border-radius:2px;background:linear-gradient(#aab2bd,#aab2bd) 3px 5px/7px 1px no-repeat,linear-gradient(#aab2bd,#aab2bd) 3px 9px/7px 1px no-repeat,linear-gradient(#aab2bd,#aab2bd) 3px 13px/5px 1px no-repeat}
+    .run{grid-column:4}.up{grid-column:5}.down{grid-column:6}.delete{grid-column:7}
+
+    button{-webkit-appearance:none;appearance:none;margin:0;border:1px solid #4a4f56;border-radius:5px;background:#30343a;color:#f4f4f4;font:inherit;font-size:13px;padding:5px 12px;white-space:nowrap}
+    button:not(:disabled){cursor:pointer}button:hover:not(:disabled){background:#3b3b3b;border-color:#666}
+    button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+    @supports not selector(:focus-visible){button:focus,input:focus{outline:2px solid var(--accent);outline-offset:2px}}
+    button:disabled{opacity:1;color:#949aa3;background:#272a2e;border-color:#363a40}
+    button:active:not(:disabled){filter:brightness(.85)}
+    .icon-button{position:relative;width:34px;height:34px;padding:0;display:inline-flex;align-items:center;justify-content:center;font-size:0}
+    .icon-button::before{font-size:16px;line-height:1}
+    .icon-button[data-icon="play.fill"]::before{content:"▶";transform:translateX(1px)}
+    .icon-button[data-icon="stop.fill"]::before{content:"■";font-size:14px}
+    .icon-button[data-icon="arrow.clockwise"]::before{content:"↻"}
+    .icon-button[data-icon="arrow.counterclockwise"]::before{content:"↺"}
+    .icon-button[data-icon="xmark"]::before{content:"×";font-size:20px}
+    .icon-button[data-icon="square.and.arrow.up"]::before{content:"↑"}
+    .icon-button[data-icon="square.and.arrow.down"]::before{content:"↓"}
+    .icon-button[data-icon="folder.fill"]::before{content:"";width:18px;height:13px;border-radius:2px;background:currentColor;clip-path:polygon(0 18%,34% 18%,43% 0,100% 0,100% 100%,0 100%)}
+    .icon-button[data-icon="trash.fill"]::before{content:"";width:11px;height:12px;margin-top:3px;border:1.5px solid currentColor;border-top:0;border-radius:0 0 2px 2px}
+    .icon-button[data-icon="trash.fill"]::after{content:"";position:absolute;left:10px;top:9px;width:14px;height:5px;background:linear-gradient(currentColor,currentColor) center top/6px 1.5px no-repeat,linear-gradient(currentColor,currentColor) center 3px/14px 1.5px no-repeat}
+    .run:not(:disabled){color:var(--accent);background:#26394f;border-color:#395878}
+    .run:hover:not(:disabled){background:#345374;border-color:#5884b3}
+    .delete:hover:not(:disabled){background:#482a2a;border-color:#815050;color:#ffd7d7}
+
+    footer{display:flex;flex:none;flex-wrap:wrap;gap:6px;padding-top:10px}
+    footer .icon-button,.state-action.icon-button{width:auto;height:32px;gap:6px;padding:0 11px;font-size:13px;font-weight:500}
+    .state-action.icon-button{height:36px;padding:0 16px}#closeList{margin-left:auto}
+    #emptyOpenDirectory:not(:disabled),.primary:not(:disabled){background:#91c6ff;border-color:#a7d2ff;color:#102439;font-weight:600}
+    #emptyOpenDirectory:hover:not(:disabled),.primary:hover:not(:disabled){background:#abd4ff}
+    #stopRun:not(:disabled){background:#b52f3e;border-color:#ed6975;color:#fff;font-weight:600}
+    #stopRun:hover:not(:disabled){background:#c93646}
+    @media (max-width:520px){
+      main{padding:10px}header{gap:8px;flex-wrap:wrap}.subtle{flex:1 0 100%}
+      #openRuntimeLog{margin-left:auto}footer .icon-button{padding:0 8px;gap:4px}
+    }
   `;
 
   function createApp(options) {
@@ -343,6 +408,7 @@
     let listVisible = false;
     let listSequence = 0;
     let listRowCapacity = MIN_LIST_ROW_CAPACITY;
+    let renderedRowCount = 0;
     let selectorWindow = null;
     let selectorCreating = null;
     let selectorVisible = false;
@@ -649,6 +715,8 @@
 
     function listState() {
       return {
+        flowCatalogError,
+        currentRunEntry: activeRun && activeRun.current,
         selectedEntryKeys,
         selectedEntryKey,
         configValid,
@@ -664,17 +732,6 @@
         pendingDeleteKey,
         rowCapacity: listRowCapacity,
       };
-    }
-
-    function defaultStatusMessage() {
-      if (loading) return '正在读取自动化目录…';
-      if (loadError) return `无法读取自动化目录：${loadError.message}`;
-      if (flowCatalogError) return `Flow Catalog 不可用：${flowCatalogError.message}`;
-      if (!configValid) return `排序配置无效：${configError || '请恢复默认排序'}`;
-      if (!entries.length) return '暂无可运行的流程。';
-      if (runPromise && activeRun && activeRun.current) return `正在运行：${entryDisplayName(activeRun.current)}`;
-      const current = selectedEntry();
-      return `当前流程：${current ? entryDisplayName(current) : '暂无流程'}`;
     }
 
     async function safeControlUpdate(id, patch) {
@@ -718,7 +775,7 @@
       statusPermission = permission;
       return queueUIUpdate(async () => {
         if (!listWindow) return;
-        await safeControlUpdate('flowRunnerStatus', {text: statusMessage || defaultStatusMessage()});
+        await safeControlUpdate('flowRunnerStatus', {text: listStatusText(entries, listState())});
         if (openPermissions) await safeControlUpdate('openSystemPermissions', {visible: statusPermission});
       });
     }
@@ -727,36 +784,41 @@
       return queueUIUpdate(updateListControls);
     }
 
+    async function updateRunControls(busy) {
+      await safeControlUpdate('runSelected', {
+        disabled: busy || !!loadError || !configValid || entries.length === 0 || selectedEntryKeys.size === 0
+          || entries.some(entry => selectedEntryKeys.has(entry.name)
+            && entry.kind === 'flow' && entry.state !== 'ready'),
+      });
+      await safeControlUpdate('stopRun', {disabled: !activeRun});
+    }
+
     async function updateListControls() {
       if (!listWindow) return;
       const busy = !!activeRun || !!pendingDeleteKey;
-      const currentView = viewState();
-      const listVisible = currentView === 'ready' || currentView === 'running' || (!loadError && entries.length > 0 && currentView === 'error');
-      const emptyVisible = currentView === 'empty';
-      const errorVisible = currentView === 'error';
-      const loadingVisible = currentView === 'loading';
-      const rootText = loadError
-        ? `自动化目录不可用：${loadError.message}`
-        : flowCatalogError
-          ? `Flow Catalog 不可用：${flowCatalogError.message}`
-        : configValid
-          ? `自动化目录：${root}`
-          : `排序配置无效：${configError || '请恢复默认排序后再运行'}`;
+      // Each WebView2 patch is a round trip. Keep Stop ahead of the row updates.
+      await updateRunControls(busy);
+      const {listVisible, emptyVisible, errorVisible, loadingVisible, rootText, statusText} = listPresentation(entries, listState());
 
       await safeControlUpdate('rootStatus', {text: rootText});
       await safeControlUpdate('entryCount', {text: `${entries.length} 个流程`});
-      await safeControlUpdate('flowRunnerStatus', {text: statusMessage || defaultStatusMessage()});
+      await safeControlUpdate('flowRunnerStatus', {text: statusText});
       if (openPermissions) await safeControlUpdate('openSystemPermissions', {visible: statusPermission});
 
       await safeControlUpdate('loadingTitle', {visible: loadingVisible, classes: ['state-title']});
       await safeControlUpdate('loadingHelp', {visible: loadingVisible, classes: ['state-help']});
+      await safeControlUpdate('emptyState', {visible: emptyVisible});
       await safeControlUpdate('emptyTitle', {visible: emptyVisible, classes: ['state-title']});
       await safeControlUpdate('emptyHelp', {visible: emptyVisible, classes: ['state-help']});
-      await safeControlUpdate('emptyOpenDirectory', {visible: emptyVisible, classes: ['state-action', 'icon-button']});
-      await safeControlUpdate('emptyRefresh', {visible: emptyVisible, classes: ['state-action', 'icon-button']});
+      const emptyAction = {disabled: busy, visible: emptyVisible, classes: ['state-action', 'icon-button']};
+      await safeControlUpdate('emptyOpenDirectory', emptyAction);
+      await safeControlUpdate('emptyRefresh', emptyAction);
+      const directoryPatch = {disabled: busy, visible: !emptyVisible};
+      await safeControlUpdate('refresh', directoryPatch);
+      await safeControlUpdate('openDirectory', directoryPatch);
       await safeControlUpdate('errorTitle', {visible: errorVisible, classes: ['state-title', 'error-title']});
       await safeControlUpdate('errorMessage', {visible: errorVisible, classes: ['state-help', 'error-message']});
-      await safeControlUpdate('errorRefresh', {visible: errorVisible, classes: ['state-action', 'icon-button']});
+      await safeControlUpdate('errorRefresh', {disabled: busy, visible: errorVisible, classes: ['state-action', 'icon-button']});
       if (errorVisible) {
         const message = loadError ? loadError.message : configError || '未知错误';
         await safeControlUpdate('errorMessage', {text: message});
@@ -766,7 +828,10 @@
       }
       await safeControlUpdate('listHeader', {visible: listVisible, classes: ['list-header']});
 
-      for (let index = 0; index < listRowCapacity; index++) {
+      // Unused rows start hidden. On shrink also clear the old tail once.
+      const rowCount = Math.min(listRowCapacity, Math.max(renderedRowCount, entries.length));
+      renderedRowCount = entries.length;
+      for (let index = 0; index < rowCount; index++) {
         const entry = entries[index] || null;
         const visible = !!entry && listVisible;
         await safeControlUpdate(`row${index}`, {visible, classes: ['list-row']});
@@ -810,17 +875,6 @@
         });
       }
 
-      await safeControlUpdate('runSelected', {
-        disabled: busy || !!loadError || !configValid || entries.length === 0 || selectedEntryKeys.size === 0
-          || entries.some(entry => selectedEntryKeys.has(entry.name)
-            && entry.kind === 'flow' && entry.state !== 'ready'),
-      });
-      await safeControlUpdate('stopRun', {disabled: !busy});
-      await safeControlUpdate('refresh', {disabled: busy});
-      await safeControlUpdate('openDirectory', {disabled: busy});
-      await safeControlUpdate('emptyRefresh', {disabled: busy});
-      await safeControlUpdate('emptyOpenDirectory', {disabled: busy});
-      await safeControlUpdate('errorRefresh', {disabled: busy});
       await safeControlUpdate('restoreOrder', {disabled: busy || configValid || !!loadError, visible: !configValid && !loadError, classes: ['icon-button']});
     }
 
@@ -871,6 +925,8 @@
         current: null,
         canceled: false,
       };
+      statusMessage = `准备运行：${entryDisplayName(queue[0])}`;
+      statusPermission = false;
       await closeSelector();
       await syncUI();
       let outcome = {status: 'succeeded', completed: 0, total: queue.length};
@@ -905,7 +961,11 @@
             logDir = nextRunLogDir(entryDisplayName(entry));
             file.ensureDir(logDir);
             await setListStatus(`正在运行 ${index + 1}/${queue.length}：${entryDisplayName(entry)}`);
-            await syncUI();
+            await safeToolbarUpdate();
+            if (run.canceled || controller.signal.aborted) {
+              outcome = {status: 'canceled', completed: index, total: queue.length};
+              break;
+            }
             logRecord('FLOW_RUNNER_RUN_START', {
               source,
               index: index + 1,
@@ -1003,7 +1063,7 @@
       }
       const normalizedQueue = Array.isArray(queue) ? queue.filter(Boolean) : [];
       if (!normalizedQueue.length) {
-        setListStatus('暂无可运行的流程。');
+        setListStatus(entries.length ? '请先勾选至少一个流程。' : '');
         lastOutcome = {status: 'empty', completed: 0, total: 0};
         return Promise.resolve(clone(lastOutcome));
       }
@@ -1022,7 +1082,6 @@
           }
         });
       runPromise = pending;
-      void syncUI();
       return runPromise;
     }
 
@@ -1062,7 +1121,8 @@
       selectedEntryKey = reconcileCurrentAfterRefresh(oldOrder, names, oldCurrent);
       await saveCurrentOrder();
       const current = selectedEntry();
-      statusMessage = entries.length ? `已恢复默认排序；当前流程 = ${current ? entryDisplayName(current) : '暂无流程'}` : '已恢复默认排序；暂无可运行的流程。';
+      statusMessage = entries.length ? `已恢复默认排序；当前流程 = ${current ? entryDisplayName(current) : '暂无流程'}`
+        : '已恢复默认排序。';
       await ensureListCapacity();
       await syncUI();
       return true;
@@ -1105,7 +1165,7 @@
           ? `重新扫描完成，但 ${CONFIG_FILE} 仍无效。`
         : entries.length
             ? `已重新扫描；当前流程 = ${entryDisplayName(selectedEntry())}`
-            : '已重新扫描；暂无可运行的流程。';
+            : '已刷新目录。';
       const rebuilt = await ensureListCapacity();
       if (!rebuilt) await syncUI();
       return !loadError;
@@ -1218,7 +1278,7 @@
       const entry = entries.find(item => item.name === key);
       if (!entry) return false;
       selectedEntryKey = entry.name;
-      statusMessage = `当前流程：${entryDisplayName(entry)}`;
+      await setListStatus(`当前流程：${entryDisplayName(entry)}`);
       await closeSelector();
       await safeToolbarUpdate();
       return true;
@@ -1316,11 +1376,6 @@
       bind(window, 'runSelected', async () => {
         await captureSelection(window);
         const queue = entries.filter(entry => selectedEntryKeys.has(entry.name));
-        if (!queue.length) {
-          await setListStatus(entries.length ? '请先勾选至少一个流程。' : '暂无可运行的流程。');
-          await syncListControls();
-          return requestRun([], 'selected');
-        }
         return requestRun(queue, 'selected');
       });
       bind(window, 'stopRun', () => stopRun('list'));
@@ -1347,14 +1402,17 @@
             const state = await window.control(`select${index}`).getState();
             if (state.checked) selectedEntryKeys.add(entry.name);
             else selectedEntryKeys.delete(entry.name);
-            await syncListControls();
+            await queueUIUpdate(() => updateRunControls(!!activeRun || !!pendingDeleteKey));
           } catch (_) {}
         });
       }
 
       window.on('close', () => {
-        if (listWindow === window) listVisible = false;
-        if (!hideListOnClose && listWindow === window) listWindow = null;
+        // A hidden list stays mounted. A native close retires the handle,
+        // even when the footer's Close action normally hides the list.
+        if (listWindow !== window) return;
+        listVisible = false;
+        listWindow = null;
         void safeToolbarUpdate();
       });
     }
@@ -1367,6 +1425,7 @@
 
       listRowCapacity = Math.max(listRowCapacity, entries.length, MIN_LIST_ROW_CAPACITY);
       const task = (async () => {
+        const initialRowCount = entries.length;
         const window = await ui.createWindow({
           id: `flowRunnerList${++listSequence}`,
           kind: 'normal',
@@ -1389,6 +1448,7 @@
           return null;
         }
         listWindow = window;
+        renderedRowCount = initialRowCount;
         await bindListWindow(window);
         await syncUI();
         return window;
@@ -1462,15 +1522,6 @@
       loading = false;
       const shown = await toolbar.show();
       if (openListOnStart) await openList();
-      statusMessage = loadError
-        ? `无法读取自动化目录：${loadError.message}`
-        : flowCatalogError
-          ? `已加载自动化目录，但 Flow Catalog 不可用：${flowCatalogError.message}`
-        : !configValid
-          ? `排序配置无效：${configError || '请恢复默认排序'}`
-        : entries.length
-            ? `已加载 ${entries.length} 个流程；当前流程 = ${entryDisplayName(selectedEntry())}`
-            : '暂无可运行的流程。将 JavaScript、Protected Package 或安装的 Flow 添加到自动化目录后点击“刷新”。';
       const rebuilt = await ensureListCapacity();
       if (!rebuilt) await syncUI();
       logRecord('FLOW_RUNNER_READY', {
