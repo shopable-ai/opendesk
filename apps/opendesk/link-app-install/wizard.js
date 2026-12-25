@@ -137,7 +137,7 @@
     element('manage-hint').hidden = !state.hint;
   }
 
-  function isChecking() { return pending === 'check' || pending === 'checkProbe'; }
+  function isChecking() { return pending === 'check'; }
 
   function renderControls() {
     const busy = Boolean(pending);
@@ -147,8 +147,6 @@
     picker.disabled = busy;
     element('continue').disabled = busy;
     element('cancel-source').disabled = busy && !isChecking();
-    element('bundled-probe').hidden = !labels.bundledNativeProbe;
-    element('bundled-probe').disabled = busy;
     element('source-manage').hidden = !(manageEnabled && state.canManage);
     element('source-manage').disabled = busy;
     element('back').disabled = busy;
@@ -295,11 +293,6 @@
   source.addEventListener('input', () => showSourceError('', false));
   picker.addEventListener('click', () => start('pick'));
   element('cancel-source').addEventListener('click', closeOrStop);
-  element('bundled-probe').addEventListener('click', () => {
-    setDetails(false);
-    showSourceError('', false);
-    start('checkProbe');
-  });
   element('marketplace-cancel').addEventListener('click', closeOrStop);
   element('marketplace-manage').addEventListener('click', () => start('manage'));
   element('marketplace-retry').addEventListener('click', () => {

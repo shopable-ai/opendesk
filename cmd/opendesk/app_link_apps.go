@@ -46,8 +46,6 @@ type productLinkAppController struct {
 	ctx               context.Context
 	store             *linkapp.Store
 	productRoot       string
-	bundledProbePath  string
-	bundledProbeSHA   [32]byte
 	shell             *appshell.Shell
 	miniCatalog       *miniMarketplaceCatalog
 	miniRunRoot       string

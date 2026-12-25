@@ -4,15 +4,9 @@ Native Probe 离线运行，用 AppKit 窗口显示随包 `go-basic` 原生扩�
 
 ## 用已安装的 OpenDesk 体验
 
-**安装内置 Native Probe** 出现在 OpenDesk 2.20.0 macOS 候选包中。「关于」可核对 OpenDesk 版本。2.20.0 正式安装包尚无公开下载入口。Apple Silicon 已完成候选包实机验证，Intel 已完成构建和验签。
+带有示例 ZIP 的 macOS 安装包可通过 **小应用 → 安装小应用** 导入 `/Applications/OpenDesk.app/Contents/Resources/Native-Probe.zip`。核对 **OpenDesk Native Probe 4.0.0** 与本地 ZIP 来源，再点 **信任并安装 → 完成**。此操作授权小应用在打开时以当前 macOS 用户的权限运行随包原生扩展。
 
-1. 打开 OpenDesk，点 macOS 菜单栏的 OpenDesk 图标，选择 **小应用 → 安装小应用**。
-2. 点 **安装内置 Native Probe**。核对应用名称 **OpenDesk Native Probe**、版本 **4.0.0** 以及来源 **OpenDesk 内置示例**，再点 **信任并安装 → 完成**。这一步授权小应用在打开时以你的 macOS 用户权限运行随包的原生扩展。
-3. 回到菜单栏，选择 **小应用 → 管理小应用**，点 **OpenDesk Native Probe** 所在行右侧的第一个箭头图标（打开）。结果窗口会显示 **成功 · 第 1 次** 和 `Hello NativeProbe`。点 **再次运行**，同一窗口会显示 **成功 · 第 2 次** 和新的 `Hello NativeProbe` 回包。
-
-已登记 Native Probe 时，可直接从「管理小应用」打开。
-
-英文界面的入口是 **Apps → Install App → Install Bundled Native Probe**。确认后从 **Apps → Manage Apps** 打开。
+从 **小应用 → 管理小应用** 打开已登记的 Native Probe。结果窗口显示 **成功 · 第 1 次** 和 `Hello NativeProbe`。点 **再次运行** 后可看到第二次回包。也可[自行构建 ZIP](#从源码运行)并通过同一窗口安装。
 
 ## 从源码运行
 

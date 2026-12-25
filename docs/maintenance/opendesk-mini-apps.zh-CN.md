@@ -15,9 +15,9 @@
 
 维护者可在 [官方产品配置](../../workflows/official-product-config/README.md#小应用的应用市场) 中调整入口显隐及网页地址。
 
-## 体验内置 Native Probe
+## 体验 Native Probe 示例
 
-OpenDesk 2.20.0 macOS 候选安装包包含这个离线小应用。在菜单栏选择「小应用 → 安装小应用 → 安装内置 Native Probe」，核对版本和来源后点「信任并安装」。从「管理小应用」打开，看到 `Hello NativeProbe` 后点「再次运行」。[完整步骤和发布状态](../../examples/app-mode/macos-native-probe/README.md#用已安装的-opendesk-体验)
+通过「小应用 → 安装小应用」选择 Native Probe 示例 ZIP，核对版本和来源后点「信任并安装」。从「管理小应用」打开，看到 `Hello NativeProbe` 后点「再次运行」。[完整步骤](../../examples/app-mode/macos-native-probe/README.md#用已安装的-opendesk-体验)
 
 ## 安装其他小应用，从 OpenDesk 主菜单使用
 

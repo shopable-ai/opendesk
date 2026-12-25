@@ -55,7 +55,7 @@ func RunLinkAppInstaller(ctx context.Context, labels map[string]string, html str
 	manageEnabled := labels["manageTitle"] != ""
 	var incoming <-chan LinkAppInstallAction
 	var queued LinkAppInstallAction
-	checking := func() bool { return active == "check" || active == "checkProbe" }
+	checking := func() bool { return active == "check" }
 	start := func(action LinkAppInstallAction) {
 		if active != "" {
 			return
@@ -108,7 +108,7 @@ func RunLinkAppInstaller(ctx context.Context, labels map[string]string, html str
 				}
 			case "check", "back", "trustInstall", "launch", "retryMenu":
 				start(action)
-			case "ready", "manage", "source", "open", "pin", "unpin", "remove", "checkProbe":
+			case "ready", "manage", "source", "open", "pin", "unpin", "remove":
 				if manageEnabled {
 					start(action)
 				}

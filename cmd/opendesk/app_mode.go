@@ -302,7 +302,6 @@ func executeAppMode(config *Config) error {
 		links = newProductLinkAppController(appContext, environment.Values)
 		items := links.menu()
 		if links.managed() {
-			links.configureBundledNativeProbe(appPackage.Root)
 			menuPolicy = menuPolicy.WithProductLinkAppManager(items, links.dispatch)
 		} else {
 			menuPolicy = menuPolicy.WithProductLinkApps(items, links.dispatch)

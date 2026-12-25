@@ -239,7 +239,7 @@ static id ODLinkInstallDecode(const char *raw) {
 }
 
 - (BOOL)checkingSource {
-    return [self.pending isEqualToString:@"check"] || [self.pending isEqualToString:@"checkProbe"];
+    return [self.pending isEqualToString:@"check"];
 }
 
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
@@ -275,7 +275,6 @@ static id ODLinkInstallDecode(const char *raw) {
             source = body[@"source"];
             if (![source isKindOfClass:NSString.class] || source.length == 0) return;
         } else if (!((atReview && [action isEqualToString:@"back"]) ||
-                (atSource && [self.labels[@"bundledNativeProbe"] length] && [action isEqualToString:@"checkProbe"]) ||
                 (atMarketplace && [action isEqualToString:@"check"]) ||
                 (atResult && [action isEqualToString:@"launch"]) ||
                 ((atResult || atManager) && [action isEqualToString:@"retryMenu"]) ||

@@ -208,8 +208,6 @@ if [[ -n "${LEGACY_APP_ROOT}" && "${MINI_APP_DEMO}" != 1 ]]; then
   NATIVE_PROBE_STAGE="${BUILD_STAGE}/native-probe"
   GO="${GO_BIN}" NATIVE_PROBE_SIGN_IDENTITY="${probe_identity}" NATIVE_PROBE_SIGN_KEYCHAIN="${CODESIGN_KEYCHAIN:-}" \
     node examples/app-mode/macos-native-probe/stage.mjs --target "darwin-${target_goarch}" --release-dir "${NATIVE_PROBE_STAGE}"
-  probe_digest="$(shasum -a 256 < "${NATIVE_PROBE_STAGE}/Native-Probe.zip" | awk '{print $1}')"
-  RUNTIME_VERSION_LDFLAGS+=" -X main.bundledNativeProbeSHA256=${probe_digest}"
 fi
 
 # Release payloads must not retain this checkout's absolute source paths.

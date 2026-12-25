@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -18,24 +17,6 @@ import (
 	"opendesk/pkg/appshell"
 	"opendesk/pkg/localization"
 )
-
-// Set by the official macOS builder, before signing seals the ZIP resource.
-var bundledNativeProbeSHA256 string
-
-func (c *productLinkAppController) configureBundledNativeProbe(productPackageRoot string) {
-	if len(bundledNativeProbeSHA256) != 2*len(c.bundledProbeSHA) {
-		return
-	}
-	if _, err := hex.Decode(c.bundledProbeSHA[:], []byte(bundledNativeProbeSHA256)); err != nil {
-		return
-	}
-	path := filepath.Join(filepath.Dir(productPackageRoot), "Native-Probe.zip")
-	if err := verifyFixedBundledEntry(path); err != nil {
-		log.Printf("[LINK_APPS] Bundled Native Probe unavailable: %v", err)
-		return
-	}
-	c.bundledProbePath = path
-}
 
 func linkInstallLabels() map[string]string {
 	labels := map[string]string{
@@ -277,9 +258,6 @@ func (c *productLinkAppController) install(manage bool, intent miniAppIntent, re
 	labels := linkInstallLabels()
 	if c.managed() {
 		configureLinkAppManagerLabels(labels)
-		if c.bundledProbePath != "" {
-			labels["bundledNativeProbe"] = linkText("wizard.bundledNativeProbe", "Install Bundled Native Probe")
-		}
 		if manage {
 			wizard.state.Stage = "manage"
 		}
@@ -350,17 +328,11 @@ func (w *linkAppInstall) handle(ctx context.Context, action appshell.LinkAppInst
 		w.state = c.sourceState(ctx)
 	case c.managed() && w.state.Stage == "manage":
 		w.state = c.handleManagerAction(ctx, action)
-	case (action.Type == "check" || action.Type == "checkProbe") && w.state.Stage == "source":
+	case action.Type == "check" && w.state.Stage == "source":
 		w.state.Message, w.state.InvalidSource, w.state.CanManage = "", false, false
 		var candidate *linkapp.Candidate
 		var err error
-		bundled := action.Type == "checkProbe"
-		if bundled {
-			if c.bundledProbePath == "" {
-				break
-			}
-			candidate, err = c.store.PrepareBundledInstall(ctx, c.bundledProbePath, c.bundledProbeSHA)
-		} else if c.managed() {
+		if c.managed() {
 			candidate, err = c.store.PrepareInstall(ctx, action.Source)
 		} else {
 			candidate, err = c.store.Prepare(ctx, action.Source, nil)
@@ -372,22 +344,10 @@ func (w *linkAppInstall) handle(ctx context.Context, action appshell.LinkAppInst
 			break
 		}
 		if err != nil {
-			switch {
-			case bundled && errors.Is(err, linkapp.ErrAlreadyInstalled):
-				w.state.CanManage = true
-				w.state.Message = linkText("wizard.bundledProbeInstalled", "Native Probe is already installed. Open it from Manage Apps.")
-			case bundled && !errors.Is(err, linkapp.ErrMenuFull):
-				log.Printf("[LINK_APPS] Bundled Native Probe review failed: %v", err)
-				w.state.Message = linkText("wizard.bundledProbeUnavailable", "The bundled Native Probe could not be verified. Reinstall OpenDesk and try again.")
-			default:
-				w.sourceError(action.Source, err)
-			}
+			w.sourceError(action.Source, err)
 			break
 		}
 		w.setReview(candidate)
-		if bundled {
-			w.state.Review.Source = linkText("wizard.bundledWithOpenDesk", "Bundled with OpenDesk")
-		}
 	case action.Type == "back" && w.state.Stage == "review":
 		w.discardCandidate()
 		if w.intent.AppID != "" {

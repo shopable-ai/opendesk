@@ -1,6 +1,6 @@
 # App Mode examples
 
-macOS Native Probe 演示小应用用包内原生扩展回包。OpenDesk 2.20.0 候选包在「小应用 → 安装小应用」提供「安装内置 Native Probe」。开发者也可单独复制示例源码目录，用已安装的 OpenDesk 运行自行构建的 App 包。[普通用户步骤与发布状态](macos-native-probe/README.md#用已安装的-opendesk-体验) · [开发者构建](macos-native-probe/README.md#从源码运行)
+macOS Native Probe 演示小应用用包内原生扩展回包。可以通过 OpenDesk 的「小应用 → 安装小应用」导入示例 ZIP，或者自行构建 App 包。[体验步骤](macos-native-probe/README.md#用已安装的-opendesk-体验) · [开发者构建](macos-native-probe/README.md#从源码运行)
 
 [Runtime 级原生扩展](../native-extensions/README.md) 演示普通脚本从 OpenDesk 程序目录发现并调用扩展。
 

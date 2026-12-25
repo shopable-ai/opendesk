@@ -32,7 +32,7 @@ v1.2.0 ──> Git commit ──> 源码、脚本、稳定 fixture
 
 ## macOS 安装包内置 Native Probe
 
-OpenDesk 2.20.0 起，官方 macOS 构建用 Node.js 20+、产品构建的 Go 工具链及 macOS 自带的 ZIP 和签名工具生成 `Contents/Resources/Native-Probe.zip`。`bash scripts/build_macos_app.sh` 从仓库根目录默认构建官方产品。构建按目标架构编译扩展，先签扩展，再计算扩展文件摘要，随后把 ZIP 的 SHA-256 写入 Runtime 并签外层应用。发行签名模式使用配置的 Developer ID。示例随 OpenDesk 安装包一起交付。
+官方 macOS 构建用 Node.js 20+、产品构建的 Go 工具链及 macOS 自带的 ZIP 和签名工具生成 `Contents/Resources/Native-Probe.zip`。`bash scripts/build_macos_app.sh` 从仓库根目录默认构建官方产品。构建按目标架构编译扩展，先签扩展，再计算扩展文件摘要。示例 ZIP 随外层应用签名一起封装，可通过「安装小应用」的常规 ZIP 入口导入。发行签名模式使用配置的 Developer ID。
 
 发布清单记录各架构实际安装包的来源、大小与 SHA-256。完成产品签名、公证后，按用户说明从干净数据复跑菜单流程。[Native Probe 菜单步骤与成功状态](../../examples/app-mode/macos-native-probe/README.md#用已安装的-opendesk-体验)
 
