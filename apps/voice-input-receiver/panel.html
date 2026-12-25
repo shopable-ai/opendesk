@@ -1,5 +1,25 @@
 <main lang="zh-CN" class="receiver">
   <section id="pairing-view" class="pairing" aria-label="连接手机">
+    <section class="disclosure-body" id="phone-settings" aria-label="手机接收设置" hidden>
+      <div class="section-head">
+        <p class="section-title" role="heading" aria-level="1">手机接收</p>
+        <button id="phone-workflow" type="button">查看文稿</button>
+      </div>
+      <p class="description" role="status" id="phone-status"></p>
+      <div class="actions" id="phone-offline" hidden>
+        <select id="phone-network" aria-label="可信局域网地址"><option value="">选择可信网络</option></select>
+        <button id="phone-refresh" type="button">刷新</button>
+        <button class="primary" id="phone-start" type="button">开启接收</button>
+      </div>
+      <div class="actions" id="phone-online" hidden>
+        <button id="phone-pause" type="button">暂停手机接收</button>
+        <button id="phone-stop" type="button">关闭手机连接</button>
+      </div>
+      <div class="actions" id="phone-devices" hidden>
+        <select id="phone-device" aria-label="已配对的设备"><option value="">选择手机</option></select>
+        <button id="phone-revoke" type="button">撤销所选授权</button>
+      </div>
+    </section>
     <div class="code-area" id="pair-connection" hidden>
       <p class="pair-label">配对码</p>
       <p class="pair-code" id="pair-code"></p>

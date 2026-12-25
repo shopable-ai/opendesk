@@ -4,6 +4,45 @@
 
 接收器 0.8.0 的「测试与缓存」提供「复制本机配置」、本机暂停、撤销与面板自测。「绑定接收文稿」提供 TextEdit 选择和确认。
 
+## Windows 11 手机接收与离线验证（接收器 0.14.0）
+
+统一 Runtime 使用 OpenDesk 2.24.0。保留包 ID `com.opendesk.voice-input-receiver`、主窗口 ID、单实例与托盘配置。用 Windows 标准 CGO 构建流程编译 `./cmd/opendesk`，并将完整应用目录与配套 UI Host 一同打包。无需 Go overlay、测试标签或独立接收器进程。集成时同时更新 Runtime 和小应用，仅替换脚本无法启用原生接口。
+
+Windows 下首次打开文稿窗口，不自动开启局域网监听。配对地址需手动添加，操作见[接收器使用说明](../../apps/voice-input-receiver/README.md)。Windows 安全存储与独占锁按当前系统用户隔离，复制便携目录或切换 App Mode 数据目录不会产生独立的手机身份。请勿把本机安全存储、回执数据库或锁文件打入发布包。
+
+依赖已在本地缓存时，可从仓库根目录离线执行以下命令。仅测试工具使用 `voice_fixture` 标签。
+
+~~~sh
+export GOPROXY=off GOTOOLCHAIN=local GOFLAGS=-mod=readonly
+node --test tests/voice-input-receiver/*.test.js
+node tests/voice-input-receiver/tools/phone-fixture/verify.js
+GOFLAGS='-mod=readonly -race' node tests/voice-input-receiver/tools/phone-fixture/verify.js
+go test -race -count=1 ./internal/voiceinputingress/...
+go test -count=1 ./pkg/runtimeversion
+go vet ./internal/voiceinputingress/...
+go vet -tags voice_fixture ./internal/voiceinputingress ./tests/voice-input-receiver/tools/phone-fixture
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./internal/voiceinputingress/...
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./internal/voiceinputingress
+~~~
+
+完整 Windows Runtime 编译另需 Windows CGO 工具链。暂存和检查时使用独立空输出目录，下面的命令以 macOS 交叉编译环境为例，要求已配置指向 Windows x64 的 `CC`、`CXX`，另有与源码匹配的本机 `OPENDESK` 供静态校验。
+
+~~~sh
+mkdir -p .runtime/build/voice-input-receiver
+out=$(mktemp -d "$PWD/.runtime/build/voice-input-receiver/standard-XXXXXXXX")
+GOOS=windows GOARCH=amd64 CGO_ENABLED=1 go build -trimpath -o "$out/opendesk.exe" ./cmd/opendesk
+go run ./scripts/tools/app-mode-payload -target windows -source "$PWD/apps/voice-input-receiver" -destination "$out/app-mode"
+"$OPENDESK" app validate "$out/app-mode"
+"$OPENDESK" app doctor "$out/app-mode"
+~~~
+
+| 验证范围 | 可确认的结果 |
+| --- | --- |
+| Windows 面板合成夹具 | 加载真实入口和模板，模拟控件、私网列表及 App Shell。覆盖选网、掉线、手动启停、扫描、撤销、隐藏再打开、结果未知、满容量与本机自测分离。 |
+| 回环协议夹具 | 仅连接 `127.0.0.1` 随机端口。合成手机使用 TLS 1.3、六位码 CPace 和现有授权。验证重建接收器后身份及授权保留，未授权、错误授权期、错误绑定、暂停、正文摘要不符、旧序号和撤销后请求均被拒绝。 |
+| 文稿投递 | 真实 Go 处理器和应用入口通过管道串联。写前复核许可，模拟只读控件写后比对全文，核对 UTF-8 区间、APPLIED / PROVED、原回执查询、重复投递只写一次及重建后的撤销状态。 |
+| 尚需现场验证 | Windows 网卡绑定、系统防火墙、DPAPI、跨进程独占与磁盘回执、真实 WebView2 控件、手机手动连接和实际投递。夹具使用内存安全存储替身与内存 SQLite，不能证明这些系统行为。 |
+
 ## 浏览器手测（Mac 接收，同机或局域网发送）
 
 1. 启动接收器。若权限检查显示缺少辅助功能权限，先在「系统设置 → 隐私与安全性 → 辅助功能」授权同一 OpenDesk 入口。

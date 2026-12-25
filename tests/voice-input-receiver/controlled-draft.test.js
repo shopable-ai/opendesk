@@ -71,3 +71,48 @@ test('draft aborts before the setter and requires its own readback after submiss
   assert.deepEqual(await mismatched.insert('not visible'), {actionState: 'unknown', code: 'READBACK_UNCONFIRMED'});
   assert.equal(fixture.read(), 'original');
 });
+
+test('Windows starts in the local draft and keeps it on menu, pairing and second launch', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const dir = path.join(__dirname, '../../apps/voice-input-receiver');
+  const controls = new Map();
+  const shown = [];
+  let dispatch;
+  const app = {
+    getCapabilities: () => ({available: true, packageId: 'com.opendesk.voice-input-receiver', mainWindowId: 'main'}),
+    onAction(handler) { dispatch = handler; },
+    async updateMenuItem() {},
+  };
+  const ui = {async createWindow(spec) {
+    const html = fs.readFileSync(path.join(dir, spec.content.file), 'utf8');
+    const local = new Map();
+    for (const [, id] of html.matchAll(/\bid="([\w-]+)"/g)) {
+      const state = {id, value: ''};
+      local.set(id, {state, async getState() {return state;}, on(event, fn) {this[event] = fn;},
+        async update(patch) {Object.assign(state, patch);}});
+      if (spec.content.file === 'workflow.html') controls.set(id, local.get(id));
+    }
+    return {on() {}, controls: () => [], control: id => local.get(id), async show() {shown.push(spec.title);}, async hide() {}};
+  }};
+  const context = {automation: {app}, Execution: {scriptDir: dir}, File: {join: path.join, exists: () => false,
+    read: file => fs.readFileSync(file, 'utf8')}, System: {getPlatformInfo: () => ({os: 'windows', arch: 'amd64'})},
+    crypto: {randomUUID}, ui, Webhook: {listen: () => ({close() {}})}};
+  const source = fs.readFileSync(path.join(dir, 'main.js'), 'utf8');
+  await require('node:vm').runInNewContext('(async () => {' + source + '\n})()', context);
+  const state = id => controls.get(id).state;
+  assert.equal(shown.length, 1);
+  assert.equal(state('tools-body').visible, true);
+  assert.equal(state('find-external').visible, false);
+  assert.equal(state('run-test').disabled, false);
+  await controls.get('run-test').click();
+  assert.match(state('test-status').text, /已读回确认/);
+  const original = state('draft').value;
+  assert.match(original, /中文和 English/);
+  await dispatch({id: 'voice-pairing.open'});
+  assert.match(state('notice').text, /Windows.*手机/);
+  await dispatch({id: 'opendesk.open', source: 'second-instance'});
+  assert.equal(shown.length, 3);
+  assert.equal(state('draft').value, original);
+  assert.equal(new Set(shown).size, 1);
+});

@@ -145,17 +145,6 @@ func newUUID() (string, error) {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]), nil
 }
 
-func receiverInterfaceIndex(ip net.IP) (int, error) {
-	iface, err := net.InterfaceByName(receiverInterfaceName)
-	if err == nil {
-		addresses, err := iface.Addrs()
-		if err == nil && receiverInterfaceMatches(*iface, addresses, ip) {
-			return iface.Index, nil
-		}
-	}
-	return 0, errors.New("selected address is unavailable on en0")
-}
-
 func receiverInterfaceMatches(iface net.Interface, addresses []net.Addr, ip net.IP) bool {
 	return iface.Name == receiverInterfaceName && iface.Index > 0 && iface.Flags&net.FlagUp != 0 &&
 		iface.Flags&net.FlagLoopback == 0 && interfaceAddressesContain(addresses, ip)
@@ -292,6 +281,9 @@ func (h *PairingHost) Close() {
 	h.disable()
 	if h.draft.db != nil {
 		_ = h.draft.db.Close()
+	}
+	if store, ok := h.store.(interface{ close() }); ok {
+		store.close()
 	}
 }
 

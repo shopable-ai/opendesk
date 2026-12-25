@@ -15,7 +15,7 @@ const (
 )
 
 func (a *AppShellRuntime) addVoiceInputPairing(object map[string]any) {
-	if runtime.GOOS != "darwin" || !a.voiceReceiver {
+	if !a.voiceReceiver || (runtime.GOOS != "darwin" && runtime.GOOS != "windows") {
 		return
 	}
 	legacy, err := securestore.NewPlatformStore(voiceInputReceiverPackageID)

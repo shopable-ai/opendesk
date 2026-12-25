@@ -1,4 +1,4 @@
-//go:build !darwin
+//go:build !darwin && !windows
 
 package voiceinputingress
 
@@ -8,5 +8,5 @@ import (
 )
 
 func bindReceiverSocket(syscall.RawConn, int) error {
-	return errors.New("receiver interface binding requires macOS")
+	return errors.New("receiver interface binding requires macOS or Windows")
 }
